@@ -516,10 +516,21 @@ test("Back restores the named chat, unsent draft and running reply", async ({ pa
   await scroll.hover();
   await page.mouse.wheel(0, -400);
   await link.evaluate(element => element.scrollIntoView({ block: "center" }));
-  const position = await scroll.evaluate(element => element.scrollTop);
-  expect(position).toBeGreaterThan(0);
-  expect(await scroll.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeGreaterThan(100);
+  // Chromium can finish the wheel movement or bring the link into view during
+  // tap(). The preview should restore the position at which it actually opened.
+  const origin = await scroll.evaluateHandle(element => {
+    const measured = { position: -1, distanceFromBottom: -1 };
+    element.addEventListener("pointerdown", () => {
+      measured.position = element.scrollTop;
+      measured.distanceFromBottom = element.scrollHeight - element.clientHeight - element.scrollTop;
+    }, { capture: true, once: true });
+    return measured;
+  });
   await link.tap();
+  const { position, distanceFromBottom } = await origin.jsonValue();
+  await origin.dispose();
+  expect(position).toBeGreaterThan(0);
+  expect(distanceFromBottom).toBeGreaterThan(100);
   const preview = page.getByTestId("mobile-file-preview");
   await expect(preview.getByRole("heading", { name: otherTitle })).toBeVisible();
   await tab(page, "文件").tap();

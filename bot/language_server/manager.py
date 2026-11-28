@@ -59,6 +59,10 @@ class LanguageServerUnavailableError(RuntimeError):
     """语言服务被关闭或当前 provider 没有可运行命令。"""
 
 
+class DocumentRequestSuperseded(asyncio.CancelledError):
+    """The request was obsolete before its document operation could run."""
+
+
 @dataclass(frozen=True)
 class LanguageServerRuntimeKey:
     bot_alias: str
@@ -1557,7 +1561,7 @@ class LanguageServerRuntimeManager:
                     raise RuntimeError("语言服务器管理器正在关闭")
                 self._prune_cancelled_requests_locked()
                 if cancellation_key in self._cancelled_requests:
-                    raise asyncio.CancelledError
+                    raise DocumentRequestSuperseded
                 if not source_id:
                     document = LanguageDocument.from_value(document_value)
                     sync_result = self.document_store.sync_documents(key, [document])
@@ -1568,7 +1572,7 @@ class LanguageServerRuntimeManager:
                 # cancellation fences indivisible with a matching close.
                 self._prune_cancelled_requests_locked()
                 if cancellation_key in self._cancelled_requests:
-                    raise asyncio.CancelledError
+                    raise DocumentRequestSuperseded
                 self._active_requests.setdefault(active_key, set()).add(current_task)
         try:
             command = await asyncio.to_thread(self.catalog.command_for, provider_id)
@@ -1585,10 +1589,10 @@ class LanguageServerRuntimeManager:
                             async with self._lock:
                                 self._prune_cancelled_requests_locked()
                                 if cancellation_key in self._cancelled_requests:
-                                    raise asyncio.CancelledError
+                                    raise DocumentRequestSuperseded
                             current_document = self.document_store.get(key, document.path)
                             if current_document is None or current_document.content != document.content:
-                                raise asyncio.CancelledError
+                                raise DocumentRequestSuperseded
                             if current_document != document:
                                 runtime_request["document"] = current_document.to_dict()
                             result = await call(runtime, runtime_request)
@@ -1596,7 +1600,7 @@ class LanguageServerRuntimeManager:
                         async with self._lock:
                             self._prune_cancelled_requests_locked()
                             if cancellation_key in self._cancelled_requests:
-                                raise asyncio.CancelledError
+                                raise DocumentRequestSuperseded
                         result = await call(runtime, runtime_request)
                     if settle is not None:
                         result = await settle(runtime, result)

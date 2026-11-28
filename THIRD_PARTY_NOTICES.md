@@ -64,6 +64,7 @@ distribution metadata. Other installation methods resolve the constraints in
 | --- | --- |
 | `python-dotenv` 1.2.2 | BSD-3-Clause; Saurabh Kumar, Ted Tieken, and Jacob Kaplan-Moss. |
 | `tomli` | MIT; conditional dependency for Python versions below 3.11 and not installed in the audited Python 3.13 portable runtime. |
+| `async-timeout` | Apache-2.0. Provides asyncio deadlines on Python 3.10. |
 | `aiohttp` 3.14.3 | Apache-2.0 AND MIT. Its vendored `llhttp` is MIT, Copyright 2018 Fedor Indutny. Preserve both license files. |
 | `qrcode` 8.2 | BSD-3-Clause, with additional historical MIT attributions and an upstream QR Code trademark notice in its license file. |
 | `pygdbmi` 0.11.0.0 | MIT. |

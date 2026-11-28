@@ -91,6 +91,27 @@ def test_discard_all_restores_quoted_names_and_staged_rename(repo: Path):
     assert _status(repo) == ""
 
 
+@pytest.mark.parametrize(("chosen", "sibling"), [("[id].tsx", "i.tsx"), (" note.txt", "note.txt")])
+def test_file_operations_only_affect_the_selected_literal_path(repo, chosen, sibling):
+    for name in (chosen, sibling):
+        (repo / name).write_text("original\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "add fixtures")
+    for name in (chosen, sibling):
+        (repo / name).write_text(f"edit to {name}\n")
+
+    diff = git_service.get_git_diff(None, "main", 1, chosen)["diff"]
+    assert diff.count("diff --git ") == 1 and f"+edit to {chosen}\n" in diff
+    git_service.stage_git_paths(None, "main", 1, [chosen])
+    assert _git(repo, "diff", "--cached", "--name-only", "-z") == chosen + "\0"
+    git_service.stage_git_paths(None, "main", 1, [sibling])
+    git_service.unstage_git_paths(None, "main", 1, [chosen])
+    assert _git(repo, "diff", "--cached", "--name-only", "-z") == sibling + "\0"
+    git_service.discard_git_paths(None, "main", 1, [chosen])
+    assert (repo / chosen).read_text() == "original\n"
+    assert (repo / sibling).read_text() == f"edit to {sibling}\n"
+
+
 def test_overview_tree_status_and_commit_context_use_literal_paths(repo: Path):
     (repo / CHINESE_NAME).write_text("changed\nmore\n", encoding="utf-8")
     (repo / "新文件.txt").write_text("hello preview\n", encoding="utf-8")

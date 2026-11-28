@@ -227,12 +227,11 @@ class SchedulerService:
         now = self._clock()
         due = await asyncio.to_thread(self.store.due_schedules, to_utc_iso(now))
         for schedule in due:
-            active = schedule["id"] in self._active_by_schedule
-            run = await asyncio.to_thread(self._fire_due, schedule, now, active)
-            if run is not None:
+            run = await asyncio.to_thread(self._fire_due, schedule, now)
+            if run is not None and run["status"] == "pending":
                 self._spawn(schedule["id"], run)
 
-    def _fire_due(self, schedule: dict[str, Any], now: datetime, previous_active: bool) -> dict[str, Any] | None:
+    def _fire_due(self, schedule: dict[str, Any], now: datetime) -> dict[str, Any] | None:
         planned_iso = schedule["next_run_at"]
         once = schedule["trigger"].get("type") == "once"
         try:
@@ -245,60 +244,54 @@ class SchedulerService:
                 expected_next_run_at=planned_iso,
             )
             return None
-        changes: dict[str, Any] = {"next_run_at": next_run_at}
-        if once:
-            changes.update(enabled=False, disabled_reason="once_finished")
-        # Advance first so a fire is never claimed twice, even across restarts.
-        advanced = self.store.update_schedule(
-            schedule["id"], changes, bump_revision=once, expected_next_run_at=planned_iso,
-        )
-        if advanced is None:
-            return None
-        claim = {"planned_at": to_utc_iso(planned), "trigger": "schedule", "bot_alias": schedule["bot_alias"]}
-        lateness_minutes = (now - planned).total_seconds() / 60
+        claim = {
+            "planned_at": planned_iso, "trigger": "schedule", "bot_alias": schedule["bot_alias"],
+            "due_schedule": schedule, "next_run_at": next_run_at,
+        }
+        # Persisted deadlines have one-second precision, as does the due query.
+        lateness_minutes = (now.replace(microsecond=0) - planned).total_seconds() / 60
         if lateness_minutes > schedule["misfire_grace_minutes"]:
-            self.store.claim_run(
+            return self.store.claim_run(
                 schedule["id"], **claim, status="missed", reason_code="misfire",
                 reason_message=f"宿主未在计划时间运行（延迟约 {int(lateness_minutes)} 分钟），已跳过",
             )
-            return None
-        if previous_active:
-            self.store.claim_run(
-                schedule["id"], **claim, status="skipped", reason_code="previous_run_active",
-                reason_message="上一次运行尚未结束，已跳过",
-            )
-            return None
         return self.store.claim_run(schedule["id"], **claim)
 
     def _spawn(self, schedule_id: str, run: dict[str, Any]) -> None:
         run_id = run["id"]
+        if self._stopping:
+            self._finish(run_id, "interrupted", "host_stopping", "宿主停止，运行已中断")
+            return
         self._active_by_schedule[schedule_id] = run_id
-        self._run_tasks[run_id] = asyncio.create_task(
-            self._execute(schedule_id, run_id), name=f"scheduler-run-{run_id}",
+        task = asyncio.create_task(
+            self._execute(run_id), name=f"scheduler-run-{run_id}",
         )
+        self._run_tasks[run_id] = task
+        task.add_done_callback(lambda done: self._retire_run(schedule_id, run_id, done))
 
     # Execution -----------------------------------------------------------
 
-    async def _execute(self, schedule_id: str, run_id: str) -> None:
+    async def _execute(self, run_id: str) -> None:
         try:
             async with self._semaphore:
-                await self._execute_run(schedule_id, run_id)
-        except asyncio.CancelledError:
-            if run_id in self._cancel_requested:
-                self._finish(run_id, "cancelled", "cancelled_by_admin", "已由管理员取消")
-            else:
-                self._finish(run_id, "interrupted", *self._interrupt_reason)
-            raise
+                await self._execute_run(run_id)
         except WebApiError as exc:
             self._finish(run_id, "failed", exc.code, exc.message)
         except Exception:
             logger.exception("定时任务运行失败 run_id=%s", run_id)
             self._finish(run_id, "failed", "internal_error", "调度执行异常，请查看宿主日志")
-        finally:
-            self._run_tasks.pop(run_id, None)
-            if self._active_by_schedule.get(schedule_id) == run_id:
-                self._active_by_schedule.pop(schedule_id, None)
-            self._cancel_requested.discard(run_id)
+
+    def _retire_run(self, schedule_id: str, run_id: str, task: asyncio.Task) -> None:
+        # A task may be cancelled before its coroutine first enters _execute.
+        if task.cancelled():
+            if run_id in self._cancel_requested:
+                self._finish(run_id, "cancelled", "cancelled_by_admin", "已由管理员取消")
+            else:
+                self._finish(run_id, "interrupted", *self._interrupt_reason)
+        self._run_tasks.pop(run_id, None)
+        if self._active_by_schedule.get(schedule_id) == run_id:
+            self._active_by_schedule.pop(schedule_id, None)
+        self._cancel_requested.discard(run_id)
 
     def _finish(self, run_id: str, status: str, reason_code: str = "", reason_message: str = "", **extra: Any) -> None:
         current = self.store.get_run(run_id)
@@ -317,27 +310,28 @@ class SchedulerService:
         profiles = [self.manager.main_profile, *self.manager.managed_profiles.values()]
         return {profile.alias for profile in profiles if profile.enabled and not profile.archived}
 
-    def _effective_unsafe(self, schedule: dict[str, Any]) -> tuple[bool, bool]:
-        """Return ``(allow_unsafe_cli, downgraded)`` after re-checking the authorizer."""
-        if not schedule.get("allow_unsafe_cli"):
-            return False, False
+    def _unsafe_authorized(self, schedule: dict[str, Any]) -> bool:
+        """Check the current approval for the Bot and prompt about to be dispatched."""
         from bot.web.auth_store import CAP_RUN_UNSAFE_CLI
 
-        account_id = str(schedule.get("unsafe_authorized_by") or "").strip()
+        current = self.store.get_schedule(schedule["id"])
+        if not current or not current["allow_unsafe_cli"] or any(
+            current[key] != schedule[key] for key in ("bot_alias", "prompt")
+        ):
+            return False
+        account_id = str(current.get("unsafe_authorized_by") or "").strip()
         capabilities = None
         if account_id and self._capability_resolver is not None:
             try:
                 capabilities = self._capability_resolver(account_id)
             except Exception:
                 logger.warning("定时任务：无法读取授权账号能力 (%s)", account_id)
-        if capabilities and CAP_RUN_UNSAFE_CLI in capabilities:
-            return True, False
-        return False, True
+        return bool(capabilities and CAP_RUN_UNSAFE_CLI in capabilities)
 
-    async def _execute_run(self, schedule_id: str, run_id: str) -> None:
+    async def _execute_run(self, run_id: str) -> None:
         from bot.web import api_service
 
-        schedule = await asyncio.to_thread(self.store.get_schedule, schedule_id)
+        schedule = await asyncio.to_thread(self.store.get_schedule_for_active_run, run_id)
         if schedule is None:
             self._finish(run_id, "skipped", "schedule_deleted", "定时任务已删除")
             return
@@ -348,10 +342,6 @@ class SchedulerService:
         if alias not in self._target_aliases():
             self._finish(run_id, "skipped", "target_unavailable", f"智能体 {alias} 不可用（已停用、归档或删除）")
             return
-        allow_unsafe, downgraded = self._effective_unsafe(schedule)
-        if downgraded:
-            await asyncio.to_thread(self.store.update_run, run_id, unsafe_downgraded=True)
-
         user_id = chat_session_user_id(None)
         loop = asyncio.get_running_loop()
         wait_seconds = schedule["max_wait_minutes"] * 60 if schedule["busy_policy"] == "wait" else 0
@@ -367,7 +357,7 @@ class SchedulerService:
             snapshot = await api_service.get_conversation_control_snapshot(
                 self.manager, alias, user_id, agent_id="main",
             )
-            if snapshot.get("phase") == "idle" and await self._start_run(schedule, run_id, user_id, allow_unsafe):
+            if snapshot.get("phase") == "idle" and await self._start_run(schedule, run_id, user_id):
                 return
             remaining = deadline - loop.time()
             if remaining <= 0:
@@ -384,7 +374,7 @@ class SchedulerService:
                 marked_waiting = True
             await asyncio.sleep(min(self._busy_retry_seconds, remaining))
 
-    async def _start_run(self, schedule: dict[str, Any], run_id: str, user_id: int, allow_unsafe: bool) -> bool:
+    async def _start_run(self, schedule: dict[str, Any], run_id: str, user_id: int) -> bool:
         """Return False only when admission is refused before creating a conversation."""
         from bot.web import api_service
 
@@ -402,6 +392,11 @@ class SchedulerService:
                     self.store.update_run, run_id, status="running", reason_code="", reason_message="",
                     conversation_id=conversation_id, started_at=to_utc_iso(self._clock()),
                 )
+                allow_unsafe = False
+                if schedule["allow_unsafe_cli"]:
+                    allow_unsafe = await asyncio.to_thread(self._unsafe_authorized, schedule)
+                    if not allow_unsafe:
+                        await asyncio.to_thread(self.store.update_run, run_id, unsafe_downgraded=True)
                 if run_id in self._cancel_requested:
                     self._finish(run_id, "cancelled", "cancelled_by_admin", "已由管理员取消")
                     return True
@@ -714,7 +709,10 @@ class SchedulerService:
     async def delete(self, schedule_id: str) -> dict[str, Any]:
         if schedule_id in self._active_by_schedule:
             raise WebApiError(409, "schedule_run_active", "该定时任务正在运行，请先停止本次运行再删除")
-        deleted = await asyncio.to_thread(self.store.delete_schedule, schedule_id)
+        try:
+            deleted = await asyncio.to_thread(self.store.delete_schedule, schedule_id)
+        except ScheduleStoreError as exc:
+            raise _store_error(exc) from None
         if not deleted:
             raise WebApiError(404, "schedule_not_found", "定时任务不存在")
         self.wake()
@@ -725,21 +723,26 @@ class SchedulerService:
             raise WebApiError(503, "scheduler_paused", "宿主正在更新、重启或迁移，暂不能运行定时任务")
         if schedule_id in self._active_by_schedule:
             raise WebApiError(409, "schedule_run_active", "该定时任务已有运行尚未结束")
+        # Once claimed, the worker belongs to the scheduler even if the HTTP
+        # request disconnects while SQLite is committing the run.
+        admission = asyncio.create_task(self._claim_manual_run(schedule_id))
+        try:
+            return await asyncio.shield(admission)
+        except asyncio.CancelledError:
+            await asyncio.gather(admission, return_exceptions=True)
+            raise
+
+    async def _claim_manual_run(self, schedule_id: str) -> dict[str, Any]:
         try:
             schedule = await asyncio.to_thread(self.store.require_schedule, schedule_id)
+            run = await asyncio.to_thread(
+                self.store.claim_run, schedule_id,
+                planned_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+                trigger="manual", bot_alias=schedule["bot_alias"],
+            )
         except ScheduleStoreError as exc:
             raise _store_error(exc) from None
-        run = await asyncio.to_thread(
-            self.store.claim_run,
-            schedule_id,
-            # Wall clock with microseconds keeps manual runs unique per schedule.
-            planned_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
-            trigger="manual",
-            bot_alias=schedule["bot_alias"],
-        )
-        if run is None or schedule_id in self._active_by_schedule:
-            if run is not None:
-                self._finish(run["id"], "skipped", "previous_run_active", "上一次运行尚未结束，已跳过")
+        if run is None:
             raise WebApiError(409, "schedule_run_active", "该定时任务已有运行尚未结束")
         self._spawn(schedule_id, run)
         return {"run": _serialize_run(run)}

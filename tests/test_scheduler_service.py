@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -151,6 +153,99 @@ async def test_due_schedule_runs_once_in_new_conversation(tmp_path: Path, chat: 
 
 
 @pytest.mark.asyncio
+async def test_zero_grace_runs_on_its_due_second(tmp_path, chat):
+    clock = Clock(NOW)
+    service = _service(tmp_path, clock=clock)
+    schedule = await service.create(_payload(misfire_grace_minutes=0), ADMIN)
+    await _fire(service, clock, schedule, late=timedelta(milliseconds=5))
+    await _fire(service, clock, schedule, late=timedelta(seconds=2))
+    assert [r["status"] for r in service.store.list_runs(schedule["id"])] == ["missed", "completed"]
+
+
+@pytest.mark.asyncio
+async def test_one_shot_advance_and_run_record_commit_together(tmp_path, chat):
+    clock = Clock(NOW)
+    service = _service(tmp_path, clock=clock)
+    schedule = await service.create(_payload(trigger={"type": "once", "at": "2026-11-16T12:00:00+08:00"}), ADMIN)
+    clock.value = datetime.fromisoformat(schedule["next_run_at"])
+    with sqlite3.connect(service.store.path) as db:
+        db.execute("CREATE TRIGGER fail_claim BEFORE INSERT ON schedule_runs BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+    with pytest.raises(sqlite3.IntegrityError, match="fixture"):
+        await service._tick()
+    assert service.store.require_schedule(schedule["id"])["next_run_at"] == schedule["next_run_at"]
+    with sqlite3.connect(service.store.path) as db:
+        db.execute("DROP TRIGGER fail_claim")
+    await service._tick()
+    await _drain(service)
+    assert [r["status"] for r in service.store.list_runs(schedule["id"])] == ["completed"]
+    assert not service.store.require_schedule(schedule["id"])["enabled"]
+
+
+@pytest.mark.asyncio
+async def test_manual_run_and_due_fire_share_admission(tmp_path, chat, monkeypatch):
+    clock = Clock(NOW)
+    service = _service(tmp_path, clock=clock)
+    schedule = await service.create(_payload(), ADMIN)
+    clock.value = datetime.fromisoformat(schedule["next_run_at"])
+    entered, release = threading.Event(), threading.Event()
+    finish = asyncio.Event()
+    fire = service._fire_due
+
+    def delayed_fire(*args):
+        entered.set()
+        assert release.wait(5)
+        return fire(*args)
+
+    async def wait_for_bot(*args, **kwargs):
+        await finish.wait()
+        return {"phase": "idle"}
+
+    monkeypatch.setattr(service, "_fire_due", delayed_fire)
+    monkeypatch.setattr(api_service, "get_conversation_control_snapshot", wait_for_bot)
+    tick = asyncio.create_task(service._tick())
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        await service.run_now(schedule["id"])
+        release.set()
+        await tick
+        assert len(service._run_tasks) == 1
+    finally:
+        release.set()
+        finish.set()
+        await _drain(service)
+    assert {r["trigger"]: r["status"] for r in service.store.list_runs(schedule["id"])} == {
+        "manual": "completed", "schedule": "skipped",
+    }
+
+
+@pytest.mark.asyncio
+async def test_disconnect_during_manual_claim_still_dispatches_the_durable_run(tmp_path, chat, monkeypatch):
+    service = _service(tmp_path)
+    schedule = await service.create(_payload(), ADMIN)
+    saved, release = threading.Event(), threading.Event()
+    claim = service.store.claim_run
+
+    def hold_after_commit(*args, **kwargs):
+        run = claim(*args, **kwargs)
+        saved.set()
+        assert release.wait(5)
+        return run
+
+    monkeypatch.setattr(service.store, "claim_run", hold_after_commit)
+    request = asyncio.create_task(service.run_now(schedule["id"]))
+    try:
+        assert await asyncio.to_thread(saved.wait, 5)
+        request.cancel()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await request
+    await _drain(service)
+    assert [r["status"] for r in service.store.list_runs(schedule["id"])] == ["completed"]
+    assert len(chat.streams) == 1
+
+
+@pytest.mark.asyncio
 async def test_misfire_beyond_grace_is_recorded_once_without_running(tmp_path: Path, chat: FakeChat) -> None:
     clock = Clock(NOW)
     service = _service(tmp_path, clock=clock)
@@ -277,6 +372,31 @@ async def test_unsafe_flag_requires_capability_and_is_rechecked_at_run_time(tmp_
     await _drain(service)
     assert chat.streams[-1]["allow_unsafe_cli"] is False
     assert service.store.list_runs(schedule["id"])[0]["unsafe_downgraded"] is True
+
+
+@pytest.mark.asyncio
+async def test_waiting_schedule_rechecks_approval_at_dispatch(tmp_path, chat, monkeypatch):
+    caps = {"admin-1": {CAP_RUN_UNSAFE_CLI}}
+    service = _service(tmp_path, capabilities=caps)
+    schedule = await service.create(_payload(allow_unsafe_cli=True), ADMIN)
+    busy = asyncio.Event()
+    release = asyncio.Event()
+
+    async def snapshot(*args, **kwargs):
+        if not busy.is_set():
+            busy.set()
+            return {"phase": "running"}
+        await release.wait()
+        return {"phase": "idle"}
+
+    monkeypatch.setattr(api_service, "get_conversation_control_snapshot", snapshot)
+    await service.run_now(schedule["id"])
+    await busy.wait()
+    caps.clear()
+    release.set()
+    await _drain(service)
+    assert chat.streams[0]["allow_unsafe_cli"] is False
+    assert service.store.list_runs(schedule["id"])[0]["unsafe_downgraded"]
 
 
 @pytest.mark.asyncio

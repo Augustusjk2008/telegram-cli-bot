@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 from aiohttp import ClientError
 
+from bot.async_timeouts import timeout, timeout_at
 from bot.web.openai_compatible_client import OpenAICompatibleClient, OpenAICompatibleClientError
 from bot.web.cli_prompt import CliPromptError, run_cli_prompt
 from bot.web.translation_config import PROMPT_TARGET_LANGUAGE, TranslationConfig, TranslationConfigStore
@@ -86,10 +87,11 @@ class TranslationService:
         task = asyncio.create_task(self._request(text, config, prompt))
         self._requests.add(task)
         try:
-            translated = await asyncio.wait_for(task, timeout=config.request_timeout_seconds)
+            async with timeout(config.request_timeout_seconds):
+                translated = await task
         except asyncio.CancelledError:
             raise
-        except TimeoutError:
+        except asyncio.TimeoutError:
             result["error"] = "timeout"
         except _TranslationFailure as exc:
             result["error"] = str(exc)
@@ -204,19 +206,20 @@ class TranslationService:
             "status": "pending", "target_language": PROMPT_TARGET_LANGUAGE,
             "source_digest": digest,
         }
+
         try:
-            async with asyncio.timeout_at(deadline):
+            async with timeout_at(deadline):
                 if await update(dict(state)) is False:
                     return
                 result = await self.translate(text, config=config, direction="assistant")
         except asyncio.CancelledError:
             raise
-        except TimeoutError:
+        except asyncio.TimeoutError:
             result = {**state, "status": "failed", "error": "timeout"}
         except Exception:
             return
         try:
-            async with asyncio.timeout(config.request_timeout_seconds):
+            async with timeout(config.request_timeout_seconds):
                 await update(result)
         except asyncio.CancelledError:
             raise

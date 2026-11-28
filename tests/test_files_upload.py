@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import stat
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -12,6 +15,7 @@ from aiohttp.test_utils import make_mocked_request
 
 from bot.manager import MultiBotManager
 from bot.models import BotProfile
+from bot.web import files_service
 from bot.web.api_common import AuthContext, WebApiError, get_session_for_alias
 from bot.web.auth_store import CAP_WRITE_FILES
 from bot.web.routes import files_routes
@@ -88,3 +92,74 @@ async def test_upload_rejects_invalid_target_without_falling_back_to_root(worksp
 
     assert error.value.code == code
     assert not list(root.parent.rglob("report.bin"))
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_local_entry_operations_preserve_symlink_target(workspace, broken):
+    manager, root = workspace
+    target = root.parent / "other-directory"
+    if not broken:
+        target.mkdir()
+        (target / "keep.txt").write_text("keep")
+    try:
+        (root / "shortcut").symlink_to(target, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"Symlink creation unavailable: {exc}")
+    files_service.rename_path(manager, "main", 42, "shortcut", "renamed")
+    files_service.move_path(manager, "main", 42, "renamed", "docs")
+    assert (root / "docs" / "renamed").is_symlink()
+    files_service.delete_path(manager, "main", 42, "docs/renamed")
+    assert not os.path.lexists(root / "docs" / "renamed")
+    if not broken:
+        assert (target / "keep.txt").read_text() == "keep"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions")
+@pytest.mark.parametrize("mode", [0o755, 0o600])
+def test_editor_save_preserves_access_mode(workspace, mode):
+    manager, root = workspace
+    path = root / "script"
+    path.write_text("before")
+    path.chmod(mode)
+    files_service.write_file_content(manager, "main", 42, "script", "after")
+    assert path.read_text() == "after"
+    assert stat.S_IMODE(path.stat().st_mode) == mode
+
+
+@pytest.mark.skipif(os.name != "posix", reason="A POSIX leaf name may contain a backslash")
+def test_rename_prefers_the_literal_entry_and_accepts_legacy_separators(workspace):
+    manager, root = workspace
+    spelling = r"docs\report.txt"
+    (root / spelling).write_text("literal")
+    nested = root / "docs" / "report.txt"
+    nested.write_text("nested")
+    files_service.rename_path(manager, "main", 42, spelling, "literal.txt")
+    assert (root / "literal.txt").read_text() == "literal"
+    assert nested.read_text() == "nested"
+    files_service.rename_path(manager, "main", 42, spelling, "renamed.txt")
+    assert (nested.parent / "renamed.txt").read_text() == "nested"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_chat_attachments_keep_each_payload(workspace, monkeypatch):
+    manager, root = workspace
+    folder = root / "attachments"
+    monkeypatch.setattr(files_service, "build_chat_attachment_dir", lambda *args, **kwargs: str(folder))
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def chunks(payload):
+        started.set()
+        await finish.wait()
+        yield payload
+
+    first = asyncio.create_task(files_service.save_chat_attachment_from_chunks(
+        manager, "main", 42, "report.txt", chunks(b"first"),
+    ))
+    await started.wait()
+    second = files_service.save_chat_attachment(manager, "main", 42, "report.txt", b"second")
+    finish.set()
+    completed = await first
+    assert {completed["filename"], second["filename"]} == {"report.txt", "report-1.txt"}
+    assert Path(completed["saved_path"]).read_bytes() == b"first"
+    assert Path(second["saved_path"]).read_bytes() == b"second"

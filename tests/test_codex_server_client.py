@@ -1,6 +1,7 @@
 import asyncio
 import os
 import sys
+from contextlib import closing
 
 import pytest
 
@@ -201,8 +202,9 @@ def test_windows_selector_compatible(tmp_path):
             assert await client.request("ping", {}) == {}
         finally:
             await client.close()
-    with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
-        runner.run(scenario())
+    with closing(asyncio.SelectorEventLoop()) as loop:
+        loop.run_until_complete(scenario())
+        loop.run_until_complete(loop.shutdown_default_executor())
 
 
 @pytest.mark.asyncio

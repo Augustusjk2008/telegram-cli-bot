@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from bot import config
+from bot.async_timeouts import timeout_at
 from bot.cli_params import CliParamsConfig
 from .client import CodexServerClient, CodexServerError, REALTIME_CONVERSATION_VERSION
 from .events import CodexServerEventMapper, TOKEN_FIELDS, tokens
@@ -62,7 +63,10 @@ def _config_fingerprint(params: ServerParams, env: dict[str, str]) -> tuple:
     for path in sorted(paths, key=str):
         try:
             with path.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                sha = hashlib.sha256()
+                for block in iter(lambda: stream.read(128 * 1024), b""):
+                    sha.update(block)
+                digest = sha.hexdigest()
         except FileNotFoundError:
             digest = None
         except OSError as exc:
@@ -401,7 +405,8 @@ class CodexServerRuntime:
                     yield self._terminal
                     break
                 self._available.clear()
-                await asyncio.wait_for(self._available.wait(), max(0.001, deadline - self.loop.time()))
+                async with timeout_at(deadline):
+                    await self._available.wait()
         except (asyncio.CancelledError, GeneratorExit):
             await asyncio.shield(self.interrupt())
             raise

@@ -15,6 +15,7 @@ from threading import Lock
 from typing import Any
 import threading
 
+from bot.atomic_files import write_json_atomic
 from bot.cluster.team import ClusterTeamChangedError, ConversationTeam
 from bot.runtime_paths import (
     get_chat_history_db_path,
@@ -255,10 +256,9 @@ class ChatStore:
         legacy_project_db_path: Path | None = None,
     ) -> None:
         now = _utc_now()
-        existing: dict[str, Any] = {}
-        if self.metadata_path.is_file():
-            existing = json.loads(self.metadata_path.read_text(encoding="utf-8"))
+        existing = self._read_workspace_metadata()
         payload = {
+            **existing,
             "workspace_key": self.workspace_key,
             "working_dir": str(self.workspace_dir),
             "normalized_working_dir": normalize_workspace_dir(self.workspace_dir),
@@ -274,15 +274,14 @@ class ChatStore:
                 now if migrated_from_legacy_project_store else existing.get("migration_completed_at")
             ),
         }
-        self.metadata_path.parent.mkdir(parents=True, exist_ok=True)
-        self.metadata_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_json_atomic(self.metadata_path, payload)
 
     def _read_workspace_metadata(self) -> dict[str, Any]:
         if not self.metadata_path.is_file():
             return {}
         try:
             payload = json.loads(self.metadata_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeError, json.JSONDecodeError):
             return {}
         return payload if isinstance(payload, dict) else {}
 
@@ -300,17 +299,17 @@ class ChatStore:
 
     def _write_migration_marker(self, bot_id: int, shared_user_id: int, *, completed: bool) -> None:
         marker_key = self._shared_user_migration_marker_key(bot_id, shared_user_id)
-        payload = self._read_workspace_metadata()
-        marker_map = payload.get("shared_user_migration_completed")
-        if not isinstance(marker_map, dict):
-            marker_map = {}
-        if completed:
-            marker_map[marker_key] = _utc_now()
-        else:
-            marker_map.pop(marker_key, None)
-        payload["shared_user_migration_completed"] = marker_map
-        self.metadata_path.parent.mkdir(parents=True, exist_ok=True)
-        self.metadata_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        with _STORE_PREPARE_LOCK:
+            payload = self._read_workspace_metadata()
+            marker_map = payload.get("shared_user_migration_completed")
+            if not isinstance(marker_map, dict):
+                marker_map = {}
+            if completed:
+                marker_map[marker_key] = _utc_now()
+            else:
+                marker_map.pop(marker_key, None)
+            payload["shared_user_migration_completed"] = marker_map
+            write_json_atomic(self.metadata_path, payload)
         with _MIGRATION_MARKER_LOCK:
             if completed:
                 _MIGRATION_MARKERS.add(marker_key)

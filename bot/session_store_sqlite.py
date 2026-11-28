@@ -11,7 +11,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from bot.atomic_files import write_json_atomic
 from bot.models import normalize_session_bot_alias
+from bot.update_state import FileLock
 
 
 logger = logging.getLogger(__name__)
@@ -97,28 +99,42 @@ class SessionStoreSQLite:
         with self._lock:
             if self._initialized:
                 return
-            database_existed = self.path.exists()
-            connection: sqlite3.Connection | None = None
-            try:
-                connection = self._connect()
-                if not database_existed and self.legacy_json_path.is_file():
-                    self._migrate_legacy_json(connection)
-                connection.commit()
-                self._initialized = True
-            except Exception:
-                if connection is not None:
-                    connection.close()
-                    connection = None
-                if not database_existed:
-                    self.path.unlink(missing_ok=True)
-                    self.path.with_name(f"{self.path.name}-wal").unlink(missing_ok=True)
-                    self.path.with_name(f"{self.path.name}-shm").unlink(missing_ok=True)
-                raise
-            finally:
-                if connection is not None:
-                    connection.close()
+            with FileLock(self.path.with_suffix(self.path.suffix + ".init.lock")):
+                self._initialize()
+            self._initialized = True
 
-    def _migrate_legacy_json(self, connection: sqlite3.Connection) -> None:
+    def _initialize(self) -> None:
+        database_existed = self.path.exists()
+        try:
+            with closing(self._connect()) as connection, connection:
+                connection.execute("BEGIN IMMEDIATE")
+                connection.execute("CREATE TABLE IF NOT EXISTS session_store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+                row = connection.execute("SELECT value FROM session_store_meta WHERE key='legacy_import'").fetchone()
+                if row is None:
+                    # Existing installations can predate the in-database marker.
+                    # Their rows or completed import receipt are authoritative.
+                    established = database_existed and (
+                        self.marker_path.is_file() or connection.execute("SELECT 1 FROM sessions LIMIT 1").fetchone() is not None
+                    )
+                    receipt = None
+                    if not established and self.legacy_json_path.is_file():
+                        receipt = self._migrate_legacy_json(connection)
+                    connection.execute("INSERT INTO session_store_meta VALUES ('legacy_import', ?)", (json.dumps(receipt),))
+                else:
+                    receipt = json.loads(row["value"])
+        except Exception:
+            if not database_existed:
+                self.path.unlink(missing_ok=True)
+                self.path.with_name(f"{self.path.name}-wal").unlink(missing_ok=True)
+                self.path.with_name(f"{self.path.name}-shm").unlink(missing_ok=True)
+            raise
+        if receipt and not self.marker_path.is_file():
+            try:
+                write_json_atomic(self.marker_path, receipt)
+            except OSError:
+                logger.warning("Could not write the session migration receipt %s", self.marker_path, exc_info=True)
+
+    def _migrate_legacy_json(self, connection: sqlite3.Connection) -> dict[str, Any]:
         raw = json.loads(self.legacy_json_path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             raise ValueError("legacy session store must be a JSON object")
@@ -138,44 +154,39 @@ class SessionStoreSQLite:
                     now,
                 )
             )
-        with connection:
-            connection.executemany(
-                """
-                INSERT INTO sessions(
-                    session_key,
-                    bot_id,
-                    user_id,
-                    agent_id,
-                    payload_json,
-                    updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                rows,
+        connection.executemany(
+            """
+            INSERT INTO sessions(
+                session_key,
+                bot_id,
+                user_id,
+                agent_id,
+                payload_json,
+                updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            rows,
+        )
+        count_row = connection.execute(
+            "SELECT COUNT(*) AS count FROM sessions"
+        ).fetchone()
+        imported_count = int(count_row["count"] or 0) if count_row is not None else 0
+        if imported_count != len(rows):
+            raise RuntimeError(
+                f"session migration count mismatch: expected={len(rows)} actual={imported_count}"
             )
-            count_row = connection.execute(
-                "SELECT COUNT(*) AS count FROM sessions"
-            ).fetchone()
-            imported_count = int(count_row["count"] or 0) if count_row is not None else 0
-            if imported_count != len(rows):
-                raise RuntimeError(
-                    f"session migration count mismatch: expected={len(rows)} actual={imported_count}"
-                )
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         backup_path = self.legacy_json_path.with_name(
             f"{self.legacy_json_path.stem}.pre-sqlite-{timestamp}{self.legacy_json_path.suffix}"
         )
         shutil.copy2(self.legacy_json_path, backup_path)
-        marker = {
+        return {
             "migrated_at": _utc_now(),
             "legacy_json_path": str(self.legacy_json_path),
             "backup_path": str(backup_path),
             "sqlite_path": str(self.path),
             "record_count": len(rows),
         }
-        self.marker_path.write_text(
-            json.dumps(marker, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
 
     def insert_session(
         self, key: str, bot_id: int, user_id: int, scope: str, payload: dict[str, Any],

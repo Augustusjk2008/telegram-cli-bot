@@ -9,7 +9,6 @@ import shutil
 import stat
 import sys
 import tempfile
-import uuid
 import zipfile
 from pathlib import Path
 from typing import Any, AsyncIterator
@@ -19,7 +18,7 @@ from bot.models import BotProfile, UserSession
 from bot.runtime_paths import get_chat_attachments_dir
 from bot.web import workspace_index_service
 from bot.web.api_common import WebApiError, _raise, get_profile_or_raise, get_session_for_alias
-from bot.web.text_encoding import UnsupportedTextEncoding, read_text_file, read_text_file_head, write_text_file
+from bot.web.text_encoding import UnsupportedTextEncoding, normalize_text_encoding, read_text_file, read_text_file_head
 
 _WINDOWS_DRIVES_VIRTUAL_ROOT = "::windows-drives::"
 _WINDOWS_DRIVES_DISPLAY_ROOT = "盘符列表"
@@ -34,7 +33,7 @@ _RASTER_IMAGE_CONTENT_TYPES = {
 }
 
 
-async def _write_chunks(target_path: str | Path, chunks: AsyncIterator[bytes], *, replace_existing: bool) -> int:
+async def _write_chunks(target_path: str | Path, chunks: AsyncIterator[bytes], *, replace_existing: bool) -> tuple[Path, int]:
     target = Path(target_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     total = 0
@@ -52,9 +51,9 @@ async def _write_chunks(target_path: str | Path, chunks: AsyncIterator[bytes], *
         if replace_existing:
             os.replace(temp_name, target)
         else:
-            Path(temp_name).replace(target)
+            target = _publish_attachment(Path(temp_name), target)
         temp_name = ""
-        return total
+        return target, total
     finally:
         if temp_name:
             try:
@@ -363,17 +362,31 @@ def resolve_safe_path(base_dir: str, filename: str, *, allow_external_paths: boo
     return resolved_path
 
 
-def resolve_safe_write_path(base_dir: str, path: str, *, allow_external_paths: bool = False) -> str:
-    candidate = str(path or "").strip()
+def resolve_safe_write_path(
+    base_dir: str, path: str, *, allow_external_paths: bool = False, follow_leaf: bool = True,
+) -> str:
+    candidate = str(path or "")
+    if follow_leaf:
+        candidate = candidate.strip()
     if not candidate or candidate == "." or "\x00" in candidate:
         _raise(400, "unsafe_write_path", "文件路径不安全")
-    if os.path.isabs(candidate) or ntpath.isabs(candidate):
-        if not allow_external_paths:
-            _raise(400, "unsafe_write_path", "不允许写入绝对路径")
-        return os.path.realpath(os.path.expanduser(candidate))
-
+    absolute = os.path.isabs(candidate) or ntpath.isabs(candidate)
+    if absolute and not allow_external_paths:
+        _raise(400, "unsafe_write_path", "不允许写入绝对路径")
     resolved_base = os.path.realpath(base_dir)
-    resolved_path = os.path.realpath(os.path.join(resolved_base, os.path.expanduser(candidate)))
+    full_path = os.path.expanduser(candidate)
+    if not absolute:
+        full_path = os.path.join(resolved_base, full_path)
+    if follow_leaf:
+        resolved_path = os.path.realpath(full_path)
+    else:
+        parent, leaf = os.path.split(full_path.rstrip(os.sep + (os.altsep or "")))
+        windows_alias = os.name == "nt" and (leaf.endswith((" ", ".")) or ":" in leaf)
+        if leaf in {"", ".", ".."} or not parent or windows_alias:
+            _raise(400, "unsafe_write_path", "文件路径不安全")
+        resolved_path = os.path.join(os.path.realpath(parent), leaf)
+    if absolute:
+        return resolved_path
 
     try:
         if os.path.commonpath([resolved_base, resolved_path]) != resolved_base:
@@ -384,6 +397,14 @@ def resolve_safe_write_path(base_dir: str, path: str, *, allow_external_paths: b
     return resolved_path
 
 
+def _move_source_entry(directory: str, path: str, allow_external_paths: bool) -> str:
+    entry = resolve_safe_write_path(directory, path, allow_external_paths=allow_external_paths, follow_leaf=False)
+    if os.sep == "/" and "\\" in path and not os.path.lexists(entry):
+        # Rename and move historically accepted Windows separators on POSIX hosts.
+        return resolve_safe_write_path(directory, path.replace("\\", "/"), allow_external_paths=allow_external_paths, follow_leaf=False)
+    return entry
+
+
 def ensure_editable_text_file(path: str, encoding: str | None = None) -> str:
     try:
         return read_text_file(path, encoding).encoding
@@ -392,14 +413,19 @@ def ensure_editable_text_file(path: str, encoding: str | None = None) -> str:
 
 
 def write_text_file_atomically(path: str, content: str, encoding: str | None = None) -> None:
-    directory = os.path.dirname(path)
-    temporary_path = os.path.join(directory, f".{os.path.basename(path)}.{uuid.uuid4().hex}.tmp")
+    data = content.encode(normalize_text_encoding(encoding) or "utf-8")
+    mode = os.stat(path).st_mode & 0o777
+    temporary_path = None
     try:
-        write_text_file(temporary_path, content, encoding)
+        with tempfile.NamedTemporaryFile(dir=os.path.dirname(path), delete=False) as handle:
+            temporary_path = handle.name
+            handle.write(data)
+        if os.name == "posix":
+            os.chmod(temporary_path, mode)
         os.replace(temporary_path, path)
     finally:
         try:
-            if os.path.exists(temporary_path):
+            if temporary_path is not None and os.path.exists(temporary_path):
                 os.remove(temporary_path)
         except OSError:
             pass
@@ -535,17 +561,25 @@ def build_chat_attachment_dir(alias: str, user_id: int, *, profile: BotProfile |
     return str(get_chat_attachments_dir(alias, user_id))
 
 
-def resolve_unique_upload_path(base_dir: str, filename: str) -> tuple[str, str]:
-    safe_name = sanitize_uploaded_filename(filename)
-    stem, suffix = os.path.splitext(safe_name)
-    resolved_name = safe_name
-    resolved_path = os.path.join(base_dir, resolved_name)
-    counter = 1
-    while os.path.exists(resolved_path):
-        resolved_name = f"{stem}-{counter}{suffix}"
-        resolved_path = os.path.join(base_dir, resolved_name)
-        counter += 1
-    return resolved_path, resolved_name
+def _publish_attachment(staged: Path, requested: Path) -> Path:
+    # Reserve only after all bytes have arrived. Exclusive creation also works
+    # on removable volumes without hard links.
+    target = requested
+    counter = 0
+    while True:
+        try:
+            fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            break
+        except FileExistsError:
+            counter += 1
+            target = requested.with_name(f"{requested.stem}-{counter}{requested.suffix}")
+    os.close(fd)
+    try:
+        os.replace(staged, target)
+    except OSError:
+        target.unlink(missing_ok=True)
+        raise
+    return target
 
 
 def resolve_chat_attachment_path(
@@ -714,18 +748,18 @@ def rename_path(
     ensure_file_browser_supported(manager, alias)
     session = get_session_for_alias(manager, alias, user_id)
     browser_dir = require_real_browser_directory(get_browser_directory(session))
-    source_rel = str(path or "").strip().replace("\\", "/")
+    source_rel = str(path or "").replace(os.sep, "/")
     if not source_rel:
         _raise(400, "invalid_rename_path", "缺少待重命名路径")
 
-    source_path = resolve_safe_write_path(browser_dir, source_rel, allow_external_paths=allow_external_paths)
+    source_path = _move_source_entry(browser_dir, source_rel, allow_external_paths)
     target_name = validate_text_filename(new_name)
 
-    if not os.path.exists(source_path):
+    if not os.path.lexists(source_path):
         _raise(404, "file_not_found", "文件或文件夹不存在")
 
     target_path = os.path.abspath(os.path.join(os.path.dirname(source_path), target_name))
-    if os.path.exists(target_path):
+    if os.path.lexists(target_path):
         _raise(409, "rename_target_exists", "目标已存在")
 
     try:
@@ -881,12 +915,12 @@ def move_path(
     ensure_file_browser_supported(manager, alias)
     session = get_session_for_alias(manager, alias, user_id)
     browser_dir = require_real_browser_directory(get_browser_directory(session))
-    source_rel = str(path or "").strip().replace("\\", "/")
+    source_rel = str(path or "").replace(os.sep, "/")
     if not source_rel:
         _raise(400, "invalid_move_path", "缺少待移动路径")
 
-    source_path = resolve_safe_write_path(browser_dir, source_rel, allow_external_paths=allow_external_paths)
-    if not os.path.exists(source_path):
+    source_path = _move_source_entry(browser_dir, source_rel, allow_external_paths)
+    if not os.path.lexists(source_path):
         _raise(404, "path_not_found", "路径不存在")
 
     target_dir = resolve_action_parent_dir(
@@ -897,7 +931,9 @@ def move_path(
     target_path = os.path.abspath(os.path.join(target_dir, os.path.basename(source_path)))
     source_abs = os.path.abspath(source_path)
 
-    if os.path.isdir(source_abs):
+    source_info = os.lstat(source_abs)
+    is_reparse_point = bool(getattr(source_info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    if stat.S_ISDIR(source_info.st_mode) and not is_reparse_point:
         try:
             if os.path.commonpath([source_abs, os.path.abspath(target_dir)]) == source_abs:
                 _raise(400, "invalid_move_target", "不能将文件夹移动到自身或其子文件夹中")
@@ -906,11 +942,14 @@ def move_path(
 
     if os.path.normcase(source_abs) == os.path.normcase(target_path):
         _raise(400, "same_move_target", "路径已在目标文件夹中")
-    if os.path.exists(target_path):
+    if os.path.lexists(target_path):
         _raise(409, "move_target_exists", "目标已存在")
 
     try:
-        shutil.move(source_path, target_path)
+        if is_reparse_point:
+            os.rename(source_path, target_path)
+        else:
+            shutil.move(source_path, target_path)
     except FileExistsError:
         _raise(409, "move_target_exists", "目标已存在")
     except Exception as exc:
@@ -957,11 +996,13 @@ def delete_path(
     ensure_file_browser_supported(manager, alias)
     session = get_session_for_alias(manager, alias, user_id)
     browser_dir = require_real_browser_directory(get_browser_directory(session))
-    target_path = resolve_safe_write_path(browser_dir, path, allow_external_paths=allow_external_paths)
+    target_path = resolve_safe_write_path(browser_dir, path, allow_external_paths=allow_external_paths, follow_leaf=False)
 
-    if os.path.normcase(os.path.abspath(target_path)) == os.path.normcase(os.path.abspath(browser_dir)):
+    if os.path.normcase(target_path) in {
+        os.path.normcase(os.path.abspath(browser_dir)), os.path.normcase(os.path.realpath(browser_dir)),
+    }:
         _raise(400, "cannot_delete_current_dir", "不能删除当前目录")
-    if not os.path.exists(target_path):
+    if not os.path.lexists(target_path):
         _raise(404, "path_not_found", "文件或文件夹不存在")
 
     try:
@@ -975,8 +1016,12 @@ def delete_path(
             _raise(409, "readonly_confirmation_required", message)
         for readonly_path in readonly_paths:
             os.chmod(readonly_path, stat.S_IWRITE)
-        if os.path.isdir(target_path):
-            shutil.rmtree(target_path)
+        info = os.lstat(target_path)
+        if stat.S_ISDIR(info.st_mode):
+            if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                os.rmdir(target_path)
+            else:
+                shutil.rmtree(target_path)
             deleted_type = "directory"
         else:
             os.remove(target_path)
@@ -1000,12 +1045,14 @@ def save_chat_attachment(manager: MultiBotManager, alias: str, user_id: int, fil
         _raise(400, "empty_file", "文件内容不能为空")
     attachment_dir = build_chat_attachment_dir(alias, user_id, profile=profile)
     os.makedirs(attachment_dir, exist_ok=True)
-    file_path, stored_filename = resolve_unique_upload_path(attachment_dir, filename)
-    with open(file_path, "wb") as handle:
-        handle.write(data)
+    requested = Path(attachment_dir, sanitize_uploaded_filename(filename))
+    with tempfile.TemporaryDirectory(dir=attachment_dir) as directory:
+        staged = Path(directory, "upload")
+        staged.write_bytes(data)
+        file_path = _publish_attachment(staged, requested)
     return {
-        "filename": stored_filename,
-        "saved_path": file_path,
+        "filename": file_path.name,
+        "saved_path": str(file_path),
         "size": len(data),
     }
 
@@ -1020,11 +1067,11 @@ async def save_chat_attachment_from_chunks(
     profile = ensure_file_browser_supported(manager, alias)
     attachment_dir = build_chat_attachment_dir(alias, user_id, profile=profile)
     os.makedirs(attachment_dir, exist_ok=True)
-    file_path, stored_filename = resolve_unique_upload_path(attachment_dir, filename)
-    size = await _write_chunks(file_path, chunks, replace_existing=False)
+    requested = Path(attachment_dir, sanitize_uploaded_filename(filename))
+    file_path, size = await _write_chunks(requested, chunks, replace_existing=False)
     return {
-        "filename": stored_filename,
-        "saved_path": file_path,
+        "filename": file_path.name,
+        "saved_path": str(file_path),
         "size": size,
     }
 
@@ -1100,7 +1147,7 @@ async def save_uploaded_file_from_chunks(
     browser_dir = require_real_browser_directory(get_browser_directory(session))
     parent_dir = resolve_action_parent_dir(session, parent_path, allow_external_paths=allow_external_paths)
     file_path = resolve_safe_write_path(parent_dir, filename, allow_external_paths=allow_external_paths)
-    size = await _write_chunks(file_path, chunks, replace_existing=True)
+    _, size = await _write_chunks(file_path, chunks, replace_existing=True)
     invalidate_workspace_indexes(manager, alias, user_id, browser_dir)
     return {
         "filename": filename,

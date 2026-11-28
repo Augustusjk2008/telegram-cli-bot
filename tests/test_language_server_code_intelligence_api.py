@@ -13,6 +13,7 @@ import pytest_asyncio
 from aiohttp.test_utils import TestClient, TestServer
 
 from bot.language_server.manager import (
+    DocumentRequestSuperseded,
     LanguageServerRuntime,
     LanguageServerRuntimeKey,
     LanguageServerRuntimeManager,
@@ -535,7 +536,7 @@ async def test_query_endpoint_maps_unavailable_and_failures(monkeypatch: pytest.
             failed_body = await failed.json()
 
             async def superseded(**_kwargs: Any) -> dict[str, object]:
-                raise asyncio.CancelledError
+                raise DocumentRequestSuperseded
 
             monkeypatch.setattr(disabled.manager, "query_code_intelligence", superseded)
             stale = await client.post(QUERY_URL, json=_request("documentSymbols"))

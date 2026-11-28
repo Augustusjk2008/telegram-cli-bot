@@ -37,6 +37,20 @@ async def test_final_result_is_durable_and_retry_does_not_execute_agent_again(ga
 
 
 @pytest.mark.asyncio
+async def test_recovery_drops_deliveries_to_removed_users(gateway):
+    gateway.state.claim(10, user_id=99, chat_id=99)
+    gateway.state.update(10, status="completed")
+    direct = gateway.state.create_delivery(10, 99, "dev", ["reply"])
+    notification = gateway.state.create_completion_notification("turn:99", 99, "dev", ["done"], telegram_user_id=99)
+    gateway.client.send_message = AsyncMock()
+    await gateway._recover_state()
+    await gateway._delivery_retry_tasks[direct]
+    gateway.client.send_message.assert_not_awaited()
+    assert gateway.state.get_delivery(direct)["retry_at"] == float("inf")
+    assert gateway.state.get_completion_notification(notification)["retry_at"] == float("inf")
+
+
+@pytest.mark.asyncio
 async def test_partial_delivery_resumes_at_first_unsent_part(gateway, monkeypatch):
     install_stream(monkeypatch, [done(content="x" * 11000)])
     gateway.client.send_message = AsyncMock(

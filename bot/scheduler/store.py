@@ -246,6 +246,9 @@ class ScheduleStore:
 
     def delete_schedule(self, schedule_id: str) -> bool:
         with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if self._has_active_run(connection, schedule_id):
+                raise ScheduleStoreError(409, "schedule_run_active", "该定时任务正在运行，请先停止本次运行再删除")
             deleted = connection.execute("DELETE FROM schedules WHERE id = ?", (schedule_id,)).rowcount
             connection.execute("DELETE FROM schedule_runs WHERE schedule_id = ?", (schedule_id,))
         return bool(deleted)
@@ -283,6 +286,22 @@ class ScheduleStore:
 
     # Runs ----------------------------------------------------------------
 
+    def _has_active_run(self, connection: sqlite3.Connection, schedule_id: str) -> bool:
+        placeholders = ", ".join("?" for _ in RUN_ACTIVE_STATUSES)
+        return connection.execute(
+            f"SELECT 1 FROM schedule_runs WHERE schedule_id = ? AND status IN ({placeholders}) LIMIT 1",
+            (schedule_id, *RUN_ACTIVE_STATUSES),
+        ).fetchone() is not None
+
+    def get_schedule_for_active_run(self, run_id: str) -> dict[str, Any] | None:
+        placeholders = ", ".join("?" for _ in RUN_ACTIVE_STATUSES)
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT s.* FROM schedules s JOIN schedule_runs r ON r.schedule_id=s.id "
+                f"WHERE r.id=? AND r.status IN ({placeholders})", (run_id, *RUN_ACTIVE_STATUSES),
+            ).fetchone()
+        return _schedule_from_row(row) if row is not None else None
+
     def claim_run(
         self,
         schedule_id: str,
@@ -293,25 +312,44 @@ class ScheduleStore:
         status: str = "pending",
         reason_code: str = "",
         reason_message: str = "",
+        due_schedule: dict[str, Any] | None = None,
+        next_run_at: str | None = None,
     ) -> dict[str, Any] | None:
         """Insert a run for ``(schedule_id, planned_at)``; ``None`` if it was already claimed."""
         if status not in RUN_STATUSES:
             raise ValueError(f"unknown run status: {status}")
         now = _now_iso_precise()
         run_id = f"run_{uuid.uuid4().hex[:16]}"
-        finished_at = "" if status in RUN_ACTIVE_STATUSES else now
         with self._connect() as connection:
-            try:
-                connection.execute(
-                    "INSERT INTO schedule_runs (id, schedule_id, planned_at, trigger, status, reason_code,"
-                    " reason_message, bot_alias, created_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (run_id, schedule_id, planned_at, trigger, status, reason_code, reason_message,
-                     bot_alias, now, finished_at),
+            connection.execute("BEGIN IMMEDIATE")
+            if due_schedule is not None:
+                once = due_schedule["trigger"]["type"] == "once"
+                advanced = connection.execute(
+                    "UPDATE schedules SET next_run_at=?, enabled=?, disabled_reason=?, revision=revision+?, updated_at=? "
+                    "WHERE id=? AND enabled=1 AND revision=? AND next_run_at=?",
+                    (next_run_at, int(not once), "once_finished" if once else "", int(once), now,
+                     schedule_id, due_schedule["revision"], planned_at),
                 )
-            except sqlite3.IntegrityError:
+                if not advanced.rowcount:
+                    return None
+            elif not connection.execute("SELECT 1 FROM schedules WHERE id=?", (schedule_id,)).fetchone():
+                raise ScheduleStoreError(404, "schedule_not_found", "定时任务不存在")
+            if status == "pending" and self._has_active_run(connection, schedule_id):
+                if trigger == "manual":
+                    return None
+                status, reason_code, reason_message = "skipped", "previous_run_active", "上一次运行尚未结束，已跳过"
+            finished_at = "" if status in RUN_ACTIVE_STATUSES else now
+            inserted = connection.execute(
+                "INSERT INTO schedule_runs (id, schedule_id, planned_at, trigger, status, reason_code,"
+                " reason_message, bot_alias, created_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(schedule_id, planned_at) DO NOTHING",
+                (run_id, schedule_id, planned_at, trigger, status, reason_code, reason_message,
+                 bot_alias, now, finished_at),
+            )
+            if not inserted.rowcount:
                 return None
             self._prune_runs_locked(connection, schedule_id)
-        return self.get_run(run_id)
+            return _run_from_row(connection.execute("SELECT * FROM schedule_runs WHERE id=?", (run_id,)).fetchone())
 
     def _prune_runs_locked(self, connection: sqlite3.Connection, schedule_id: str) -> None:
         placeholders = ", ".join("?" for _ in RUN_ACTIVE_STATUSES)

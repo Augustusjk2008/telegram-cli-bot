@@ -267,7 +267,7 @@ class WeixinGateway:
         if _is_group_message(message, peer_id):
             self.state.update_message(message_id, status="ignored")
             return None
-        if not peer_id or (self.allowed_user_ids and peer_id not in self.allowed_user_ids):
+        if peer_id not in self.allowed_user_ids:
             self.state.update_message(message_id, status="ignored")
             return None
         context_token = message.get("context_token") or message.get("contextToken")
@@ -319,14 +319,18 @@ class WeixinGateway:
 
     async def _send(self, message_id: str, peer_id: str, parts: list[str], *, alias: str = "", status: str = "handled") -> None:
         delivery_id = f"control:{message_id}:{len(parts)}"
+        conversation_id = ""
+        if alias and status not in {"rejected", "failed"}:
+            conversation_id = self._conversation(alias)
         await self.completion_notifier.deliver_direct(
             peer_id,
             [chunk for part in parts for chunk in split_weixin_text(part)],
             delivery_id=delivery_id,
+            source_message_id=message_id,
             alias=alias,
-            conversation_id=self._conversation(alias) if alias else "",
+            conversation_id=conversation_id,
         )
-        self.state.update_message(message_id, status=status, delivery_status="sent", alias=alias)
+        self.state.update_message(message_id, status=status, alias=alias)
 
     async def _help(self, message_id: str, peer_id: str) -> None:
         await self._send(
@@ -557,12 +561,13 @@ class WeixinGateway:
             peer_id,
             parts,
             delivery_id=delivery_id,
+            source_message_id=message_id,
             alias=alias,
             conversation_id=bindings.get("conversation_id", ""),
             turn_id=bindings.get("turn_id", ""),
             assistant_message_id=bindings.get("assistant_message_id", ""),
         )
-        self.state.update_message(message_id, status=status, delivery_status="sent")
+        self.state.update_message(message_id, status=status)
 
     async def _handle_message(self, message_id: str, peer_id: str, text: str, message: dict[str, Any]) -> None:
         alias = ""

@@ -23,6 +23,26 @@ class _FakeTranslationClient:
 
 
 @pytest.mark.asyncio
+async def test_background_answer_translation_reports_result_within_deadline():
+    service = TranslationService(client=_FakeTranslationClient())
+    config = TranslationConfig(base_url="https://example.invalid", api_key="fixture", model="fixture")
+    updates = []
+
+    async def update(state):
+        updates.append(state)
+
+    try:
+        await service._run_answer("hello", config, "digest", update, asyncio.get_running_loop().time() + 5)
+        assert [state["status"] for state in updates] == ["pending", "completed"]
+        assert updates[-1]["text"] == "你好"
+        updates.clear()
+        await service._run_answer("hello", config, "digest", update, asyncio.get_running_loop().time() - 1)
+        assert (updates[-1]["status"], updates[-1]["error"]) == ("failed", "timeout")
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
 async def test_translation_can_use_cli_method(monkeypatch):
     observed = {}
 

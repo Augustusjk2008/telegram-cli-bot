@@ -61,6 +61,11 @@ test("dotenv handles expansion, quoted hashes, multiline values and trailing com
   ]);
 });
 
+test("literal quotes in nested Tcl braced words leave following commands in command mode", async () => {
+  const sample = 'set pattern {[^"]+}\nset nested {before { " } after \\} }\nputs "done"';
+  expectHighlights(await openFile("sample.tcl", sample), [["puts", tags.keyword], ['"done"', tags.string]]);
+});
+
 test("JSONC handles both comment forms and trailing commas while ordinary JSON stays strict", async () => {
   const source = '{\n// option\n"url": "https://site", /* first\nsecond */\n}';
   for (const path of ["project.jsonc", "configs/TSCONFIG.JSON"]) {

@@ -151,6 +151,27 @@ def test_sqlite_backend_migrates_json_and_keeps_backup(
     assert list(temp_dir.glob("session_store.pre-sqlite-*.json"))
 
 
+def test_sqlite_resumes_interrupted_import_only_once(tmp_path):
+    from bot.session_store_sqlite import SessionStoreSQLite
+
+    legacy = tmp_path / "sessions.json"
+    path = tmp_path / "sessions.sqlite3"
+    legacy.write_text(json.dumps({"1:100": {"working_dir": "legacy"}}))
+    store = SessionStoreSQLite(path, legacy_json_path=legacy)
+    # A previous process created the schema and stopped before importing.
+    store._connect().close()
+    assert store.get("1:100") == {"working_dir": "legacy"}
+    store.replace_all({})
+    store.close()
+    store.marker_path.unlink()
+    reopened = SessionStoreSQLite(path, legacy_json_path=legacy)
+    try:
+        assert reopened.get("1:100") is None
+        assert reopened.marker_path.is_file()
+    finally:
+        reopened.close()
+
+
 def test_sqlite_backend_coalesces_repeated_session_updates(
     monkeypatch: pytest.MonkeyPatch,
     temp_dir: Path,

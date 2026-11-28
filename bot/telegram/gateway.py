@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import Callable
 from typing import Any
@@ -148,10 +149,13 @@ class TelegramGateway:
                     int(record["update_id"]), int(record["chat_id"]), [detail], None,
                 )
                 await self._deliver_persisted(delivery_id)
-            for delivery in self.state.list_pending_deliveries():
+            for delivery in self.state.list_pending_deliveries(now=float("inf")):
+                retry_at = float(delivery.get("retry_at") or 0)
+                if not math.isfinite(retry_at):
+                    continue
                 self._schedule_delivery_retry(
                     str(delivery["delivery_id"]),
-                    max(0.0, float(delivery.get("retry_at") or 0) - time.time()),
+                    max(0.0, retry_at - time.time()),
                 )
             for record in self.state.list_restart_notices():
                 await self._send_restart_notice(record)
@@ -295,6 +299,7 @@ class TelegramGateway:
                 self.client,
                 delivery,
                 parts,
+                allowed_user_ids=self.allowed_user_ids,
                 mark_sent=lambda index, message_id: self.state.mark_delivery_part_sent(
                     delivery_id,
                     index,

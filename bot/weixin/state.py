@@ -72,6 +72,7 @@ class WeixinState:
                 CREATE TABLE IF NOT EXISTS weixin_deliveries (
                     delivery_id TEXT PRIMARY KEY,
                     peer_id TEXT NOT NULL,
+                    source_message_id TEXT NOT NULL DEFAULT '',
                     alias TEXT NOT NULL DEFAULT '',
                     agent_id TEXT NOT NULL DEFAULT 'main',
                     conversation_id TEXT NOT NULL DEFAULT '',
@@ -88,6 +89,20 @@ class WeixinState:
                     ON weixin_deliveries (status, retry_at, created_at);
                 """
             )
+            self._db.execute("BEGIN IMMEDIATE")
+            columns = {row[1] for row in self._db.execute("PRAGMA table_info(weixin_deliveries)")}
+            if "source_message_id" not in columns:
+                self._db.execute("ALTER TABLE weixin_deliveries ADD COLUMN source_message_id TEXT NOT NULL DEFAULT ''")
+                # Legacy direct/control IDs end with the turn ID or part count.
+                for row in self._db.execute(
+                    "SELECT delivery_id, status FROM weixin_deliveries "
+                    "WHERE delivery_id LIKE 'direct:%' OR delivery_id LIKE 'control:%' ORDER BY created_at"
+                ):
+                    identifier = row["delivery_id"]
+                    source, separator, _ = identifier.split(":", 1)[1].rpartition(":")
+                    if separator:
+                        self._db.execute("UPDATE weixin_deliveries SET source_message_id=? WHERE delivery_id=?", (source, identifier))
+                        self._sync_message_delivery(identifier, row["status"])
 
     def close(self) -> None:
         with self._lock:
@@ -293,6 +308,7 @@ class WeixinState:
         peer_id: str = "",
         parts: Sequence[Any] = (),
         *,
+        source_message_id: str = "",
         alias: str = "",
         agent_id: str = "main",
         conversation_id: str = "",
@@ -303,14 +319,16 @@ class WeixinState:
         records = self._normalize_parts(parts)
         now = _now()
         with self._lock, self._db:
-            self._db.execute(
+            inserted = self._db.execute(
                 "INSERT OR IGNORE INTO weixin_deliveries "
-                "(delivery_id,peer_id,alias,agent_id,conversation_id,turn_id,assistant_message_id,parts_json,created_at,updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?)",
-                (identifier, str(peer_id or "").strip(), str(alias or ""), str(agent_id or "main"),
+                "(delivery_id,peer_id,source_message_id,alias,agent_id,conversation_id,turn_id,assistant_message_id,parts_json,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (identifier, str(peer_id or "").strip(), source_message_id, str(alias or ""), str(agent_id or "main"),
                  str(conversation_id or ""), str(turn_id or ""), str(assistant_message_id or ""),
                  json.dumps(records, ensure_ascii=False), now, now),
             )
+            if inserted.rowcount and source_message_id:
+                self._sync_message_delivery(identifier, "pending")
         return identifier
 
     def get_delivery(self, delivery_id: str) -> dict[str, Any] | None:
@@ -328,7 +346,7 @@ class WeixinState:
             return result
 
     def list_incomplete_deliveries(self, *, due_only: bool = False) -> list[dict[str, Any]]:
-        query = "SELECT delivery_id FROM weixin_deliveries WHERE status != 'sent'"
+        query = "SELECT delivery_id FROM weixin_deliveries WHERE status = 'pending'"
         args: tuple[Any, ...] = ()
         if due_only:
             query += " AND retry_at <= ?"
@@ -338,12 +356,20 @@ class WeixinState:
             ids = [str(row["delivery_id"]) for row in self._db.execute(query, args).fetchall()]
         return [item for identifier in ids if (item := self.get_delivery(identifier)) is not None]
 
+    def _sync_message_delivery(self, delivery_id: str, status: str) -> None:
+        self._db.execute(
+            "UPDATE weixin_messages SET delivery_status=?, updated_at=? WHERE (message_id, peer_id) = "
+            "(SELECT source_message_id, peer_id FROM weixin_deliveries WHERE delivery_id=?)",
+            (status, _now(), delivery_id),
+        )
+
     def _update_delivery_parts(self, delivery_id: str, parts: list[dict[str, Any]], *, status: str, retry_at: float = 0.0, error: str = "") -> None:
         with self._lock, self._db:
             self._db.execute(
                 "UPDATE weixin_deliveries SET parts_json=?,status=?,retry_at=?,last_error=?,updated_at=? WHERE delivery_id=?",
                 (json.dumps(parts, ensure_ascii=False), status, float(retry_at or 0), str(error or ""), _now(), str(delivery_id or "")),
             )
+            self._sync_message_delivery(delivery_id, status)
 
     def mark_delivery_part_sent(self, delivery_id: str, part_index: int) -> None:
         record = self.get_delivery(delivery_id)
@@ -364,7 +390,7 @@ class WeixinState:
         parts = record.get("part_records") or []
         for part in parts:
             if int(part.get("part_index", -1)) == int(part_index):
-                part["status"] = "pending"
+                part["status"] = "failed" if retry_at == float("inf") else "pending"
                 part["attempts"] = int(part.get("attempts") or 0) + 1
                 part["retry_at"] = float(retry_at)
         status = "failed" if retry_at == float("inf") else "pending"

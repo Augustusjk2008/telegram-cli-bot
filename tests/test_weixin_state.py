@@ -38,3 +38,21 @@ def test_cursor_dedup_context_binding_and_delivery_recovery(tmp_path):
     with sqlite3.connect(path) as database:
         contents = " ".join(str(row[0]) for row in database.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL"))
     assert "WEIXIN_TOKEN" not in contents
+
+
+def test_existing_failed_delivery_repairs_legacy_inbound_status(tmp_path):
+    path = tmp_path / "old.sqlite3"
+    state = WeixinState(path)
+    state.claim_message("msg:123", peer_id="peer")
+    delivery = state.create_delivery("direct:msg:123:turn_1", "peer", ["reply"])
+    state.mark_delivery_part_failed(delivery, 0, "permanent", retry_at=float("inf"))
+    state.update_message("msg:123", delivery_status="sent")
+    state.close()
+    with sqlite3.connect(path) as db:
+        db.execute("ALTER TABLE weixin_deliveries DROP COLUMN source_message_id")
+    reopened = WeixinState(path)
+    try:
+        assert reopened.get_message("msg:123")["delivery_status"] == "failed"
+        assert reopened.list_incomplete_deliveries() == []
+    finally:
+        reopened.close()

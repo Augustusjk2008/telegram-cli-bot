@@ -121,7 +121,7 @@ class WeixinCompletionNotifier:
         result: list[dict[str, Any]] = []
         for record in records:
             peer_id = str(record.get("peer_id") or "").strip()
-            if not peer_id or (self.allowed_user_ids and peer_id not in self.allowed_user_ids):
+            if peer_id not in self.allowed_user_ids:
                 continue
             if completion.source_channel == "weixin" and peer_id == str(completion.source_external_id or "").strip():
                 continue
@@ -162,6 +162,7 @@ class WeixinCompletionNotifier:
         parts: list[str],
         *,
         delivery_id: str,
+        source_message_id: str = "",
         alias: str = "",
         conversation_id: str = "",
         turn_id: str = "",
@@ -172,6 +173,7 @@ class WeixinCompletionNotifier:
                 delivery_id,
                 peer_id,
                 parts,
+                source_message_id=source_message_id,
                 alias=alias,
                 conversation_id=conversation_id,
                 turn_id=turn_id,
@@ -182,15 +184,20 @@ class WeixinCompletionNotifier:
     async def _deliver_persisted(self, delivery_id: str) -> None:
         try:
             record = self.state.get_delivery(delivery_id)
-            if record is None or record.get("status") == "sent":
+            if record is None or record.get("status") != "pending":
                 return
             peer_id = str(record.get("peer_id") or "").strip()
             parts = record.get("part_records") or []
             for part in parts:
                 if part.get("status") == "sent":
                     continue
+                if peer_id not in self.allowed_user_ids:
+                    self.state.mark_delivery_part_failed(delivery_id, part["part_index"], "recipient_not_allowed", retry_at=float("inf"))
+                    return
                 due = float(part.get("retry_at") or 0)
-                if math.isfinite(due) and due > time.time():
+                if not math.isfinite(due):
+                    return
+                if due > time.time():
                     self._schedule_retry(delivery_id, due - time.time())
                     return
                 try:

@@ -61,13 +61,10 @@ async def _run_codex_server(
     )
     try:
         runtime = await registry.open_or_create(request)
-        try:
-            lines = [
-                json.dumps(event, ensure_ascii=False)
-                async for event in runtime.stream_turn(prompt_text)
-            ]
-        except TimeoutError:
-            raise
+        lines = [
+            json.dumps(event, ensure_ascii=False)
+            async for event in runtime.stream_turn(prompt_text)
+        ]
         if runtime.returncode is None:
             raise CliPromptError("cli_failed", "CLI server 未返回完成状态")
         return "\n".join(lines), int(runtime.returncode)
@@ -112,7 +109,7 @@ async def _run_process(
             asyncio.to_thread(process.communicate, input=prompt_text + "\n" if use_stdin else None),
             timeout=timeout_seconds,
         )
-    except TimeoutError as exc:
+    except (asyncio.TimeoutError, TimeoutError) as exc:
         _terminate(process)
         raise CliPromptError("timeout", "CLI 翻译请求超时") from exc
     except (BrokenPipeError, OSError) as exc:

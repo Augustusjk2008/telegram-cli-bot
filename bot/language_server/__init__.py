@@ -31,6 +31,7 @@ from .external_source_registry import (
     canonicalize_external_path,
 )
 from .manager import (
+    DocumentRequestSuperseded,
     LanguageServerRuntimeKey,
     LanguageServerRuntimeManager,
     LanguageServerUnavailableError,
@@ -43,6 +44,7 @@ from .manifest import (
 )
 
 __all__ = [
+    "DocumentRequestSuperseded",
     "LanguageServerCatalog",
     "ClangdProvider",
     "LanguageServerInstallError",

@@ -77,6 +77,7 @@ from bot.codex_server.voice import (
 from bot.codex_server.client import CodexServerError
 from bot.debug.service import DebugService
 from bot.language_server import (
+    DocumentRequestSuperseded,
     ExternalSourceRegistry,
     LanguageDocumentLimitError,
     LanguageServerCatalog,
@@ -3716,12 +3717,7 @@ class WebApiServer:
                 )
         except ValueError as exc:
             raise WebApiError(400, "invalid_code_intelligence_request", str(exc)) from exc
-        except asyncio.CancelledError as exc:
-            task = asyncio.current_task()
-            if task is None or task.cancelling():
-                # 客户端断开或经取消接口终止，按取消原样传播。
-                raise
-            # 管理器发现文档已被更新的版本取代；用明确的响应代替中断连接。
+        except DocumentRequestSuperseded as exc:
             raise WebApiError(409, "code_intelligence_superseded", "请求已被更新的文档版本取代") from exc
         except Exception as exc:
             logger.exception("语言服务代码智能查询失败: bot=%s", alias)

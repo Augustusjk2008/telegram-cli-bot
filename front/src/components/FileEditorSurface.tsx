@@ -26,6 +26,7 @@ import { createFileEditorInlineCompletion, type FileEditorInlineCompletionOption
 import { inferFileEditorLanguageId, loadFileEditorExtensions } from "../utils/fileEditorLanguage";
 import {
   createFileEditorLanguageFeatures,
+  codePositionToOffset,
   offsetToCodePosition,
   refreshFileEditorLanguageFeatures,
   type FileEditorLanguageFeatureOptions,
@@ -33,6 +34,7 @@ import {
 } from "../utils/fileEditorLanguageFeatures";
 import { createFileEditorNameConventions } from "../utils/fileEditorNameConventions";
 import { getFileEditorDocument, pruneFileEditorDocuments } from "../utils/fileEditorSession";
+import { FileEditorText } from "../utils/fileEditorText";
 import { createFileEditorStickyScroll } from "../utils/fileEditorStickyScroll";
 
 type Props = {
@@ -86,7 +88,7 @@ type CodeMirrorComponent = ComponentType<{
   editable?: boolean;
   basicSetup?: unknown;
   onCreateEditor?: (view: import("@codemirror/view").EditorView) => void;
-  onChange?: (value: string) => void;
+  onChange?: (value: string, update: codemirrorView.ViewUpdate) => void;
 }>;
 
 type CodeMirrorEditorView = import("@codemirror/view").EditorView;
@@ -550,6 +552,8 @@ export function FileEditorSurface({
 
   // The editor always holds LF text; the owner may still hold the file's CRLF text.
   const editorValue = useMemo(() => (value.includes("\r") ? value.replace(/\r\n?/g, "\n") : value), [value]);
+  const standaloneText = useMemo(() => new FileEditorText(value), [path]);
+  useLayoutEffect(() => { standaloneText.load(value); }, [standaloneText, value]);
   const editorValueRef = useRef(editorValue);
   useLayoutEffect(() => {
     editorValueRef.current = editorValue;
@@ -613,7 +617,7 @@ export function FileEditorSurface({
 
   // Detected once per opened file: retyping must not flip the indentation unit mid-edit.
   const indentGuideExtensions = useMemo(
-    () => createFileEditorIndentGuides(loading ? null : codemirrorState.Text.of(value.split(/\r?\n/))),
+    () => createFileEditorIndentGuides(loading ? null : codemirrorState.Text.of(editorValue.split("\n"))),
     [loading, path],
   );
   const stickyScrollExtensions = useMemo(() => createFileEditorStickyScroll(), []);
@@ -794,11 +798,10 @@ export function FileEditorSurface({
       return;
     }
     if (editorView) {
-      if (reveal.line <= 0 || reveal.line > editorView.state.doc.lines) {
+      const position = codePositionToOffset(editorView.state.doc, reveal);
+      if (position === null) {
         return;
       }
-      const lineInfo = editorView.state.doc.line(reveal.line);
-      const position = Math.min(lineInfo.to, lineInfo.from + Math.max(0, reveal.column - 1));
       editorView.dispatch({
         selection: { anchor: position },
         effects: codemirrorView.EditorView.scrollIntoView(position, { y: "center" }),
@@ -809,7 +812,7 @@ export function FileEditorSurface({
     }
 
     const textarea = textareaRef.current;
-    const position = textOffsetAtPosition(value, reveal.line, reveal.column);
+    const position = textOffsetAtPosition(editorValue, reveal.line, reveal.column);
     if (!textarea || position === null) {
       return;
     }
@@ -832,7 +835,7 @@ export function FileEditorSurface({
     const target = editorView
       ? resolveFileEditorNavigationTargetAtPosition(editorView, path, editorView.state.selection.main.head, kind)
       : textareaRef.current
-        ? resolveTextareaNavigationTarget(path, value, textareaRef.current.selectionStart ?? 0, kind)
+        ? resolveTextareaNavigationTarget(path, editorValue, textareaRef.current.selectionStart ?? 0, kind)
         : null;
     if (!target) {
       return false;
@@ -1013,7 +1016,7 @@ export function FileEditorSurface({
               />
             ) : <CodeMirrorEditor
               key={path}
-              value={value}
+              value={editorValue}
               className="h-full min-h-0 w-full min-w-0"
               height="100%"
               width="100%"
@@ -1025,7 +1028,7 @@ export function FileEditorSurface({
                 setEditorView(view);
               }}
               basicSetup={FILE_EDITOR_BASIC_SETUP}
-              onChange={onChange}
+              onChange={(text, update) => onChange(standaloneText.edit(text, update?.changes))}
             />}
           </div>
         ) : (
@@ -1033,16 +1036,16 @@ export function FileEditorSurface({
             key={path}
             ref={textareaRef}
             aria-label="文件内容"
-            value={value}
+            value={editorValue}
             readOnly={readOnly}
-            onChange={(event) => onChange(event.target.value)}
+            onChange={(event) => onChange(standaloneText.edit(event.target.value))}
             onKeyDown={handleCodeNavigationKeyDown}
             onClick={(event) => {
               if (!active || !onResolveCodeNavigation || event.button !== 0 || (!event.ctrlKey && !event.metaKey)) {
                 return;
               }
               const selectionStart = event.currentTarget.selectionStart ?? 0;
-              onResolveCodeNavigation(resolveTextareaNavigationTarget(path, value, selectionStart, "definition"));
+              onResolveCodeNavigation(resolveTextareaNavigationTarget(path, editorValue, selectionStart, "definition"));
             }}
             spellCheck={false}
             style={{

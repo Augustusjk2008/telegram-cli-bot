@@ -4,10 +4,14 @@ from __future__ import annotations
 import copy
 import json
 import subprocess
-import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+try:
+    import tomllib
+except ImportError:  # Python 3.10
+    import tomli as tomllib
 
 from bot.cli_params import CliParamsConfig, build_cli_args_from_config, build_codex_project_trust_config_arg
 from bot.platform.executables import build_executable_invocation, resolve_cli_executable

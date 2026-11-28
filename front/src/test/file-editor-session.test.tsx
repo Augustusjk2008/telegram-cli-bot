@@ -26,6 +26,40 @@ function undoKey(view: EditorView, redo = false) {
   fireEvent.keyDown(view.contentDOM, { key: redo ? "y" : "z", code: redo ? "KeyY" : "KeyZ", ctrlKey: true });
 }
 
+test("editing a split document preserves its existing line endings and uses the file convention for inserts", () => {
+  const document = new FileEditorDocument("one\r\ntwo\nthree\r\n");
+  const onChange = vi.fn();
+  const view = attach(document, "left", onChange);
+  view.dispatch({ changes: [{ from: 0, to: 1, insert: "O" }, { from: 13, insert: "\nfour" }] });
+  expect(onChange).toHaveBeenLastCalledWith("One\r\ntwo\nthree\r\nfour\r\n");
+  undoKey(view);
+  expect(document.value).toBe("one\r\ntwo\nthree\r\n");
+  view.dispatch({ changes: { from: 7, to: 8 } });
+  undoKey(view);
+  expect(document.value).toBe("one\r\ntwo\nthree\r\n");
+});
+
+test.each(["textarea", "codemirror"])("the %s surface saves CRLF and reveals code-point columns", async (kind) => {
+  if (kind === "codemirror") {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+  }
+  const onChange = vi.fn();
+  const { container } = render(<FileEditorSurface path="a.txt" value={"one\r\n😀abc\r\n"}
+    reveal={{ line: 2, column: 2, requestId: "jump" }} onChange={onChange} onSave={vi.fn()} onClose={vi.fn()} />);
+  if (kind === "codemirror") {
+    await waitFor(() => expect(container.querySelector(".cm-editor")).toBeTruthy());
+    const view = EditorView.findFromDOM(container.querySelector(".cm-editor")!)!;
+    expect(view.state.selection.main.head).toBe(6);
+    act(() => view.dispatch({ changes: { from: 6, insert: "!" } }));
+  } else {
+    const area = container.querySelector("textarea")!;
+    expect(area.selectionStart).toBe(6);
+    fireEvent.change(area, { target: { value: "one\n😀!abc\n" } });
+  }
+  expect(onChange).toHaveBeenLastCalledWith("one\r\n😀!abc\r\n");
+});
+
 test("two views share edits and one undo/redo timeline while mapping independent selections", () => {
   const document = new FileEditorDocument("abc");
   const leftChange = vi.fn();

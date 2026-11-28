@@ -1,12 +1,27 @@
 from __future__ import annotations
 
 import sqlite3
+import json
 from pathlib import Path
 
 import pytest
 
 import bot.web.chat_store as chat_store_module
 from bot.web.chat_store import ChatStore, clear_chat_store_prepare_cache
+
+
+def test_history_recovers_metadata_and_keeps_migration_markers_on_cold_open(tmp_path):
+    store = ChatStore(tmp_path)
+    scope = dict(bot_id=1, user_id=2, working_dir=str(tmp_path))
+    conversation = store.create_conversation(**scope, bot_alias="demo", cli_type="codex", session_epoch=1, native_provider="codex")
+    store.metadata_path.write_bytes(b'{"partial":')
+    clear_chat_store_prepare_cache()
+    assert store.list_conversations(**scope)[0]["id"] == conversation
+    assert json.loads(store.metadata_path.read_text(encoding="utf-8"))["workspace_key"] == store.workspace_key
+    store._write_migration_marker(1, 2, completed=True)
+    clear_chat_store_prepare_cache()
+    store.list_conversations(**scope)
+    assert store.has_shared_user_migration_marker(1, 2)
 
 
 def _create_legacy_chat_db(path: Path) -> None:

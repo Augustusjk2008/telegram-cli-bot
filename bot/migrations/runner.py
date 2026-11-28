@@ -9,7 +9,6 @@ import os
 import shutil
 import stat
 import sys
-import tempfile
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import Any
 import secrets
 
+from bot.atomic_files import write_json_atomic as _atomic_write_json
 from bot.plugins.paths import default_plugins_root
 from bot.runtime_paths import (
     get_announcements_content_path,
@@ -169,22 +169,6 @@ def _read_json(path: Path, fallback: dict[str, Any]) -> dict[str, Any]:
     except (OSError, json.JSONDecodeError):
         return dict(fallback)
     return data if isinstance(data, dict) else dict(fallback)
-
-
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=False, indent=2)
-            handle.write("\n")
-        os.replace(tmp_path, path)
-    finally:
-        try:
-            tmp_path.unlink()
-        except FileNotFoundError:
-            pass
 
 
 def _b64encode(data: bytes) -> str:

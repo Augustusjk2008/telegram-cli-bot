@@ -62,6 +62,7 @@ class TelegramDeliveryService:
         record: dict[str, Any],
         parts: list[dict[str, Any]],
         *,
+        allowed_user_ids: frozenset[int],
         mark_sent: Callable[[int, int], None],
         mark_failed: Callable[[int, str, float], None],
         schedule_retry: Callable[[float], None],
@@ -72,18 +73,22 @@ class TelegramDeliveryService:
         for part in parts:
             if part.get("status") == "sent":
                 continue
+            index = int(part["part_index"])
+            chat_id = int(record["chat_id"])
+            if chat_id not in allowed_user_ids or (record.get("telegram_user_id") or chat_id) not in allowed_user_ids:
+                mark_failed(index, "recipient_not_allowed", float("inf"))
+                return last_message
             due = float(part.get("retry_at") or 0)
             if not math.isfinite(due):
                 return last_message
             if due > time.time():
                 schedule_retry(due - time.time())
                 return last_message
-            index = int(part["part_index"])
             markup = record.get("reply_markup") if index == len(parts) - 1 else None
             try:
                 options = {"parse_mode": record["parse_mode"]} if record.get("parse_mode") else {}
                 last_message = await client.send_message(
-                    int(record["chat_id"]),
+                    chat_id,
                     str(part["text"]),
                     reply_markup=markup,
                     **options,
@@ -221,7 +226,7 @@ class TelegramCompletionNotifier:
                 continue
             if completion.source_chat_id is not None and chat_id == int(completion.source_chat_id):
                 continue
-            if self.allowed_user_ids and telegram_user_id not in self.allowed_user_ids and chat_id not in self.allowed_user_ids:
+            if telegram_user_id not in self.allowed_user_ids or chat_id not in self.allowed_user_ids:
                 continue
             bound_by_chat[chat_id] = record
 
@@ -394,6 +399,7 @@ class TelegramCompletionNotifier:
                 self.client,
                 notification,
                 parts,
+                allowed_user_ids=self.allowed_user_ids,
                 mark_sent=lambda index, message_id: self.state.mark_completion_notification_part_sent(
                     notification_key,
                     index,

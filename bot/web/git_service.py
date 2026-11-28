@@ -353,15 +353,13 @@ def _raise(status: int, code: str, message: str):
 
 
 def _normalize_repo_relative_path(path: str) -> str:
-    value = (path or "").strip().replace("\\", "/")
-    if not value:
+    if not isinstance(path, str) or not path:
         _raise(400, "missing_git_path", "缺少 Git 文件路径")
-
-    path_obj = Path(value)
-    if path_obj.is_absolute() or ".." in path_obj.parts:
+    path_obj = Path(path)
+    if path_obj.anchor or ".." in path_obj.parts or "\x00" in path:
         _raise(400, "unsafe_git_path", "Git 文件路径不安全")
 
-    return value
+    return path.replace(os.sep, "/")
 
 
 def _normalize_branch_name(name: str) -> str:
@@ -429,7 +427,7 @@ def _normalize_git_identity_value(value: Any, *, field: str) -> str:
 
 def _build_git_command(args: list[str]) -> list[str]:
     # H:/ 等非系统盘上的 fsmonitor 可能让 status/diff 长时间卡住，Web Git 统一禁用。
-    return ["git", "-c", "core.fsmonitor=false", *args]
+    return ["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", *args]
 
 
 def _git_command_name(args: list[str]) -> str:
@@ -849,11 +847,11 @@ def _merge_changed_file_stats(repo_root: str, changed_files: list[dict[str, Any]
 
 
 def _relative_to_working_dir(repo_relative_path: str, working_dir: str, repo_root: str) -> Optional[str]:
-    normalized_path = repo_relative_path.replace("\\", "/").rstrip("/")
+    normalized_path = repo_relative_path.replace(os.sep, "/").rstrip("/")
     if not normalized_path:
         return None
 
-    working_prefix = os.path.relpath(working_dir, repo_root).replace("\\", "/")
+    working_prefix = os.path.relpath(working_dir, repo_root).replace(os.sep, "/")
     if working_prefix == ".":
         return normalized_path
 
@@ -920,7 +918,7 @@ def _status_path_token(repo_root: str, lines: list[str]) -> tuple[tuple[str, int
         entry = _parse_porcelain_entry(raw_line)
         if entry is None:
             continue
-        path_text = str(entry.get("path") or "").replace("\\", "/").strip()
+        path_text = entry["path"]
         if not path_text:
             continue
         path = Path(repo_root) / path_text
@@ -1714,7 +1712,7 @@ def _read_git_commit_message_diff_group(
                 "--find-renames",
                 "--unified=1",
                 "--",
-                *[f":(literal){pathspec}" for pathspec in entry.pathspecs],
+                *entry.pathspecs,
             ],
         )
         if len(file_diff) > DIFF_CHAR_LIMIT:
@@ -1952,7 +1950,7 @@ async def _generate_git_commit_message_from_context(
                 ),
                 timeout=timeout_seconds,
             )
-        except TimeoutError:
+        except (asyncio.TimeoutError, TimeoutError):
             _raise(504, "git_commit_message_timeout", "生成 commit message 超时")
         except OpenAICompatibleClientError as exc:
             code = "git_commit_message_auth_failed" if exc.status in (401, 403) else "git_commit_message_api_failed"
@@ -1994,7 +1992,7 @@ async def _generate_git_commit_message_from_context(
                 ),
                 timeout=timeout_seconds,
             )
-        except TimeoutError:
+        except (asyncio.TimeoutError, TimeoutError):
             _raise(504, "git_commit_message_timeout", "生成 commit message 超时")
         except ValueError as exc:
             _raise(400, "invalid_git_commit_cli_command", str(exc))
@@ -2035,7 +2033,7 @@ async def _generate_git_commit_message_from_context(
                 _communicate_process(process, input_text=prompt_text + "\n" if use_stdin else None),
                 timeout=timeout_seconds,
             )
-        except TimeoutError:
+        except (asyncio.TimeoutError, TimeoutError):
             _terminate_process_sync(process)
             close_process_streams(process)
             _raise(504, "git_commit_message_timeout", "生成 commit message 超时")
@@ -2472,7 +2470,7 @@ def get_git_diff(manager: MultiBotManager, alias: str, user_id: int, path: str, 
 
 def stage_git_paths(manager: MultiBotManager, alias: str, user_id: int, paths: list[str]) -> dict[str, Any]:
     working_dir, repo_root = _require_repo_root(manager, alias, user_id)
-    normalized = [_normalize_repo_relative_path(path) for path in paths if str(path).strip()]
+    normalized = [_normalize_repo_relative_path(path) for path in paths if path]
     if not normalized:
         _raise(400, "missing_git_paths", "至少选择一个文件")
 
@@ -2487,7 +2485,7 @@ def stage_git_paths(manager: MultiBotManager, alias: str, user_id: int, paths: l
 
 def unstage_git_paths(manager: MultiBotManager, alias: str, user_id: int, paths: list[str]) -> dict[str, Any]:
     working_dir, repo_root = _require_repo_root(manager, alias, user_id)
-    normalized = [_normalize_repo_relative_path(path) for path in paths if str(path).strip()]
+    normalized = [_normalize_repo_relative_path(path) for path in paths if path]
     if not normalized:
         _raise(400, "missing_git_paths", "至少选择一个文件")
 
@@ -2505,7 +2503,7 @@ def unstage_git_paths(manager: MultiBotManager, alias: str, user_id: int, paths:
 
 def discard_git_paths(manager: MultiBotManager, alias: str, user_id: int, paths: list[str]) -> dict[str, Any]:
     working_dir, repo_root = _require_repo_root(manager, alias, user_id)
-    normalized = _unique_paths([_normalize_repo_relative_path(path) for path in paths if str(path).strip()])
+    normalized = _unique_paths([_normalize_repo_relative_path(path) for path in paths if path])
     if not normalized:
         _raise(400, "missing_git_paths", "至少选择一个文件")
 

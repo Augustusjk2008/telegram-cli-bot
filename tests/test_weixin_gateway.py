@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from itertools import chain, repeat
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -9,6 +11,7 @@ from bot.manager import MultiBotManager
 from bot.models import BotProfile
 from bot.web import api_service
 from bot.weixin.gateway import WeixinGateway
+from bot.weixin.client import WeixinError
 from bot.weixin.state import WeixinState
 
 
@@ -54,6 +57,41 @@ class FakeHost:
     def request_host_restart(self):
         self.restart_requests += 1
         return self.refusal
+
+
+@pytest.mark.asyncio
+async def test_unknown_bot_sends_rejection_without_conversation(gateway):
+    await gateway.receive_update(make_message(text="to missing hello"))
+    record = gateway.state.get_message("1")
+    assert (record["status"], record["delivery_status"]) == ("rejected", "sent")
+    assert "missing" in gateway.client.messages[0][1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retryable", [True, False])
+async def test_direct_reply_persists_delivery_outcome_through_recovery(gateway, monkeypatch, retryable):
+    error = WeixinError("send", retryable=retryable)
+    send = AsyncMock(side_effect=chain([error], repeat({})))
+    monkeypatch.setattr(gateway.client, "send_message", send)
+    monkeypatch.setattr(gateway.completion_notifier, "_schedule_retry", Mock())
+    await gateway.receive_update(make_message(text="/help"))
+    expected = "pending" if retryable else "failed"
+    assert gateway.state.get_message("1")["delivery_status"] == expected
+    if retryable:
+        [pending] = gateway.state.list_incomplete_deliveries()
+        gateway.state.mark_delivery_part_failed(pending["delivery_id"], 0, "temporary", retry_at=0)
+    await gateway.completion_notifier.recover()
+    assert send.await_count == (1 + len(pending["part_records"]) if retryable else 1)
+    assert gateway.state.get_message("1")["delivery_status"] == ("sent" if retryable else "failed")
+
+
+@pytest.mark.asyncio
+async def test_recovery_checks_current_weixin_recipients(gateway):
+    gateway.state.create_delivery("old", "removed-peer", ["reply"])
+    await gateway.completion_notifier.recover()
+    assert not gateway.client.messages
+    assert gateway.state.get_delivery("old")["last_error"] == "recipient_not_allowed"
+    assert not gateway.state.list_incomplete_deliveries()
 
 
 def make_message(message_id="1", text="to dev hello", *, peer_id="peer-1", message_type=1, group=False):

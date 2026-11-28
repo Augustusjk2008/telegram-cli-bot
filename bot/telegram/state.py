@@ -425,7 +425,9 @@ class TelegramState:
 
     def get_delivery(self, delivery_id: str) -> dict[str, Any] | None:
         record = self._decode_delivery(self._db.execute(
-            "SELECT * FROM deliveries WHERE bot_id = ? AND delivery_id = ?",
+            "SELECT d.*, u.user_id AS telegram_user_id FROM deliveries d "
+            "LEFT JOIN updates u ON u.bot_id = d.bot_id AND u.update_id = d.update_id "
+            "WHERE d.bot_id = ? AND d.delivery_id = ?",
             (self.bot_id, delivery_id),
         ).fetchone())
         if record is not None:

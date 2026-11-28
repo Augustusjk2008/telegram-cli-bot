@@ -1,6 +1,7 @@
 import { history, isolateHistory, redo, undo } from "@codemirror/commands";
 import { EditorSelection, EditorState, Prec, Transaction, type ChangeSet, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
+import { FileEditorText } from "./fileEditorText";
 
 type ViewPosition = { selection: EditorSelection; top: number; left: number };
 type AttachedView = { id: string; onChange: (value: string) => void };
@@ -8,6 +9,7 @@ type AttachedView = { id: string; onChange: (value: string) => void };
 /** One history per open document; editor states only own presentation and selection. */
 export class FileEditorDocument {
   private state: EditorState;
+  private readonly text: FileEditorText;
   private readonly views = new Map<EditorView, AttachedView>();
   private readonly positions = new Map<string, ViewPosition>();
   private canonicalValue: string;
@@ -17,6 +19,7 @@ export class FileEditorDocument {
   revision = 0;
 
   constructor(value: string) {
+    this.text = new FileEditorText(value);
     this.canonicalValue = value;
     this.state = EditorState.create({
       doc: value,
@@ -25,7 +28,7 @@ export class FileEditorDocument {
   }
 
   get value() {
-    return this.state.doc.toString();
+    return this.text.value;
   }
 
   closeHistoryGroup() {
@@ -54,6 +57,7 @@ export class FileEditorDocument {
       changes: { from: 0, to: this.state.doc.length, insert: value },
       annotations: [isolateHistory.of("full"), Transaction.addToHistory.of(this.hasLocalEdits)],
     });
+    this.text.load(value);
     this.state = transaction.state;
     this.revision += 1;
     this.mirror(transaction.changes);
@@ -126,6 +130,7 @@ export class FileEditorDocument {
       state: this.state,
       dispatch: (transaction) => {
         this.state = transaction.state;
+        this.text.edit(this.state.doc.toString(), transaction.changes);
         this.revision += 1;
         this.lastEditingView = null;
         this.mirror(transaction.changes, view, transaction.newSelection);
@@ -155,6 +160,7 @@ export class FileEditorDocument {
         ],
       }).state;
       this.lastEditingView = source;
+      this.text.edit(this.state.doc.toString(), transaction.changes);
       this.revision += 1;
       this.mirror(transaction.changes, source);
       changed = true;
