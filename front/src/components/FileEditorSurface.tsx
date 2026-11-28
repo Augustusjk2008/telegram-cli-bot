@@ -641,7 +641,7 @@ export function FileEditorSurface({
         setEditorRuntime({
           CodeMirrorEditor: module.default as CodeMirrorComponent,
           getDefaultExtensions: module.getDefaultExtensions,
-          languageExtensions: languageExtensions as Extension[],
+          languageExtensions,
           stateModule: codemirrorState,
           viewModule: codemirrorView,
         });

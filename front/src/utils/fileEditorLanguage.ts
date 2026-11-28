@@ -1,6 +1,6 @@
+import type { StreamParser } from "@codemirror/language";
+import type { Extension } from "@codemirror/state";
 import type { LanguageServerProviderId } from "../services/types";
-
-type EditorExtension = unknown;
 
 export function inferFileEditorLanguageId(path: string) {
   const normalized = path.toLowerCase();
@@ -15,6 +15,9 @@ export function inferFileEditorLanguageId(path: string) {
   if (/\.css$/.test(normalized)) return "css";
   if (/\.(v|vh|sv|svh)$/.test(normalized)) return "verilog";
   if (/\.(c|cc|cp|cpp|cxx|h|hh|hpp|hxx)$/.test(normalized)) return "cpp";
+  if (normalized.endsWith(".bat")) return "bat";
+  if (normalized.endsWith(".sh")) return "shellscript";
+  if (normalized.endsWith(".ps1")) return "powershell";
   return "";
 }
 
@@ -28,7 +31,12 @@ export function inferLanguageServerProviderId(path: string): LanguageServerProvi
   return null;
 }
 
-export async function loadFileEditorExtensions(path: string): Promise<EditorExtension[]> {
+async function streamExtensions<State>(parser: StreamParser<State>): Promise<Extension[]> {
+  const { StreamLanguage } = await import("@codemirror/language");
+  return [StreamLanguage.define(parser)];
+}
+
+export async function loadFileEditorExtensions(path: string): Promise<Extension[]> {
   const normalizedPath = path.toLowerCase();
 
   if (/\.(md|markdown)$/.test(normalizedPath)) {
@@ -59,12 +67,6 @@ export async function loadFileEditorExtensions(path: string): Promise<EditorExte
     return [cpp()];
   }
 
-  if (/\.(v|vh|sv|svh)$/.test(normalizedPath)) {
-    const { StreamLanguage } = await import("@codemirror/language");
-    const { verilog } = await import("@codemirror/legacy-modes/mode/verilog");
-    return [StreamLanguage.define(verilog)];
-  }
-
   if (/\.(html|htm)$/.test(normalizedPath)) {
     const { html } = await import("@codemirror/lang-html");
     return [html()];
@@ -75,5 +77,16 @@ export async function loadFileEditorExtensions(path: string): Promise<EditorExte
     return [css()];
   }
 
-  return [];
+  switch (inferFileEditorLanguageId(path)) {
+    case "bat":
+      return streamExtensions((await import("./fileEditorBatch")).batch);
+    case "shellscript":
+      return streamExtensions((await import("@codemirror/legacy-modes/mode/shell")).shell);
+    case "powershell":
+      return streamExtensions((await import("@codemirror/legacy-modes/mode/powershell")).powerShell);
+    case "verilog":
+      return streamExtensions((await import("@codemirror/legacy-modes/mode/verilog")).verilog);
+    default:
+      return [];
+  }
 }
