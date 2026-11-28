@@ -37,6 +37,7 @@ import { createFileEditorStickyScroll } from "../utils/fileEditorStickyScroll";
 
 type Props = {
   path: string;
+  languagePath?: string;
   value: string;
   sessionKey?: object;
   viewId?: string;
@@ -489,6 +490,7 @@ function textOffsetAtPosition(value: string, line: number, column: number) {
 
 export function FileEditorSurface({
   path,
+  languagePath = path,
   value,
   sessionKey,
   viewId = "main",
@@ -616,8 +618,8 @@ export function FileEditorSurface({
   );
   const stickyScrollExtensions = useMemo(() => createFileEditorStickyScroll(), []);
   const nameConventionExtensions = useMemo(
-    () => createFileEditorNameConventions(inferFileEditorLanguageId(path)),
-    [path],
+    () => createFileEditorNameConventions(inferFileEditorLanguageId(languagePath)),
+    [languagePath],
   );
 
   useEffect(() => {
@@ -632,7 +634,7 @@ export function FileEditorSurface({
 
     void Promise.all([
       import("@uiw/react-codemirror"),
-      loadFileEditorExtensions(path),
+      loadFileEditorExtensions(languagePath),
     ])
       .then(([module, languageExtensions]) => {
         if (!active) {
@@ -657,7 +659,7 @@ export function FileEditorSurface({
     return () => {
       active = false;
     };
-  }, [canUseCodeMirror, path]);
+  }, [canUseCodeMirror, languagePath]);
 
   const editorExtensions = useMemo(() => {
     if (!editorRuntime) {

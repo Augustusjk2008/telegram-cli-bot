@@ -2,23 +2,35 @@ import type { StreamParser } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
 import type { LanguageServerProviderId } from "../services/types";
 
+const languageByExtension = {
+  bat: "bat", cmd: "bat",
+  c: "cpp", cc: "cpp", cp: "cpp", cpp: "cpp", cxx: "cpp", h: "cpp", hh: "cpp", hpp: "cpp", hxx: "cpp",
+  css: "css",
+  html: "html", htm: "html",
+  ini: "ini", service: "ini",
+  js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascriptreact",
+  json: "json", jsonc: "jsonc", jsonl: "jsonl", ndjson: "jsonl",
+  md: "markdown", markdown: "markdown",
+  ps1: "powershell", psm1: "powershell", psd1: "powershell",
+  py: "python", pyi: "python",
+  sh: "shellscript", bash: "shellscript",
+  tcl: "tcl", toml: "toml",
+  ts: "typescript", mts: "typescript", cts: "typescript", tsx: "typescriptreact",
+  v: "verilog", vh: "verilog", sv: "verilog", svh: "verilog",
+  vhd: "vhdl", vhdl: "vhdl",
+  xml: "xml", svg: "xml",
+  yaml: "yaml", yml: "yaml",
+} as const;
+
 export function inferFileEditorLanguageId(path: string) {
-  const normalized = path.toLowerCase();
-  if (/\.(py|pyi)$/.test(normalized)) return "python";
-  if (/\.tsx$/.test(normalized)) return "typescriptreact";
-  if (/\.(ts|mts|cts)$/.test(normalized)) return "typescript";
-  if (/\.jsx$/.test(normalized)) return "javascriptreact";
-  if (/\.(js|mjs|cjs)$/.test(normalized)) return "javascript";
-  if (/\.json$/.test(normalized)) return "json";
-  if (/\.(md|markdown)$/.test(normalized)) return "markdown";
-  if (/\.(html|htm)$/.test(normalized)) return "html";
-  if (/\.css$/.test(normalized)) return "css";
-  if (/\.(v|vh|sv|svh)$/.test(normalized)) return "verilog";
-  if (/\.(c|cc|cp|cpp|cxx|h|hh|hpp|hxx)$/.test(normalized)) return "cpp";
-  if (normalized.endsWith(".bat")) return "bat";
-  if (normalized.endsWith(".sh")) return "shellscript";
-  if (normalized.endsWith(".ps1")) return "powershell";
-  return "";
+  const name = path.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+  if (name === ".env" || name.startsWith(".env.")) return "dotenv";
+  if (name === ".bashrc") return "shellscript";
+  if (/^tsconfig(?:\.[^.]+)*\.json$/.test(name)) return "jsonc";
+  const dot = name.lastIndexOf(".");
+  if (dot < 0) return "";
+  const extension = name.slice(dot + 1) as keyof typeof languageByExtension;
+  return Object.hasOwn(languageByExtension, extension) ? languageByExtension[extension] : "";
 }
 
 export function inferLanguageServerProviderId(path: string): LanguageServerProviderId | null {
@@ -31,53 +43,60 @@ export function inferLanguageServerProviderId(path: string): LanguageServerProvi
   return null;
 }
 
+const streamLanguages = new WeakMap<object, Extension>();
+
 async function streamExtensions<State>(parser: StreamParser<State>): Promise<Extension[]> {
   const { StreamLanguage } = await import("@codemirror/language");
-  return [StreamLanguage.define(parser)];
+  let language = streamLanguages.get(parser);
+  if (!language) {
+    language = StreamLanguage.define(parser);
+    streamLanguages.set(parser, language);
+  }
+  return [language];
 }
 
 export async function loadFileEditorExtensions(path: string): Promise<Extension[]> {
-  const normalizedPath = path.toLowerCase();
-
-  if (/\.(md|markdown)$/.test(normalizedPath)) {
-    const { markdown } = await import("@codemirror/lang-markdown");
-    return [markdown()];
-  }
-
-  if (/\.(js|jsx|mjs|cjs|ts|tsx|mts|cts)$/.test(normalizedPath)) {
-    const { javascript } = await import("@codemirror/lang-javascript");
-    return [javascript({
-      jsx: /\.(jsx|tsx)$/.test(normalizedPath),
-      typescript: /\.(ts|tsx|mts|cts)$/.test(normalizedPath),
-    })];
-  }
-
-  if (/\.json$/.test(normalizedPath)) {
-    const { json } = await import("@codemirror/lang-json");
-    return [json()];
-  }
-
-  if (/\.py$/.test(normalizedPath)) {
-    const { python } = await import("@codemirror/lang-python");
-    return [python()];
-  }
-
-  if (/\.(c|cc|cp|cpp|cxx|h|hh|hpp|hxx)$/.test(normalizedPath)) {
-    const { cpp } = await import("@codemirror/lang-cpp");
-    return [cpp()];
-  }
-
-  if (/\.(html|htm)$/.test(normalizedPath)) {
-    const { html } = await import("@codemirror/lang-html");
-    return [html()];
-  }
-
-  if (/\.css$/.test(normalizedPath)) {
-    const { css } = await import("@codemirror/lang-css");
-    return [css()];
-  }
-
-  switch (inferFileEditorLanguageId(path)) {
+  const id = inferFileEditorLanguageId(path);
+  switch (id) {
+    case "markdown":
+      return [(await import("@codemirror/lang-markdown")).markdown()];
+    case "javascript":
+    case "javascriptreact":
+    case "typescript":
+    case "typescriptreact": {
+      const { javascript } = await import("@codemirror/lang-javascript");
+      return [javascript({ jsx: id.endsWith("react"), typescript: id.startsWith("typescript") })];
+    }
+    case "json":
+      return [(await import("@codemirror/lang-json")).json()];
+    case "jsonc": {
+      const { jsoncLanguage } = await import("@shopify/lang-jsonc");
+      return [jsoncLanguage, jsoncLanguage.data.of({ commentTokens: { line: "//", block: { open: "/*", close: "*/" } } })];
+    }
+    case "jsonl":
+      return [(await import("./fileEditorJsonLines")).jsonLines];
+    case "python":
+      return [(await import("@codemirror/lang-python")).python()];
+    case "cpp":
+      return [(await import("@codemirror/lang-cpp")).cpp()];
+    case "html":
+      return [(await import("@codemirror/lang-html")).html()];
+    case "css":
+      return [(await import("@codemirror/lang-css")).css()];
+    case "xml":
+      return [(await import("@codemirror/lang-xml")).xml()];
+    case "yaml":
+      return [(await import("@codemirror/lang-yaml")).yaml()];
+    case "dotenv":
+      return streamExtensions((await import("./fileEditorDotenv")).dotenv);
+    case "toml":
+      return streamExtensions((await import("@codemirror/legacy-modes/mode/toml")).toml);
+    case "ini":
+      return streamExtensions((await import("./fileEditorIni")).ini);
+    case "tcl":
+      return streamExtensions((await import("./fileEditorTcl")).tcl);
+    case "vhdl":
+      return streamExtensions((await import("@codemirror/legacy-modes/mode/vhdl")).vhdl);
     case "bat":
       return streamExtensions((await import("./fileEditorBatch")).batch);
     case "shellscript":

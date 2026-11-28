@@ -1,0 +1,6 @@
+@top JsonLines { (Record newline)* Record? }
+
+@tokens {
+  Record { ![\r\n]+ }
+  newline { "\r\n" | $[\r\n] }
+}

@@ -888,6 +888,7 @@ export function EditorPane({
             active={active}
             documentPaths={documentPaths}
             path={activeTab.path}
+            languagePath={activeTab.displayPath || activeTab.path}
             value={activeTab.content}
             loading={activeTab.loading}
             saving={activeTab.saving}

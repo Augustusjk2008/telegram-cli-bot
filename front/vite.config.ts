@@ -2,6 +2,7 @@
 import fs from 'fs';
 import { createHash } from 'node:crypto';
 import tailwindcss from '@tailwindcss/vite';
+import { lezer } from '@lezer/generator/rollup';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import type { IncomingMessage } from 'http';
@@ -312,7 +313,7 @@ export default defineConfig(({mode}) => {
     'front/package-lock.json', 'front/tsconfig.json']) recordBuildSource(relative);
   return {
     base: viteBasePath,
-    plugins: [react(), tailwindcss(), thirdPartyLicensePlugin(frontRoot), pdfjsAssetsPlugin(frontRoot), {
+    plugins: [react(), tailwindcss(), lezer(), thirdPartyLicensePlugin(frontRoot), pdfjsAssetsPlugin(frontRoot), {
       name: 'update-build-info',
       generateBundle() {
         this.emitFile({
