@@ -1,0 +1,247 @@
+{
+  "mermaid": "11.14.0",
+  "direction": "TB",
+  "nodes": [
+    {
+      "id": "A",
+      "label": "A",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "B",
+      "label": "B",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "C",
+      "label": "C",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "D",
+      "label": "D",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "E",
+      "label": "E",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "F",
+      "label": "F",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "G",
+      "label": "G",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "H",
+      "label": "H",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "I",
+      "label": "I",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "J",
+      "label": "J",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "K",
+      "label": "K",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "L",
+      "label": "L",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "M",
+      "label": "M",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "N",
+      "label": "N",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "O",
+      "label": "O",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "P",
+      "label": "P",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "Q",
+      "label": "Q",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "R",
+      "label": "R",
+      "shape": "squareRect",
+      "style": {}
+    }
+  ],
+  "edges": [
+    {
+      "start": "A",
+      "end": "C",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "A",
+      "end": "D",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "B",
+      "end": "C",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "B",
+      "end": "D",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "E",
+      "end": "F",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "E",
+      "end": "G",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "F",
+      "end": "H",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "G",
+      "end": "H",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "I",
+      "end": "J",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "J",
+      "end": "K",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "K",
+      "end": "L",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "P",
+      "end": "R",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Q",
+      "end": "R",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    }
+  ],
+  "subgraphs": []
+}

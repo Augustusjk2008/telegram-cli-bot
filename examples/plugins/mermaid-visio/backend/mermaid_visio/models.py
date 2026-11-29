@@ -63,23 +63,52 @@ class PluginConfig:
         )
 
 
+# Node kinds and the Mermaid syntax that produces them.
+NODE_KINDS = {
+    "process": "A[text]",
+    "rounded": "A(text)",
+    "stadium": "A([text])",
+    "subroutine": "A[[text]]",
+    "database": "A[(text)]",
+    "circle": "A((text))",
+    "double_circle": "A(((text)))",
+    "asymmetric": "A>text]",
+    "decision": "A{text}",
+    "hexagon": "A{{text}}",
+    "lean_right": "A[/text/]",
+    "lean_left": "A[\\text\\]",
+    "trapezoid": "A[/text\\]",
+    "trapezoid_alt": "A[\\text/]",
+}
+EDGE_KINDS = ("solid", "dotted", "thick", "invisible")
+ARROW_KINDS = ("none", "arrow", "circle", "cross")
+
+
 @dataclass
 class FlowNode:
     id: str
     label: str
     kind: str = "process"
     group_id: str = ""
+    # Resolved CSS-like properties from classDef/class/:::/style, e.g. fill,
+    # stroke, color, stroke-width, stroke-dasharray. Values are Mermaid's raw text.
     style: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
 class FlowEdge:
     id: str
+    # An endpoint is a node ID or a subgraph ID (Mermaid allows linking to a subgraph).
     source: str
     target: str
     label: str = ""
     kind: str = "solid"
-    arrow: str = "end"
+    arrow_start: str = "none"
+    arrow_end: str = "arrow"
+    # Mermaid's extra dashes/dots/equals: `-->` is 1, `--->` is 2.
+    length: int = 1
+    # From linkStyle, same keys as FlowNode.style.
+    style: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -87,6 +116,11 @@ class FlowGroup:
     id: str
     label: str
     node_ids: list[str] = field(default_factory=list)
+    parent_id: str = ""
+    # `direction` inside the subgraph; empty means inherit.
+    direction: str = ""
+    # Same keys as FlowNode.style (Mermaid lets `style`/`class` target a subgraph ID).
+    style: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -113,7 +147,15 @@ class LayoutEdge:
     source: str
     target: str
     points: list[tuple[float, float]]
-    label_pos: tuple[float, float] | None = None
+
+
+@dataclass(frozen=True)
+class LayoutGroup:
+    id: str
+    min_x: float
+    min_y: float
+    max_x: float
+    max_y: float
 
 
 @dataclass(frozen=True)
@@ -123,3 +165,4 @@ class LayoutResult:
     nodes: dict[str, LayoutNode]
     edges: dict[str, LayoutEdge]
     warnings: list[str] = field(default_factory=list)
+    groups: dict[str, LayoutGroup] = field(default_factory=dict)

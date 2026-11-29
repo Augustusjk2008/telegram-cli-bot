@@ -1,0 +1,8 @@
+graph LR
+    Alert[收到告警] --> Triage[分级]
+    Triage --> Hotfix{可热修?}
+    Hotfix -->|是| Patch[发布补丁]
+    Hotfix -->|否| Rollback[回滚版本]
+    Patch --> Verify[验证]
+    Rollback --> Verify
+    Verify --> Close([关闭事件])

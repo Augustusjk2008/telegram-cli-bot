@@ -1,0 +1,21 @@
+flowchart TD
+    Shared[Shared] --> Early[Outside first]
+    subgraph Outer[Outer]
+        A[Alpha]
+        subgraph Inner[Inner]
+            B[Beta] --> Shared
+        end
+        Shared --> A
+    end
+    subgraph Sibling[Sibling]
+        Shared --> C[Gamma]
+    end
+    subgraph Late[Late]
+        Early
+    end
+    subgraph Twice1[Twice one]
+        X
+    end
+    subgraph Twice2[Twice two]
+        X --> Y
+    end

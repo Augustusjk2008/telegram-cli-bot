@@ -5,10 +5,16 @@ from .models import FlowNode, FlowchartIR, PluginConfig
 
 def normalize_ir(ir: FlowchartIR, config: PluginConfig) -> FlowchartIR:
     for edge in ir.edges:
-        if edge.source not in ir.nodes:
-            ir.nodes[edge.source] = FlowNode(id=edge.source, label=edge.source)
-        if edge.target not in ir.nodes:
-            ir.nodes[edge.target] = FlowNode(id=edge.target, label=edge.target)
+        for endpoint in (edge.source, edge.target):
+            if endpoint not in ir.nodes and endpoint not in ir.groups:
+                ir.nodes[endpoint] = FlowNode(id=endpoint, label=endpoint)
+    # As in Mermaid, an ID that names a subgraph means the subgraph even where it
+    # was mentioned like a node: links to it link to the subgraph, and styles or
+    # classes given to it style the subgraph.
+    for group in ir.groups.values():
+        node = ir.nodes.pop(group.id, None)
+        if node is not None:
+            group.style = {**node.style, **group.style}
     if len(ir.nodes) > config.max_nodes_per_diagram:
         raise ValueError(f"节点数超过限制: {len(ir.nodes)} > {config.max_nodes_per_diagram}")
     if len(ir.edges) > config.max_edges_per_diagram:

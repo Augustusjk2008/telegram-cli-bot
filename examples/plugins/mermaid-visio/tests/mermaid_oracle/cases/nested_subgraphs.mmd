@@ -1,0 +1,23 @@
+flowchart TB
+    subgraph outer[Outer title]
+        direction LR
+        A --> B
+        subgraph inner ["Inner #quot;quoted#quot; title"]
+            C --> D
+        end
+        subgraph "Quoted Only"
+            E
+        end
+        subgraph Title With Spaces
+            F
+        end
+        subgraph single
+            G
+        end
+    end
+    subgraph second [Second]
+        direction BT
+        H
+    end
+    B --> C
+    D --> H

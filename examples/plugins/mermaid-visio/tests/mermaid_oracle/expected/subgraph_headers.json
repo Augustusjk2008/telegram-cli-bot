@@ -1,0 +1,121 @@
+{
+  "mermaid": "11.14.0",
+  "direction": "TB",
+  "nodes": [
+    {
+      "id": "A",
+      "label": "A",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "B",
+      "label": "B",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "C",
+      "label": "C",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "D",
+      "label": "D",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "E",
+      "label": "E",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "F",
+      "label": "F",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "G",
+      "label": "G",
+      "shape": "squareRect",
+      "style": {}
+    }
+  ],
+  "edges": [],
+  "subgraphs": [
+    {
+      "id": "id1",
+      "title": "Title one",
+      "nodes": [
+        "A"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {}
+    },
+    {
+      "id": "id2",
+      "title": "Title two",
+      "nodes": [
+        "B"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {}
+    },
+    {
+      "id": "id3",
+      "title": "Title three",
+      "nodes": [
+        "C"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {}
+    },
+    {
+      "id": "subGraph3",
+      "title": "Quoted title",
+      "nodes": [
+        "D"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {}
+    },
+    {
+      "id": "subGraph4",
+      "title": "Plain title words",
+      "nodes": [
+        "E"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {}
+    },
+    {
+      "id": "id4",
+      "title": "Markdown title",
+      "nodes": [
+        "F"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {}
+    },
+    {
+      "id": "id5",
+      "title": "id5",
+      "nodes": [
+        "G"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {}
+    }
+  ]
+}

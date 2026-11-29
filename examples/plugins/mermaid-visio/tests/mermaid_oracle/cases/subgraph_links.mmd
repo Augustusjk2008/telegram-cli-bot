@@ -1,0 +1,17 @@
+flowchart LR
+    subgraph one[One]
+        a1 --> a2
+    end
+    subgraph two[Two]
+        b1 --> b2
+    end
+    one --> two
+    two --> c1
+    c1 --> one
+    style one fill:#eef
+    subgraph three[Three]
+        d1
+    end
+    class three hot
+    classDef hot fill:#fdd,stroke:#f00
+    two:::hot

@@ -1,0 +1,153 @@
+{
+  "mermaid": "11.14.0",
+  "direction": "LR",
+  "nodes": [
+    {
+      "id": "a1",
+      "label": "a1",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "a2",
+      "label": "a2",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "b1",
+      "label": "b1",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "b2",
+      "label": "b2",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "one",
+      "label": "one",
+      "shape": "subgraph",
+      "style": {
+        "fill": "#eef"
+      }
+    },
+    {
+      "id": "two",
+      "label": "two",
+      "shape": "subgraph",
+      "style": {
+        "fill": "#fdd",
+        "stroke": "#f00"
+      }
+    },
+    {
+      "id": "c1",
+      "label": "c1",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "d1",
+      "label": "d1",
+      "shape": "squareRect",
+      "style": {}
+    }
+  ],
+  "edges": [
+    {
+      "start": "a1",
+      "end": "a2",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "b1",
+      "end": "b2",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "one",
+      "end": "two",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "two",
+      "end": "c1",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "c1",
+      "end": "one",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    }
+  ],
+  "subgraphs": [
+    {
+      "id": "one",
+      "title": "One",
+      "nodes": [
+        "a2",
+        "a1"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {
+        "fill": "#eef"
+      }
+    },
+    {
+      "id": "two",
+      "title": "Two",
+      "nodes": [
+        "b2",
+        "b1"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {
+        "fill": "#fdd",
+        "stroke": "#f00"
+      }
+    },
+    {
+      "id": "three",
+      "title": "Three",
+      "nodes": [
+        "d1"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {
+        "fill": "#fdd",
+        "stroke": "#f00"
+      }
+    }
+  ]
+}

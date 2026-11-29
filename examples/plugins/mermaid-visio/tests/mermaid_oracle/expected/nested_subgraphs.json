@@ -1,0 +1,164 @@
+{
+  "mermaid": "11.14.0",
+  "direction": "TB",
+  "nodes": [
+    {
+      "id": "A",
+      "label": "A",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "B",
+      "label": "B",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "C",
+      "label": "C",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "D",
+      "label": "D",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "E",
+      "label": "E",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "F",
+      "label": "F",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "G",
+      "label": "G",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "H",
+      "label": "H",
+      "shape": "squareRect",
+      "style": {}
+    }
+  ],
+  "edges": [
+    {
+      "start": "A",
+      "end": "B",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "C",
+      "end": "D",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "B",
+      "end": "C",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "D",
+      "end": "H",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    }
+  ],
+  "subgraphs": [
+    {
+      "id": "inner",
+      "title": "Inner \"quoted\" title",
+      "nodes": [
+        "D",
+        "C"
+      ],
+      "parent": "outer",
+      "dir": "",
+      "style": {}
+    },
+    {
+      "id": "subGraph1",
+      "title": "Quoted Only",
+      "nodes": [
+        "E"
+      ],
+      "parent": "outer",
+      "dir": "",
+      "style": {}
+    },
+    {
+      "id": "subGraph2",
+      "title": "Title With Spaces",
+      "nodes": [
+        "F"
+      ],
+      "parent": "outer",
+      "dir": "",
+      "style": {}
+    },
+    {
+      "id": "single",
+      "title": "single",
+      "nodes": [
+        "G"
+      ],
+      "parent": "outer",
+      "dir": "",
+      "style": {}
+    },
+    {
+      "id": "outer",
+      "title": "Outer title",
+      "nodes": [
+        "B",
+        "A",
+        "inner",
+        "subGraph1",
+        "subGraph2",
+        "single"
+      ],
+      "parent": "",
+      "dir": "LR",
+      "style": {}
+    },
+    {
+      "id": "second",
+      "title": "Second",
+      "nodes": [
+        "H"
+      ],
+      "parent": "",
+      "dir": "BT",
+      "style": {}
+    }
+  ]
+}

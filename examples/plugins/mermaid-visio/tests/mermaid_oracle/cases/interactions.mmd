@@ -1,0 +1,12 @@
+flowchart LR
+    accTitle: Accessible title
+    accDescr: Accessible description
+    accDescr {
+        multi line
+        description
+    }
+    A --> B
+    click A "https://example.com" "Tooltip" _blank
+    click B href "https://example.com"
+    click A call callback("arg")
+    click B callback

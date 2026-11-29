@@ -1,0 +1,137 @@
+{
+  "mermaid": "11.14.0",
+  "direction": "TB",
+  "nodes": [
+    {
+      "id": "Start",
+      "label": "开始",
+      "shape": "stadium",
+      "style": {}
+    },
+    {
+      "id": "Input",
+      "label": "接收用户请求",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "Validate",
+      "label": "参数有效?",
+      "shape": "diamond",
+      "style": {}
+    },
+    {
+      "id": "Plan",
+      "label": "生成执行计划",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "Reject",
+      "label": "返回校验错误",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "Run",
+      "label": "执行任务",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "Collect",
+      "label": "收集结果",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "Done",
+      "label": "完成",
+      "shape": "stadium",
+      "style": {}
+    }
+  ],
+  "edges": [
+    {
+      "start": "Start",
+      "end": "Input",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Input",
+      "end": "Validate",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Validate",
+      "end": "Plan",
+      "label": "是",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Validate",
+      "end": "Reject",
+      "label": "否",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Plan",
+      "end": "Run",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Run",
+      "end": "Collect",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Collect",
+      "end": "Done",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Reject",
+      "end": "Input",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    }
+  ],
+  "subgraphs": []
+}

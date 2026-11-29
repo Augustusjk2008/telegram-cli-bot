@@ -1,0 +1,143 @@
+{
+  "mermaid": "11.14.0",
+  "direction": "TB",
+  "nodes": [
+    {
+      "id": "A",
+      "label": "text with [brackets] and (parens) {braces}",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "B",
+      "label": "bold and italic text",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "C",
+      "label": "line one\nline two\nline three\nfour",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "D",
+      "label": "\"quoted\" # hash ♥ heart",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "E",
+      "label": "a & b <tag>",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "F",
+      "label": "unicode 中文 标签",
+      "shape": "roundedRect",
+      "style": {}
+    },
+    {
+      "id": "G",
+      "label": "literal\nbreak",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "H",
+      "label": "padded",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "I",
+      "label": "line one\nline two",
+      "shape": "squareRect",
+      "style": {}
+    }
+  ],
+  "edges": [
+    {
+      "start": "A",
+      "end": "B",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "B",
+      "end": "C",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "C",
+      "end": "D",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "D",
+      "end": "E",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "E",
+      "end": "F",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "F",
+      "end": "G",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "G",
+      "end": "H",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "H",
+      "end": "I",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    }
+  ],
+  "subgraphs": []
+}

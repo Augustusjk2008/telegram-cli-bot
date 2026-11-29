@@ -1,0 +1,164 @@
+{
+  "mermaid": "11.14.0",
+  "direction": "TB",
+  "nodes": [
+    {
+      "id": "Shared",
+      "label": "Shared",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "Early",
+      "label": "Outside first",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "A",
+      "label": "Alpha",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "B",
+      "label": "Beta",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "C",
+      "label": "Gamma",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "X",
+      "label": "X",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "Y",
+      "label": "Y",
+      "shape": "squareRect",
+      "style": {}
+    }
+  ],
+  "edges": [
+    {
+      "start": "Shared",
+      "end": "Early",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "B",
+      "end": "Shared",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Shared",
+      "end": "A",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Shared",
+      "end": "C",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "X",
+      "end": "Y",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    }
+  ],
+  "subgraphs": [
+    {
+      "id": "Inner",
+      "title": "Inner",
+      "nodes": [
+        "Shared",
+        "B"
+      ],
+      "parent": "Outer",
+      "dir": "",
+      "style": {}
+    },
+    {
+      "id": "Outer",
+      "title": "Outer",
+      "nodes": [
+        "A",
+        "Inner"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {}
+    },
+    {
+      "id": "Sibling",
+      "title": "Sibling",
+      "nodes": [
+        "C"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {}
+    },
+    {
+      "id": "Late",
+      "title": "Late",
+      "nodes": [
+        "Early"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {}
+    },
+    {
+      "id": "Twice1",
+      "title": "Twice one",
+      "nodes": [
+        "X"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {}
+    },
+    {
+      "id": "Twice2",
+      "title": "Twice two",
+      "nodes": [
+        "Y"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {}
+    }
+  ]
+}

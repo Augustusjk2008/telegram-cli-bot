@@ -1,0 +1,17 @@
+flowchart TD
+    A@{ shape: rect, label: "Rect" }
+    B@{ shape: rounded, label: "Rounded" }
+    C@{ shape: stadium }
+    D@{ shape: subproc, label: "Sub" } --> E@{ shape: fr-rect }
+    F@{ shape: cyl } & G@{ shape: db } & H@{ shape: database }
+    I@{ shape: circle } --> J@{ shape: circ } --> K@{ shape: dbl-circ }
+    L@{ shape: odd } --> M@{ shape: diam } --> N@{ shape: decision }
+    O@{ shape: hex } --> P@{ shape: lean-r } --> Q@{ shape: lean-l }
+    R@{ shape: trap-b } --> S@{ shape: trap-t }
+    T@{ shape: doc, label: "A **document**" }
+    U@{ shape: rect, label: "plain", labelType: "string" }
+    V@{
+      shape: diamond
+      label: "Multi line"
+    }
+    W["Old"] --> W@{ label: "New" }

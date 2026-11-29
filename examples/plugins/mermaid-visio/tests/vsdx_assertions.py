@@ -41,6 +41,8 @@ class VsdxPackage:
     parts: dict[str, bytes]
     xml_roots: dict[str, ET.Element]
     shapes: list[ET.Element]
+    # connector sheet ID -> (begin sheet ID, end sheet ID), from the page's Connects.
+    connections: dict[int, tuple[int, int]]
 
 
 def assert_vsdx_package(vsdx: bytes | str | Path | BinaryIO, *, min_shapes: int = 1) -> VsdxPackage:
@@ -66,7 +68,8 @@ def assert_vsdx_package(vsdx: bytes | str | Path | BinaryIO, *, min_shapes: int 
     _assert_relationship_targets(xml_roots, set(parts))
     _assert_pages_xml(xml_roots["visio/pages/pages.xml"])
     shapes = _assert_page_shapes(xml_roots["visio/pages/page1.xml"], min_shapes=min_shapes)
-    return VsdxPackage(parts=parts, xml_roots=xml_roots, shapes=shapes)
+    connections = _assert_connects(xml_roots["visio/pages/page1.xml"], shapes)
+    return VsdxPackage(parts=parts, xml_roots=xml_roots, shapes=shapes, connections=connections)
 
 
 def _as_zip_source(vsdx: bytes | str | Path | BinaryIO):
@@ -174,10 +177,45 @@ def _assert_page_shapes(root: ET.Element, *, min_shapes: int) -> list[ET.Element
         cells = _direct_cell_values(shape)
         _finite_float(cells, "PinX")
         _finite_float(cells, "PinY")
-        _positive_float(cells, "Width")
-        _positive_float(cells, "Height")
-        assert shape.find("v:Section[@N='Geometry']", NS) is not None, f"shape {shape_id} must contain Geometry"
+        if "BeginX" in cells:
+            # 1-D shapes (connectors) store signed End-Begin offsets as Width/Height.
+            for name in ("Width", "Height", "BeginX", "BeginY", "EndX", "EndY"):
+                _finite_float(cells, name)
+        else:
+            _positive_float(cells, "Width")
+            _positive_float(cells, "Height")
+        if shape.attrib.get("Type") == "Group":
+            assert shape.find("v:Shapes/v:Shape", NS) is not None, f"group {shape_id} must contain member shapes"
+        else:
+            assert shape.find("v:Section[@N='Geometry']", NS) is not None, f"shape {shape_id} must contain Geometry"
     return shapes
+
+
+def _assert_connects(root: ET.Element, shapes: list[ET.Element]) -> dict[int, tuple[int, int]]:
+    """Every glued connector has one begin and one end connection, and the trigger
+    formulas that make Visio move its ends name the same shapes."""
+    by_id = {int(shape.attrib["ID"]): shape for shape in shapes}
+    ends: dict[int, dict[str, int]] = {}
+    for connect in root.findall("v:Connects/v:Connect", NS):
+        source, target = int(connect.attrib["FromSheet"]), int(connect.attrib["ToSheet"])
+        cell = connect.attrib["FromCell"]
+        assert source in by_id and target in by_id, f"Connect references a missing shape: {connect.attrib}"
+        assert "BeginX" in _direct_cell_values(by_id[source]), f"Connect source {source} is not a 1-D shape"
+        assert cell in {"BeginX", "EndX"} and cell not in ends.setdefault(source, {}), f"bad Connect: {connect.attrib}"
+        assert connect.attrib.get("FromPart") == ("9" if cell == "BeginX" else "12"), f"bad FromPart: {connect.attrib}"
+        ends[source][cell] = target
+    connections = {}
+    for source, cells in ends.items():
+        assert set(cells) == {"BeginX", "EndX"}, f"connector {source} is glued at one end only"
+        formulas = {
+            cell.attrib["N"]: cell.attrib.get("F", "")
+            for cell in by_id[source].findall("v:Cell", NS)
+            if "N" in cell.attrib
+        }
+        assert f"Sheet.{cells['BeginX']}!" in formulas.get("BegTrigger", ""), f"connector {source} BegTrigger"
+        assert f"Sheet.{cells['EndX']}!" in formulas.get("EndTrigger", ""), f"connector {source} EndTrigger"
+        connections[source] = (cells["BeginX"], cells["EndX"])
+    return connections
 
 
 def _direct_cell_values(element: ET.Element) -> dict[str, str]:

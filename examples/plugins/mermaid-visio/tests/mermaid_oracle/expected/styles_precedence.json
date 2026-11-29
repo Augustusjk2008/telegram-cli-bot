@@ -1,0 +1,93 @@
+{
+  "mermaid": "11.14.0",
+  "direction": "TB",
+  "nodes": [
+    {
+      "id": "A",
+      "label": "A",
+      "shape": "squareRect",
+      "style": {
+        "fill": "#123456",
+        "stroke": "#abcdef",
+        "stroke-width": "2px"
+      }
+    },
+    {
+      "id": "B",
+      "label": "B",
+      "shape": "squareRect",
+      "style": {
+        "fill": "#ff0000",
+        "stroke": "#abcdef",
+        "stroke-width": "2px",
+        "stroke-dasharray": "5 5",
+        "color": "red"
+      }
+    },
+    {
+      "id": "C",
+      "label": "C",
+      "shape": "squareRect",
+      "style": {
+        "fill": "#0000ff",
+        "stroke": "#abcdef",
+        "stroke-width": "2px",
+        "color": "#ffffff"
+      }
+    },
+    {
+      "id": "D",
+      "label": "D",
+      "shape": "squareRect",
+      "style": {
+        "fill": "#ff0000",
+        "stroke": "#abcdef",
+        "color": "#ffffff",
+        "stroke-width": "2px"
+      }
+    },
+    {
+      "id": "E",
+      "label": "E",
+      "shape": "squareRect",
+      "style": {
+        "fill": "#0000ff",
+        "stroke": "#999999",
+        "color": "#ffffff"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "start": "A",
+      "end": "B",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "B",
+      "end": "C",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "C",
+      "end": "D",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    }
+  ],
+  "subgraphs": []
+}

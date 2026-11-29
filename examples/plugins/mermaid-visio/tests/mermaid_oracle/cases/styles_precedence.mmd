@@ -1,0 +1,14 @@
+flowchart TD
+    A --> B --> C --> D
+    E:::second
+    classDef default fill:#eeeeee,stroke:#999999
+    classDef first fill:#ff0000,stroke:#00ff00,stroke-width:2px
+    classDef second fill:#0000ff,color:#ffffff
+    class A first
+    class B,C first
+    C:::second
+    class D second
+    D:::first
+    style A fill:#123456
+    style B stroke-dasharray: 5 5,color:red
+    classDef first stroke:#abcdef

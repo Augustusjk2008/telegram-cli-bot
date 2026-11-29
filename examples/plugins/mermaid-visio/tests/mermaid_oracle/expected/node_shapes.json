@@ -1,0 +1,239 @@
+{
+  "mermaid": "11.14.0",
+  "direction": "LR",
+  "nodes": [
+    {
+      "id": "A",
+      "label": "process",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "B",
+      "label": "rounded",
+      "shape": "roundedRect",
+      "style": {}
+    },
+    {
+      "id": "C",
+      "label": "stadium",
+      "shape": "stadium",
+      "style": {}
+    },
+    {
+      "id": "D",
+      "label": "subroutine",
+      "shape": "subroutine",
+      "style": {}
+    },
+    {
+      "id": "E",
+      "label": "database",
+      "shape": "cylinder",
+      "style": {}
+    },
+    {
+      "id": "F",
+      "label": "circle",
+      "shape": "circle",
+      "style": {}
+    },
+    {
+      "id": "G",
+      "label": "double circle",
+      "shape": "doublecircle",
+      "style": {}
+    },
+    {
+      "id": "H",
+      "label": "asymmetric",
+      "shape": "odd",
+      "style": {}
+    },
+    {
+      "id": "I",
+      "label": "decision",
+      "shape": "diamond",
+      "style": {}
+    },
+    {
+      "id": "J",
+      "label": "hexagon",
+      "shape": "hexagon",
+      "style": {}
+    },
+    {
+      "id": "K",
+      "label": "lean right",
+      "shape": "lean_right",
+      "style": {}
+    },
+    {
+      "id": "L",
+      "label": "lean left",
+      "shape": "lean_left",
+      "style": {}
+    },
+    {
+      "id": "M",
+      "label": "trapezoid",
+      "shape": "trapezoid",
+      "style": {}
+    },
+    {
+      "id": "N",
+      "label": "trapezoid alt",
+      "shape": "inv_trapezoid",
+      "style": {}
+    },
+    {
+      "id": "O",
+      "label": "O",
+      "shape": "squareRect",
+      "style": {}
+    }
+  ],
+  "edges": [
+    {
+      "start": "A",
+      "end": "B",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "B",
+      "end": "C",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "C",
+      "end": "D",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "D",
+      "end": "E",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "E",
+      "end": "F",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "F",
+      "end": "G",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "G",
+      "end": "H",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "H",
+      "end": "I",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "I",
+      "end": "J",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "J",
+      "end": "K",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "K",
+      "end": "L",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "L",
+      "end": "M",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "M",
+      "end": "N",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "N",
+      "end": "O",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    }
+  ],
+  "subgraphs": []
+}

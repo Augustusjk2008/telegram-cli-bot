@@ -1,0 +1,121 @@
+{
+  "mermaid": "11.14.0",
+  "direction": "LR",
+  "nodes": [
+    {
+      "id": "Alert",
+      "label": "收到告警",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "Triage",
+      "label": "分级",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "Hotfix",
+      "label": "可热修?",
+      "shape": "diamond",
+      "style": {}
+    },
+    {
+      "id": "Patch",
+      "label": "发布补丁",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "Rollback",
+      "label": "回滚版本",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "Verify",
+      "label": "验证",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "Close",
+      "label": "关闭事件",
+      "shape": "stadium",
+      "style": {}
+    }
+  ],
+  "edges": [
+    {
+      "start": "Alert",
+      "end": "Triage",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Triage",
+      "end": "Hotfix",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Hotfix",
+      "end": "Patch",
+      "label": "是",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Hotfix",
+      "end": "Rollback",
+      "label": "否",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Patch",
+      "end": "Verify",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Rollback",
+      "end": "Verify",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Verify",
+      "end": "Close",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    }
+  ],
+  "subgraphs": []
+}

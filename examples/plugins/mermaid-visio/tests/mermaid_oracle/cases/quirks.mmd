@@ -1,0 +1,27 @@
+flowchart TD
+    A-->B---oC
+    C--xD
+    E x-- mismatched --> F
+    subgraph trailing   
+        G
+    end
+    subgraph twice
+        direction LR
+        direction RL
+        H
+    end
+    subgraph wrapper[Wrapper]
+        subgraph deep[Deep]
+            direction TB
+            I
+        end
+        J
+    end
+    style Unused fill:#abc
+    classDef a,b stroke:#123
+    class G,H a
+    I:::b
+    K -->|"`**md** edge`"| L
+    L -- "quoted edge" --> M
+    M -->|first<br>second #amp; more| N
+    N -. dotted #quot;text#quot; .-> O

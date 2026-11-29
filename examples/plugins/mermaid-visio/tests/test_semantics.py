@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import zipfile
 from dataclasses import replace
@@ -15,11 +16,13 @@ from bot.plugins.runtime import PluginRuntime
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SAMPLES_ROOT = REPO_ROOT / "examples" / "mermaid-visio-samples"
 
+from mermaid_visio.artifact_packager import package_results
 from mermaid_visio.flowchart_parser import FlowchartParseError, parse_flowchart
 from mermaid_visio.converter import convert_source_to_vsdx
 from mermaid_visio.models import PluginConfig
 from mermaid_visio.normalizer import normalize_ir
 from mermaid_visio.source_extractor import extract_diagrams
+from mermaid_visio.worker_runner import WorkerResult
 from vsdx_assertions import assert_vsdx_package
 
 
@@ -108,6 +111,67 @@ def test_parser_accepts_direction_inside_subgraph() -> None:
 
     assert ir.groups["APP"].node_ids == ["SEEK", "FC"]
     assert [(edge.source, edge.target) for edge in ir.edges] == [("SEEK", "FC")]
+
+
+def test_subgraph_membership_follows_mermaid_close_order() -> None:
+    ir = parse_flowchart(
+        "\n".join(
+            [
+                "flowchart TD",
+                "Shared[共享] --> Early[外部]",
+                "subgraph Outer[外层]",
+                "A[Alpha]",
+                "subgraph Inner[内层]",
+                "B[Beta] --> Shared",
+                "end",
+                "Shared --> A",
+                "end",
+                "subgraph Sibling[兄弟]",
+                "Shared --> C[Gamma]",
+                "end",
+            ]
+        )
+    )
+
+    # A node joins every subgraph that mentions it until the first one closes;
+    # inner subgraphs close first, and later siblings cannot take it back.
+    assert ir.groups["Inner"].node_ids == ["B", "Shared"]
+    assert ir.groups["Inner"].parent_id == "Outer"
+    assert ir.groups["Outer"].node_ids == ["A"]
+    assert ir.groups["Sibling"].node_ids == ["C"]
+    assert ir.nodes["Shared"].group_id == "Inner"
+    assert ir.nodes["Early"].group_id == ""
+
+
+def test_markdown_diagram_filenames_are_unique_and_portable() -> None:
+    long_heading = "流程" * 80
+    markdown = "".join(
+        f"# {heading}\n\n```mermaid\nflowchart TD\nA --> B\n```\n\n"
+        for heading in ("Review", "review", "Review", "CON", long_heading)
+    )
+
+    names = [item.suggested_filename for item in extract_diagrams("doc.md", markdown)]
+
+    assert names[:4] == ["Review.vsdx", "review-2.vsdx", "Review-3.vsdx", "_CON.vsdx"]
+    assert len(names[4].removesuffix(".vsdx").encode("utf-8")) <= 120
+
+
+def test_zip_package_never_writes_two_entries_that_extract_to_one_file() -> None:
+    results = [
+        WorkerResult(ok=True, filename="Review.vsdx", content=b"first"),
+        WorkerResult(ok=True, filename="review.vsdx", content=b"second"),
+        WorkerResult(ok=False, filename="Broken.vsdx", error="失败"),
+    ]
+
+    filename, content, _content_type = package_results(results)
+
+    assert filename == "mermaid-visio-export.zip"
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        names = archive.namelist()
+        report = json.loads(archive.read("conversion-report.json"))
+        assert names == ["Review.vsdx", "review-2.vsdx", "conversion-report.json"]
+        assert archive.read("review-2.vsdx") == b"second"
+    assert [item["filename"] for item in report] == ["Review.vsdx", "review-2.vsdx", "Broken.vsdx"]
 
 
 def test_graphviz_failure_keeps_simple_layout_fallback(tmp_path: Path) -> None:

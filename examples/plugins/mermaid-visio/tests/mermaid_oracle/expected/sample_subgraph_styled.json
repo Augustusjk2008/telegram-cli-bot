@@ -1,0 +1,158 @@
+{
+  "mermaid": "11.14.0",
+  "direction": "LR",
+  "nodes": [
+    {
+      "id": "User",
+      "label": "用户",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "UI",
+      "label": "Web 工作台",
+      "shape": "squareRect",
+      "style": {
+        "fill": "#eef6ff",
+        "stroke": "#2563eb",
+        "color": "#111827"
+      }
+    },
+    {
+      "id": "API",
+      "label": "Web API",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "Queue",
+      "label": "任务队列",
+      "shape": "cylinder",
+      "style": {}
+    },
+    {
+      "id": "Worker",
+      "label": "插件运行时",
+      "shape": "squareRect",
+      "style": {
+        "fill": "#ecfdf3",
+        "stroke": "#16a34a",
+        "color": "#052e16"
+      }
+    },
+    {
+      "id": "Audit",
+      "label": "审计日志",
+      "shape": "squareRect",
+      "style": {
+        "fill": "#fff7ed",
+        "stroke": "#ea580c",
+        "color": "#431407"
+      }
+    },
+    {
+      "id": "Artifact",
+      "label": "临时产物",
+      "shape": "cylinder",
+      "style": {}
+    }
+  ],
+  "edges": [
+    {
+      "start": "User",
+      "end": "UI",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "API",
+      "end": "Queue",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Queue",
+      "end": "Worker",
+      "label": "",
+      "stroke": "thick",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Worker",
+      "end": "Audit",
+      "label": "",
+      "stroke": "dotted",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "UI",
+      "end": "API",
+      "label": "提交转换",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Worker",
+      "end": "Artifact",
+      "label": "产物",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "Artifact",
+      "end": "UI",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    }
+  ],
+  "subgraphs": [
+    {
+      "id": "Client",
+      "title": "客户端",
+      "nodes": [
+        "UI",
+        "User"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {}
+    },
+    {
+      "id": "Server",
+      "title": "后端服务",
+      "nodes": [
+        "Queue",
+        "API",
+        "Worker",
+        "Audit"
+      ],
+      "parent": "",
+      "dir": "",
+      "style": {}
+    }
+  ]
+}

@@ -1,0 +1,147 @@
+{
+  "mermaid": "11.14.0",
+  "direction": "LR",
+  "nodes": [
+    {
+      "id": "1",
+      "label": "1",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "2a",
+      "label": "2a",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "3b",
+      "label": "Three",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "node_4",
+      "label": "node_4",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "a.b",
+      "label": "a.b",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "c-d",
+      "label": "c-d",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "中文节点",
+      "label": "中文节点",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "E1",
+      "label": "E1",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "endpoint",
+      "label": "endpoint",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "default",
+      "label": "default",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "v",
+      "label": "v",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "x1",
+      "label": "x1",
+      "shape": "squareRect",
+      "style": {}
+    },
+    {
+      "id": "A1",
+      "label": "A1",
+      "shape": "squareRect",
+      "style": {}
+    }
+  ],
+  "edges": [
+    {
+      "start": "1",
+      "end": "2a",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "3b",
+      "end": "node_4",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "a.b",
+      "end": "c-d",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "中文节点",
+      "end": "E1",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "endpoint",
+      "end": "default",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    },
+    {
+      "start": "v",
+      "end": "x1",
+      "label": "",
+      "stroke": "normal",
+      "arrow_start": "none",
+      "arrow_end": "arrow_point",
+      "length": 1,
+      "style": {}
+    }
+  ],
+  "subgraphs": []
+}

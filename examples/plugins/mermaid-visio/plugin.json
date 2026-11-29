@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "mermaid-visio",
   "name": "Mermaid To Visio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "将 Mermaid flowchart 子集导出为可编辑 VSDX。",
   "enabled": true,
   "config": {
