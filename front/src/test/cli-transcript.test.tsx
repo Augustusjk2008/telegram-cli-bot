@@ -4,6 +4,12 @@ import { CliTranscript } from "../components/CliTranscript";
 import { buildCliTranscriptEntries, mergeChatTraceEvents, type CliTranscriptEntry } from "../utils/cliTranscript";
 import type { ChatTraceEvent } from "../services/types";
 
+/** The full-transcript copy sits in the menu of the copy button. */
+function copyFullAnswer() {
+  fireEvent.click(screen.getByRole("button", { name: "更多复制选项" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "复制完整回答" }));
+}
+
 function processEntry(
   id: string,
   summary: string,
@@ -288,7 +294,7 @@ describe("CliTranscript with capped trace previews", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "复制完整回答" }));
+    copyFullAnswer();
 
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
     expect(loadFullTrace).toHaveBeenCalledTimes(1);
@@ -314,19 +320,18 @@ describe("CliTranscript with capped trace previews", () => {
         onLoadFullTrace={loadFullTrace}
       />,
     );
-    const copyButton = () => screen.getByRole("button", { name: /复制完整回答/ });
 
     // A failed download and a trace that does not resolve the preview both leave the clipboard alone.
-    fireEvent.click(copyButton());
+    copyFullAnswer();
     await waitFor(() => expect(loadFullTrace).toHaveBeenCalledTimes(1));
     await act(async () => {});
-    fireEvent.click(copyButton());
+    copyFullAnswer();
     await waitFor(() => expect(loadFullTrace).toHaveBeenCalledTimes(2));
     await act(async () => {});
     expect(writeText).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "已复制完整回答" })).not.toBeInTheDocument();
 
-    fireEvent.click(copyButton());
+    copyFullAnswer();
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
     expect(writeText.mock.calls[0][0]).toContain("输出开头……完整输出");
     await screen.findByRole("button", { name: "已复制完整回答" });
@@ -354,10 +359,10 @@ describe("CliTranscript with capped trace previews", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "复制完整回答" }));
+    copyFullAnswer();
     // The write is issued before the download finishes; further clicks do not start another download.
     expect(write).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "复制完整回答" }));
+    copyFullAnswer();
     expect(loadFullTrace).toHaveBeenCalledTimes(1);
 
     await act(async () => { releaseTrace([fullTrace]); });
@@ -409,7 +414,7 @@ describe("CliTranscript with capped trace previews", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "复制完整回答" }));
+    copyFullAnswer();
 
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
     expect(loadFullTrace).not.toHaveBeenCalled();

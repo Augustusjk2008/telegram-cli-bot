@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { RefreshCw } from "lucide-react";
+import { GitBranch, RefreshCw, SquareTerminal } from "lucide-react";
 import type { ViewMode } from "../app/layoutMode";
 import type { LanguageServerProviderId, LanguageServerProviderStatus } from "../services/types";
 import type {
@@ -143,18 +143,27 @@ export function WorkbenchStatusBar({
     >
       <div className="flex min-w-0 items-center gap-1.5">
         <span className="truncate font-mono">{activeFilePath || "未打开文件"}</span>
-        <span>{fileDirty ? "未保存" : "已保存"}</span>
+        {activeFilePath ? <span>{fileDirty ? "未保存" : "已保存"}</span> : null}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        <span>{debugStatus.connectionText}</span>
+        {debugStatus.connectionText ? <span>{debugStatus.connectionText}</span> : null}
         {debugStatus.targetText ? <span className="font-mono">{debugStatus.targetText}</span> : null}
         {debugLocation ? <span className="max-w-[16rem] truncate font-mono">{debugLocation}</span> : null}
-        <span>{terminalStatus.connectionText}</span>
-        <span className="max-w-[24rem] truncate font-mono">{terminalStatus.currentCwd || "未启动"}</span>
+        <span className="inline-flex min-w-0 items-center gap-1" title="终端">
+          <SquareTerminal className="h-3 w-3 shrink-0 text-[var(--muted)]" aria-hidden="true" />
+          <span className="sr-only">终端</span>
+          <span>{terminalStatus.connectionText}</span>
+          {terminalStatus.currentCwd ? <span className="max-w-[24rem] truncate font-mono">{terminalStatus.currentCwd}</span> : null}
+        </span>
         {terminalStatus.nextTerminalCwd ? (
           <span className="max-w-[24rem] truncate font-mono">新终端目录: {terminalStatus.nextTerminalCwd}</span>
         ) : null}
-        {branchName ? <span className="font-mono">{branchName}</span> : null}
+        {branchName ? (
+          <span className="inline-flex items-center gap-1" title="当前分支">
+            <GitBranch className="h-3 w-3 shrink-0 text-[var(--muted)]" aria-hidden="true" />
+            <span className="font-mono">{branchName}</span>
+          </span>
+        ) : null}
         {languageService ? (
           <span
             data-testid="workbench-language-service"

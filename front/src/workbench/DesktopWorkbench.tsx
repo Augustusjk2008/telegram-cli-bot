@@ -91,6 +91,9 @@ import {
 } from "./workbenchTypes";
 
 const RASTER_IMAGE_PREVIEW_RE = /\.(?:png|jpe?g|gif|webp)$/i;
+// Tab paths with a scheme (file-preview:, external-source:, plugin views) are not plain files; a drive letter is.
+const TAB_PATH_SCHEME_RE = /^[a-z][a-z0-9-]+:/i;
+const EMPTY_EDITOR_RECENT_LIMIT = 5;
 const paneFallback = (
   <div className="flex h-full min-h-[120px] items-center justify-center text-xs text-[var(--muted)]">
     正在加载...
@@ -500,6 +503,13 @@ export function DesktopWorkbench({
   const terminalPlacement = resolvedLayout.panes.terminal;
   const chatPlacement = resolvedLayout.panes.chat;
   const showEditorPane = editorPlacement.displayed;
+  const recentlyClosedPaths = useMemo(
+    () => tabs.closedTabs
+      .map((tab) => tab.path)
+      .filter((path) => !TAB_PATH_SCHEME_RE.test(path))
+      .slice(0, EMPTY_EDITOR_RECENT_LIMIT),
+    [tabs.closedTabs],
+  );
   useEffect(() => {
     const visiblePreviews = showEditorPane ? [tabs.groups.left.activePath, tabs.groups.right.activePath]
       .flatMap((path) => tabs.tabs.find((tab) => tab.path === path && tab.kind === "file-preview")?.sourcePath || []) : [];
@@ -1776,6 +1786,10 @@ export function DesktopWorkbench({
                           onReopenLastClosed={() => {
                             void tabs.reopenLastClosedTab();
                           }}
+                          recentlyClosedPaths={recentlyClosedPaths}
+                          onReopenClosed={(path) => { void tabs.reopenClosedTab(path); }}
+                          onQuickOpen={!structureOnly && !remoteWorkspace ? () => setCommandPaletteOpen(true) : undefined}
+                          onOpenSearch={!structureOnly && !remoteWorkspace ? () => setSidebarView("search") : undefined}
                           onRevealInTree={(path) => {
                             setSidebarView("files");
                             void fileTree.revealPath(path);

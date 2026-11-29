@@ -40,7 +40,8 @@ type PersistentTerminalContextValue = {
   selectTab: (tabId: string) => void;
   updateTab: (tabId: string, patch: Partial<Pick<PersistentTerminalTab, "title" | "cwd" | "shell">>) => void;
   closeTab: (tabId: string) => Promise<void>;
-  restartTab: (tabId: string) => Promise<void>;
+  /** Starts the tab's shell again under the same owner; `fallbackCwd` serves a tab that never ran. */
+  restartTab: (tabId: string, fallbackCwd?: string) => Promise<void>;
   create: (cwd: string, shell?: string) => Promise<void>;
   rebuild: (cwd: string, shell?: string) => Promise<void>;
   close: () => Promise<void>;
@@ -174,17 +175,18 @@ export function PersistentTerminalProvider({ client, children }: Props) {
     return tab;
   }, [client, setSnapshotFor]);
 
-  const restartTab = useCallback(async (tabId: string) => {
+  const restartTab = useCallback(async (tabId: string, fallbackCwd = "") => {
     const tab = tabsRef.current.find((item) => item.id === tabId);
     if (!tab) return;
-    setSnapshotFor(tab.ownerId, { ...DEFAULT_SNAPSHOT, cwd: tab.cwd });
+    const cwd = tab.cwd || fallbackCwd;
+    setSnapshotFor(tab.ownerId, { ...DEFAULT_SNAPSHOT, cwd });
     delete clientRecoveryStatesRef.current[tab.ownerId];
     try {
-      const next = await client.createTerminalSession(tab.ownerId, tab.cwd, tab.shell, ...(tab.botAlias ? [tab.botAlias] : []));
+      const next = await client.createTerminalSession(tab.ownerId, cwd, tab.shell, ...(tab.botAlias ? [tab.botAlias] : []));
       setSnapshotFor(tab.ownerId, next);
       setAttachNonce((value) => value + 1);
     } catch (err) {
-      setErrors((current) => ({ ...current, [tab.ownerId]: err instanceof Error ? err.message : "重新连接终端失败" }));
+      setErrors((current) => ({ ...current, [tab.ownerId]: err instanceof Error ? err.message : "启动终端失败" }));
     }
   }, [client, setSnapshotFor]);
 

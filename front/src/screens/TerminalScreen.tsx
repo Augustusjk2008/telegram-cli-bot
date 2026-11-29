@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Play } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
 import { MockWebBotClient } from "../services/mockWebBotClient";
 import { createTerminalSession, type TerminalSession } from "../services/terminalSession";
@@ -24,6 +25,8 @@ type Props = {
   embedded?: boolean;
   sourceNavigation?: TerminalSourceNavigation;
   onToggleImmersive?: () => void;
+  /** Starts a shell for the tab on screen; without it the idle state only shows its label. */
+  onStartTerminal?: () => Promise<void>;
   onAcceptPendingWorkingDir?: () => void;
   onCancelPendingWorkingDir?: () => void;
   onWorkbenchStatusChange?: (status: TerminalWorkbenchStatus) => void;
@@ -101,6 +104,7 @@ export function TerminalScreen({
   embedded = false,
   sourceNavigation,
   onToggleImmersive,
+  onStartTerminal,
   onAcceptPendingWorkingDir,
   onCancelPendingWorkingDir,
   onWorkbenchStatusChange,
@@ -129,6 +133,7 @@ export function TerminalScreen({
   const [isFollowing, setIsFollowing] = useState(true);
   const [ptyMode, setPtyMode] = useState<boolean | null>(null);
   const [error, setError] = useState("");
+  const [starting, setStarting] = useState(false);
   const terminalFontSize = getTerminalFontSize();
   const terminalDisabled = Boolean(disabledReason);
   const runningWorkingDir = terminal.snapshot.cwd.trim();
@@ -530,8 +535,22 @@ export function TerminalScreen({
 
       <section className={`relative flex-1 overflow-hidden border-b border-[var(--workbench-hairline)] ${embedded ? "bg-transparent" : "bg-[var(--terminal-bg)]"}`}>
         {!terminal.snapshot.started || terminal.snapshot.closed ? (
-          <div data-terminal-idle="true" className="flex h-full items-center justify-center px-6 text-center text-sm text-[var(--terminal-muted)]">
+          <div data-terminal-idle="true" className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-sm text-[var(--terminal-muted)]">
             <span className="terminal-idle-label">{terminal.snapshot.closed ? "终端已关闭" : "未启动终端"}</span>
+            {onStartTerminal && !terminalDisabled ? (
+              <button
+                type="button"
+                disabled={starting}
+                onClick={() => {
+                  setStarting(true);
+                  void onStartTerminal().finally(() => setStarting(false));
+                }}
+                className={toolbarButtonClass("plain", "md", "px-3.5")}
+              >
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                {starting ? "启动中…" : terminal.snapshot.closed ? "重新启动终端" : "启动终端"}
+              </button>
+            ) : null}
           </div>
         ) : (
           <div

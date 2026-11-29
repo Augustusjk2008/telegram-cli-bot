@@ -144,6 +144,49 @@ select:disabled {
   outline-offset: 2px;
 }
 
+/* The chat composer shows focus on its surface, so the textarea inside draws no second ring. */
+.chat-composer-input-surface textarea:focus-visible {
+  outline: none;
+}
+
+/*
+ * Chat message actions. A quiet row (an answer that is no longer the latest, or a question) keeps its
+ * controls out of sight: with a mouse they appear when the message is hovered or focused, on touch screens
+ * an answer's "more" button opens them. [data-keep] marks a control that is showing state.
+ */
+@media (hover: hover) {
+  .chat-answer-actions-more {
+    display: none;
+  }
+
+  .chat-answer-actions[data-quiet] .chat-answer-quietable {
+    transition: opacity 140ms ease;
+  }
+
+  .chat-message-row:not(:hover) .chat-answer-actions[data-quiet]:not(:focus-within) .chat-answer-quietable:not([data-keep="true"]) {
+    opacity: 0;
+  }
+}
+
+@media (hover: none) {
+  .chat-answer-actions[data-quiet="true"] .chat-answer-quietable:not([data-keep="true"]) {
+    display: none;
+  }
+}
+
+/* One control: the copy button and the caret that opens its menu. */
+.chat-answer-copy > button:first-child:not(:last-child) {
+  border-top-right-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+}
+
+.chat-answer-copy > .chat-answer-action-caret {
+  width: 1rem;
+  margin-left: -1px;
+  border-top-left-radius: 0 !important;
+  border-bottom-left-radius: 0 !important;
+}
+
 :root[data-style-profile="paper"] :where(.backdrop-blur, [class*="backdrop-blur"]) {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;

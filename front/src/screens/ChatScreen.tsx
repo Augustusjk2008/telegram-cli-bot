@@ -190,6 +190,8 @@ type ChatMessageRowModel = {
   planDraft: string;
   favorite: boolean;
   canContinue: boolean;
+  /** The last answer in the transcript; earlier answers keep their action rows quiet. */
+  latestAnswer: boolean;
   deletedAttachmentKeys: Record<string, boolean>;
   deletingAttachmentKeys: Record<string, boolean>;
 };
@@ -1311,6 +1313,7 @@ type ChatMessageRowProps = {
   messageClientStateKey: string;
   favorite: boolean;
   canContinue: boolean;
+  latestAnswer: boolean;
   wideMessages: boolean;
   mobileLayout: boolean;
 };
@@ -1339,6 +1342,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   messageClientStateKey,
   favorite,
   canContinue,
+  latestAnswer,
   wideMessages,
   mobileLayout,
 }: ChatMessageRowProps) {
@@ -1487,6 +1491,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
                 onToggleFavorite={canFavoriteFinalAnswer ? () => onToggleFavoriteAnswer?.(messageClientStateKey, item) : undefined}
                 favorite={favorite}
                 canContinue={canContinue}
+                quietActions={!latestAnswer}
                 contextUsage={displayContextUsage}
                 endlessContinueCount={endlessContinueCount}
                 endlessActive={isEndlessStreamingAssistant}
@@ -1571,7 +1576,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
           </div>
         </div>
         {isUser ? (
-          <div className={`mt-2 flex flex-wrap items-center gap-1.5 ${messageAlign === "right" ? "justify-end" : "justify-start"}`}>
+          <div data-quiet="hover" className={`chat-answer-actions mt-2 flex flex-wrap items-center gap-1.5 ${messageAlign === "right" ? "justify-end" : "justify-start"}`}>
             {translationControl}
             {isLongUserMessage ? (
               <button
@@ -1579,7 +1584,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
                 aria-expanded={userMessageExpanded}
                 aria-label={userMessageExpanded ? "收起完整消息" : "展开完整消息"}
                 onClick={() => setUserMessageExpanded((expanded) => !expanded)}
-                className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] text-[var(--muted)] hover:border-[var(--workbench-hover-border)] hover:bg-[var(--workbench-hover-bg)] hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)]"
+                className="chat-answer-action inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] text-[var(--muted)] hover:border-[var(--workbench-hover-border)] hover:bg-[var(--workbench-hover-bg)] hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)]"
               >
                 {userMessageExpanded
                   ? <ChevronUp aria-hidden="true" className="h-3.5 w-3.5" />
@@ -1591,9 +1596,10 @@ const ChatMessageRow = memo(function ChatMessageRow({
               aria-label={copiedQuestion ? "已复制当前提问" : "复制当前提问"}
               title={copiedQuestion ? "已复制当前提问" : "复制当前提问"}
               disabled={copiedQuestion}
+              data-keep={copiedQuestion ? "true" : undefined}
               className={copiedQuestion
-                ? "inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--accent-outline)] bg-[var(--accent-soft)] text-[var(--accent)] disabled:cursor-not-allowed"
-                : "inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] text-[var(--muted)] hover:border-[var(--workbench-hover-border)] hover:bg-[var(--workbench-hover-bg)] hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)]"}
+                ? "chat-answer-action chat-answer-quietable inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--accent-outline)] bg-[var(--accent-soft)] text-[var(--accent)] disabled:cursor-not-allowed"
+                : "chat-answer-action chat-answer-quietable inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] text-[var(--muted)] hover:border-[var(--workbench-hover-border)] hover:bg-[var(--workbench-hover-bg)] hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)]"}
               onClick={() => void copyQuestion()}
             >
               {copiedQuestion ? <CheckCheck aria-hidden="true" className="h-3.5 w-3.5" /> : <Copy aria-hidden="true" className="h-3.5 w-3.5" />}
@@ -1607,6 +1613,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
             canContinue={canContinue}
             contextUsage={displayContextUsage}
             favorite={favorite}
+            quiet={!latestAnswer}
             fullAnswerText={displayText}
             onContinue={canContinue ? onContinueFinalAnswer : undefined}
             onFastForward={canStartEndlessMode ? () => onFastForward?.(item) : undefined}
@@ -1677,7 +1684,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
 }, forwardedRef) {
   const virtualListRef = useRef<DynamicVirtualListHandle | null>(null);
   const renderRow = useCallback((row: ChatMessageRowModel) => (
-    <div key={row.messageClientStateKey} data-testid="chat-message-row" className={mobileLayout ? "space-y-0.5" : "space-y-1"}>
+    <div key={row.messageClientStateKey} data-testid="chat-message-row" className={mobileLayout ? "chat-message-row space-y-0.5" : "chat-message-row space-y-1"}>
       <ChatMessageRow
         item={row.item}
         displayContextUsage={row.displayContextUsage}
@@ -1702,6 +1709,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
         messageClientStateKey={row.messageClientStateKey}
         favorite={row.favorite}
         canContinue={row.canContinue}
+        latestAnswer={row.latestAnswer}
         wideMessages={wideMessages}
         mobileLayout={mobileLayout}
       />
@@ -5508,6 +5516,14 @@ function ChatScreenView({
     }
     return "";
   }, [chatMutationsDisabled, isStreaming, loading, visibleItems]);
+  const latestAnswerKey = useMemo(() => {
+    for (let index = visibleItems.length - 1; index >= 0; index -= 1) {
+      if (visibleItems[index].role === "assistant") {
+        return getMessageClientStateKey(visibleItems[index]);
+      }
+    }
+    return "";
+  }, [visibleItems]);
   const favoriteAnswerByMessageKey = useMemo(() => favoriteItemsByMessageKey(favoriteItems), [favoriteItems]);
   const displayContextUsage = useMemo(() => buildDisplayContextUsage(items), [items]);
   const messageRowModels = useMemo<ChatMessageRowModel[]>(() => visibleItems.map((item) => {
@@ -5523,10 +5539,11 @@ function ChatScreenView({
       planDraft,
       favorite: favoriteAnswerByMessageKey.has(messageClientStateKey),
       canContinue: messageClientStateKey === latestContinuableAssistantKey,
+      latestAnswer: messageClientStateKey === latestAnswerKey,
       deletedAttachmentKeys: deletedAttachmentKeysByMessage[item.id] || EMPTY_ATTACHMENT_STATE,
       deletingAttachmentKeys: deletingAttachmentKeysByMessage[item.id] || EMPTY_ATTACHMENT_STATE,
     };
-  }), [deletedAttachmentKeysByMessage, deletingAttachmentKeysByMessage, displayContextUsage, favoriteAnswerByMessageKey, latestContinuableAssistantKey, visibleItems]);
+  }), [deletedAttachmentKeysByMessage, deletingAttachmentKeysByMessage, displayContextUsage, favoriteAnswerByMessageKey, latestAnswerKey, latestContinuableAssistantKey, visibleItems]);
 
   function emitBotActivityForActiveAgent(activityStatus: "idle" | "busy") {
     const agentId = activeAgentIdRef.current || "main";
@@ -5646,6 +5663,7 @@ function ChatScreenView({
           embedded={embedded}
           focused={focused}
           onToggleFocus={onToggleFocus}
+          onEnterImmersive={showImmersiveButton ? onToggleImmersive : undefined}
           splitViewAvailable={splitViewAvailable}
           splitView={splitView}
           onToggleSplitView={() => setSplitView((current) => !current)}
@@ -5814,7 +5832,8 @@ function ChatScreenView({
         onDeleteConversation={(conversation, deleteNativeSession) => void handleDeleteConversation(conversation, deleteNativeSession)}
         onDeleteAllConversations={(deleteNativeSession) => void handleDeleteAllConversations(deleteNativeSession)}
       />
-      {showImmersiveButton ? (
+      {/* The header carries the entry; the floating button is the way out once the header is hidden. */}
+      {showImmersiveButton && !showActionBar ? (
         <ImmersiveToggleButton
           containerRef={chatRootRef}
           isImmersive={isImmersive}

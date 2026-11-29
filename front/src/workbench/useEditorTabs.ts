@@ -1155,16 +1155,23 @@ export function useEditorTabs({ botAlias, client, scopeKey = "", structureOnly =
     closeGroupTabs(paths.slice(index + 1), groupId);
   }
 
-  async function reopenLastClosedTab() {
+  async function reopenClosedTab(path: string) {
     if (structureOnly || !canWriteFiles) {
       return;
     }
-    const target = closedTabsRef.current[0];
+    const target = closedTabsRef.current.find((item) => item.path === path);
     if (!target) {
       return;
     }
-    setClosedTabs((current) => current.slice(1));
+    setClosedTabs((current) => current.filter((item) => item.path !== path));
     await restoreFromSnapshot([target], target.path, { append: true });
+  }
+
+  async function reopenLastClosedTab() {
+    const target = closedTabsRef.current[0];
+    if (target) {
+      await reopenClosedTab(target.path);
+    }
   }
 
   function syncRenamedPath(oldPath: string, nextPath: string) {
@@ -1370,6 +1377,7 @@ export function useEditorTabs({ botAlias, client, scopeKey = "", structureOnly =
     closeOtherTabs,
     closeTabsToRight,
     reopenLastClosedTab,
+    reopenClosedTab,
     syncRenamedPath,
   };
 }

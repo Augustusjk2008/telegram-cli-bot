@@ -42,6 +42,8 @@ type Props = {
   onToggleFavorite?: () => void;
   favorite?: boolean;
   canContinue?: boolean;
+  /** Passed to the final answer's action row: an answer that is no longer the latest keeps it quiet. */
+  quietActions?: boolean;
   contextUsage?: ChatMessageContextUsage;
   endlessContinueCount?: number;
   endlessActive?: boolean;
@@ -608,6 +610,7 @@ export function CliTranscript({
   onToggleFavorite,
   favorite = false,
   canContinue = false,
+  quietActions = false,
   contextUsage,
   endlessContinueCount,
   endlessActive = false,
@@ -828,6 +831,7 @@ export function CliTranscript({
               readAloudText={state === "done" ? visibleResultText : undefined}
               translationControl={translationControl}
               canContinue={canContinue}
+              quiet={quietActions}
               contextUsage={contextUsage}
               endlessContinueCount={endlessContinueCount}
               favorite={favorite}

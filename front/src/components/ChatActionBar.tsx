@@ -19,6 +19,8 @@ type Props = {
   embedded?: boolean;
   focused?: boolean;
   onToggleFocus?: () => void;
+  /** Standalone (portrait) chat: hides the surrounding chrome. Leaving it is the floating button's job. */
+  onEnterImmersive?: () => void;
   splitViewAvailable?: boolean;
   splitView?: boolean;
   onToggleSplitView?: () => void;
@@ -140,6 +142,7 @@ export function ChatActionBar({
   embedded = false,
   focused = false,
   onToggleFocus,
+  onEnterImmersive,
   splitViewAvailable = false,
   splitView = false,
   onToggleSplitView,
@@ -270,6 +273,11 @@ export function ChatActionBar({
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--workbench-hover-bg)]"
             >
               {focused ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            </button>
+          ) : null}
+          {onEnterImmersive ? (
+            <button type="button" aria-label="进入沉浸模式" title="进入沉浸模式" onClick={onEnterImmersive} className={iconButtonClassName}>
+              <Maximize2 className="h-4 w-4" />
             </button>
           ) : null}
         </div>
@@ -403,6 +411,11 @@ export function ChatActionBar({
               className={iconButtonClassName}
             >
               {focused ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            </button>
+          ) : null}
+          {onEnterImmersive ? (
+            <button type="button" aria-label="进入沉浸模式" title="进入沉浸模式" onClick={onEnterImmersive} className={iconButtonClassName}>
+              <Maximize2 className="h-4 w-4" />
             </button>
           ) : null}
         </div>

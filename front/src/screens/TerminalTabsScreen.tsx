@@ -122,6 +122,18 @@ export function TerminalTabsScreen({
   }, [closingTabId, disabledReason, terminal]);
 
   const activeTab = visibleTabs.find((tab) => tab.id === terminal.activeTabId);
+  const activeTabId = activeTab?.id || "";
+  // The idle tab starts in place under its own owner, in the directory it last ran in.
+  const startActiveTerminal = useCallback(async () => {
+    if (disabledReason) {
+      return;
+    }
+    if (activeTabId) {
+      await terminal.restartTab(activeTabId, preferredWorkingDir);
+      return;
+    }
+    await createTerminal();
+  }, [activeTabId, createTerminal, disabledReason, preferredWorkingDir, terminal]);
   const sourceBot = activeTab?.botAlias || activeTab?.terminalActionBotAlias || activeTab?.sourceBotAlias;
 
   useEffect(() => {
@@ -339,6 +351,7 @@ export function TerminalTabsScreen({
               embedded={embedded}
               sourceNavigation={activeTab && (!sourceBot || sourceBot === botAlias) ? sourceNavigation : undefined}
               onToggleImmersive={onToggleImmersive}
+              onStartTerminal={startActiveTerminal}
               onAcceptPendingWorkingDir={onAcceptPendingWorkingDir}
               onCancelPendingWorkingDir={onCancelPendingWorkingDir}
               onWorkbenchStatusChange={onWorkbenchStatusChange}

@@ -21,11 +21,11 @@ import "./UsagePanel.css";
 
 export type UsagePanelProvider = "codex" | "claude";
 
-const USAGE_PROVIDERS: readonly UsagePanelProvider[] = ["codex", "claude"];
+const USAGE_PROVIDERS: readonly UsagePanelProvider[] = ["claude", "codex"];
 
 const USAGE_PROVIDER_LABELS: Record<UsagePanelProvider, string> = {
-  codex: "Codex",
   claude: "Claude",
+  codex: "Codex",
 };
 
 type UsagePanelProps = {
@@ -1626,7 +1626,7 @@ export function UsagePanel({ client, provider, onProviderChange, refreshKey = 0 
               type="button"
               disabled={transferAction !== null || !exportRange}
               title={exportRange
-                ? `导出当前查询范围（${exportRange.startDate} 至 ${exportRange.endDate}）内的 Codex 与 Claude 额度样本，在其他设备导入后合并为同一条曲线`
+                ? `导出当前查询范围（${exportRange.startDate} 至 ${exportRange.endDate}）内的 Claude 与 Codex 额度样本，在其他设备导入后合并为同一条曲线`
                 : "查询完成后可导出当前时间范围内的额度样本"}
               onClick={() => {
                 if (exportRange) void exportSamples(exportRange);

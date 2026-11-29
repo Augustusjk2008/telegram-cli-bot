@@ -692,8 +692,30 @@
 .editor-empty-state {
   position: relative;
   isolation: isolate;
-  overflow: hidden;
   background: transparent;
+}
+
+.editor-empty-card {
+  width: min(100%, 320px);
+  padding: 14px 10px 10px;
+}
+
+.editor-empty-action {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px;
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  text-align: left;
+}
+
+button.editor-empty-action:hover {
+  background: var(--workbench-hover-bg);
+  color: var(--text);
 }
 
 /* Orbit desktop: floating glass islands over the theme canvas. */

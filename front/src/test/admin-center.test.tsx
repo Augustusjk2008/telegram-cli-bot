@@ -337,14 +337,19 @@ function usageStat(article: HTMLElement, term: string) {
   return within(article).getByText(term, { selector: "dt" }).nextElementSibling;
 }
 
-// Codex is the default provider on the Usage page.
-async function openCodexUsageTab(user: ReturnType<typeof userEvent.setup>) {
+// Claude is the default provider on the Usage page.
+async function openUsageTab(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByText("用户权限");
   await user.click(screen.getByRole("tab", { name: "Usage" }));
   await screen.findByRole("heading", { name: "Usage", level: 2 });
 }
 
-test("Usage 页面切换到 Claude 后复用采集设置", async () => {
+async function openCodexUsageTab(user: ReturnType<typeof userEvent.setup>) {
+  await openUsageTab(user);
+  await user.click(screen.getByRole("tab", { name: "Codex" }));
+}
+
+test("Usage 页面默认显示 Claude 并复用采集设置", async () => {
   const user = userEvent.setup();
   const client = createAdminClient();
   const getConfig = vi.spyOn(client, "getClaudeUsageConfig");
@@ -352,9 +357,9 @@ test("Usage 页面切换到 Claude 后复用采集设置", async () => {
   const updateConfig = vi.spyOn(client, "updateClaudeUsageConfig");
 
   render(<AdminCenterScreen client={client} onClose={() => undefined} initialBots={[]} />);
-  await openCodexUsageTab(user);
-  await user.click(screen.getByRole("tab", { name: "Claude" }));
+  await openUsageTab(user);
 
+  expect(screen.getByRole("tab", { name: "Claude" })).toHaveAttribute("aria-selected", "true");
   expect(await screen.findByRole("heading", { name: "Claude 剩余额度趋势" })).toBeInTheDocument();
   expect(getConfig).toHaveBeenCalledTimes(1);
   expect(getStats).toHaveBeenCalledTimes(1);
@@ -364,7 +369,7 @@ test("Usage 页面切换到 Claude 后复用采集设置", async () => {
   await waitFor(() => expect(updateConfig).toHaveBeenCalledWith({ enabled: true }));
 });
 
-test("Usage 页面合并 Codex 与 Claude，切换后丢弃旧响应并在刷新后保留选择", async () => {
+test("Usage 页面合并 Claude 与 Codex，切换后丢弃旧响应并在刷新后保留选择", async () => {
   const user = userEvent.setup();
   const client = createAdminClient();
   const codexStats = await client.getCodexUsageStats();
@@ -375,9 +380,12 @@ test("Usage 页面合并 Codex 与 Claude，切换后丢弃旧响应并在刷新
   const getClaudeConfig = vi.spyOn(client, "getClaudeUsageConfig");
 
   render(<AdminCenterScreen client={client} onClose={() => undefined} initialBots={[]} />);
-  await openCodexUsageTab(user);
+  await openUsageTab(user);
   expect(screen.queryByRole("tab", { name: /额度/ })).not.toBeInTheDocument();
-  expect(screen.getByRole("tab", { name: "Codex" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "Claude" })).toHaveAttribute("aria-selected", "true");
+  expect(getCodexStats).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("tab", { name: "Codex" }));
   await waitFor(() => expect(getCodexStats).toHaveBeenCalledTimes(1));
 
   await user.click(screen.getByRole("tab", { name: "Claude" }));
@@ -386,12 +394,13 @@ test("Usage 页面合并 Codex 与 Claude，切换后丢弃旧响应并在刷新
   expect(usageHeroValue("88%")).toBeInTheDocument();
   expect(usageHeroValue("92%")).not.toBeInTheDocument();
 
+  const configLoadsBeforeRefresh = getClaudeConfig.mock.calls.length;
   await user.click(screen.getByRole("button", { name: "刷新" }));
-  await waitFor(() => expect(getClaudeConfig).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(getClaudeConfig).toHaveBeenCalledTimes(configLoadsBeforeRefresh + 1));
   expect(screen.getByRole("tab", { name: "Claude" })).toHaveAttribute("aria-selected", "true");
 
   screen.getByRole("tab", { name: "Claude" }).focus();
-  await user.keyboard("{ArrowLeft}");
+  await user.keyboard("{ArrowRight}");
   expect(screen.getByRole("tab", { name: "Codex" })).toHaveFocus();
   expect(await screen.findByRole("heading", { name: "Codex 剩余额度趋势" })).toBeInTheDocument();
 });
@@ -424,7 +433,7 @@ test("Usage 页面导入其他设备的额度样本后重载曲线，并可移�
   expect(getCodexStats).toHaveBeenCalledTimes(1);
 
   await user.upload(input, file);
-  expect(await screen.findByText("已合并 3 条额度样本（Codex 2，Claude 1）；跳过 1 条已存在。")).toBeInTheDocument();
+  expect(await screen.findByText("已合并 3 条额度样本（Claude 1，Codex 2）；跳过 1 条已存在。")).toBeInTheDocument();
   expect(importSamples).toHaveBeenLastCalledWith(file);
   await waitFor(() => expect(getCodexStats).toHaveBeenCalledTimes(2));
 
@@ -897,6 +906,9 @@ test("Cost 页面在 Usage 右侧，切换维度只在本地重算，粒度与�
 
   await user.click(screen.getByRole("button", { name: "按模型" }));
   expect(screen.getByRole("heading", { name: "按模型排行" })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Claude" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("list", { name: "模型图例" })).toHaveTextContent("claude-fable-5-2");
+  await user.click(screen.getByRole("tab", { name: "Codex" }));
   expect(screen.getByRole("list", { name: "模型图例" })).toHaveTextContent("gpt-6-sol");
   await user.click(screen.getByRole("tab", { name: "Claude" }));
   expect(screen.getByRole("list", { name: "模型图例" })).toHaveTextContent("claude-fable-5-2");

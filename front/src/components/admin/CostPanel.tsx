@@ -29,8 +29,8 @@ type CostPanelProps = {
   refreshKey?: number;
 };
 
-const PROVIDERS: readonly CostStatsProvider[] = ["codex", "claude"];
-const PROVIDER_LABELS: Record<CostStatsProvider, string> = { codex: "Codex", claude: "Claude" };
+const PROVIDERS: readonly CostStatsProvider[] = ["claude", "codex"];
+const PROVIDER_LABELS: Record<CostStatsProvider, string> = { claude: "Claude", codex: "Codex" };
 
 type QuickRangeKey = "today" | "7d" | "30d" | "90d" | "all";
 const QUICK_RANGES: readonly { key: QuickRangeKey; label: string; days: number | null }[] = [
@@ -385,7 +385,7 @@ function CostRanking({ view, currency, dimensionLabel }: { view: CostView; curre
 /* ------------------------------------------------------------------ panel */
 
 export function CostPanel({ client, refreshKey = 0 }: CostPanelProps) {
-  const [provider, setProvider] = useState<CostStatsProvider>("codex");
+  const [provider, setProvider] = useState<CostStatsProvider>("claude");
   const [dimension, setDimension] = useState<CostGroupDimension>("user");
   const [granularity, setGranularity] = useState<GranularityChoice>("auto");
   const [config, setConfig] = useState<CostStatsConfig | null>(null);

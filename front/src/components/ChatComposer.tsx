@@ -549,7 +549,7 @@ export function ChatComposer({
   ) : null;
 
   return (
-    <div data-testid="chat-composer-root" data-pulse={pulse ? "true" : "false"} className={shellClassName}>
+    <div data-testid="chat-composer-root" data-layout={mobileLayout ? "mobile" : undefined} data-pulse={pulse ? "true" : "false"} className={shellClassName}>
       {attachments.length > 0 || uploadingAttachments ? (
         <div className="chat-composer-attachments mb-1.5 flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] px-2 py-1.5">
           {attachments.map((attachment) => (

@@ -151,6 +151,37 @@ test("重复执行同一快捷命令会复用原终端", async () => {
   expect(screen.getAllByRole("tab")).toHaveLength(2);
 });
 
+test("未启动的终端在原选项卡内启动，不另开选项卡", async () => {
+  localStorage.setItem("web-terminal-tabs:v1", JSON.stringify([
+    { id: "tab-a", ownerId: "owner-a", title: "终端 1", cwd: "", shell: "auto" },
+  ]));
+  const createTerminalSession = vi.fn(async () => snapshot());
+  const client = {
+    getTerminalSession: vi.fn(async () => ({ ...snapshot(), cwd: "" })),
+    getTerminalActionsConfig: vi.fn(async () => actionsConfig),
+    createTerminalSession,
+    closeTerminalSession: vi.fn(),
+  } as unknown as WebBotClient;
+
+  render(
+    <PersistentTerminalProvider client={client}>
+      <TerminalTabsScreen
+        authToken="token"
+        botAlias="repo"
+        client={client}
+        isVisible
+        preferredWorkingDir="C:/workspace"
+      />
+    </PersistentTerminalProvider>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "启动终端" }));
+
+  // Same owner, and the Bot workspace because this tab has no directory of its own yet.
+  await waitFor(() => expect(createTerminalSession).toHaveBeenCalledWith("owner-a", "C:/workspace", "auto"));
+  expect(screen.getAllByRole("tab")).toHaveLength(1);
+});
+
 test("手机终端在两行内提供常用控制键", async () => {
   const sendControl = vi.fn();
   terminalSessionMock.create.mockImplementation((_container: HTMLElement, options: { onOpen?: () => void }) => ({

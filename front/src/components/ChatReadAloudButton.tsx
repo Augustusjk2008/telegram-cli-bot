@@ -7,7 +7,7 @@ import {
 
 export const ReadAloudContext = createContext({ scope: "", enabled: true });
 
-const buttonClass = "inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] text-[var(--muted)] hover:border-[var(--workbench-hover-border)] hover:bg-[var(--workbench-hover-bg)] hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50";
+const buttonClass = "chat-answer-action chat-answer-quietable inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] text-[var(--muted)] hover:border-[var(--workbench-hover-border)] hover:bg-[var(--workbench-hover-bg)] hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50";
 
 export function ChatReadAloudButton({ text }: { text: string }) {
   const { scope, enabled } = useContext(ReadAloudContext);
@@ -37,6 +37,8 @@ export function ChatReadAloudButton({ text }: { text: string }) {
         aria-label={label}
         title={label}
         disabled={!supported || !enabled || state.status === "loading"}
+        // Playback controls stay in sight on an answer whose other actions are hidden.
+        data-keep={active ? "true" : undefined}
         className={buttonClass}
         onClick={() => {
           if (state.status === "playing") pauseReadAloud(owner.current);
@@ -49,7 +51,7 @@ export function ChatReadAloudButton({ text }: { text: string }) {
             : <Volume2 aria-hidden="true" className="h-3.5 w-3.5" />}
       </button>
       {active ? (
-        <button type="button" aria-label="停止朗读" title="停止朗读" className={buttonClass} onClick={() => stopReadAloud(owner.current)}>
+        <button type="button" aria-label="停止朗读" title="停止朗读" data-keep="true" className={buttonClass} onClick={() => stopReadAloud(owner.current)}>
           <Square aria-hidden="true" className="h-3.5 w-3.5" />
         </button>
       ) : null}

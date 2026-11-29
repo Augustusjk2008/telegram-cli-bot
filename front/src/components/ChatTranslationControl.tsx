@@ -50,6 +50,8 @@ export function ChatTranslationControl({ item, onChange, onRetry }: {
         title={tooltip}
         aria-pressed={translated}
         disabled={(!available && !canRetry) || retrying}
+        // A translation in use or under way is state, so it stays in sight on a quiet message row.
+        data-keep={translated || translation.status === "pending" || retrying ? "true" : undefined}
         onClick={() => {
           if (canRetry && onRetry) {
             setRetrying(true);
@@ -58,7 +60,7 @@ export function ChatTranslationControl({ item, onChange, onRetry }: {
             onChange(translated ? "original" : "translated");
           }
         }}
-        className={`inline-flex h-6 w-6 items-center justify-center rounded-md border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 ${translated
+        className={`chat-answer-action chat-answer-quietable inline-flex h-6 w-6 items-center justify-center rounded-md border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 ${translated
           ? "border-[var(--accent-outline)] bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--workbench-hover-bg)]"
           : "border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] text-[var(--muted)] hover:border-[var(--workbench-hover-border)] hover:bg-[var(--workbench-hover-bg)] hover:text-[var(--text)]"}`}
       >

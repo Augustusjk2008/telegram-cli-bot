@@ -64,6 +64,11 @@ type Props = {
   onCloseOthers: (path: string) => void;
   onCloseTabsToRight: (path: string) => void;
   onReopenLastClosed: () => void | Promise<void>;
+  /** Recently closed files offered by the empty state, newest first. */
+  recentlyClosedPaths?: string[];
+  onReopenClosed?: (path: string) => void;
+  onQuickOpen?: () => void;
+  onOpenSearch?: () => void;
   onRevealInTree: (path: string) => void | Promise<void>;
   onSwitchFileView?: (path: string, view: "preview" | "edit") => void | Promise<void>;
   onApplyHostEffects?: (effects: HostEffect[], pluginId?: string) => Promise<void> | void;
@@ -101,6 +106,24 @@ export function buildEditorBreadcrumb(tab: EditorTab) {
     return [...splitBreadcrumbPath(tab.sourcePath || tab.basename), "预览"];
   }
   return splitBreadcrumbPath(tab.path);
+}
+
+/** One row of the empty-editor card: a button when the workbench can run it, a plain hint otherwise. */
+function EmptyStateAction({ label, shortcut, onRun }: { label: string; shortcut: string; onRun?: () => void }) {
+  const content = (
+    <>
+      <span>{label}</span>
+      <kbd className="orbit-kbd ml-auto">{shortcut}</kbd>
+    </>
+  );
+  if (!onRun) {
+    return <p className="editor-empty-action text-[13px]">{content}</p>;
+  }
+  return (
+    <button type="button" onClick={onRun} className="editor-empty-action text-[13px]">
+      {content}
+    </button>
+  );
 }
 
 function PluginViewLoading() {
@@ -161,6 +184,10 @@ export function EditorPane({
   onCloseOthers,
   onCloseTabsToRight,
   onReopenLastClosed,
+  recentlyClosedPaths = [],
+  onReopenClosed,
+  onQuickOpen,
+  onOpenSearch,
   onRevealInTree,
   onSwitchFileView,
   onApplyHostEffects,
@@ -425,7 +452,7 @@ export function EditorPane({
     return (
       <div
         data-testid="editor-empty-state"
-        className="editor-empty-state relative flex h-full min-h-0 items-end justify-start p-5 text-sm text-[var(--muted)]"
+        className="editor-empty-state relative flex h-full min-h-0 overflow-auto p-5 text-sm text-[var(--muted)]"
       >
         {focused ? (
           <button
@@ -438,17 +465,41 @@ export function EditorPane({
             <Minimize2 className="h-4 w-4" />
           </button>
         ) : null}
-        <div className="orbit-window-card">
-          <p className="text-[13px] font-semibold text-[var(--text)]">未打开文件</p>
+        {/* Auto margins centre the card and keep its top reachable when the pane is shorter than the card. */}
+        <div className="orbit-window-card editor-empty-card m-auto">
+          <p className="px-2 text-[13px] font-semibold text-[var(--text)]">未打开文件</p>
           {remotePlatform ? (
             // The workbench disables both shortcuts in remote workspaces.
-            <p>快速打开文件和全文搜索在远程工作区中不可用</p>
+            <p className="px-2">快速打开文件和全文搜索在远程工作区中不可用</p>
           ) : (
-            <>
-              <p className="flex items-center justify-between gap-6"><span>快速打开文件</span><kbd className="orbit-kbd">Ctrl+P</kbd></p>
-              <p className="flex items-center justify-between gap-6"><span>全文搜索</span><kbd className="orbit-kbd">Ctrl+Shift+F</kbd></p>
-            </>
+            <div className="grid gap-0.5">
+              <EmptyStateAction label="快速打开文件" shortcut="Ctrl+P" onRun={onQuickOpen} />
+              <EmptyStateAction label="全文搜索" shortcut="Ctrl+Shift+F" onRun={onOpenSearch} />
+            </div>
           )}
+          {onReopenClosed && recentlyClosedPaths.length > 0 ? (
+            <div className="grid gap-0.5 border-t border-[var(--hairline)] pt-2.5">
+              <p className="px-2 text-[11px] font-medium text-[var(--muted)]">最近关闭</p>
+              {recentlyClosedPaths.map((path) => {
+                const parts = splitBreadcrumbPath(path);
+                const name = parts[parts.length - 1] || path;
+                const directory = parts.slice(0, -1).join("/");
+                return (
+                  <button
+                    key={path}
+                    type="button"
+                    title={path}
+                    aria-label={`重新打开 ${path}`}
+                    onClick={() => onReopenClosed(path)}
+                    className="editor-empty-action text-[13px]"
+                  >
+                    <span className="min-w-0 truncate text-[var(--text)]">{name}</span>
+                    {directory ? <span className="min-w-0 flex-1 truncate text-xs text-[var(--muted)]">{directory}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
       </div>
     );
