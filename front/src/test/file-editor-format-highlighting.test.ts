@@ -50,6 +50,8 @@ test("dotenv handles expansion, quoted hashes, multiline values and trailing com
   const state = await openFile("config\\.env.example", [
     'export URL="https://host/#anchor"',
     'RAW=abc#def # inline',
+    'EMPTY= \t# disabled',
+    'COLOR=#ffeecc',
     'MULTI="line one',
     '# still quoted ${ROOT}" # after quote',
     "NEXT='end'",
@@ -57,6 +59,7 @@ test("dotenv handles expansion, quoted hashes, multiline values and trailing com
   expectHighlights(state, [
     ["export", tags.keyword], ["URL", tags.propertyName], ['"https://host/#anchor"', tags.string],
     ["abc#def", tags.string], ["# inline", tags.comment], ["# still quoted ", tags.string],
+    ["# disabled", tags.comment], ["#ffeecc", tags.string],
     ["${ROOT}", tags.variableName], ["# after quote", tags.comment], ["NEXT", tags.propertyName],
   ]);
 });
@@ -64,6 +67,101 @@ test("dotenv handles expansion, quoted hashes, multiline values and trailing com
 test("literal quotes in nested Tcl braced words leave following commands in command mode", async () => {
   const sample = 'set pattern {[^"]+}\nset nested {before { " } after \\} }\nputs "done"';
   expectHighlights(await openFile("sample.tcl", sample), [["puts", tags.keyword], ['"done"', tags.string]]);
+});
+
+test("Tcl recognizes comments at command boundaries and follows escaped newlines", async () => {
+  const state = await openFile("build.tcl", [
+    "  #*** build settings",
+    "set color #ff00aa; # comment after a command",
+    "set other \\",
+    "  #literal",
+    "# continued \\",
+    "still a comment",
+    "# ends here \\\\",
+    "puts $color",
+  ].join("\n"));
+  expectHighlights(state, [
+    ["#*** build settings", tags.comment], ["#ff00aa", tags.string],
+    ["# comment after a command", tags.comment], ["#literal", tags.string],
+    ["still a comment", tags.comment], ["puts", tags.keyword],
+  ]);
+});
+
+test("Tcl distinguishes braced data from script bodies and stops comments at the enclosing brace", async () => {
+  const state = await openFile("colors.tcl", [
+    "set c {red;#ff0000}; puts done",
+    "if {1} {#*banner",
+    "  set x [# nested",
+    "    list item]; # end of body}; return $x",
+  ].join("\n"));
+  expectHighlights(state, [
+    ["{red;#ff0000}", tags.string], ["puts", tags.keyword], ["#*banner", tags.comment],
+    ["# nested", tags.comment], ["list", tags.keyword], ["# end of body", tags.comment],
+    ["return", tags.keyword],
+  ]);
+});
+
+test("Tcl highlights callbacks, switch arms, and if branch markers", async () => {
+  const state = await openFile("callbacks.tcl", [
+    "after 0 {# later", "  puts done}",
+    "switch -glob -- $name {", "  {two words} {# arm", "    incr count}", "  default {break}", "}",
+    "if {$a} then {list a} elseif {$b} {list b} else {list c}",
+  ].join("\n"));
+  expectHighlights(state, [
+    ["# later", tags.comment], ["puts", tags.keyword], ["# arm", tags.comment], ["incr", tags.keyword],
+    ["break", tags.keyword], ["then", tags.keyword], ["elseif", tags.keyword], ["else", tags.keyword],
+  ]);
+});
+
+test("Tcl switch parses quoted list patterns as data and quoted bodies as scripts", async () => {
+  const state = await openFile("switch.tcl", 'switch -- {[} { "[" {puts match} default "return other" }');
+  expectHighlights(state, [['"["', tags.string], ["puts", tags.keyword], ["return", tags.keyword]]);
+});
+
+test("Tcl highlights decoded switch scripts at their original source offsets", async () => {
+  const source = 'switch -- a { a "puts \\"x;#y\\"; incr n" default "# skip\\nreturn ok" }';
+  const state = await openFile("switch.tcl", source);
+  expectHighlights(state, [
+    ['\\"x;#y\\"', tags.string], ["incr", tags.keyword], ["# skip", tags.comment], ["return", tags.keyword],
+  ]);
+});
+
+test.each(["$a(foo;#bar)", "$(foo;#bar)"])("Tcl keeps the hash and semicolon inside %s", async name => {
+  const state = await openFile("lookup.tcl", "puts " + name + "; return done");
+  expectHighlights(state, [[name, tags.variableName], ["return", tags.keyword]]);
+});
+
+test("INI keeps indented continuation lines in the preceding option's value", async () => {
+  const state = await openFile("pytest.ini", [
+    "[pytest]", "  testpaths =", "    tests", "    examples/plugins",
+    "  markers =", "    # note", "    smoke: smoke tests", "", "  addopts = -q",
+    "[another]", "\tpatterns =", "  !keep.txt", "\tkey = value",
+  ].join("\n"));
+  expectHighlights(state, [
+    ["tests", tags.string], ["examples/plugins", tags.string], ["markers", tags.propertyName],
+    ["# note", tags.comment], ["smoke: smoke tests", tags.string],
+    ["addopts", tags.propertyName], ["!keep.txt", tags.string], ["key", tags.propertyName],
+  ]);
+});
+
+test.each(["", " \t "])("systemd backslash continuation skips comments and ends at a blank line (%j)", async blank => {
+  const state = await openFile("example.service", [
+    "[Service]", "ExecStart=/bin/program \\", "# note", "  --flag=value \\",
+    blank, "  WorkingDirectory=/srv",
+  ].join("\n"));
+  expectHighlights(state, [["--flag=value \\", tags.string], ["WorkingDirectory", tags.propertyName]]);
+});
+
+test("VHDL distinguishes attributes, qualified expressions and character literals", async () => {
+  const state = await openFile("logic.vhd", [
+    "if data'length > 0 then", "  flag <= std_logic'('1');", "  ch <= '(';", "  n := cfg'X'length;",
+    "  clk <= force 'H';", "  clk <= FORCE '0';", "end if;",
+  ].join("\n"));
+  expectHighlights(state, [
+    ["'length", tags.attributeName], ["0", tags.number], ["then", tags.keyword],
+    ["'1'", tags.character], ["'('", tags.character], ["'X'length", tags.attributeName],
+    ["'H'", tags.character], ["'0'", tags.character],
+  ]);
 });
 
 test("JSONC handles both comment forms and trailing commas while ordinary JSON stays strict", async () => {

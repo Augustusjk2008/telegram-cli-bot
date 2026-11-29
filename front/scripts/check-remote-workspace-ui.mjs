@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildParserFile } from "@lezer/generator";
 import { build } from "esbuild";
 import { chromium } from "@playwright/test";
 
@@ -12,6 +13,14 @@ const result = await build({
   absWorkingDir: root, bundle: true, write: false, format: "iife", jsx: "automatic",
   loader: { ".css": "empty" },
   plugins: [{
+    name: "lezer",
+    setup(bundler) {
+      bundler.onLoad({ filter: /\.grammar$/ }, async ({ path: fileName }) => ({
+        contents: buildParserFile(await readFile(fileName, "utf8"), { fileName }).parser,
+        resolveDir: path.dirname(fileName),
+      }));
+    },
+  }, {
     name: "asset-url-fixture",
     setup(bundler) {
       bundler.onResolve({ filter: /\?url$/ }, (args) => ({ path: args.path, namespace: "asset-url-fixture" }));

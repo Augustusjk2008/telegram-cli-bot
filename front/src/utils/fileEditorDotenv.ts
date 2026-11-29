@@ -2,6 +2,7 @@ import { simpleMode, type Rule } from "@codemirror/legacy-modes/mode/simple-mode
 
 const space: Rule = { regex: /[ \t]+/ };
 const comment: Rule = { regex: /#.*/, token: "comment" };
+const trailingComment: Rule = { regex: /([ \t]+)(#.*)/, token: ["", "comment"] };
 const variable: Rule = { regex: /\$\{[\w.]+(?::-[^}]*)?\}/, token: "variableName" };
 // A quoted value can span lines. All other states start a fresh binding on the next line.
 const nextBinding: Rule = { sol: true, regex: /(?:)/, next: "start" };
@@ -14,14 +15,14 @@ export const dotenv = simpleMode({
   ],
   assignment: [nextBinding, space, comment, { regex: /=/, token: "operator", next: "value" }],
   value: [
-    nextBinding, space,
+    nextBinding, trailingComment, space,
     { regex: /"/, token: "string", next: "doubleQuoted" },
     { regex: /'/, token: "string", next: "singleQuoted" },
     { regex: /(?:)/, next: "unquoted" },
   ],
   unquoted: [
     nextBinding, variable,
-    { regex: /([ \t]+)(#.*)/, token: ["", "comment"] },
+    trailingComment,
     { regex: /[^\s$]+|[ \t]+|\$/, token: "string" },
   ],
   doubleQuoted: [

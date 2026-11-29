@@ -91,12 +91,14 @@ export async function loadFileEditorExtensions(path: string): Promise<Extension[
       return streamExtensions((await import("./fileEditorDotenv")).dotenv);
     case "toml":
       return streamExtensions((await import("@codemirror/legacy-modes/mode/toml")).toml);
-    case "ini":
-      return streamExtensions((await import("./fileEditorIni")).ini);
+    case "ini": {
+      const { ini, systemdUnit } = await import("./fileEditorIni");
+      return streamExtensions(path.toLowerCase().endsWith(".service") ? systemdUnit : ini);
+    }
     case "tcl":
       return streamExtensions((await import("./fileEditorTcl")).tcl);
     case "vhdl":
-      return streamExtensions((await import("@codemirror/legacy-modes/mode/vhdl")).vhdl);
+      return streamExtensions((await import("./fileEditorVhdl")).vhdl);
     case "bat":
       return streamExtensions((await import("./fileEditorBatch")).batch);
     case "shellscript":
