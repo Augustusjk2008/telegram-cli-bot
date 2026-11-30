@@ -19,6 +19,10 @@ $script:ArtifactsRoot = Join-Path $script:PortableRoot "artifacts"
 $script:DownloadsRoot = Join-Path $script:PortableRoot "downloads"
 $script:FrontDir = Join-Path $script:RepoRoot "front"
 $script:VersionFile = Join-Path $script:RepoRoot "VERSION"
+# The portable frontend is built with root-path assets into a private directory so front/dist,
+# which the local host serves, is never replaced. -SkipFrontBuild uses front/dist as is.
+$script:FrontDistDir = Join-Path $script:FrontDir "dist"
+$script:OwnsFrontDistDir = $false
 $script:PackageBaseName = "orbit-safe-claw"
 $script:NodeVersion = "22.17.1"
 $script:RequiredReleaseLegalFiles = @(
@@ -66,21 +70,47 @@ function Invoke-CheckedCommand {
     }
 }
 
+function Invoke-WithFrontEnvironment {
+    param(
+        [hashtable]$Variables,
+        [scriptblock]$Action
+    )
+
+    $originalValues = @{}
+    foreach ($name in $Variables.Keys) {
+        $originalValues[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
+        [Environment]::SetEnvironmentVariable($name, $Variables[$name], "Process")
+    }
+    try {
+        & $Action
+    } finally {
+        foreach ($name in $originalValues.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $originalValues[$name], "Process")
+        }
+    }
+}
+
 function Invoke-FrontDistAssetCheck {
     Write-Step "校验前端构建资源路径"
-    Invoke-CheckedCommand -FilePath "node" -Arguments @("scripts/verify-build-assets.mjs") -FailureMessage "前端构建资源路径校验失败" -WorkingDirectory $script:FrontDir
+    Invoke-WithFrontEnvironment -Variables @{ TCB_FRONT_DIST_DIR = $script:FrontDistDir } -Action {
+        Invoke-CheckedCommand -FilePath "node" -Arguments @("scripts/verify-build-assets.mjs") -FailureMessage "前端构建资源路径校验失败" -WorkingDirectory $script:FrontDir
+    }
 }
 
 function Invoke-PortableFrontBuild {
     Write-Step "构建前端（绿色版根路径资源）"
-    $originalValue = [Environment]::GetEnvironmentVariable("TCB_FRONT_BUILD_ROOT_BASE", "Process")
-    try {
-        [Environment]::SetEnvironmentVariable("TCB_FRONT_BUILD_ROOT_BASE", "1", "Process")
+    $script:FrontDistDir = Join-Path $script:StageRoot ("frontend-{0}" -f [Guid]::NewGuid().ToString("N"))
+    $script:OwnsFrontDistDir = $true
+    Invoke-WithFrontEnvironment -Variables @{ TCB_FRONT_BUILD_ROOT_BASE = "1"; TCB_FRONT_DIST_DIR = $script:FrontDistDir } -Action {
         Invoke-CheckedCommand -FilePath "npm.cmd" -Arguments @("run", "build") -FailureMessage "前端构建失败" -WorkingDirectory $script:FrontDir
-    } finally {
-        [Environment]::SetEnvironmentVariable("TCB_FRONT_BUILD_ROOT_BASE", $originalValue, "Process")
     }
     Invoke-FrontDistAssetCheck
+}
+
+function Remove-PortableFrontDist {
+    if ($script:OwnsFrontDistDir -and (Test-Path -LiteralPath $script:FrontDistDir)) {
+        Remove-Item -LiteralPath $script:FrontDistDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Get-AppVersion {
@@ -227,9 +257,9 @@ function Copy-WorktreeFiles {
         Copy-Item -LiteralPath $sourcePath -Destination $destinationPath -Force -Recurse
     }
 
-    $frontDist = Join-Path $script:FrontDir "dist"
+    $frontDist = $script:FrontDistDir
     if (-not (Test-Path -LiteralPath $frontDist)) {
-        throw "未找到 front/dist。"
+        throw "未找到前端构建产物: $frontDist"
     }
     $frontDistTarget = Join-Path $DestinationRoot "front\dist"
     if (Test-Path -LiteralPath $frontDistTarget) {
@@ -966,12 +996,15 @@ try {
         Remove-PortableStageDirectory -Path $packageRoot
     }
 
+    Remove-PortableFrontDist
+
     Write-Host ""
     if (Test-Path -LiteralPath $packageRoot) {
         Write-Host ("[完成] 绿色包目录: {0}" -f $packageRoot) -ForegroundColor Green
     }
     Write-Host ("[完成] ZIP: {0}" -f $artifactPath) -ForegroundColor Green
 } catch {
+    Remove-PortableFrontDist
     Write-Host ("[错误] {0}" -f $_.Exception.Message) -ForegroundColor Red
     exit 1
 }

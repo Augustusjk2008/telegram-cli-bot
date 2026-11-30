@@ -9,18 +9,23 @@ param(
     [switch]$RunChecks,
     [switch]$AllowDirtyWorktree,
     [switch]$AutoConfirmDirtyWorktree,
+    [Parameter(DontShow = $true)]
     [switch]$SkipWindowsPortable
 )
 
 $ErrorActionPreference = "Stop"
 
+if ($SkipWindowsPortable) {
+    Write-Host "[信息] -SkipWindowsPortable 已弃用：发布脚本不再打包绿色版，绿色版请使用 publish-portable.ps1。"
+}
+
 $script:ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $script:RepoRoot = Split-Path -Parent $script:ScriptDir
 $script:ArtifactsDir = Join-Path $script:ScriptDir "artifacts"
 $script:StageRoot = Join-Path $script:ScriptDir "stage"
-$script:PortableBuildScript = Join-Path $script:ScriptDir "portable-win\build-portable.ps1"
 $script:FrontDir = Join-Path $script:RepoRoot "front"
 $script:VersionFile = Join-Path $script:RepoRoot "VERSION"
+$script:ReleaseDist = ""
 $script:PackageBaseName = "orbit-safe-claw"
 $script:ReleaseLegalVerifier = Join-Path $script:RepoRoot "scripts\verify_release_legal_files.py"
 $script:RequiredReleaseLegalFiles = @(
@@ -356,32 +361,44 @@ function Invoke-ReleasePrepChecks {
     ) -FailureMessage "前端 lint 失败" -WorkingDirectory $script:FrontDir
 }
 
-function Invoke-FrontBuild {
-    param([string]$StepMessage = "构建前端")
+function Invoke-WithFrontEnvironment {
+    param(
+        [hashtable]$Variables,
+        [scriptblock]$Action
+    )
 
-    Write-Step $StepMessage
-    Invoke-CheckedCommand -FilePath "npm.cmd" -Arguments @("run", "build") -FailureMessage "前端构建失败" -WorkingDirectory $script:FrontDir
+    $originalValues = @{}
+    foreach ($name in $Variables.Keys) {
+        $originalValues[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
+        [Environment]::SetEnvironmentVariable($name, $Variables[$name], "Process")
+    }
+    try {
+        & $Action
+    } finally {
+        foreach ($name in $originalValues.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $originalValues[$name], "Process")
+        }
+    }
 }
 
 function Invoke-ReleaseFrontBuild {
     Write-Step "构建发布包前端"
-    $originalRootBase = [Environment]::GetEnvironmentVariable("TCB_FRONT_BUILD_ROOT_BASE", "Process")
-    try {
-        [Environment]::SetEnvironmentVariable("TCB_FRONT_BUILD_ROOT_BASE", "1", "Process")
+    Invoke-WithFrontEnvironment -Variables @{ TCB_FRONT_BUILD_ROOT_BASE = "1"; TCB_FRONT_DIST_DIR = $script:ReleaseDist } -Action {
         Invoke-CheckedCommand -FilePath "npm.cmd" -Arguments @("run", "build") -FailureMessage "前端构建失败" -WorkingDirectory $script:FrontDir
-    } finally {
-        [Environment]::SetEnvironmentVariable("TCB_FRONT_BUILD_ROOT_BASE", $originalRootBase, "Process")
+    }
+}
+
+function Remove-ReleaseFrontDist {
+    if ($script:ReleaseDist -and (Test-Path -LiteralPath $script:ReleaseDist)) {
+        Remove-Item -LiteralPath $script:ReleaseDist -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
 function Invoke-FrontDistAssetCheck {
     Write-Step "校验前端构建资源路径"
-    Invoke-CheckedCommand -FilePath "node" -Arguments @("scripts/verify-build-assets.mjs") -FailureMessage "前端构建资源路径校验失败" -WorkingDirectory $script:FrontDir
-}
-
-function Invoke-PostPortableFrontBuild {
-    Write-Info "Windows 绿色版构建会临时使用根路径资源，正在恢复本机前端构建产物。"
-    Invoke-FrontBuild -StepMessage "恢复本机前端构建产物"
+    Invoke-WithFrontEnvironment -Variables @{ TCB_FRONT_DIST_DIR = $script:ReleaseDist } -Action {
+        Invoke-CheckedCommand -FilePath "node" -Arguments @("scripts/verify-build-assets.mjs") -FailureMessage "前端构建资源路径校验失败" -WorkingDirectory $script:FrontDir
+    }
 }
 
 function Assert-ReleaseLegalFilesInStage {
@@ -421,7 +438,6 @@ function Assert-ReleaseArchivesContainLegalFiles {
         throw "未找到发布归档法律文件校验器: $($script:ReleaseLegalVerifier)"
     }
     $archivePaths = @(
-        $Archives.WindowsArchive,
         $Archives.WindowsInstallerArchive,
         $Archives.LinuxArchive,
         $Archives.MacOSArchive
@@ -449,9 +465,9 @@ function Copy-TrackedFilesToStage {
         Copy-Item -LiteralPath $sourcePath -Destination $destinationPath -Force
     }
 
-    $frontDist = Join-Path $script:FrontDir "dist"
-    if (-not (Test-Path -LiteralPath $frontDist)) {
-        throw "未找到 front/dist，请先完成前端构建。"
+    $frontDist = $script:ReleaseDist
+    if (-not $frontDist -or -not (Test-Path -LiteralPath $frontDist)) {
+        throw "未找到发布包前端构建产物，请先完成前端构建。"
     }
 
     $frontDistTarget = Join-Path $StageDir "front\dist"
@@ -557,7 +573,7 @@ function Assert-ReleaseUpdatePayloads {
     $commit = (Invoke-Git -Arguments @("rev-parse", "HEAD") -FailureMessage "读取待发布提交失败" | Out-String).Trim()
     $arguments = @((Join-Path $script:RepoRoot "scripts/update_package.py"), "verify", "--version", $Version, "--commit", $commit, "--source-root", $script:RepoRoot)
     if ($RequireClean) { $arguments += "--require-clean" }
-    foreach ($archive in @($Archives.WindowsArchive, $Archives.WindowsInstallerArchive, $Archives.LinuxArchive, $Archives.MacOSArchive)) {
+    foreach ($archive in @($Archives.WindowsInstallerArchive, $Archives.LinuxArchive, $Archives.MacOSArchive)) {
         if (-not [string]::IsNullOrWhiteSpace($archive)) { $arguments += $archive }
     }
     Invoke-CheckedCommand -FilePath "python" -Arguments $arguments -FailureMessage "发布产物版本、提交或文件完整性校验失败"
@@ -578,7 +594,7 @@ function New-Sha256File {
 function New-ArchiveChecksumFiles {
     param($Archives)
     $checksums = @()
-    foreach ($archive in @($Archives.WindowsArchive, $Archives.WindowsInstallerArchive, $Archives.LinuxArchive, $Archives.MacOSArchive)) {
+    foreach ($archive in @($Archives.WindowsInstallerArchive, $Archives.LinuxArchive, $Archives.MacOSArchive)) {
         $checksum = New-Sha256File -Path $archive
         if (-not [string]::IsNullOrWhiteSpace($checksum)) {
             $checksums += $checksum
@@ -590,8 +606,10 @@ function New-ArchiveChecksumFiles {
 function New-ReleaseArchives {
     param([string]$NormalizedVersion)
 
-    Reset-Directory -Path $script:ArtifactsDir
-    Reset-Directory -Path $script:StageRoot
+    # Portable archives are built by the separate publish-portable scripts into the same artifacts
+    # directory, so only this script's own files are replaced.
+    [void](New-Item -ItemType Directory -Path $script:ArtifactsDir -Force)
+    [void](New-Item -ItemType Directory -Path $script:StageRoot -Force)
 
     $identityJson = & python (Join-Path $script:RepoRoot "scripts/update_package.py") identity --source-root $script:RepoRoot
     if ($LASTEXITCODE -ne 0) { throw "无法固定构建源码身份。" }
@@ -600,40 +618,12 @@ function New-ReleaseArchives {
     $env:TCB_RELEASE_SOURCE_FINGERPRINT = $identity.fingerprint
 
     $stageDir = Join-Path $script:StageRoot ("snapshot-{0}" -f $NormalizedVersion)
-    [void](New-Item -ItemType Directory -Path $stageDir -Force)
+    Reset-Directory -Path $stageDir
     Copy-TrackedFilesToStage -StageDir $stageDir
 
-    $windowsPortableArchive = Join-Path $script:ArtifactsDir ("{0}-windows-x64-{1}.zip" -f $script:PackageBaseName, $NormalizedVersion)
     $windowsInstallerArchive = Join-Path $script:ArtifactsDir ("{0}-windows-x64-installer-{1}.zip" -f $script:PackageBaseName, $NormalizedVersion)
     $linuxArchive = Join-Path $script:ArtifactsDir ("{0}-linux-x64-{1}.tar.gz" -f $script:PackageBaseName, $NormalizedVersion)
     $macosArchive = Join-Path $script:ArtifactsDir ("{0}-macos-universal-{1}.tar.gz" -f $script:PackageBaseName, $NormalizedVersion)
-
-    if ($SkipWindowsPortable) {
-        Write-Info "已跳过 Windows 绿色版包"
-        $windowsPortableArchive = $null
-    } else {
-        Write-Step "创建 Windows 绿色版包"
-        $portableBuildSucceeded = $false
-        try {
-            Invoke-CheckedCommand -FilePath "powershell.exe" -Arguments @(
-                "-NoProfile",
-                "-ExecutionPolicy", "Bypass",
-                "-File", $script:PortableBuildScript,
-                "-PackageName", ("{0}-windows-x64-{1}" -f $script:PackageBaseName, $NormalizedVersion),
-                "-ArtifactPath", $windowsPortableArchive
-            ) -FailureMessage "创建 Windows 绿色版包失败"
-            $portableBuildSucceeded = $true
-        } finally {
-            try {
-                Invoke-PostPortableFrontBuild
-            } catch {
-                if ($portableBuildSucceeded) {
-                    throw
-                }
-                Write-Host ("[错误] 恢复本机前端构建产物失败: {0}" -f $_.Exception.Message) -ForegroundColor Red
-            }
-        }
-    }
 
     Write-Step "创建 Windows 安装版包"
     Write-DistributionMarker -Root $stageDir -PackageKind "installer" -Platform "windows-x64" -Version $NormalizedVersion
@@ -648,7 +638,6 @@ function New-ReleaseArchives {
     New-TarGzArchive -SourceDir $stageDir -DestinationFile $macosArchive
 
     return [pscustomobject]@{
-        WindowsArchive = $windowsPortableArchive
         WindowsInstallerArchive = $windowsInstallerArchive
         LinuxArchive = $linuxArchive
         MacOSArchive = $macosArchive
@@ -659,7 +648,6 @@ function Get-ReleaseArchivePaths {
     param([string]$NormalizedVersion)
 
     return [pscustomobject]@{
-        WindowsArchive = Join-Path $script:ArtifactsDir ("{0}-windows-x64-{1}.zip" -f $script:PackageBaseName, $NormalizedVersion)
         WindowsInstallerArchive = Join-Path $script:ArtifactsDir ("{0}-windows-x64-installer-{1}.zip" -f $script:PackageBaseName, $NormalizedVersion)
         LinuxArchive = Join-Path $script:ArtifactsDir ("{0}-linux-x64-{1}.tar.gz" -f $script:PackageBaseName, $NormalizedVersion)
         MacOSArchive = Join-Path $script:ArtifactsDir ("{0}-macos-universal-{1}.tar.gz" -f $script:PackageBaseName, $NormalizedVersion)
@@ -670,11 +658,6 @@ function Get-ExistingReleaseArchives {
     param([string]$NormalizedVersion)
 
     $archives = Get-ReleaseArchivePaths -NormalizedVersion $NormalizedVersion
-    if ($SkipWindowsPortable) {
-        $archives.WindowsArchive = $null
-    } elseif (-not (Test-Path -LiteralPath $archives.WindowsArchive)) {
-        throw "未找到 Windows 绿色版包: $($archives.WindowsArchive)"
-    }
     if (-not (Test-Path -LiteralPath $archives.WindowsInstallerArchive)) {
         throw "未找到 Windows 安装版包: $($archives.WindowsInstallerArchive)"
     }
@@ -756,7 +739,6 @@ function Publish-GitHubRelease {
     param(
         [string]$ReleaseTag,
         [string]$Repo,
-        [string]$WindowsArchive,
         [string]$WindowsInstallerArchive,
         [string]$LinuxArchive,
         [string]$MacOSArchive,
@@ -785,7 +767,6 @@ function Publish-GitHubRelease {
     Invoke-CheckedCommand -FilePath "git" -Arguments @("push", "origin", ("refs/tags/{0}" -f $ReleaseTag)) -FailureMessage "推送 tag 失败"
 
     $releaseAssets = @($WindowsInstallerArchive)
-    if ($WindowsArchive) { $releaseAssets += $WindowsArchive }
     $releaseAssets += @($ChecksumArchives | Where-Object { $_ -and (Split-Path -Leaf $_) -like "*-windows-x64-*" })
     $arguments = @((Join-Path $script:ScriptDir "publish_assets.py"), "--repo", $Repo, "--tag", $ReleaseTag)
     if ($ReleaseNotesFile) { $arguments += @("--notes-file", $ReleaseNotesFile) }
@@ -839,6 +820,8 @@ try {
             Write-Info "已跳过发布前测试检查。"
         }
 
+        [void](New-Item -ItemType Directory -Path $script:StageRoot -Force)
+        $script:ReleaseDist = Join-Path $script:StageRoot ("frontend-{0}" -f [Guid]::NewGuid().ToString("N"))
         Invoke-ReleaseFrontBuild
         Invoke-FrontDistAssetCheck
     } else {
@@ -863,11 +846,6 @@ try {
     Assert-ReleaseArchivesContainLegalFiles -Archives $archives
     Assert-ReleaseUpdatePayloads -Archives $archives -Version $normalizedVersion -RequireClean $shouldPublish
 
-    if ($archives.WindowsArchive) {
-        Write-Info ("Windows 绿色版包: {0}" -f $archives.WindowsArchive)
-    } else {
-        Write-Info "Windows 绿色版包: 已跳过"
-    }
     Write-Info ("Windows 安装版包: {0}" -f $archives.WindowsInstallerArchive)
     Write-Info ("Linux 包: {0}" -f $archives.LinuxArchive)
     Write-Info ("macOS 包: {0}" -f $archives.MacOSArchive)
@@ -878,13 +856,15 @@ try {
             (Join-Path $script:RepoRoot "scripts/update_package.py"), "identity", "--source-root", $script:RepoRoot, "--verify"
         ) -FailureMessage "发布前源码身份发生变化"
         Ensure-TagAtHead -ReleaseTag $releaseTag
-        Publish-GitHubRelease -ReleaseTag $releaseTag -Repo $normalizedRepository -WindowsArchive $archives.WindowsArchive -WindowsInstallerArchive $archives.WindowsInstallerArchive -LinuxArchive $archives.LinuxArchive -MacOSArchive $archives.MacOSArchive -ChecksumArchives $checksumArchives -ReleaseNotesFile $releaseNotesPath -ReleaseBranch $normalizedReleaseBranch
+        Publish-GitHubRelease -ReleaseTag $releaseTag -Repo $normalizedRepository -WindowsInstallerArchive $archives.WindowsInstallerArchive -LinuxArchive $archives.LinuxArchive -MacOSArchive $archives.MacOSArchive -ChecksumArchives $checksumArchives -ReleaseNotesFile $releaseNotesPath -ReleaseBranch $normalizedReleaseBranch
     } else {
         Write-Info "已跳过 GitHub Release 发布。"
     }
 
+    Remove-ReleaseFrontDist
     Write-Host "[完成] 发布流程结束" -ForegroundColor Green
 } catch {
+    Remove-ReleaseFrontDist
     Write-Host ("[错误] {0}" -f $_.Exception.Message) -ForegroundColor Red
     exit 1
 }

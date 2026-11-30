@@ -5,7 +5,6 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/.." && pwd)"
 artifacts_dir="$script_dir/artifacts"
 stage_root="$script_dir/stage"
-portable_builder="$script_dir/portable-linux/build_portable.py"
 front_dir="$repo_root/front"
 version_file="$repo_root/VERSION"
 package_base_name="orbit-safe-claw"
@@ -17,6 +16,10 @@ required_release_legal_files=(
   "TRADEMARKS.md"
   "CONTRIBUTING.md"
   "front/dist/THIRD_PARTY_LICENSES.txt"
+)
+required_theme_files=(
+  "bot/web/theme_presets.json"
+  "bot/web/theme_illustrations.json"
 )
 
 python_bin="${PYTHON:-python3}"
@@ -35,7 +38,6 @@ allow_dirty_worktree=0
 auto_confirm_dirty_worktree=0
 via_github_actions=0
 release_archives=()
-linux_portable_archive=""
 checksum_archives=()
 
 write_step() {
@@ -66,7 +68,7 @@ usage() {
   --allow-dirty-worktree, -AllowDirtyWorktree   BuildOnly 时允许 tracked dirty
   --auto-confirm-dirty-worktree, -AutoConfirmDirtyWorktree
                                                 发布时自动确认提交当前工作区
-  --skip-windows-portable, -SkipWindowsPortable 兼容旧命令；本脚本仅打包当前平台
+  --skip-windows-portable, -SkipWindowsPortable 已弃用且无效；绿色版由 publish-portable.sh 独立打包
   --via-github-actions                            由 GitHub 的 Linux runner 构建并发布到同一标签
   --help, -h                                    显示帮助
 USAGE
@@ -133,7 +135,7 @@ parse_args() {
         auto_confirm_dirty_worktree=1
         ;;
       --skip-windows-portable|-SkipWindowsPortable)
-        :
+        write_info "--skip-windows-portable 已弃用：发布脚本不再打包绿色版，绿色版请使用 publish-portable.sh。"
         ;;
       --via-github-actions)
         via_github_actions=1
@@ -405,6 +407,20 @@ invoke_front_dist_asset_check() {
   run_checked_command "$front_dir" "前端构建资源路径校验失败" env TCB_FRONT_DIST_DIR="$release_dist" node scripts/verify-build-assets.mjs
 }
 
+assert_theme_files_in_stage() {
+  local stage_dir="$1"
+  local missing=()
+  local relative_path
+  for relative_path in "${required_theme_files[@]}"; do
+    if [[ ! -f "$stage_dir/$relative_path" ]]; then
+      missing+=("$relative_path")
+    fi
+  done
+  if ((${#missing[@]} > 0)); then
+    fail "发布暂存区缺少预置主题文件: ${missing[*]}"
+  fi
+}
+
 assert_release_legal_files_in_stage() {
   local stage_dir="$1"
   local missing=()
@@ -451,6 +467,7 @@ copy_tracked_files_to_stage() {
   mkdir -p "$(dirname "$front_dist_target")"
   cp -a "$front_dist" "$front_dist_target"
 
+  assert_theme_files_in_stage "$stage_dir"
   assert_release_legal_files_in_stage "$stage_dir"
 }
 
@@ -531,10 +548,9 @@ assert_release_update_payloads() {
 set_release_archive_paths() {
   case "$(uname -s)" in
     Linux)
-      [[ "$(uname -m)" == x86_64 ]] || fail "Linux 绿色版需要 x86-64 构建机。"
+      [[ "$(uname -m)" == x86_64 ]] || fail "Linux 发布包需要 x86-64 构建机。"
       source_kind="linux"
       source_platform="linux-x64"
-      linux_portable_archive="$artifacts_dir/${package_base_name}-linux-x64-portable-${1}.tgz"
       ;;
     Darwin)
       source_kind="macos"
@@ -544,7 +560,6 @@ set_release_archive_paths() {
   esac
   source_archive="$artifacts_dir/${package_base_name}-${source_platform}-${1}.tar.gz"
   release_archives=("$source_archive")
-  if [[ -n "$linux_portable_archive" ]]; then release_archives+=("$linux_portable_archive"); fi
 }
 
 new_release_archives() (
@@ -555,12 +570,6 @@ new_release_archives() (
   copy_tracked_files_to_stage "$stage_dir"
   write_distribution_marker "$stage_dir" "$source_kind" "$source_platform" "$normalized_version"
   new_tar_gz_archive "$stage_dir" "$source_archive"
-  if [[ -n "$linux_portable_archive" ]]; then
-    write_step "构建 Linux x64 离线绿色版"
-    run_checked_command "$repo_root" "打包 Linux 离线运行时失败" "$python_bin" -B "$portable_builder" "$stage_dir" "$script_dir/cache/linux-x64"
-    write_distribution_marker "$stage_dir" "linux-portable" "$source_platform" "$normalized_version"
-    new_tar_gz_archive "$stage_dir" "$linux_portable_archive"
-  fi
 )
 
 get_existing_release_archives() {
@@ -779,9 +788,6 @@ main() {
   assert_release_archives_contain_legal_files
   assert_release_update_payloads
 
-  if [[ -n "$linux_portable_archive" ]]; then
-    run_checked_command "$repo_root" "Linux 离线包启动校验失败" "$python_bin" -B "$script_dir/portable-linux/smoke.py" "$linux_portable_archive"
-  fi
   local archive
   for archive in "${release_archives[@]}"; do
     write_info "发布包: $archive"

@@ -59,6 +59,8 @@ jobs:
           python -m pip install --require-hashes -r .release-local/portable-linux/requirements.lock
           npm ci --prefix front --no-audit --no-fund
           bash .release-local/publish-release.sh --version "$(cat VERSION)" --mode BuildOnly --run-checks
+          # The offline portable package has its own script; this workflow ships it next to the source archive.
+          bash .release-local/publish-portable.sh --version "$(cat VERSION)" --mode BuildOnly
           BUILD
             python3 - "$log" <<'PY'
           import sys

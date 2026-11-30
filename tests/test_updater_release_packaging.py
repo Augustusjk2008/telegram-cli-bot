@@ -4,6 +4,7 @@ import io
 import hashlib
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,14 @@ PORTABLE_RUNTIME_LICENSE_FILES = (
     "tools/git/LICENSE.txt",
 )
 POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
+RELEASE_SCRIPTS = (Path(".release-local/publish-release.ps1"), Path(".release-local/publish-release.sh"))
+PORTABLE_SCRIPTS = (Path(".release-local/publish-portable.ps1"), Path(".release-local/publish-portable.sh"))
+# Options and modes both platforms' release and portable scripts must keep in step: (PowerShell, shell).
+SHARED_SCRIPT_OPTIONS = (
+    ("$Version", "--version"), ("$Repository", "--repository"), ("$ReleaseNotesFile", "--release-notes-file"),
+    ("$Mode", "--mode"), ("$AllowDirtyWorktree", "--allow-dirty-worktree"),
+)
+SHARED_SCRIPT_MODES = ("BuildAndPublish", "BuildOnly", "PublishOnly")
 
 
 def _ps_quote(value: Path) -> str:
@@ -182,6 +191,42 @@ def test_portable_build_writes_windows_scripts_and_python_files_with_compatible_
     assert '$env:TCB_KEEP_AWAKE = "false"' in portable
     assert 'print(f"{key}={value}")' not in portable
     assert "print(f'{key}={value}')" in portable
+
+
+@pytest.mark.parametrize("script", RELEASE_SCRIPTS, ids=lambda path: path.name)
+def test_release_scripts_leave_portable_packaging_to_the_portable_scripts(script: Path) -> None:
+    text = script.read_text(encoding="utf-8")
+
+    for marker in ("portable-win", "portable-linux", "build-portable", "build_portable", "smoke.py", ".tgz", "linux-portable"):
+        assert marker not in text, f"{script.name} must not package portable builds: {marker}"
+
+
+def test_each_platform_packages_its_portable_build_with_an_independent_script() -> None:
+    powershell, shell = (path.read_text(encoding="utf-8") for path in PORTABLE_SCRIPTS)
+
+    assert "portable-win\\build-portable.ps1" in powershell
+    assert "portable-linux/build_portable.py" in shell and "portable-linux/smoke.py" in shell
+    for path in (*RELEASE_SCRIPTS, *PORTABLE_SCRIPTS):
+        text = path.read_text(encoding="utf-8")
+        assert all(mode in text for mode in SHARED_SCRIPT_MODES), path.name
+        options = [ps_name if path.suffix == ".ps1" else sh_name for ps_name, sh_name in SHARED_SCRIPT_OPTIONS]
+        assert all(option in text for option in options), path.name
+
+
+@pytest.mark.skipif(sys.platform != "linux" or platform.machine() != "x86_64" or not shutil.which("bash"),
+                    reason="Linux x86-64 portable build host required")
+def test_linux_portable_script_rejects_another_version_without_editing_version_file() -> None:
+    version_file = Path("VERSION")
+    before = version_file.read_bytes()
+
+    result = subprocess.run(
+        ["bash", ".release-local/publish-portable.sh", "--version", "0.0.1", "--mode", "BuildOnly", "--allow-dirty-worktree"],
+        capture_output=True, text=True, timeout=60,
+    )
+
+    assert result.returncode == 1
+    assert "VERSION" in result.stderr
+    assert version_file.read_bytes() == before
 
 
 @pytest.mark.skipif(os.name != "nt" or not POWERSHELL, reason="Windows PowerShell unavailable")
