@@ -1630,31 +1630,31 @@ function buildMockPdfDocumentPayload(sourcePath: string): DocumentViewPayload {
   };
 }
 
-function buildMockXlsxDocumentPayload(sourcePath: string): DocumentViewPayload {
-  return {
-    path: sourcePath,
-    title: "roadmap.xlsx",
-    statsText: "2 工作表 · 5 行预览",
-    blocks: [
-      { type: "heading", level: 2, runs: [{ text: "Summary" }] },
-      {
-        type: "table",
-        rows: [
-          { cells: [{ runs: [{ text: "Milestone" }] }, { runs: [{ text: "Status" }] }] },
-          { cells: [{ runs: [{ text: "Renderer" }] }, { runs: [{ text: "Done" }] }] },
-          { cells: [{ runs: [{ text: "Plugin" }] }, { runs: [{ text: "In Progress" }] }] },
-        ],
-      },
-      { type: "heading", level: 2, runs: [{ text: "Owners" }] },
-      {
-        type: "table",
-        rows: [
-          { cells: [{ runs: [{ text: "Area" }] }, { runs: [{ text: "Owner" }] }] },
-          { cells: [{ runs: [{ text: "Frontend" }] }, { runs: [{ text: "Kai" }] }] },
-        ],
-      },
-    ],
-  };
+const MOCK_XLSX_SHEETS = [
+  { id: "sheet-1", title: "Summary", rows: [["Milestone", "Status"], ["Renderer", "Done"], ["Plugin", "In Progress"]] },
+  { id: "sheet-2", title: "Owners", rows: [["Area", "Owner"], ["Frontend", "Kai"]] },
+];
+
+function buildMockXlsxWindow(request: PluginViewWindowRequest, defaultPageSize: number): TableWindowPayload {
+  const sheet = MOCK_XLSX_SHEETS.find((item) => item.id === (request.sheetId ?? MOCK_XLSX_SHEETS[0].id));
+  if (!sheet) {
+    throw new Error(`工作表不存在: ${String(request.sheetId)}`);
+  }
+  const letters = Array.from({ length: Math.max(...sheet.rows.map((row) => row.length)) }, (_, index) => String.fromCharCode(65 + index));
+  const columns: TableColumn[] = [
+    { id: "__row", title: "行", align: "right", sortable: true },
+    ...letters.map((letter) => ({ id: letter, title: letter, sortable: true })),
+  ];
+  const query = String(request.query || "").trim().toLocaleLowerCase();
+  const rows = sheet.rows
+    .map((cells, index) => ({
+      id: `row-${index + 1}`,
+      cells: { __row: index + 1, ...Object.fromEntries(letters.map((letter, column) => [letter, cells[column] ?? ""])) },
+    }))
+    .filter((row) => !query || letters.some((letter) => String(row.cells[letter]).toLocaleLowerCase().includes(query)));
+  const offset = Number(request.offset || 0);
+  const limit = Number(request.limit || defaultPageSize);
+  return { sheetId: sheet.id, columns, offset, limit, totalRows: rows.length, rows: rows.slice(offset, offset + limit), appliedSort: null };
 }
 
 function buildMockHexPayload(sourcePath: string): HexViewPayload {
@@ -6108,13 +6108,27 @@ export class MockWebBotClient implements WebBotClient {
     }
     if (pluginId === "xlsx-preview") {
       const sourcePath = typeof input.path === "string" ? input.path : "docs/roadmap.xlsx";
+      const initialWindow = buildMockXlsxWindow({ offset: 0 }, 100);
+      const summary: TableViewSummary = {
+        columns: initialWindow.columns || [],
+        totalRows: initialWindow.totalRows,
+        defaultPageSize: 100,
+        actions: [],
+        sheets: MOCK_XLSX_SHEETS.map(({ id, title }) => ({ id, title })),
+        activeSheetId: initialWindow.sheetId,
+      };
+      this.pluginSessionCounter += 1;
+      const sessionId = `xlsx-session-${this.pluginSessionCounter}`;
+      this.pluginSessions.set(sessionId, { pluginId, renderer: "table", summary, window: initialWindow });
       return {
         pluginId,
         viewId,
         title: sourcePath.split(/[\\/]/).pop() || "roadmap.xlsx",
-        renderer: "document",
-        mode: "snapshot",
-        payload: buildMockXlsxDocumentPayload(sourcePath),
+        renderer: "table",
+        mode: "session",
+        sessionId,
+        summary,
+        initialWindow,
       };
     }
     if (pluginId === "timing-report") {
@@ -6315,6 +6329,9 @@ export class MockWebBotClient implements WebBotClient {
       const section = session.windows.find((item) => item.sectionId === request.sectionId);
       if (!section) throw new Error("文档章节不存在");
       return structuredClone(section);
+    }
+    if (session.renderer === "table" && session.pluginId === "xlsx-preview") {
+      return buildMockXlsxWindow(request, session.summary.defaultPageSize);
     }
     if (session.renderer === "table") {
       const offset = Number(request.offset || 0);

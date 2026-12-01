@@ -73,9 +73,12 @@ export function TableView({ botAlias, client, view, onRunAction }: Props) {
     [summary.defaultPageSize, view],
   );
 
+  const sheets = useMemo(() => session?.summary.sheets ?? [], [session]);
+  const initialSheetId = session?.summary.activeSheetId ?? initialWindow.sheetId ?? undefined;
   const [windowState, setWindowState] = useState<TableWindowPayload>(initialWindow);
+  const [sheetId, setSheetId] = useState(initialSheetId);
   const [offset, setOffset] = useState(Number(initialWindow.offset || 0));
-  const [sort, setSort] = useState<TableSort | undefined>(initialWindow.appliedSort);
+  const [sort, setSort] = useState<TableSort | undefined>(initialWindow.appliedSort ?? undefined);
   const [query, setQuery] = useState("");
   const [windowError, setWindowError] = useState("");
   const deferredQuery = useDeferredValue(query);
@@ -101,21 +104,39 @@ export function TableView({ botAlias, client, view, onRunAction }: Props) {
       compareCellValues(left.cells[sort.columnId], right.cells[sort.columnId]) * direction
     ));
   }, [deferredQuery, snapshot, sort, summary.columns]);
-  const displayRows = session ? windowState.rows : snapshotRows;
-  const virtualColumns = `repeat(${summary.columns.length}, minmax(120px, 1fr)) 6rem`;
-  const totalRows = session
-    ? Number(windowState.totalRows ?? summary.totalRows ?? 0)
-    : snapshotRows.length;
+  // After a sheet switch, the previous sheet's window stays hidden until the new one arrives.
+  const sheetLoading = sheets.length > 0 && (windowState.sheetId ?? undefined) !== sheetId;
+  const columns = sheetLoading ? [] : windowState.columns ?? summary.columns;
+  const notice = sheetLoading ? undefined : windowState.notice;
+  const displayRows = sheetLoading ? [] : session ? windowState.rows : snapshotRows;
+  const virtualColumns = `repeat(${columns.length}, minmax(120px, 1fr)) 6rem`;
+  const totalRows = sheetLoading
+    ? 0
+    : session
+      ? Number(windowState.totalRows ?? summary.totalRows ?? 0)
+      : snapshotRows.length;
   const pageIndex = Math.floor(offset / pageSize) + 1;
   const pageCount = Math.max(1, Math.ceil(totalRows / pageSize));
 
   useEffect(() => {
     setWindowState(initialWindow);
+    setSheetId(initialSheetId);
     setOffset(Number(initialWindow.offset || 0));
-    setSort(initialWindow.appliedSort);
+    setSort(initialWindow.appliedSort ?? undefined);
     setQuery("");
     setWindowError("");
-  }, [initialWindow, session?.sessionId]);
+  }, [initialSheetId, initialWindow, session?.sessionId]);
+
+  function selectSheet(nextSheetId: string) {
+    if (nextSheetId === sheetId) {
+      return;
+    }
+    setSheetId(nextSheetId);
+    setOffset(0);
+    setSort(undefined);
+    setQuery("");
+    setWindowError("");
+  }
 
   useEffect(() => {
     if (!session) {
@@ -129,6 +150,7 @@ export function TableView({ botAlias, client, view, onRunAction }: Props) {
       view.pluginId,
       session.sessionId,
       {
+        ...(sheets.length > 0 ? { sheetId } : {}),
         offset,
         limit: pageSize,
         sort,
@@ -139,9 +161,10 @@ export function TableView({ botAlias, client, view, onRunAction }: Props) {
       if (requestIdRef.current !== requestId) {
         return;
       }
+      const next = payload as TableWindowPayload;
       startTransition(() => {
         setWindowError("");
-        setWindowState(payload as TableWindowPayload);
+        setWindowState(sheets.length > 0 ? { ...next, sheetId: next.sheetId ?? sheetId } : next);
       });
     }).catch((error) => {
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -153,7 +176,7 @@ export function TableView({ botAlias, client, view, onRunAction }: Props) {
       setWindowError(error instanceof Error ? error.message : "加载窗口失败");
     });
     return () => controller.abort();
-  }, [botAlias, client, deferredQuery, offset, pageSize, session, sort, view.pluginId]);
+  }, [botAlias, client, deferredQuery, offset, pageSize, session, sheetId, sheets.length, sort, view.pluginId]);
 
   return (
     <div className="@container flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
@@ -161,7 +184,7 @@ export function TableView({ botAlias, client, view, onRunAction }: Props) {
 
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-[var(--border)] px-3 py-2">
         <div className="text-sm text-[var(--muted)]">
-          {session ? `第 ${pageIndex}/${pageCount} 页 · ` : ""}共 {totalRows} 行
+          {sheetLoading ? null : `${session ? `第 ${pageIndex}/${pageCount} 页 · ` : ""}共 ${totalRows} 行`}
         </div>
         {windowError ? (
           <div className="rounded-lg border border-[var(--feedback-error-border-light)] bg-[var(--feedback-error-background-subtle)] px-3 py-2 text-sm text-[var(--feedback-error-text-deep)]">
@@ -181,6 +204,10 @@ export function TableView({ botAlias, client, view, onRunAction }: Props) {
         </label>
       </div>
 
+      {notice ? (
+        <div className="border-b border-[var(--border)] px-3 py-2 text-xs text-[var(--muted)]">{notice}</div>
+      ) : null}
+
       {snapshot && snapshot.payload.rows.length > 5000 ? (
         <div className="border-b border-[var(--feedback-warning-border-light)] bg-[var(--feedback-warning-background-subtle)] px-3 py-2 text-xs text-[var(--feedback-warning-text-stronger)]">
           当前快照包含 {snapshot.payload.rows.length} 行；建议插件改用 session/heavy 视图降低传输成本。
@@ -189,13 +216,13 @@ export function TableView({ botAlias, client, view, onRunAction }: Props) {
 
       <div ref={setScrollElement} className="relative min-h-0 min-w-0 flex-1 overflow-auto">
         {displayRows.length > 100 ? (
-          <div role="table" aria-rowcount={displayRows.length} className="text-sm" style={{ minWidth: `calc(${summary.columns.length * 120}px + 6rem)` }}>
+          <div role="table" aria-rowcount={displayRows.length} className="text-sm" style={{ minWidth: `calc(${columns.length * 120}px + 6rem)` }}>
             <div
               role="row"
               className="sticky top-0 z-10 grid border-b border-[var(--border)] bg-[var(--surface)]"
               style={{ gridTemplateColumns: virtualColumns }}
             >
-              {summary.columns.map((column) => (
+              {columns.map((column) => (
                 <div key={column.id} role="columnheader" className="px-3 py-2 font-medium text-[var(--text)]">
                   <button
                     type="button"
@@ -223,7 +250,7 @@ export function TableView({ botAlias, client, view, onRunAction }: Props) {
                   className="grid border-b border-[var(--border)]/70"
                   style={{ gridTemplateColumns: virtualColumns }}
                 >
-                  {summary.columns.map((column) => (
+                  {columns.map((column) => (
                     <div key={`${row.id}-${column.id}`} role="cell" className="min-w-0 break-words px-3 py-2 text-[var(--text)]">
                       {renderCellValue(row.cells[column.id])}
                     </div>
@@ -253,7 +280,7 @@ export function TableView({ botAlias, client, view, onRunAction }: Props) {
         <table className="w-full border-collapse text-sm">
           <thead className="sticky top-0 z-10 bg-[var(--surface)]">
             <tr className="border-b border-[var(--border)]">
-              {summary.columns.map((column) => (
+              {columns.map((column) => (
                 <th
                   key={column.id}
                   className="px-3 py-2 text-left font-medium text-[var(--text)] @max-xl:min-w-28"
@@ -282,7 +309,7 @@ export function TableView({ botAlias, client, view, onRunAction }: Props) {
           <tbody>
             {displayRows.map((row) => (
               <tr key={row.id} className="border-b border-[var(--border)]/70">
-                {summary.columns.map((column) => (
+                {columns.map((column) => (
                   <td
                     key={`${row.id}-${column.id}`}
                     className="px-3 py-2 text-[var(--text)]"
@@ -310,8 +337,8 @@ export function TableView({ botAlias, client, view, onRunAction }: Props) {
             ))}
             {displayRows.length === 0 ? (
               <tr>
-                <td colSpan={summary.columns.length + 1} className="px-3 py-8 text-center text-sm text-[var(--muted)]">
-                  无结果
+                <td colSpan={columns.length + 1} className="px-3 py-8 text-center text-sm text-[var(--muted)]">
+                  {sheetLoading ? "正在加载工作表…" : "无结果"}
                 </td>
               </tr>
             ) : null}
@@ -322,11 +349,32 @@ export function TableView({ botAlias, client, view, onRunAction }: Props) {
 
       {session ? (
         <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-3 py-2">
+          {sheets.length > 0 ? (
+            <nav aria-label="工作表" className="mr-auto flex min-w-0 gap-1 overflow-x-auto">
+              {sheets.map((sheet) => {
+                const active = sheet.id === sheetId;
+                return (
+                  <button
+                    key={sheet.id}
+                    type="button"
+                    title={sheet.title}
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => selectSheet(sheet.id)}
+                    className={`max-w-48 shrink-0 truncate rounded-lg border px-3 py-1.5 text-sm ${active
+                      ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]"
+                      : "border-[var(--border)] text-[var(--text)] hover:bg-[var(--surface-strong)]"}`}
+                  >
+                    {sheet.title}
+                  </button>
+                );
+              })}
+            </nav>
+          ) : null}
           <button
             type="button"
             onClick={() => setOffset((current) => Math.max(0, current - pageSize))}
             disabled={offset <= 0}
-            className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--text)] hover:bg-[var(--surface-strong)] disabled:opacity-60"
+            className="shrink-0 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--text)] hover:bg-[var(--surface-strong)] disabled:opacity-60"
           >
             上一页
           </button>
@@ -334,7 +382,7 @@ export function TableView({ botAlias, client, view, onRunAction }: Props) {
             type="button"
             onClick={() => setOffset((current) => current + pageSize >= totalRows ? current : current + pageSize)}
             disabled={offset + pageSize >= totalRows}
-            className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--text)] hover:bg-[var(--surface-strong)] disabled:opacity-60"
+            className="shrink-0 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--text)] hover:bg-[var(--surface-strong)] disabled:opacity-60"
           >
             下一页
           </button>

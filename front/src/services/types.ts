@@ -2158,11 +2158,19 @@ export type TableViewPayload = {
   actions?: PluginAction[];
 };
 
+export type TableSheet = {
+  id: string;
+  title: string;
+};
+
 export type TableViewSummary = {
   columns: TableColumn[];
   totalRows: number;
   defaultPageSize: number;
   actions?: PluginAction[];
+  /** Optional sheets of one session; windows are then requested with `sheetId`. */
+  sheets?: TableSheet[];
+  activeSheetId?: string | null;
   metadata?: {
     encoding?: string;
     delimiter?: string;
@@ -2177,7 +2185,11 @@ export type TableWindowPayload = {
   limit?: number;
   totalRows: number;
   rows: TableRow[];
-  appliedSort?: TableSort;
+  appliedSort?: TableSort | null;
+  /** Set by multi-sheet sessions; a window's own columns replace the summary columns. */
+  sheetId?: string | null;
+  columns?: TableColumn[];
+  notice?: string;
 };
 
 export type TreeNode = {

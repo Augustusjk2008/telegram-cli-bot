@@ -2,10 +2,32 @@
   "schemaVersion": 2,
   "id": "xlsx-preview",
   "name": "XLSX Preview",
-  "version": "0.1.0",
-  "description": "快速浏览 Excel 工作簿内容。",
+  "version": "0.2.0",
+  "description": "分页浏览 Excel 工作簿的全部工作表，支持切换工作表、搜索和排序。",
   "enabled": true,
-  "config": {},
+  "config": {
+    "defaultPageSize": 100
+  },
+  "configSchema": {
+    "title": "XLSX 预览设置",
+    "sections": [
+      {
+        "id": "table",
+        "title": "表格",
+        "fields": [
+          {
+            "key": "defaultPageSize",
+            "label": "默认页大小",
+            "type": "integer",
+            "default": 100,
+            "minimum": 1,
+            "maximum": 500,
+            "step": 1
+          }
+        ]
+      }
+    ]
+  },
   "runtime": {
     "type": "python",
     "entry": "backend/main.py",
@@ -18,9 +40,9 @@
     {
       "id": "document",
       "title": "工作簿预览",
-      "renderer": "document",
-      "viewMode": "snapshot",
-      "dataProfile": "light"
+      "renderer": "table",
+      "viewMode": "session",
+      "dataProfile": "heavy"
     }
   ],
   "fileHandlers": [
