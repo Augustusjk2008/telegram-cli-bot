@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import posixpath
+import re
 import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -11,6 +12,8 @@ from typing import Any
 from zipfile import BadZipFile, ZipFile
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
+
+from xlsx_numfmt import BUILTIN_FORMATS, NumberFormat, compile_format, format_general
 
 SS_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 DOC_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -25,6 +28,8 @@ VALUE_NAME = f"{SS_NS} v"
 INLINE_NAME = f"{SS_NS} is"
 TEXT_NAME = f"{SS_NS} t"
 SHARED_ITEM_NAME = f"{SS_NS} si"
+PHONETIC_NAME = f"{SS_NS} rPh"
+ESCAPED_CHAR_RE = re.compile(r"_x([0-9A-Fa-f]{4})_")
 READ_CHUNK_BYTES = 256 * 1024
 MAX_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
 MAX_COLUMNS = 512
@@ -83,6 +88,13 @@ def _expat_parser(
     return parser
 
 
+def _unescape(text: str) -> str:
+    """Decode the _xHHHH_ escapes OOXML uses for control characters."""
+    if "_x" not in text:
+        return text
+    return ESCAPED_CHAR_RE.sub(lambda match: chr(int(match.group(1), 16)), text)
+
+
 def _shared_strings(archive: ZipFile) -> list[str]:
     try:
         source = archive.open("xl/sharedStrings.xml")
@@ -90,22 +102,27 @@ def _shared_strings(archive: ZipFile) -> list[str]:
         return []
     values: list[str] = []
     depth = 0
+    phonetic = 0
     parts: list[str] | None = None
     capture = False
 
     def start(name: str, _attrs: dict[str, str]) -> None:
-        nonlocal depth, parts, capture
+        nonlocal depth, phonetic, parts, capture
         depth += 1
         if depth == 2 and name == SHARED_ITEM_NAME:
             parts = []
-        elif parts is not None and name == TEXT_NAME:
+        elif name == PHONETIC_NAME:
+            phonetic += 1
+        elif parts is not None and name == TEXT_NAME and not phonetic:
             capture = True
 
     def end(name: str) -> None:
-        nonlocal depth, parts, capture
+        nonlocal depth, phonetic, parts, capture
         if depth == 2 and parts is not None:
-            values.append("".join(parts))
+            values.append(_unescape("".join(parts)))
             parts = None
+        elif name == PHONETIC_NAME:
+            phonetic -= 1
         elif name == TEXT_NAME:
             capture = False
         depth -= 1
@@ -122,7 +139,7 @@ def _shared_strings(archive: ZipFile) -> list[str]:
     return values
 
 
-def _sheet_targets(archive: ZipFile) -> list[tuple[str, str]]:
+def _workbook_info(archive: ZipFile) -> tuple[list[tuple[str, str]], bool]:
     workbook = _xml(archive, "xl/workbook.xml")
     rels = _xml(archive, "xl/_rels/workbook.xml.rels")
     if workbook is None or rels is None:
@@ -143,43 +160,79 @@ def _sheet_targets(archive: ZipFile) -> list[tuple[str, str]]:
         target = rel_map.get(rel_id)
         if target:
             sheets.append((name, target))
-    return sheets
+    properties = workbook.find("x:workbookPr", NS)
+    date1904 = properties is not None and str(properties.attrib.get("date1904") or "").lower() in ("1", "true")
+    return sheets, date1904
+
+
+def _number_formats(archive: ZipFile) -> list[NumberFormat | None]:
+    """Number format per cell style (cellXfs index); None means General."""
+    styles = _xml(archive, "xl/styles.xml")
+    if styles is None:
+        return []
+    custom: dict[int, str] = {}
+    for item in styles.findall("x:numFmts/x:numFmt", NS):
+        try:
+            custom[int(item.attrib.get("numFmtId") or "")] = str(item.attrib.get("formatCode") or "")
+        except ValueError:
+            continue
+    formats: list[NumberFormat | None] = []
+    for style in styles.findall("x:cellXfs/x:xf", NS):
+        try:
+            format_id = int(style.attrib.get("numFmtId") or 0)
+        except ValueError:
+            format_id = 0
+        code = custom.get(format_id) or BUILTIN_FORMATS.get(format_id) or "General"
+        try:
+            formats.append(None if code.strip().lower() == "general" else compile_format(code))
+        except Exception:  # An unreadable format code falls back to General.
+            formats.append(None)
+    return formats
+
+
+RawCell = tuple[str, str, int]
 
 
 def _iter_sheet_rows(
     archive: ZipFile, target: str, shared_strings: list[str],
-) -> Iterator[tuple[int, dict[int, str]]]:
-    """Yield (Excel row number, {column: text}) for rows with visible values."""
+) -> Iterator[tuple[int, dict[int, RawCell]]]:
+    """Yield (Excel row number, {column: (cell type, text, style index)}) for rows with values."""
     try:
         source = archive.open(target)
     except KeyError:
         return
 
-    completed: list[tuple[int, dict[int, str]]] = []
+    completed: list[tuple[int, dict[int, RawCell]]] = []
     path: list[str] = []
-    row_map: dict[int, str] | None = None
+    row_map: dict[int, RawCell] | None = None
     row_number = 0
     next_column = 1
     column = 0
     cell_type = ""
+    cell_style = 0
     cell_parts: list[str] | None = None
     capture = False
     in_inline = False
+    phonetic = 0
 
     def start(name: str, attrs: dict[str, str]) -> None:
-        nonlocal row_map, row_number, next_column, column, cell_type, cell_parts, capture, in_inline
+        nonlocal row_map, row_number, next_column, column, cell_type, cell_style, cell_parts, capture, in_inline, phonetic
         path.append(name)
         depth = len(path)
         if cell_parts is not None:
             if depth == 5:
                 in_inline = name == INLINE_NAME
                 capture = name == VALUE_NAME
-            elif in_inline and name == TEXT_NAME:
+            elif in_inline and name == PHONETIC_NAME:
+                phonetic += 1
+            elif in_inline and name == TEXT_NAME and not phonetic:
                 capture = True
         elif depth == 4 and row_map is not None and name == CELL_NAME:
             column = _column_index(attrs.get("r", "")) or next_column
             next_column = column + 1
             cell_type = attrs.get("t", "")
+            style = attrs.get("s", "")
+            cell_style = int(style) if style.isdigit() else 0
             cell_parts = []
         elif depth == 3 and name == ROW_NAME and path[0] == WORKSHEET_NAME and path[1] == SHEET_DATA_NAME:
             row_map = {}
@@ -187,7 +240,7 @@ def _iter_sheet_rows(
             next_column = 1
 
     def end(name: str) -> None:
-        nonlocal row_map, cell_parts, capture, in_inline
+        nonlocal row_map, cell_parts, capture, in_inline, phonetic
         depth = len(path)
         path.pop()
         if cell_parts is None:
@@ -200,13 +253,18 @@ def _iter_sheet_rows(
             text = "".join(cell_parts).strip()
             cell_parts = None
             capture = in_inline = False
+            phonetic = 0
             if cell_type == "s":
                 index = int(text) if text.isdigit() else -1
                 text = shared_strings[index] if 0 <= index < len(shared_strings) else ""
             elif cell_type == "b":
                 text = "TRUE" if text == "1" else "FALSE"
+            elif cell_type in ("inlineStr", "str"):
+                text = _unescape(text)
             if text and row_map is not None:
-                row_map[column] = text
+                row_map[column] = (cell_type, text, cell_style)
+        elif name == PHONETIC_NAME and phonetic:
+            phonetic -= 1
         elif capture and (depth == 5 or name == TEXT_NAME):
             capture = False
 
@@ -224,19 +282,9 @@ def _iter_sheet_rows(
         yield from completed
 
 
-def _sort_value(value: str) -> float | str | None:
-    if not value.strip():
-        return None
-    try:
-        number = float(value)
-    except ValueError:
-        return value.lower()
-    return number if math.isfinite(number) else value.lower()
-
-
-def _sqlite_sort_value(cells_json: str, column: int) -> float | str | None:
-    cells = json.loads(cells_json)
-    return _sort_value(cells[column] if column < len(cells) else "")
+def _sqlite_sort_value(keys_json: str, column: int) -> float | str | None:
+    keys = json.loads(keys_json)
+    return keys[column] if column < len(keys) else None
 
 
 @dataclass(frozen=True)
@@ -254,7 +302,8 @@ class XlsxWorkbook:
         self._archive: ZipFile | None = archive
         self.connection = connection
         self._shared_strings = _shared_strings(archive)
-        self.sheets = _sheet_targets(archive)
+        self.sheets, self._date1904 = _workbook_info(archive)
+        self._formats = _number_formats(archive)
         self._indexed: dict[int, SheetIndex] = {}
         connection.create_function("xlsx_sort_value", 2, _sqlite_sort_value, deterministic=True)
 
@@ -275,7 +324,8 @@ class XlsxWorkbook:
             connection.execute("PRAGMA synchronous=OFF")
             connection.execute(
                 "CREATE TABLE rows (sheet INTEGER NOT NULL, row_no INTEGER NOT NULL, "
-                "excel_row INTEGER NOT NULL, cells_json TEXT NOT NULL, search_text TEXT NOT NULL, "
+                "excel_row INTEGER NOT NULL, cells_json TEXT NOT NULL, keys_json TEXT NOT NULL, "
+                "search_text TEXT NOT NULL, "
                 "PRIMARY KEY (sheet, row_no))"
             )
             return cls(archive, connection)
@@ -307,6 +357,23 @@ class XlsxWorkbook:
                 return number
         raise ValueError(f"工作表不存在: {sheet_id}")
 
+    def _cell_value(self, cell_type: str, text: str, style: int) -> tuple[str, float | str]:
+        """Return a cell's display text and its sort key (numbers sort by value, not by text)."""
+        number_format = self._formats[style] if style < len(self._formats) else None
+        if cell_type in ("", "n"):
+            try:
+                number = float(text)
+            except ValueError:
+                return text, text.lower()
+            if math.isfinite(number):
+                if number_format is None:
+                    return format_general(number), number
+                return number_format.format_number(number, self._date1904), number
+            return text, text.lower()
+        if number_format is not None and cell_type in ("s", "inlineStr", "str"):
+            return number_format.format_text(text), text.lower()
+        return text, text.lower()
+
     def _index_sheet(self, sheet_number: int) -> SheetIndex:
         cached = self._indexed.get(sheet_number)
         if cached is not None:
@@ -317,14 +384,20 @@ class XlsxWorkbook:
         _name, target = self.sheets[sheet_number]
         total_rows = 0
         total_columns = 0
-        batch: list[tuple[int, int, int, str, str]] = []
-        insert = "INSERT INTO rows VALUES (?, ?, ?, ?, ?)"
+        batch: list[tuple[int, int, int, str, str, str]] = []
+        insert = "INSERT INTO rows VALUES (?, ?, ?, ?, ?, ?)"
         try:
             with self.connection:
                 for excel_row, row_map in _iter_sheet_rows(archive, target, self._shared_strings):
                     width = max(row_map)
                     total_columns = max(total_columns, width)
-                    cells = [row_map.get(column, "") for column in range(1, min(width, MAX_COLUMNS) + 1)]
+                    cells: list[str] = []
+                    keys: list[float | str | None] = []
+                    for column in range(1, min(width, MAX_COLUMNS) + 1):
+                        raw = row_map.get(column)
+                        shown, key = self._cell_value(*raw) if raw else ("", None)
+                        cells.append(shown)
+                        keys.append(key)
                     if not any(cells):
                         continue
                     total_rows += 1
@@ -333,6 +406,7 @@ class XlsxWorkbook:
                         total_rows,
                         excel_row,
                         json.dumps(cells, ensure_ascii=False, separators=(",", ":")),
+                        json.dumps(keys, ensure_ascii=False, separators=(",", ":")),
                         " ".join(cells).lower(),
                     ))
                     if len(batch) >= INSERT_BATCH_ROWS:
@@ -404,7 +478,7 @@ class XlsxWorkbook:
                 order = f"excel_row {direction}"
             else:
                 # Like Excel: numbers before text when ascending, blanks last either way.
-                order = f"xlsx_sort_value(cells_json, ?) {direction} NULLS LAST, row_no ASC"
+                order = f"xlsx_sort_value(keys_json, ?) {direction} NULLS LAST, row_no ASC"
                 params.append(column_ids.index(column_id) - 1)
 
         records = self.connection.execute(
