@@ -2210,9 +2210,13 @@ export type TreeNode = {
   actions?: PluginAction[];
 };
 
+/** `compact` draws single-line rows like the file tree: chevron, type icon, name, then badges as muted text. */
+export type TreeViewDensity = "comfortable" | "compact";
+
 export type TreeViewPayload = {
   roots: TreeNode[];
   actions?: PluginAction[];
+  density?: TreeViewDensity;
   searchable?: boolean;
   searchPlaceholder?: string;
   statsText?: string;
@@ -2222,6 +2226,7 @@ export type TreeViewPayload = {
 export type TreeViewSummary = {
   roots?: TreeNode[];
   actions?: PluginAction[];
+  density?: TreeViewDensity;
   searchable?: boolean;
   searchPlaceholder?: string;
   statsText?: string;

@@ -361,31 +361,28 @@ def _load_entries(path: str, content: bytes, config: dict[str, object] | None = 
     raise RuntimeError("文件不是受支持的压缩格式")
 
 
-def _folder_node(path: str, label: str) -> dict[str, object]:
+def _folder_node(children: dict[str, list[str | ArchiveEntry]], path: str) -> dict[str, object]:
+    # Like a compact file explorer, a chain of folders that each hold only one folder is one row ("a/b/c").
+    end = path
+    while len(items := children[end]) == 1 and isinstance(items[0], str):
+        end = items[0]
+    has_children = bool(children[end])
     return {
-        "id": f"dir:{path}",
-        "label": label,
+        "id": f"dir:{end}",
+        "label": PurePosixPath(path).name + end[len(path):],
         "kind": "folder",
-        "hasChildren": True,
-        "expandable": True,
+        "hasChildren": has_children,
+        "expandable": has_children,
         "children": [],
     }
 
 
 def _file_node(member: ArchiveEntry, archive_format: str) -> dict[str, object]:
-    current_path = PurePosixPath(member.path)
-    parent = str(current_path.parent)
-    badges = [{"text": _size_label(member.size), "tone": "info"}]
-    if member.compressed_size:
-        badges.append({"text": f"{archive_format} {_size_label(member.compressed_size)}"})
-    else:
-        badges.append({"text": archive_format})
     return {
         "id": f"file:{member.ordinal}:{member.path}",
-        "label": current_path.name,
+        "label": PurePosixPath(member.path).name,
         "kind": "file",
-        "secondaryText": "" if parent == "." else parent,
-        "badges": badges,
+        "badges": [{"text": _size_label(member.size)}],
         "payload": {
             "path": member.path,
             "size": member.size,
@@ -441,7 +438,7 @@ class ArchiveIndex:
                 raise RuntimeError("压缩包目录节点不存在")
             folder_path = node_id[4:]
         return _sorted_nodes([
-            _folder_node(item, PurePosixPath(item).name) if isinstance(item, str) else _file_node(item, self.archive_format)
+            _folder_node(self.children, item) if isinstance(item, str) else _file_node(item, self.archive_format)
             for item in self.children[folder_path]
         ])
 
@@ -463,6 +460,7 @@ class ArchiveIndex:
             "path": self.path,
             "roots": self.get_nodes(),
             "statsText": self.stats_text,
+            "density": "compact",
             "searchable": False,
             "emptySearchText": "压缩包为空",
             "actions": self._actions(),

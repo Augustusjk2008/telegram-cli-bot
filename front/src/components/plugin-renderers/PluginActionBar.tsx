@@ -1,9 +1,12 @@
 import { clsx } from "clsx";
+import type { ReactNode } from "react";
 import type { PluginAction } from "../../services/types";
 
 type Props = {
   actions?: PluginAction[];
   onRunAction?: (action: PluginAction) => void;
+  /** Shown at the end of the bar, e.g. a compact view's statistics. */
+  trailing?: ReactNode;
 };
 
 function variantClass(variant: PluginAction["variant"]) {
@@ -16,8 +19,8 @@ function variantClass(variant: PluginAction["variant"]) {
   return "border-[var(--border)] text-[var(--text)]";
 }
 
-export function PluginActionBar({ actions = [], onRunAction }: Props) {
-  if (actions.length === 0) {
+export function PluginActionBar({ actions = [], onRunAction, trailing }: Props) {
+  if (actions.length === 0 && !trailing) {
     return null;
   }
   return (
@@ -37,6 +40,7 @@ export function PluginActionBar({ actions = [], onRunAction }: Props) {
           <span className="truncate">{action.label}</span>
         </button>
       ))}
+      {trailing ? <div className="ml-auto min-w-0 truncate text-xs text-[var(--muted)]">{trailing}</div> : null}
     </div>
   );
 }

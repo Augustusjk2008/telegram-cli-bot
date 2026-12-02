@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "zip-preview",
   "name": "Archive Preview",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "预览常见压缩格式，并将内容解压到压缩包所在文件夹。",
   "enabled": true,
   "config": {

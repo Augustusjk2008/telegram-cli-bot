@@ -1860,8 +1860,7 @@ function buildMockZipTreeIndex(): Map<string | null, TreeNode[]> {
     id: `file:${ordinal}:${path}`,
     label: path.split("/").pop()!,
     kind: "file",
-    secondaryText: path.split("/").slice(0, -1).join("/"),
-    badges: [{ text: `${size} B`, tone: "info" }],
+    badges: [{ text: `${size} B` }],
     hasChildren: false,
     expandable: false,
     payload: { path },
@@ -6064,7 +6063,8 @@ export class MockWebBotClient implements WebBotClient {
       const summary = {
         path: sourcePath,
         roots: cloneTreeNodes(childrenByNodeId.get(null) || []),
-        statsText: `5 文件 · 3 文件夹 · ${sourcePath.split(/[\\/]/).pop() || "sample.zip"}`,
+        statsText: "5 文件 · 3 文件夹 · ZIP",
+        density: "compact" as const,
         searchable: false,
         emptySearchText: "压缩包为空",
         actions: [{

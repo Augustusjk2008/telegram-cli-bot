@@ -1,6 +1,9 @@
-import { startTransition, useDeferredValue, useEffect, useRef, useState } from "react";
+import { clsx } from "clsx";
+import { ChevronRight } from "lucide-react";
+import { startTransition, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { PluginAction, PluginRenderResult, TreeNode, TreeViewSummary, TreeWindowPayload } from "../../services/types";
 import type { WebBotClient } from "../../services/webBotClient";
+import { FileIcon, FolderIcon, getFileIconKind, getFolderIconKind } from "../../workbench/fileTreeIcons";
 import { VirtualList } from "../virtual/VirtualList";
 import { PluginActionBar } from "./PluginActionBar";
 
@@ -81,6 +84,33 @@ function kindMarker(kind?: TreeNode["kind"]) {
   }
 }
 
+const COMFORTABLE_ROW_HEIGHT = 72;
+const COMPACT_INDENT_PX = 12;
+
+/** Compact rows match the file tree's density, with taller rows for touch input. */
+function compactRowHeight() {
+  try {
+    return window.matchMedia?.("(pointer: coarse)").matches ? 36 : 26;
+  } catch {
+    return 26;
+  }
+}
+
+function CompactNodeIcon({ node, open }: { node: TreeNode; open: boolean }) {
+  if (node.kind === "folder") {
+    return <FolderIcon kind={getFolderIconKind(node.label.split("/").pop() || node.label)} open={open} />;
+  }
+  if (node.kind === "file") {
+    return <FileIcon kind={getFileIconKind(node.label)} />;
+  }
+  const marker = kindMarker(node.kind);
+  return (
+    <span className={`inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-sm border px-0.5 text-[9px] font-semibold uppercase leading-none ${marker.className}`}>
+      {marker.text}
+    </span>
+  );
+}
+
 function getPrimaryAction(node: TreeNode) {
   return (node.actions || []).find((action) => !action.disabled);
 }
@@ -154,6 +184,7 @@ export function TreeView({ botAlias, client, view, onRunAction }: Props) {
     : {
         roots: view.payload.roots,
         actions: view.payload.actions,
+        density: view.payload.density,
         searchable: view.payload.searchable ?? true,
         searchPlaceholder: view.payload.searchPlaceholder,
         statsText: view.payload.statsText,
@@ -169,6 +200,8 @@ export function TreeView({ botAlias, client, view, onRunAction }: Props) {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [statsText, setStatsText] = useState(summary.statsText || "");
+  const compact = summary.density === "compact";
+  const rowHeight = useMemo(() => (compact ? compactRowHeight() : COMFORTABLE_ROW_HEIGHT), [compact]);
   const [loadingByNode, setLoadingByNode] = useState<Record<string, boolean>>({});
   const [errorByNode, setErrorByNode] = useState<Record<string, string>>({});
   const deferredQuery = useDeferredValue(query);
@@ -334,7 +367,86 @@ export function TreeView({ botAlias, client, view, onRunAction }: Props) {
     ? (searchError || summary.emptySearchText || "未找到匹配目录、文件、符号")
     : "无结果";
 
+  function renderCompactRow(row: VisibleRow) {
+    const indent = 6 + row.depth * COMPACT_INDENT_PX;
+    if (row.type === "status") {
+      return (
+        <div className="flex h-full min-w-0 items-center gap-2 pr-3 text-xs text-[var(--muted)]" style={{ paddingLeft: indent + 22 }}>
+          {row.loading ? <span className="truncate">{`正在展开 ${row.node.label}...`}</span> : (
+            <>
+              <span className="min-w-0 truncate">{row.error || "加载失败"}</span>
+              <button
+                type="button"
+                onClick={() => void loadChildren(row.node)}
+                className="shrink-0 rounded border border-[var(--border)] px-1.5 text-[11px] leading-5 text-[var(--text)] hover:bg-[var(--surface-strong)]"
+              >
+                重试
+              </button>
+            </>
+          )}
+        </div>
+      );
+    }
+
+    const { node } = row;
+    const isExpanded = !!expanded[node.id] || (queryActive && !!node.children?.length);
+    const canExpand = nodeHasChildren(node);
+    const primaryAction = getPrimaryAction(node);
+    const secondary = nodeSecondaryText(node);
+    const badges = nodeBadges(node);
+
+    return (
+      <div
+        className="flex h-full min-w-0 items-center gap-1 pr-2 text-[13px] hover:bg-[var(--surface-strong)]"
+        style={{ paddingLeft: indent }}
+      >
+        {canExpand ? (
+          <button
+            type="button"
+            onClick={() => void toggleNode(node)}
+            className="inline-flex h-full w-4 shrink-0 items-center justify-center text-[var(--muted)] hover:text-[var(--text)]"
+            aria-label={isExpanded ? `折叠 ${node.label}` : `展开 ${node.label}`}
+            aria-expanded={isExpanded}
+          >
+            <ChevronRight aria-hidden="true" className={clsx("h-3 w-3 transition-transform", isExpanded && "rotate-90")} />
+          </button>
+        ) : <span aria-hidden="true" className="w-4 shrink-0" />}
+        <button
+          type="button"
+          onClick={() => handleNodeLabelClick(node)}
+          className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left text-[var(--text)] hover:text-[var(--accent)]"
+          aria-label={primaryAction ? `${primaryAction.label} ${node.label}` : node.label}
+          title={secondary ? `${node.label}\n${secondary}` : node.label}
+        >
+          <CompactNodeIcon node={node} open={isExpanded} />
+          <span className="min-w-0 truncate">{node.label}</span>
+          {secondary ? <span className="min-w-0 shrink-[2] truncate text-xs text-[var(--muted)]">{secondary}</span> : null}
+        </button>
+        {badges.length > 0 ? (
+          <span className="flex shrink-0 items-center gap-2 pl-2 text-[11px] tabular-nums text-[var(--muted)]">
+            {badges.map((badge) => <span key={`${node.id}-${badge.text}`}>{badge.text}</span>)}
+          </span>
+        ) : null}
+        {(node.actions || []).map((action) => (
+          <button
+            key={`${node.id}-${action.id}`}
+            type="button"
+            disabled={action.disabled}
+            onClick={() => void runNodeAction(action, node)}
+            className="shrink-0 rounded border border-[var(--border)] px-1.5 text-[11px] leading-5 text-[var(--text)] hover:bg-[var(--surface-strong)] disabled:opacity-60"
+            aria-label={action.label}
+          >
+            {action.label}
+          </button>
+        ))}
+      </div>
+    );
+  }
+
   function renderVisibleRow(row: VisibleRow) {
+    if (compact) {
+      return renderCompactRow(row);
+    }
     if (row.type === "status") {
       return (
         <div className="flex h-full items-center border-b border-[var(--border)]/70 px-3 text-sm text-[var(--muted)]">
@@ -427,8 +539,12 @@ export function TreeView({ botAlias, client, view, onRunAction }: Props) {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <PluginActionBar actions={summary.actions} onRunAction={handleToolbarAction} />
-      <div className="border-b border-[var(--border)] px-3 py-2">
+      <PluginActionBar
+        actions={summary.actions}
+        onRunAction={handleToolbarAction}
+        trailing={compact && summary.searchable === false ? statsText : undefined}
+      />
+      {compact && summary.searchable === false ? null : <div className="border-b border-[var(--border)] px-3 py-2">
         <div className="flex flex-wrap items-center gap-3">
           {summary.searchable !== false ? (
             <label className="flex min-w-[220px] flex-1 items-center gap-2 text-sm text-[var(--muted)]">
@@ -445,12 +561,12 @@ export function TreeView({ botAlias, client, view, onRunAction }: Props) {
           {searching ? <div className="text-xs text-[var(--muted)]">搜索中...</div> : null}
           {expandingText ? <div className="text-xs text-[var(--muted)]">{expandingText}</div> : null}
         </div>
-      </div>
+      </div>}
       <div className="min-h-0 flex-1">
         {visibleRows.length > 0 ? (
           <VirtualList
             items={visibleRows}
-            rowHeight={72}
+            rowHeight={rowHeight}
             className="h-full"
             dataTestId="plugin-tree-virtual-list"
             getKey={(row) => row.type === "status" ? `${row.node.id}-status` : row.node.id}

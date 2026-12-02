@@ -101,3 +101,24 @@ def test_archive_paths_cannot_escape_destination() -> None:
     content = _zip_bytes(("../outside.txt", b"unsafe"))
     with pytest.raises(RuntimeError, match="不安全路径"):
         build_archive_index("sample.zip", content)
+
+
+def test_tree_is_compact_and_merges_single_folder_chains() -> None:
+    content = _zip_bytes(
+        ("project/src/app/main.py", b"x"),
+        ("project/README.md", b"hi"),
+        ("project/empty/", b""),
+    )
+    index = build_archive_index("sample.zip", content)
+
+    assert index.summary()["density"] == "compact"
+    [root] = index.get_nodes()
+    assert (root["id"], root["label"]) == ("dir:project", "project")
+    assert [(node["id"], node["label"], node.get("hasChildren", False)) for node in index.get_nodes("dir:project")] == [
+        ("dir:project/empty", "empty", False),
+        ("dir:project/src/app", "src/app", True),
+        ("file:1:project/README.md", "README.md", False),
+    ]
+    [main] = index.get_nodes("dir:project/src/app")
+    assert main["badges"] == [{"text": "1 B"}]
+    assert "secondaryText" not in main
