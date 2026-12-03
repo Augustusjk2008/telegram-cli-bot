@@ -9,6 +9,7 @@ import pytest
 
 from bot.git_shared import _format_porcelain_entries, _parse_porcelain_v1_z
 from bot.web import git_service
+from bot.web.api_common import WebApiError
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is required")
 
@@ -128,3 +129,72 @@ def test_overview_tree_status_and_commit_context_use_literal_paths(repo: Path):
     context = git_service._read_git_smart_commit_message_context(str(repo.resolve()))
     assert "?? 新文件.txt" in context["status_text"]
     assert "hello preview" in context["diff_text"]
+
+
+def test_git_path_chunks_fit_the_windows_command_line_budget():
+    paths = [f"game/assets/audio/clip_{index:04d}.ogg.import" for index in range(2000)]
+    prefix = ["restore", "--source=HEAD", "--staged", "--worktree"]
+
+    chunks = git_service._git_path_chunks(prefix, paths)
+
+    assert len(chunks) > 1
+    assert [path for chunk in chunks for path in chunk] == paths
+    for chunk in chunks:
+        size = len(subprocess.list2cmdline([*git_service._GIT_BASE_COMMAND, *prefix, "--", *chunk]))
+        assert size <= git_service.GIT_ARGV_PATH_BUDGET_CHARS
+    assert git_service._git_path_chunks(prefix, []) == []
+
+
+def test_discard_all_batches_git_commands_for_large_change_sets(repo: Path, monkeypatch: pytest.MonkeyPatch):
+    names = [f"asset_{index:03d}.import" for index in range(40)]
+    for name in names:
+        (repo / name).write_text("original\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "imports")
+    for name in names:
+        (repo / name).write_text("regenerated\n", encoding="utf-8")
+    (repo / CHINESE_NAME).write_text("changed\n", encoding="utf-8")
+
+    monkeypatch.setattr(git_service, "GIT_ARGV_PATH_BUDGET_CHARS", 600)
+    calls: list[list[str]] = []
+    original_run_git = git_service._run_git
+
+    def record(repo_root: str, args: list[str], **kwargs):
+        calls.append(list(args))
+        return original_run_git(repo_root, args, **kwargs)
+
+    monkeypatch.setattr(git_service, "_run_git", record)
+
+    git_service.discard_all_git_changes(None, "main", 1)
+
+    restore_calls = [args for args in calls if args and args[0] == "restore"]
+    assert len(restore_calls) > 1
+    for args in restore_calls:
+        assert len(subprocess.list2cmdline([*git_service._GIT_BASE_COMMAND, *args])) <= 600
+    assert all((repo / name).read_text(encoding="utf-8") == "original\n" for name in names)
+    assert (repo / CHINESE_NAME).read_text(encoding="utf-8") == f"original {CHINESE_NAME}\n"
+    assert _status(repo) == ""
+
+
+def _raise_from(exc: BaseException):
+    def _raise(*_args, **_kwargs):
+        raise exc
+
+    return _raise
+
+
+def test_spawn_failures_are_not_always_reported_as_missing_git(repo: Path, monkeypatch: pytest.MonkeyPatch):
+    overlong = FileNotFoundError(206, "文件名或扩展名太长。")
+    overlong.winerror = 206
+    monkeypatch.setattr(git_service, "_run_bounded_process", _raise_from(overlong))
+    with pytest.raises(WebApiError) as info:
+        git_service._run_git(str(repo), ["status"], check=False)
+    assert (info.value.status, info.value.code) == (400, "git_argv_too_long")
+
+    missing = FileNotFoundError(2, "系统找不到指定的文件。")
+    missing.winerror = 2
+    monkeypatch.setattr(git_service, "_run_bounded_process", _raise_from(missing))
+    with pytest.raises(WebApiError) as info:
+        git_service._run_git(str(repo), ["status"], check=False)
+    assert info.value.code == "git_not_found"
+    assert "WinError 2" in info.value.message

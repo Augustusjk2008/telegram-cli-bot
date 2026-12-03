@@ -17,7 +17,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, NoReturn, Optional
 
 from aiohttp import ClientError
 
@@ -90,6 +90,9 @@ GIT_STDOUT_MAX_BYTES = max(1024, int(os.environ.get("TCB_GIT_STDOUT_MAX_BYTES", 
 GIT_STDERR_MAX_BYTES = max(1024, int(os.environ.get("TCB_GIT_STDERR_MAX_BYTES", str(64 * 1024))))
 GIT_UNTRACKED_TIMEOUT_SECONDS = max(0.1, float(os.environ.get("TCB_GIT_UNTRACKED_TIMEOUT_SECONDS", "5")))
 GIT_UNTRACKED_MAX_BYTES = max(1024, int(os.environ.get("TCB_GIT_UNTRACKED_MAX_BYTES", str(2 * 1024 * 1024))))
+# Windows CreateProcess 的命令行上限是 32767 个字符；超长时 Popen 抛
+# FileNotFoundError(WinError 206)，因此带路径的 Git 命令必须分块执行。
+GIT_ARGV_PATH_BUDGET_CHARS = max(4096, int(os.environ.get("TCB_GIT_ARGV_PATH_BUDGET_CHARS", "24000")))
 _GIT_STATUS_CACHE_TTL_SECONDS = 0.75
 _GIT_STATUS_RETRY_DELAY_SECONDS = 0.15
 _GIT_STATUS_CACHE_LOCK = threading.Lock()
@@ -425,9 +428,57 @@ def _normalize_git_identity_value(value: Any, *, field: str) -> str:
     return text
 
 
+_GIT_BASE_COMMAND = ("git", "--literal-pathspecs", "-c", "core.fsmonitor=false")
+
+
 def _build_git_command(args: list[str]) -> list[str]:
     # H:/ 等非系统盘上的 fsmonitor 可能让 status/diff 长时间卡住，Web Git 统一禁用。
-    return ["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", *args]
+    return [*_GIT_BASE_COMMAND, *args]
+
+
+def _git_path_chunks(
+    prefix: list[str],
+    paths: list[str],
+    *,
+    budget: int | None = None,
+) -> list[list[str]]:
+    """Split ``paths`` so every ``git <prefix> -- <paths>`` fits the command line.
+
+    Windows rejects a command line longer than 32767 characters with
+    ERROR_FILENAME_EXCED_RANGE, which Python raises as ``FileNotFoundError``
+    (WinError 206). Batching keeps large Godot change sets from being reported
+    as a missing Git executable.
+    """
+    limit = GIT_ARGV_PATH_BUDGET_CHARS if budget is None else budget
+    if not paths:
+        return []
+    base_size = len(subprocess.list2cmdline([*_GIT_BASE_COMMAND, *prefix, "--"]))
+    chunks: list[list[str]] = []
+    current: list[str] = []
+    size = base_size
+    for path in paths:
+        cost = len(subprocess.list2cmdline([path])) + 1
+        if current and size + cost > limit:
+            chunks.append(current)
+            current = []
+            size = base_size
+        current.append(path)
+        size += cost
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def _run_git_paths_in_batches(repo_root: str, prefix: list[str], paths: list[str]) -> None:
+    for chunk in _git_path_chunks(prefix, paths):
+        _run_git(repo_root, [*prefix, "--", *chunk])
+
+
+def _raise_git_spawn_error(exc: OSError) -> NoReturn:
+    """Report why Git could not start instead of always claiming it is missing."""
+    if getattr(exc, "winerror", None) == 206:  # ERROR_FILENAME_EXCED_RANGE
+        _raise(400, "git_argv_too_long", "Git 命令参数过多，超过 Windows 命令行长度限制")
+    _raise(500, "git_not_found", f"未找到 git 可执行文件: {exc}")
 
 
 def _git_command_name(args: list[str]) -> str:
@@ -575,7 +626,7 @@ def _run_git(
             capture_full_stdout=capture_full_stdout,
         )
     except FileNotFoundError as exc:
-        _raise(500, "git_not_found", "未找到 git 可执行文件")
+        _raise_git_spawn_error(exc)
         raise exc  # pragma: no cover
 
     budget_reason = _git_result_budget_reason(result)
@@ -662,7 +713,7 @@ def _run_git_with_input(
             remote=False,
         )
     except FileNotFoundError as exc:
-        _raise(500, "git_not_found", "未找到 git 可执行文件")
+        _raise_git_spawn_error(exc)
         raise exc  # pragma: no cover
 
     budget_reason = _git_result_budget_reason(result)
@@ -730,8 +781,8 @@ def _start_cli_process(
 def _resolve_repo_root(working_dir: str) -> Optional[str]:
     try:
         result = _run_git(working_dir, ["rev-parse", "--show-toplevel"], check=False)
-    except FileNotFoundError:
-        _raise(500, "git_not_found", "未找到 git 可执行文件")
+    except FileNotFoundError as exc:
+        _raise_git_spawn_error(exc)
     except GitCommandError:
         return None
 
@@ -2304,10 +2355,14 @@ def switch_git_branch(manager: MultiBotManager, alias: str, user_id: int, name: 
 
 def _get_status_entries(repo_root: str, paths: list[str] | None = None) -> list[dict[str, Any]]:
     args = ["status", "--porcelain=1", "-z", "--untracked-files=all"]
-    if paths:
-        args.extend(["--", *paths])
-    result = _run_git_status_command_with_retry(repo_root, args)
-    return _parse_porcelain_v1_z(result.stdout or "")
+    if not paths:
+        result = _run_git_status_command_with_retry(repo_root, args)
+        return _parse_porcelain_v1_z(result.stdout or "")
+    output: list[str] = []
+    for chunk in _git_path_chunks(args, paths):
+        result = _run_git_status_command_with_retry(repo_root, [*args, "--", *chunk])
+        output.append(result.stdout or "")
+    return _parse_porcelain_v1_z("".join(output))
 
 
 def _unique_paths(paths: list[str]) -> list[str]:
@@ -2356,14 +2411,16 @@ def _restore_git_paths(repo_root: str, paths: list[str], *, error_code: str) -> 
     if not _repo_has_head_commit(repo_root):
         _raise(400, error_code, "当前仓库还没有可恢复的提交")
 
-    try:
-        _run_git(repo_root, ["restore", "--source=HEAD", "--staged", "--worktree", "--", *paths])
-        return
-    except GitCommandError:
+    restore_prefix = ["restore", "--source=HEAD", "--staged", "--worktree"]
+    for chunk in _git_path_chunks(restore_prefix, paths):
         try:
-            _run_git(repo_root, ["reset", "HEAD", "--", *paths])
-            _run_git(repo_root, ["checkout", "--", *paths])
-            return
+            _run_git(repo_root, [*restore_prefix, "--", *chunk])
+            continue
+        except GitCommandError:
+            pass
+        try:
+            _run_git(repo_root, ["reset", "HEAD", "--", *chunk])
+            _run_git(repo_root, ["checkout", "--", *chunk])
         except GitCommandError as exc:
             _raise(400, error_code, str(exc))
 
@@ -2371,10 +2428,11 @@ def _restore_git_paths(repo_root: str, paths: list[str], *, error_code: str) -> 
 def _unstage_added_git_paths(repo_root: str, paths: list[str], *, error_code: str) -> None:
     if not paths:
         return
-    try:
-        _run_git(repo_root, ["rm", "--cached", "-f", "--", *paths])
-    except GitCommandError as exc:
-        _raise(400, error_code, str(exc))
+    for chunk in _git_path_chunks(["rm", "--cached", "-f"], paths):
+        try:
+            _run_git(repo_root, ["rm", "--cached", "-f", "--", *chunk])
+        except GitCommandError as exc:
+            _raise(400, error_code, str(exc))
 
 
 def _discard_status_entries(repo_root: str, entries: list[dict[str, Any]], *, error_code: str) -> None:
@@ -2475,7 +2533,7 @@ def stage_git_paths(manager: MultiBotManager, alias: str, user_id: int, paths: l
         _raise(400, "missing_git_paths", "至少选择一个文件")
 
     try:
-        _run_git(repo_root, ["add", "--", *normalized])
+        _run_git_paths_in_batches(repo_root, ["add"], normalized)
     except GitCommandError as exc:
         _raise(400, "git_stage_failed", str(exc))
 
@@ -2489,13 +2547,14 @@ def unstage_git_paths(manager: MultiBotManager, alias: str, user_id: int, paths:
     if not normalized:
         _raise(400, "missing_git_paths", "至少选择一个文件")
 
-    try:
-        _run_git(repo_root, ["restore", "--staged", "--", *normalized])
-    except GitCommandError:
+    for chunk in _git_path_chunks(["restore", "--staged"], normalized):
         try:
-            _run_git(repo_root, ["reset", "HEAD", "--", *normalized])
-        except GitCommandError as exc:
-            _raise(400, "git_unstage_failed", str(exc))
+            _run_git(repo_root, ["restore", "--staged", "--", *chunk])
+        except GitCommandError:
+            try:
+                _run_git(repo_root, ["reset", "HEAD", "--", *chunk])
+            except GitCommandError as exc:
+                _raise(400, "git_unstage_failed", str(exc))
 
     _invalidate_git_status_cache(repo_root)
     return _build_git_overview(working_dir, repo_root)
