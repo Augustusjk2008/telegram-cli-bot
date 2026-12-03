@@ -293,6 +293,7 @@ export interface WebBotClient {
   updateGlobalPromptPresets(presets: PromptPreset[]): Promise<PromptPreset[]>;
   listChatSessions?(botAlias: string): Promise<ChatSessionList>;
   createChatSession?(botAlias: string, title: string, cliType?: CliType): Promise<ChatSessionSummary>;
+  deleteChatSession?(botAlias: string, sessionId: string): Promise<void>;
   forChatSession?(botAlias: string, sessionId: string): WebBotClient;
   getBotOverview(botAlias: string, options?: AgentScopedOptions): Promise<BotOverview>;
   connectCodexVoice(botAlias: string, options: CodexVoiceConnectionOptions): CodexVoiceConnection;

@@ -274,6 +274,15 @@ class SessionStoreSQLite:
                     (bot_id, bot_alias, bot_alias),
                 )
 
+    def remove_session(self, key: str) -> bool:
+        """Delete one snapshot synchronously, discarding any queued write for it."""
+        normalized = str(key or "").strip()
+        self.ensure_ready()
+        with self._lock:
+            self.flush()
+            with closing(self._connect()) as conn, conn:
+                return conn.execute("DELETE FROM sessions WHERE session_key = ?", (normalized,)).rowcount > 0
+
     def rename_bot(
         self, old_id: int, new_id: int, rename_payload: Callable[[str, dict, dict | None], dict | None],
     ) -> int:

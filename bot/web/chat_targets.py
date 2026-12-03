@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import logging
 import threading
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -18,8 +19,15 @@ from bot.cli_params import CliParamsConfig
 from bot.manager import MultiBotManager
 from bot.models import AgentProfile, BotProfile, UserSession
 from bot.platform.executables import resolve_cli_executable
-from bot.sessions import create_web_chat_session, get_bot_session_runtime, get_web_chat_session, list_web_chat_sessions
+from bot.sessions import (
+    create_web_chat_session, get_bot_session_runtime, get_web_chat_session, list_web_chat_sessions, remove_web_chat_session,
+)
 from bot.web.api_common import WebApiError, get_profile_or_raise, resolve_session_bot_id
+from bot.web.chat_favorite_store import ChatFavoriteStore, FavoriteScope
+from bot.web.chat_store import ChatStore
+from bot.web.chat_sync_events import CHAT_SYNC_REASON_CONVERSATION, publish_chat_sync
+
+logger = logging.getLogger(__name__)
 
 
 class ChatTarget(NamedTuple):
@@ -192,6 +200,45 @@ def create_chat_session(
             selected_cli_type=cli_type, selected_cli_path=custom_path,
         )
         return chat_session_summary(session.web_session_id, session.web_session_title, cli_type, profile)
+
+
+def delete_chat_session(manager: MultiBotManager, alias: str, user_id: int, session_id: str) -> dict:
+    """Delete an idle named chat together with its history and favorites; the default chat stays."""
+    if session_id == "main":
+        raise WebApiError(400, "main_session_undeletable", "主会话不能删除")
+    with reserve_chat_catalog(manager, alias):
+        profile = _local_profile(manager, alias)
+        bot_id = resolve_session_bot_id(manager, alias)
+        try:
+            session = get_web_chat_session(bot_id, alias, user_id, profile.working_dir, session_id)
+        except KeyError:
+            raise WebApiError(404, "session_not_found", "聊天会话不存在") from None
+        with session._lock:
+            if (session.is_processing or session.endless_mode or session.process is not None
+                    or session._lifecycle_operation or session._control_stop_task is not None):
+                raise WebApiError(409, "chat_session_busy", "该聊天会话正在处理任务，请先停止或等待完成")
+            # Never cleared: requests that already resolved this object must not start a turn on it.
+            session._lifecycle_operation = "deleted"
+        try:
+            remove_web_chat_session(bot_id, alias, user_id, session_id)
+        except BaseException:
+            with session._lock:
+                session._lifecycle_operation = ""
+            raise
+        scope = session.storage_scope
+        deleted_count = deleted_favorite_count = 0
+        try:
+            deleted_count = ChatStore(Path(session.working_dir)).delete_conversations_for_workspace(
+                bot_id=session.bot_id, user_id=session.user_id, working_dir=session.working_dir, agent_id=scope,
+            )
+            deleted_favorite_count = ChatFavoriteStore(session.working_dir).delete_favorites_for_scope(FavoriteScope(
+                bot_id=session.bot_id, user_id=session.user_id, agent_id=scope, bot_alias=session.bot_alias,
+            ))
+        except Exception:
+            # The chat is already gone from every catalog; leftover rows are unreachable.
+            logger.warning("清理已删除聊天会话的记录失败 alias=%s session=%s", alias, session_id, exc_info=True)
+    publish_chat_sync(alias, "main", CHAT_SYNC_REASON_CONVERSATION)
+    return {"id": session_id, "deleted_count": deleted_count, "deleted_favorite_count": deleted_favorite_count}
 
 
 def resolve_named_chat_target(

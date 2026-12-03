@@ -631,6 +631,28 @@ def remove_session(bot_id: int, user_id: int, agent_id: str = "main") -> bool:
     return True
 
 
+def remove_web_session_snapshot(bot_id: int, user_id: int, session_id: str, *, bot_alias: str) -> bool:
+    """Delete one named Web session snapshot owned by ``bot_alias``."""
+    bot_alias = normalize_session_bot_alias(bot_alias)
+    if not bot_alias or not is_web_session_id(session_id):
+        return False
+    key = _make_key(bot_id, user_id, "@" + session_id)
+    with _store_lock:
+        if _using_sqlite():
+            store = _get_sqlite_store()
+            return _matches_named_owner(store.get(key), bot_alias) and store.remove_session(key)
+        try:
+            data = json.loads(STORE_FILE.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return False
+        if not isinstance(data, dict) or not _matches_named_owner(data.get(key), bot_alias):
+            return False
+        del data[key]
+        _write_json_snapshots(data)
+    logger.debug("已删除命名会话: bot=%s user=%s session=%s", bot_id, user_id, session_id)
+    return True
+
+
 def _same_workspace_path(left: str, right: str) -> bool:
     if str(left) == str(right):
         return True

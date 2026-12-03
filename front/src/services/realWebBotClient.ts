@@ -4948,6 +4948,11 @@ export class RealWebBotClient implements WebBotClient {
     return item;
   }
 
+  async deleteChatSession(botAlias: string, sessionId: string): Promise<void> {
+    await this.requestJson(`${this.chatBasePath(botAlias)}/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+    this.chatSessionClients.delete(JSON.stringify([botAlias, sessionId]));
+  }
+
   forChatSession(botAlias: string, sessionId: string): WebBotClient {
     return bindChatSession(this, this.chatSessionClients, botAlias, sessionId, () => {
       const basePath = `${this.chatBasePath(botAlias)}/sessions/${encodeURIComponent(sessionId)}`;

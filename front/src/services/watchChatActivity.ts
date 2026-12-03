@@ -43,6 +43,8 @@ export function watchChatActivity(
     } else if ((!alias || event.botAlias.trim().toLowerCase() === alias) && (
       event.reason === "turn_started" || event.reason === "turn_finished"
       || (!alias && event.reason === "cluster")
+      // A Bot's chat catalog also changes when one of its named chats is deleted.
+      || (!!alias && event.reason === "conversation")
     )) {
       schedule();
     }

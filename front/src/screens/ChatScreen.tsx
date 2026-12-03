@@ -1806,6 +1806,7 @@ type ChatRuntimeProps = Props & {
   focusSessionSelector: boolean;
   onSelectSession: (item: ChatSessionSummary, draft?: ChatDraft) => void;
   onCreateSession?: (title: string, cliType?: CliType) => Promise<ChatSessionSummary>;
+  onDeleteSession?: (item: ChatSessionSummary) => Promise<void>;
 };
 
 function ChatScreenView({
@@ -1820,6 +1821,7 @@ function ChatScreenView({
   focusSessionSelector,
   onSelectSession,
   onCreateSession,
+  onDeleteSession,
   readOnly = false,
   readOnlyReason,
   disabledReason,
@@ -5659,6 +5661,7 @@ function ChatScreenView({
               attachments: pendingAttachments,
             }),
             onCreate: canCreateChatSession ? onCreateSession : undefined,
+            onDelete: canCreateChatSession ? onDeleteSession : undefined,
           } : undefined}
           embedded={embedded}
           focused={focused}
@@ -6080,6 +6083,17 @@ function BotChatSessions(props: Props) {
   const createSession = useCallback((title: string, cliType?: CliType) => (
     cliType === undefined ? client.createChatSession!(botAlias, title) : client.createChatSession!(botAlias, title, cliType)
   ), [botAlias, client]);
+  const deleteSession = useCallback(async (item: ChatSessionSummary) => {
+    await client.deleteChatSession!(botAlias, item.id);
+    drafts.current.delete(item.id);
+    setCatalog((current) => ({ ...current, items: current.items.filter((option) => option.id !== item.id) }));
+    if (wantedId.current === item.id) {
+      selectionVersion.current++;
+      wantedId.current = "main";
+      window.localStorage.removeItem(selectionKey);
+      setSelectedId("main");
+    }
+  }, [botAlias, client, selectionKey]);
   const catalogNotice = catalogIssue && isVisible ? (
     <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-[var(--workbench-hairline)] px-3 py-1 text-xs text-[var(--text)]">
       {catalogIssue.defaultOnly ? null : <span>会话列表加载失败</span>}
@@ -6123,6 +6137,7 @@ function BotChatSessions(props: Props) {
         setSelectedId(item.id);
       }}
       onCreateSession={client.createChatSession ? createSession : undefined}
+      onDeleteSession={client.deleteChatSession ? deleteSession : undefined}
     />
   );
 }

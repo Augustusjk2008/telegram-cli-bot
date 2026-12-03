@@ -197,4 +197,4 @@ def test_spawn_failures_are_not_always_reported_as_missing_git(repo: Path, monke
     with pytest.raises(WebApiError) as info:
         git_service._run_git(str(repo), ["status"], check=False)
     assert info.value.code == "git_not_found"
-    assert "WinError 2" in info.value.message
+    assert "系统找不到指定的文件。" in info.value.message

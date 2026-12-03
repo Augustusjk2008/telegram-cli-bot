@@ -18,6 +18,7 @@ from bot.session_store import (
     migrate_sessions_to_shared,
     remove_all_sessions_for_bot,
     remove_session,
+    remove_web_session_snapshot,
     save_session,
     session_store_runtime_key,
 )
@@ -228,6 +229,38 @@ def get_web_chat_session(
 
 def list_web_chat_sessions(bot_id: int, bot_alias: str, user_id: int) -> list[dict[str, str]]:
     return list_web_session_snapshots(bot_id, chat_session_user_id(user_id), bot_alias=bot_alias)
+
+
+def remove_web_chat_session(bot_id: int, bot_alias: str, user_id: int, session_id: str) -> bool:
+    """Forget a named Web session: its cached object, any in-flight load and its snapshot.
+
+    Callers must make sure the session is idle and keep it reserved; a stale object
+    that is still referenced elsewhere can no longer persist itself.
+    """
+    user_id = chat_session_user_id(user_id)
+    bot_alias = normalize_session_bot_alias(bot_alias)
+    if not bot_alias or not is_web_session_id(session_id):
+        return False
+    key = (bot_id, user_id, "@" + session_id)
+    with sessions_lock:
+        initialization = _session_initializations.get((*key, bot_alias))
+        if initialization is not None:
+            initialization.error = KeyError(session_id)
+        session = sessions.get(key)
+        if session is not None and session.bot_alias == bot_alias:
+            del sessions[key]
+            session.disable_persistence()
+        else:
+            session = None
+        removed = remove_web_session_snapshot(bot_id, user_id, session_id, bot_alias=bot_alias)
+    if session is not None:
+        from bot.codex_server.runtime import get_codex_server_registry
+        get_codex_server_registry().release_owner(key)
+        try:
+            session.terminate_process()
+        except Exception as exc:
+            logger.warning("终止会话进程失败 bot=%s session=%s error=%s", bot_id, session_id, exc)
+    return removed or session is not None
 
 
 def _get_session(

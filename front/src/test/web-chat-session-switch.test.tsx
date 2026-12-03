@@ -491,3 +491,36 @@ test.each(["accepted", "no response"])("releases a detached queued reader with %
   }
   expect(a.send).toHaveBeenCalledTimes(1);
 });
+
+test("deletes only an idle named chat after confirmation and falls back to the default chat", async () => {
+  const { root, a, list } = chatDirectory();
+  let items = [main, research, review];
+  list.mockImplementation(async () => ({ enabled: true, items }));
+  const remove = vi.spyOn(root.client, "deleteChatSession")
+    .mockRejectedValueOnce(new WebApiClientError("该聊天会话正在处理任务，请先停止或等待完成", { status: 409, code: "chat_session_busy" }))
+    .mockImplementation(async (_alias, id) => { items = items.filter((item) => item.id !== id); });
+  render(<ChatScreen botAlias="main" client={root.client} />);
+  await screen.findByText("主会话历史");
+  expect(screen.queryByRole("option", { name: /删除当前聊天会话/ })).not.toBeInTheDocument();
+
+  await choose(research);
+  await screen.findByText("调查历史");
+  await screen.findByRole("option", { name: "删除当前聊天会话…" });
+  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="删除聊天会话"]')!;
+  dialog.showModal ??= () => { dialog.open = true; };
+  dialog.close ??= () => { dialog.open = false; };
+  fireEvent.change(screen.getByRole("combobox", { name: "当前聊天会话" }), { target: { value: "delete:" } });
+  const confirm = within(await screen.findByRole("dialog", { name: "删除聊天会话" }));
+  expect(confirm.getByText("删除聊天会话「调查」？")).toBeInTheDocument();
+  fireEvent.click(confirm.getByRole("button", { name: "删除" }));
+  expect(await confirm.findByRole("alert")).toHaveTextContent("正在处理任务");
+  expect(screen.getByText("调查历史")).toBeInTheDocument();
+
+  fireEvent.click(confirm.getByRole("button", { name: "删除" }));
+  await screen.findByText("主会话历史");
+  expect(remove).toHaveBeenLastCalledWith("main", research.id);
+  expect(screen.getByRole("combobox", { name: "当前聊天会话" })).toHaveValue("main");
+  expect(screen.queryByRole("option", { name: /调查/ })).not.toBeInTheDocument();
+  expect(window.localStorage.getItem('tcb.webChatSelection.["","main"]')).toBeNull();
+  expect(a.send).not.toHaveBeenCalled();
+});

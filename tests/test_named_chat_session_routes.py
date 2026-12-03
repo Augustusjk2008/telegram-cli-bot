@@ -515,3 +515,46 @@ async def test_retry_translation_and_trace_require_message_in_selected_session(a
     retry = await data(api, "POST", base + message + "/translation/retry")
     assert retry["status"] == "pending"
     assert api.translator.submit_answer.call_args.kwargs["text"] == reply
+
+
+@pytest.mark.asyncio
+async def test_delete_removes_an_idle_named_chat_and_its_history(api, tmp_path):
+    manager = api.server.manager
+    doomed = await data(api, "POST", SESSIONS, body={"title": "Doomed"})
+    kept = await data(api, "POST", SESSIONS, body={"title": "Kept"})
+    path = f"{SESSIONS}/{doomed['id']}"
+    conversation = await data(api, "POST", path + "/conversations", body={"title": "Old work"})
+    await data(api, "POST", f"{SESSIONS}/{kept['id']}/conversations", body={"title": "Other work"})
+    stale = chat_targets.resolve_named_chat_target(manager, "main", 101, doomed["id"])
+
+    for method_path, token, expected in (
+        (SESSIONS + "/main", "sender", (400, "main_session_undeletable")),
+        (path, "reader", (403, None)),
+        (SESSIONS + "/ses_" + "0" * 32, "sender", (404, "session_not_found")),
+    ):
+        response = await dispatch(api, "DELETE", method_path, token=token)
+        assert response.status == expected[0]
+        if expected[1]:
+            assert json.loads(response.text)["error"]["code"] == expected[1]
+
+    stale.session.is_processing = True
+    busy = await dispatch(api, "DELETE", path)
+    assert (busy.status, json.loads(busy.text)["error"]["code"]) == (409, "chat_session_busy")
+    stale.session.is_processing = False
+
+    result = await data(api, "DELETE", path)
+    assert result["id"] == doomed["id"] and result["deleted_count"] >= 1
+    assert [item["id"] for item in (await data(api, "GET", SESSIONS))["items"]] == ["main", kept["id"]]
+    for request_path in (path + "/history", path):
+        response = await dispatch(api, "GET" if request_path.endswith("history") else "DELETE", request_path)
+        assert (response.status, json.loads(response.text)["error"]["code"]) == (404, "session_not_found")
+    assert session_store.load_session(1, chat_session_user_id(101), "@" + doomed["id"], bot_alias="main") is None
+    store = ChatStore(tmp_path)
+    with pytest.raises(KeyError):
+        store.get_conversation(conversation["conversation"]["id"])
+    assert store.list_conversations(
+        bot_id=stale.session.bot_id, user_id=stale.session.user_id, working_dir=str(tmp_path), agent_id="@" + kept["id"],
+    )
+    with pytest.raises(api_common.WebApiError) as blocked:
+        await api_service.run_chat(manager, "main", 101, "hello", target=stale)
+    assert blocked.value.status == 409

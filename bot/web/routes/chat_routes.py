@@ -9,6 +9,7 @@ def register(app: web.Application, server) -> None:
     app.router.add_get("/api/bots", server.get_bots)
     app.router.add_get(sessions, server.get_chat_sessions_view)
     app.router.add_post(sessions, server.post_chat_session_view)
+    app.router.add_delete(sessions + "/{session_id}", server.delete_chat_session_view)
     app.router.add_get(sessions + "/{session_id}/cli-params", server.get_cli_params)
     app.router.add_patch(sessions + "/{session_id}/cli-params", server.patch_cli_params)
 

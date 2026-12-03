@@ -2054,6 +2054,16 @@ class WebApiServer:
         )
         return _json({"ok": True, "data": data})
 
+    async def delete_chat_session_view(self, request: web.Request) -> web.Response:
+        auth = await self._with_capability(request, CAP_CHAT_SEND)
+        alias = self._manager_alias(request)
+        user_id = self._chat_user_id(auth)
+        data = await run_chat_store_io(
+            chat_targets.delete_chat_session, self.manager, alias, user_id, request.match_info["session_id"],
+            write_key=f"{alias}:{user_id}:sessions",
+        )
+        return _json({"ok": True, "data": data})
+
     async def get_bot_overview(self, request: web.Request) -> web.Response:
         base_auth = await self._with_auth(request)
         alias = self._manager_alias(request)

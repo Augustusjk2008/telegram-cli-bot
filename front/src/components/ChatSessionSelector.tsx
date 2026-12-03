@@ -12,7 +12,10 @@ export type ChatSessionSelectorProps = {
   focusOnMount: boolean;
   onSelect: (session: ChatSessionSummary) => void;
   onCreate?: (title: string, cliType?: CliType) => Promise<ChatSessionSummary>;
+  onDelete?: (session: ChatSessionSummary) => Promise<void>;
 };
+
+const DELETE_OPTION = "delete:";
 
 export function chatSessionTitle(item: ChatSessionSummary, repeated: boolean) {
   if (!repeated) return item.title;
@@ -20,10 +23,12 @@ export function chatSessionTitle(item: ChatSessionSummary, repeated: boolean) {
 }
 
 export function ChatSessionSelector({
-  items, cliOptions, selectedId, activeCliType, activeTurnRunning, focusOnMount, onSelect, onCreate, inOptionsPanel = false,
+  items, cliOptions, selectedId, activeCliType, activeTurnRunning, focusOnMount, onSelect, onCreate, onDelete,
+  inOptionsPanel = false,
 }: ChatSessionSelectorProps & { inOptionsPanel?: boolean }) {
   const selectRef = useRef<HTMLSelectElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const deleteDialogRef = useRef<HTMLDialogElement>(null);
   const toolRef = useRef<HTMLSelectElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const selectId = useId();
@@ -33,6 +38,8 @@ export function ChatSessionSelector({
   const [cliType, setCliType] = useState<CliType>();
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const request = useRef(0);
   const selectCreated = useRef(onSelect);
   selectCreated.current = onSelect;
@@ -56,6 +63,7 @@ export function ChatSessionSelector({
     return item.isProcessing === false ? "空闲" : "";
   }
   const activeBusy = active && activityLabel(active) === "处理中";
+  const deletable = onDelete && active && active.id !== "main" ? active : undefined;
   const canCreate = Boolean(title.trim()) && !saving
     && (!choices || choices.some((item) => item.cliType === cliType && item.available));
   const hasUnavailable = choices && (!choices.length || choices.some((item) => !item.available));
@@ -74,6 +82,26 @@ export function ChatSessionSelector({
     request.current++;
     dialogRef.current?.close();
     selectRef.current?.focus();
+  }
+
+  function closeDeleteDialog() {
+    if (deleting) return;
+    deleteDialogRef.current?.close();
+    selectRef.current?.focus();
+  }
+
+  async function confirmDelete() {
+    if (!deletable || !onDelete || deleting) return;
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      await onDelete(deletable);
+      deleteDialogRef.current?.close();
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "删除聊天会话失败");
+    } finally {
+      setDeleting(false);
+    }
   }
 
   async function submit() {
@@ -109,7 +137,11 @@ export function ChatSessionSelector({
             : `h-8 max-w-full truncate rounded-md border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] px-1 text-xs ${activeTool ? "appearance-none pr-5 text-transparent!" : "text-[var(--text)]"}`}
           onChange={(event) => {
             const selected = items.find((item) => item.id === event.target.value);
-            if (selected) {
+            if (event.target.value === DELETE_OPTION) {
+              if (!deletable) return;
+              setDeleteError("");
+              deleteDialogRef.current?.showModal();
+            } else if (selected) {
               onSelect(selected);
             } else if (onCreate) {
               setTitle("");
@@ -128,6 +160,11 @@ export function ChatSessionSelector({
             </option>
           ))}
           {onCreate ? <option value="" className="text-[var(--text)]">新建聊天会话…</option> : null}
+          {deletable ? (
+            <option value={DELETE_OPTION} disabled={activeBusy} className="text-[var(--text)]">
+              {activeBusy ? "删除当前聊天会话（处理中不可删除）" : "删除当前聊天会话…"}
+            </option>
+          ) : null}
         </select>
         {activeTool && !inOptionsPanel ? (
           <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center gap-1 px-1.5 text-[var(--text)]">
@@ -142,6 +179,29 @@ export function ChatSessionSelector({
           </span>
         ) : null}
       </div>
+      {onDelete ? (
+        <dialog
+          ref={deleteDialogRef}
+          aria-label="删除聊天会话"
+          className="fixed inset-0 m-auto w-[min(22rem,90vw)] rounded-lg border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] p-4 text-[var(--text)] shadow-[var(--shadow-card)] backdrop:bg-[var(--overlay-backdrop-35)]"
+          onCancel={(event) => { event.preventDefault(); closeDeleteDialog(); }}
+        >
+          <p className="text-sm font-medium">删除聊天会话「{deletable ? activeTitle : ""}」？</p>
+          <p className="mt-2 text-xs text-[var(--muted)]">该会话的聊天记录和收藏会一并删除，且无法恢复。主会话不受影响。</p>
+          {deleteError ? <p role="alert" className="mt-2 text-xs text-[var(--status-danger)]">{deleteError}</p> : null}
+          <div className="mt-3 flex justify-end gap-2 text-sm">
+            <button type="button" disabled={deleting} onClick={closeDeleteDialog} className="h-8 rounded-md px-3">取消</button>
+            <button
+              type="button"
+              disabled={deleting || !deletable || activeBusy}
+              onClick={() => void confirmDelete()}
+              className="tcb-solid-danger h-8 rounded-md px-3 disabled:opacity-60"
+            >
+              {deleting ? "删除中…" : "删除"}
+            </button>
+          </div>
+        </dialog>
+      ) : null}
       {onCreate ? (
         <dialog
           ref={dialogRef}

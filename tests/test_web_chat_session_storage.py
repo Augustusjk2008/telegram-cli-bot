@@ -16,6 +16,7 @@ from bot.sessions import (
     get_web_chat_session,
     list_web_chat_sessions,
     rekey_bot_sessions,
+    remove_web_chat_session,
     unload_bot_sessions,
 )
 from bot.web.chat_history_service import ChatHistoryService
@@ -365,3 +366,23 @@ def test_same_hash_rename_invalidates_inflight_old_owner_restore(tmp_path, monke
         with pytest.raises(KeyError):
             pending.result(timeout=5)
     assert get_web_chat_session(33, "new", 1, workdir, session_id).bot_alias == "new"
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "json"])
+def test_removed_named_snapshot_stays_gone_and_spares_siblings(tmp_path, monkeypatch, backend):
+    monkeypatch.setenv("SESSION_STORE_BACKEND", backend)
+    monkeypatch.setenv("SESSION_STORE_FLUSH_INTERVAL_SECONDS", "60")
+    workdir = str(tmp_path)
+    doomed = create_web_chat_session(12, "local", 10, workdir, "Doomed")
+    kept = create_web_chat_session(12, "local", 10, workdir, "Kept")
+    assert not remove_web_chat_session(12, "other", 10, doomed.web_session_id)
+    doomed.codex_session_id = "pending-write"
+    assert remove_web_chat_session(12, "local", 10, doomed.web_session_id)
+    doomed.codex_session_id = "stale-write"
+    doomed.persist()
+    flush_pending_session_persistence()
+    session_store.flush_session_store()
+    assert [item["id"] for item in list_web_chat_sessions(12, "local", 10)] == [kept.web_session_id]
+    with pytest.raises(KeyError):
+        get_web_chat_session(12, "local", 10, workdir, doomed.web_session_id)
+    assert not remove_web_chat_session(12, "local", 10, doomed.web_session_id)
