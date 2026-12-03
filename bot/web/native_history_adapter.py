@@ -242,6 +242,11 @@ def _extract_claude_message_blocks(item: dict[str, Any]) -> list[dict[str, Any]]
 
 
 def _extract_claude_user_text(item: dict[str, Any]) -> str:
+    message = item.get("message") if isinstance(item.get("message"), dict) else {}
+    content = message.get("content")
+    if isinstance(content, str):
+        # Claude Code records plain prompts as a string rather than text blocks.
+        return content.strip()
     parts: list[str] = []
     for block in _extract_claude_message_blocks(item):
         if str(block.get("type") or "").strip() != "text":
@@ -269,8 +274,19 @@ def _is_claude_system_injection_text(text: Any) -> bool:
         return False
     return (
         value.startswith("<system-reminder>")
+        or value.startswith("<task-notification>")
         or value.startswith("# AGENTS.md instructions for ")
         or "<environment_context>" in value
+    )
+
+
+def _is_claude_generated_user_item(item: dict[str, Any]) -> bool:
+    """User rows Claude Code writes itself (image notes, compaction summaries, task notifications)."""
+    return bool(
+        item.get("isMeta")
+        or item.get("isCompactSummary")
+        or item.get("isSidechain")
+        or str(item.get("promptSource") or "") == "system"
     )
 
 
@@ -303,7 +319,7 @@ def _classify_claude_user_text(item: dict[str, Any], parser_state: dict[str, Any
         return ""
     if parser_state.get("expect_injection_after_skill") and _is_claude_skill_injection_text(user_text):
         return "skill_injection"
-    if _is_claude_system_injection_text(user_text):
+    if _is_claude_system_injection_text(user_text) or _is_claude_generated_user_item(item):
         return "system_injection"
     return "real_user_text"
 

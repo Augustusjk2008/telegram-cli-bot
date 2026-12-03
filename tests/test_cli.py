@@ -653,6 +653,37 @@ def test_claude_transcript_keeps_process_text_out_of_final_answer(tmp_path: Path
     assert all(event["summary"] != "Print current working directory" for event in trace)
 
 
+def test_claude_transcript_splits_turns_on_string_prompts_only(tmp_path: Path) -> None:
+    def tool_round(call_id: str) -> list[dict]:
+        return [
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": call_id, "name": "Read", "input": {}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": call_id, "content": "ok"}]}},
+        ]
+
+    lines = [
+        {"type": "user", "promptSource": "sdk", "message": {"content": "first prompt"}},
+        *tool_round("toolu_1"),
+        {"type": "user", "isMeta": True, "message": {"content": "[Image: original 10x10]"}},
+        {"type": "user", "isCompactSummary": True, "message": {"content": "This session is being continued"}},
+        {"type": "user", "promptSource": "system", "message": {"content": "background task finished"}},
+        {"type": "user", "message": {"content": "<task-notification>\n<task-id>t1</task-id>"}},
+        *tool_round("toolu_2"),
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "first answer"}]}},
+        {"type": "user", "promptSource": "sdk", "message": {"content": "second prompt\n"}},
+        *tool_round("toolu_3"),
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "second answer"}]}},
+    ]
+    transcript_path = tmp_path / "claude.jsonl"
+    transcript_path.write_text("\n".join(json.dumps(line) for line in lines) + "\n", encoding="utf-8")
+
+    turns = load_native_transcript("claude", transcript_path, session_id="session-1", include_trace=True)
+
+    assert [(turn["user_text"], turn["content"], turn["meta"]["tool_call_count"]) for turn in turns] == [
+        ("first prompt", "first answer", 2),
+        ("second prompt", "second answer", 1),
+    ]
+
+
 def test_resolve_native_traces_for_turns_loads_one_transcript(tmp_path, monkeypatch) -> None:
     transcript_path = tmp_path / "rollout.jsonl"
     transcript_path.write_text(
