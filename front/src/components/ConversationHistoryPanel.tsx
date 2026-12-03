@@ -103,7 +103,7 @@ export function ConversationHistoryPanel({
   const favoriteDeleting = Boolean(deletingFavoriteId);
   const deleteDialogTitle = pendingDeleteAll ? "删除全部会话" : "删除会话";
   const deleteAllWarning = chatSessionTitle
-    ? `将清空「${chatSessionTitle}」的全部聊天历史。所有有权访问此聊天会话的用户都将失去这些记录。`
+    ? `将清空「${chatSessionTitle}」的全部聊天历史。所有有权访问此 Agent 的用户都将失去这些记录。`
     : "将删除本 bot 当前工作区全部历史会话，影响所有可访问该 bot 的用户。";
   const panelLoading = activeTab === "favorites" ? favoritesLoading : loading;
   const emptyText = activeTab === "favorites" ? "暂无收藏" : "暂无历史";

@@ -2044,7 +2044,7 @@ class WebApiServer:
         alias = self._manager_alias(request)
         body = await self._parse_json(request)
         if body.keys() - {"title", "cli_type"} or not isinstance(body.get("title"), str):
-            raise WebApiError(400, "invalid_chat_session", "须提供会话名称 title，可选工具 cli_type")
+            raise WebApiError(400, "invalid_chat_session", "须提供 Agent 名称 title，可选工具 cli_type")
         if "cli_type" in body and not isinstance(body["cli_type"], str):
             raise WebApiError(400, "invalid_cli_type", "请选择受支持的 AI 工具")
         user_id = self._chat_user_id(auth)
@@ -2267,10 +2267,10 @@ class WebApiServer:
         selector_body = body if body is not None else await self._optional_chat_body(request)
         for key, value in chain(request.query.items(), selector_body.items()):
             if key in {"session_id", "sessionId"} and value not in (None, "", session_id or "main"):
-                raise WebApiError(400, "session_scope_mismatch", "请求的会话与 URL 不一致，请重新选择聊天会话")
+                raise WebApiError(400, "session_scope_mismatch", "请求的 Agent 与 URL 不一致，请重新选择 Agent")
             if session_id is not None and key in {"agent_id", "agentId"}:
                 if not isinstance(value, str) or value.strip().lower() not in {"", "main"}:
-                    raise WebApiError(400, "invalid_agent_id", "命名聊天仅支持 main")
+                    raise WebApiError(400, "invalid_agent_id", "独立 Agent 仅支持 main")
         if session_id is None:
             # Legacy handlers that read only the query keep their original agent selection.
             agent_id = self._request_agent_id(request) if body is None else self._request_agent_id(request, body)
@@ -3866,7 +3866,7 @@ class WebApiServer:
         if isinstance(selection, dict) and str(body.get("cli_type") or "").strip().lower() == "deepseek":
             selection_agent_id = selection.get("agent_id", selection.get("agentId"))
             if target and selection_agent_id not in (None, "", "main"):
-                raise WebApiError(400, "invalid_agent_id", "命名聊天仅支持 main")
+                raise WebApiError(400, "invalid_agent_id", "独立 Agent 仅支持 main")
             data = await update_deepseek_selection(
                 self.manager,
                 alias=alias,

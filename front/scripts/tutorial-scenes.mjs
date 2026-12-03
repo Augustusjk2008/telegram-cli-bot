@@ -140,9 +140,9 @@ async function fillDemoQuestion(page) {
 }
 
 async function fillReviewChatDialog(page) {
-  await chatPane(page).getByRole("combobox", { name: "当前聊天会话" }).selectOption("");
-  const dialog = page.getByRole("dialog", { name: "新建聊天会话" });
-  await dialog.getByLabel("聊天会话名称").fill("代码审查");
+  await chatPane(page).getByRole("combobox", { name: "当前 Agent" }).selectOption("");
+  const dialog = page.getByRole("dialog", { name: "新建 Agent" });
+  await dialog.getByLabel("Agent 名称").fill("代码审查");
   await dialog.getByLabel("AI 工具").selectOption("claude");
   return dialog;
 }
@@ -467,7 +467,7 @@ export const SCENES = [
       await page.clock.pauseAt(new Date(FIXED_TIME.getTime() + 1000));
       await chatPane(page).getByRole("button", { name: "发送", exact: true }).click();
       await openBotSwitcher(page);
-      await page.getByTestId("desktop-bot-switcher-detail").getByText("会话「代码审查」（claude）", { exact: true }).waitFor();
+      await page.getByTestId("desktop-bot-switcher-detail").getByText("Agent「代码审查」（claude）", { exact: true }).waitFor();
     },
     hotspots: {
       panel: (page) => [page.getByPlaceholder("搜索智能体、目录、agent"), exact(page, "关闭智能体切换"), exact(page, "管理中心")],
@@ -505,7 +505,7 @@ export const SCENES = [
       await fillReviewChatDialog(page);
     },
     hotspots: {
-      dialog: (page) => page.getByRole("dialog", { name: "新建聊天会话" }),
+      dialog: (page) => page.getByRole("dialog", { name: "新建 Agent" }),
     },
   },
 

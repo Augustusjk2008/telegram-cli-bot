@@ -568,7 +568,7 @@ def reserve_bot_chat_slot(
         with _bot_chat_counts_lock:
             active = _bot_chat_counts.get(key, 0)
             if active >= profile.cluster.max_parallel_agents:
-                _raise(409, "bot_chat_capacity", f"此 Bot 已有 {active} 个聊天会话运行，请在会话结束后重试")
+                _raise(409, "bot_chat_capacity", f"此 Bot 已有 {active} 个 Agent 运行，请在其结束后重试")
             _bot_chat_counts[key] = active + 1
         slot = BotChatSlot(manager, profile.alias, scope)
         try:
@@ -775,7 +775,7 @@ def build_bot_summary(
         for item in runtime_map.values() if item.get("web_session_id") and item["is_processing"]
     ]
     if runtime_map.get("main", {}).get("is_processing"):
-        busy_chat_sessions.insert(0, chat_session_summary("main", "主会话", None, profile, is_processing=True))
+        busy_chat_sessions.insert(0, chat_session_summary("main", "主 Agent", None, profile, is_processing=True))
     if busy_chat_sessions:
         # Older clients count the physical main agent once, even when several chats are busy.
         agent_items[0]["is_processing"] = True
@@ -2144,7 +2144,7 @@ def _settings_cli_type(profile: BotProfile, requested: str | None, target: ChatT
     current = target.profile.cli_type if target else profile.cli_type
     kind = str(requested or current or "").strip().lower()
     if target and kind != target.profile.cli_type:
-        _raise(409, "session_cli_mismatch", "此配置与聊天会话的 AI 工具不匹配")
+        _raise(409, "session_cli_mismatch", "此配置与该 Agent 的 AI 工具不匹配")
     return kind
 
 

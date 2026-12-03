@@ -6,7 +6,7 @@ type Session = { id: string; title: string; selected_cli_type: string | null; ef
 
 async function openWorkbench(page: Page, width: number, legacy = false, named: Session[] = []) {
   const bot = { alias: "main", cli_type: "codex", status: "running", working_dir: "/workspace", can_operate: true };
-  const sessions: Session[] = [{ id: "main", title: "主会话", selected_cli_type: null, effective_cli_type: "codex" }, ...named];
+  const sessions: Session[] = [{ id: "main", title: "主 Agent", selected_cli_type: null, effective_cli_type: "codex" }, ...named];
   const running = new Set<string>();
   const sockets = new Set<WebSocketRoute>();
   let workerRunning = false;
@@ -95,9 +95,9 @@ async function openSessionSelector(page: Page, width: number) {
   if (width < 700) {
     const trigger = page.getByRole("button", { name: "聊天选项", exact: true });
     if (await trigger.getAttribute("aria-expanded") !== "true") await trigger.click();
-    return page.getByRole("dialog", { name: "聊天选项" }).getByRole("combobox", { name: "当前聊天会话" });
+    return page.getByRole("dialog", { name: "聊天选项" }).getByRole("combobox", { name: "当前 Agent" });
   }
-  return page.getByTestId("chat-action-bar").getByRole("combobox", { name: "当前聊天会话" });
+  return page.getByTestId("chat-action-bar").getByRole("combobox", { name: "当前 Agent" });
 }
 
 test("mobile Chat options groups the session, model and effort controls and handles nested Escape", async ({ page }) => {
@@ -105,18 +105,18 @@ test("mobile Chat options groups the session, model and effort controls and hand
     id: `ses_${suffix}`, title: "Review", selected_cli_type: "claude", effective_cli_type: "claude",
   })));
   const trigger = page.getByRole("button", { name: "聊天选项", exact: true });
-  await expect(page.getByRole("combobox", { name: "当前聊天会话" })).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "当前 Agent" })).toHaveCount(0);
   await trigger.press("Enter");
   const options = page.getByRole("dialog", { name: "聊天选项" });
-  const selector = options.getByRole("combobox", { name: "当前聊天会话" });
+  const selector = options.getByRole("combobox", { name: "当前 Agent" });
   await expect(selector).toBeVisible();
   await expect(options.getByRole("combobox", { name: "模型", exact: true })).toBeVisible();
   await expect(options.getByRole("combobox", { name: "思考深度" })).toBeVisible();
   expect(await options.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath("mobile-chat-options.png") });
   await selector.selectOption("");
-  const create = page.getByRole("dialog", { name: "新建聊天会话" });
-  await create.getByLabel("聊天会话名称").press("Escape");
+  const create = page.getByRole("dialog", { name: "新建 Agent" });
+  await create.getByLabel("Agent 名称").press("Escape");
   await expect(create).toBeHidden();
   await expect(selector).toBeFocused();
   await selector.press("Escape");
@@ -142,12 +142,12 @@ for (const width of [1440, 390]) {
     await page.getByRole("button", { name: desktop ? "切换 Bot: main" : "main", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "智能体切换" });
     const row = dialog.getByRole("button", { name: /^main\b/ });
-    await expect(row).toContainText("会话「Review」（claude）");
+    await expect(row).toContainText("Agent「Review」（claude）");
     await expect(row).toContainText("子 Agent「验证员」");
-    await expect(row).not.toContainText("主会话（codex）");
+    await expect(row).not.toContainText("主 Agent（codex）");
     setRunning(["main", "ses_a"]);
-    await expect(row).toContainText("主会话（codex）");
-    await expect(row).toContainText("会话「Implementation」（codex）");
+    await expect(row).toContainText("主 Agent（codex）");
+    await expect(row).toContainText("Agent「Implementation」（codex）");
     await expect(row).not.toContainText("Review");
     await expect(row).not.toContainText("验证员");
     await page.screenshot({ path: test.info().outputPath(`running-sessions-${width}.png`) });
@@ -155,11 +155,11 @@ for (const width of [1440, 390]) {
     await dialog.getByRole("button", { name: "智能体管理", exact: true }).click();
     const managerRow = desktop ? page.getByRole("row").filter({ has: page.getByRole("button", { name: "聚焦 main" }) })
       : page.locator(".am-card").filter({ has: page.getByRole("heading", { name: "main", exact: true }) });
-    await expect(managerRow).toContainText("会话「Implementation」（codex）");
+    await expect(managerRow).toContainText("Agent「Implementation」（codex）");
     // Simulate a missed hint. The visible manager must still converge without reopening it.
     setRunning(["ses_b"], false);
-    await expect(managerRow).toContainText("会话「Review」（claude）", { timeout: 19_000 });
-    await expect(managerRow).not.toContainText("主会话（codex）");
+    await expect(managerRow).toContainText("Agent「Review」（claude）", { timeout: 19_000 });
+    await expect(managerRow).not.toContainText("主 Agent（codex）");
   });
 
   test(`creates, switches and reopens pinned chats at ${width}px`, async ({ page }) => {
@@ -169,8 +169,8 @@ for (const width of [1440, 390]) {
     for (const [title, cli] of [["Implementation", "codex"], ["Review", "claude"]]) {
       const selector = await openSessionSelector(page, width);
       await selector.selectOption("");
-      const dialog = page.getByRole("dialog", { name: "新建聊天会话" });
-      const name = dialog.getByLabel("聊天会话名称");
+      const dialog = page.getByRole("dialog", { name: "新建 Agent" });
+      const name = dialog.getByLabel("Agent 名称");
       const tool = dialog.getByLabel("AI 工具");
       await expect(name).toBeFocused();
       await name.fill(title);
@@ -215,11 +215,11 @@ for (const width of [1440, 390]) {
 
 test("creates a title-only chat against a phase-one catalog", async ({ page }) => {
   const { posts } = await openWorkbench(page, 1440, true);
-  const selector = page.getByRole("combobox", { name: "当前聊天会话" });
+  const selector = page.getByRole("combobox", { name: "当前 Agent" });
   await selector.selectOption("");
-  const dialog = page.getByRole("dialog", { name: "新建聊天会话" });
+  const dialog = page.getByRole("dialog", { name: "新建 Agent" });
   await expect(dialog.getByRole("combobox")).toHaveCount(0);
-  await dialog.getByLabel("聊天会话名称").fill("Legacy");
+  await dialog.getByLabel("Agent 名称").fill("Legacy");
   await dialog.getByRole("button", { name: "创建", exact: true }).click();
   await expect(selector).toHaveValue("ses_1");
   expect(posts).toEqual([{ title: "Legacy" }]);

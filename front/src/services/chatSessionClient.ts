@@ -46,7 +46,7 @@ export function bindChatSession<T extends WebBotClient>(
 ): WebBotClient {
   if (sessionId === "main") return owner;
   if (!sessionId.trim() || sessionId === "." || sessionId === "..") {
-    throw new Error("无效的聊天会话 ID");
+    throw new Error("无效的 Agent ID");
   }
   const key = JSON.stringify([botAlias, sessionId]);
   const existing = cache.get(key);
@@ -67,7 +67,7 @@ export function bindChatSession<T extends WebBotClient>(
         bound = property === "connectCodexVoice" ? unsupported : async () => unsupported();
       } else if (chatMethods.has(property) || cliControlMethods.has(property)) {
         bound = async (alias: string, ...args: unknown[]) => {
-          if (alias !== botAlias) throw new Error("聊天会话与 Bot 不匹配");
+          if (alias !== botAlias) throw new Error("Agent 与 Bot 不匹配");
           if (cliControlMethods.has(property)) {
             if (property === "updateCliParam" && !cliControlKeys.has(String(args[0]))) {
               throw new WebApiClientError("此会话不支持更改该参数", { status: 400, code: "invalid_chat_cli_param" });

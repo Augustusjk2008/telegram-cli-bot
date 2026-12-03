@@ -6030,7 +6030,7 @@ function BotChatSessions(props: Props) {
         setSelectedId("main");
       } else {
         setSelectedId(null);
-        setCatalogIssue({ message: "当前 Bot 仅支持主会话。", defaultOnly: true });
+        setCatalogIssue({ message: "当前 Bot 仅支持主 Agent。", defaultOnly: true });
       }
     }
     function refresh() {
@@ -6055,7 +6055,7 @@ function BotChatSessions(props: Props) {
         if (error instanceof WebApiClientError && error.status === 404 && error.code !== "bot_not_found") {
           showDefaultOnly();
         } else {
-          setCatalogIssue({ message: error instanceof Error ? error.message : "无法读取聊天会话" });
+          setCatalogIssue({ message: error instanceof Error ? error.message : "无法读取 Agent 列表" });
         }
       });
     }
@@ -6096,7 +6096,7 @@ function BotChatSessions(props: Props) {
   }, [botAlias, client, selectionKey]);
   const catalogNotice = catalogIssue && isVisible ? (
     <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-[var(--workbench-hairline)] px-3 py-1 text-xs text-[var(--text)]">
-      {catalogIssue.defaultOnly ? null : <span>会话列表加载失败</span>}
+      {catalogIssue.defaultOnly ? null : <span>Agent 列表加载失败</span>}
       <span>{catalogIssue.message}</span>
       {catalogIssue.defaultOnly ? (
         <button type="button" className="py-1 underline" onClick={() => {
@@ -6105,7 +6105,7 @@ function BotChatSessions(props: Props) {
           window.localStorage.removeItem(selectionKey);
           setSelectedId("main");
           setCatalogIssue(null);
-        }}>打开主会话</button>
+        }}>打开主 Agent</button>
       ) : (
         <button type="button" className="py-1 underline" onClick={() => {
           setCatalogIssue(null);

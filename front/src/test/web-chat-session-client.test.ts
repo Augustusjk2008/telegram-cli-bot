@@ -27,7 +27,7 @@ describe("named Web chat client", () => {
     vi.stubGlobal("fetch", fetchMock);
     const client = new RealWebBotClient();
     await expect(client.listChatSessions("Bot")).resolves.toEqual({
-      enabled: false, items: [{ id: "main", title: "主会话" }],
+      enabled: false, items: [{ id: "main", title: "主 Agent" }],
     });
     expect(fetchMock.mock.calls).toEqual([
       ["/api/bots/Bot/sessions", expect.objectContaining({ credentials: "same-origin" })],
@@ -104,7 +104,7 @@ describe("named Web chat client", () => {
     const alias = "bot A";
     const base = "/node/test-host/api/bots/bot%20A";
     const item = { id: "session/one", title: "Reviews" };
-    const list = { enabled: true, items: [{ id: "main", title: "主会话" }, item] };
+    const list = { enabled: true, items: [{ id: "main", title: "主 Agent" }, item] };
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(ok(list))
       .mockResolvedValueOnce(ok(item))
@@ -398,7 +398,7 @@ describe("named Web chat client", () => {
     const catalog = await root.listChatSessions("main");
     expect(catalog.cliOptions).toEqual(CLI_TYPES.map((cliType) => ({ cliType, available: true })));
     expect(catalog.items.slice(0, 2)).toEqual(["main", inherited.id].map((id) => ({
-      id, title: id === "main" ? "主会话" : "Inherit", selectedCliType: null, effectiveCliType: "antigravity", isProcessing: false,
+      id, title: id === "main" ? "主 Agent" : "Inherit", selectedCliType: null, effectiveCliType: "antigravity", isProcessing: false,
     })));
     expect(await root.forChatSession("main", inherited.id).getBotOverview("main")).toMatchObject({ cliType: "antigravity" });
     for (const [index, cliType] of CLI_TYPES.entries()) {

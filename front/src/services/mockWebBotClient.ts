@@ -2219,7 +2219,7 @@ export class MockWebBotClient implements WebBotClient {
     const runs = this.chatRuns.get(bot.alias);
     const named = this.namedSessions.get(bot.alias) || [];
     return [
-      { id: "main", title: "主会话", selectedCliType: null, effectiveCliType: bot.cliType,
+      { id: "main", title: "主 Agent", selectedCliType: null, effectiveCliType: bot.cliType,
         isProcessing: !!runs?.has(JSON.stringify(["main", "main"])) || bot.status === "busy" },
       ...named.map((item) => ({
         ...item, effectiveCliType: item.selectedCliType ?? bot.cliType,
@@ -2240,10 +2240,10 @@ export class MockWebBotClient implements WebBotClient {
 
   async createChatSession(botAlias: string, title: string, cliType?: CliType): Promise<ChatSessionSummary> {
     if (!this.chatSessionsEnabled(botAlias)) {
-      throw new WebApiClientError("独立聊天会话仅支持本地工作区", { status: 409, code: "local_chat_sessions_unavailable" });
+      throw new WebApiClientError("独立 Agent 仅支持本地工作区", { status: 409, code: "local_chat_sessions_unavailable" });
     }
     if (!this.effectiveCapabilitiesForBot(botAlias).includes("chat_send")) {
-      throw new WebApiClientError("无权创建聊天会话", { status: 403, code: "forbidden" });
+      throw new WebApiClientError("无权创建 Agent", { status: 403, code: "forbidden" });
     }
     if (cliType !== undefined && !CLI_TYPES.includes(cliType)) {
       throw new WebApiClientError("未知的 AI 工具", { status: 400, code: "invalid_cli_type" });
@@ -2259,15 +2259,15 @@ export class MockWebBotClient implements WebBotClient {
 
   async deleteChatSession(botAlias: string, sessionId: string): Promise<void> {
     if (!this.effectiveCapabilitiesForBot(botAlias).includes("chat_send")) {
-      throw new WebApiClientError("无权删除聊天会话", { status: 403, code: "forbidden" });
+      throw new WebApiClientError("无权删除 Agent", { status: 403, code: "forbidden" });
     }
-    if (sessionId === "main") throw new WebApiClientError("主会话不能删除", { status: 400, code: "main_session_undeletable" });
+    if (sessionId === "main") throw new WebApiClientError("主 Agent 不能删除", { status: 400, code: "main_session_undeletable" });
     const named = this.namedSessions.get(botAlias) || [];
     if (!named.some((item) => item.id === sessionId)) {
-      throw new WebApiClientError("聊天会话不存在", { status: 404, code: "session_not_found" });
+      throw new WebApiClientError("Agent 不存在", { status: 404, code: "session_not_found" });
     }
     if (this.chatRuns.get(botAlias)?.has(JSON.stringify([sessionId, "main"]))) {
-      throw new WebApiClientError("该聊天会话正在处理任务，请先停止或等待完成", { status: 409, code: "chat_session_busy" });
+      throw new WebApiClientError("该 Agent 正在处理任务，请先停止或等待完成", { status: 409, code: "chat_session_busy" });
     }
     this.namedSessions.set(botAlias, named.filter((item) => item.id !== sessionId));
     this.chatSessionClients.delete(JSON.stringify([botAlias, sessionId]));
@@ -2277,7 +2277,7 @@ export class MockWebBotClient implements WebBotClient {
     return bindChatSession(this, this.chatSessionClients, botAlias, sessionId, () => {
       const item = this.namedSessions.get(botAlias)?.find((item) => item.id === sessionId);
       if (!item) {
-        throw new WebApiClientError("聊天会话不存在", { status: 404, code: "session_not_found" });
+        throw new WebApiClientError("Agent 不存在", { status: 404, code: "session_not_found" });
       }
       const chat = Object.create(this) as this;
       chat.chatSessionId = sessionId;
@@ -3701,7 +3701,7 @@ export class MockWebBotClient implements WebBotClient {
 
   private checkChatAgent(agentId = "main") {
     if (this.chatSessionId !== "main" && agentId !== "main") {
-      throw new WebApiClientError("独立聊天会话仅支持主代理", { code: "invalid_agent_id", status: 400 });
+      throw new WebApiClientError("独立 Agent 仅支持主代理", { code: "invalid_agent_id", status: 400 });
     }
   }
 
@@ -8824,7 +8824,7 @@ export class MockWebBotClient implements WebBotClient {
         throw new WebApiClientError("无权访问该 Bot", { status: 403, code: "bot_forbidden" });
       }
       if (requested && requested !== effective) {
-        throw new WebApiClientError("此配置与聊天会话的 AI 工具不匹配", { status: 409, code: "session_cli_mismatch" });
+        throw new WebApiClientError("此配置与该 Agent 的 AI 工具不匹配", { status: 409, code: "session_cli_mismatch" });
       }
     }
     return (requested || effective) as CliType;

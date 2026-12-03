@@ -1896,7 +1896,7 @@ type RawChatSession = {
 
 function mapChatSession(raw: RawChatSession): ChatSessionSummary {
   if (!raw || typeof raw.id !== "string" || typeof raw.title !== "string") {
-    throw new Error("服务返回了无效的聊天会话");
+    throw new Error("服务返回了无效的 Agent");
   }
   const item: ChatSessionSummary = { id: raw.id, title: raw.title };
   if (typeof raw.is_processing === "boolean") item.isProcessing = raw.is_processing;
@@ -4898,11 +4898,11 @@ export class RealWebBotClient implements WebBotClient {
         throw error;
       });
       if (overview.alias !== botAlias.trim().toLowerCase()) throw new Error("无法确认 Bot 的默认会话");
-      return { enabled: false, items: [{ id: "main", title: "主会话" }] };
+      return { enabled: false, items: [{ id: "main", title: "主 Agent" }] };
     });
     if (typeof catalog?.enabled !== "boolean" || !Array.isArray(catalog.items)
       || (catalog.cli_options !== undefined && !Array.isArray(catalog.cli_options))) {
-      throw new Error("服务返回了无效的聊天会话列表");
+      throw new Error("服务返回了无效的 Agent 列表");
     }
     const result: ChatSessionList = {
       enabled: catalog.enabled,

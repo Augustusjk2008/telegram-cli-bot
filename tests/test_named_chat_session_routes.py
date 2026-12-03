@@ -139,7 +139,7 @@ async def test_local_catalog_pins_only_the_selected_tool_and_trusted_custom_path
     monkeypatch.setattr(chat_targets, "resolve_cli_executable", lambda command, _: command if command in available else None)
     catalog = await data(api, "GET", SESSIONS, token="reader")
     assert catalog["cli_options"] == [{"cli_type": kind, "available": True} for kind in commands]
-    assert catalog["items"] == [{"id": "main", "title": "主会话", "selected_cli_type": None, "effective_cli_type": "codex", "is_processing": False}]
+    assert catalog["items"] == [{"id": "main", "title": "主 Agent", "selected_cli_type": None, "effective_cli_type": "codex", "is_processing": False}]
     assert (await dispatch(api, "POST", SESSIONS, body={"title": "Denied", "cli_type": "claude"}, token="reader")).status == 403
     available.remove(profile.cli_path)
     denied = await dispatch(api, "POST", SESSIONS, body={"title": "Gone", "cli_type": "codex_server"})
@@ -214,7 +214,7 @@ async def test_shared_activity_identifies_running_chats_and_protects_titles(api,
         assert all("busy_chat_sessions" not in bot for bot in limited)
         assert "Implementation" not in str(limited) and first.web_session_id not in str(limited)
     main.is_processing, first.is_processing = True, False
-    assert await listed_activity() == {"main": ("主会话", "codex"), second.web_session_id: ("Review", "claude")}
+    assert await listed_activity() == {"main": ("主 Agent", "codex"), second.web_session_id: ("Review", "claude")}
     main.is_processing = second.endless_mode = False
     assert await listed_activity() == {}
 

@@ -98,7 +98,7 @@ export function ChatSessionSelector({
       await onDelete(deletable);
       deleteDialogRef.current?.close();
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : "删除聊天会话失败");
+      setDeleteError(err instanceof Error ? err.message : "删除 Agent 失败");
     } finally {
       setDeleting(false);
     }
@@ -115,7 +115,7 @@ export function ChatSessionSelector({
       if (request.current === version) selectCreated.current(item);
     } catch (err) {
       if (request.current === version) {
-        setError(err instanceof Error ? err.message : "创建聊天会话失败");
+        setError(err instanceof Error ? err.message : "创建 Agent 失败");
         setSaving(false);
       }
     }
@@ -124,12 +124,12 @@ export function ChatSessionSelector({
   return (
     <>
       <div className={inOptionsPanel ? "mb-2 min-w-0 text-xs" : "relative max-w-[min(31vw,11rem)] shrink-0"}>
-        {inOptionsPanel && <label htmlFor={selectId} className="mb-1 block text-xs text-[var(--muted)]">当前聊天会话</label>}
+        {inOptionsPanel && <label htmlFor={selectId} className="mb-1 block text-xs text-[var(--muted)]">当前 Agent</label>}
         <select
           id={selectId}
           ref={selectRef}
           autoFocus={focusOnMount && !inOptionsPanel}
-          aria-label="当前聊天会话"
+          aria-label="当前 Agent"
           value={selectedId}
           title={activeTool ? [activeTitle, activeTool, activeBusy ? "处理中" : ""].filter(Boolean).join(" · ") : undefined}
           className={inOptionsPanel
@@ -159,10 +159,10 @@ export function ChatSessionSelector({
               {[chatSessionTitle(item, repeatedTitles.has(item.title)), toolLabel(item), activityLabel(item)].filter(Boolean).join(" · ")}
             </option>
           ))}
-          {onCreate ? <option value="" className="text-[var(--text)]">新建聊天会话…</option> : null}
+          {onCreate ? <option value="" className="text-[var(--text)]">新建 Agent…</option> : null}
           {deletable ? (
             <option value={DELETE_OPTION} disabled={activeBusy} className="text-[var(--text)]">
-              {activeBusy ? "删除当前聊天会话（处理中不可删除）" : "删除当前聊天会话…"}
+              {activeBusy ? "删除当前 Agent（处理中不可删除）" : "删除当前 Agent…"}
             </option>
           ) : null}
         </select>
@@ -182,12 +182,12 @@ export function ChatSessionSelector({
       {onDelete ? (
         <dialog
           ref={deleteDialogRef}
-          aria-label="删除聊天会话"
+          aria-label="删除 Agent"
           className="fixed inset-0 m-auto w-[min(22rem,90vw)] rounded-lg border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] p-4 text-[var(--text)] shadow-[var(--shadow-card)] backdrop:bg-[var(--overlay-backdrop-35)]"
           onCancel={(event) => { event.preventDefault(); closeDeleteDialog(); }}
         >
-          <p className="text-sm font-medium">删除聊天会话「{deletable ? activeTitle : ""}」？</p>
-          <p className="mt-2 text-xs text-[var(--muted)]">该会话的聊天记录和收藏会一并删除，且无法恢复。主会话不受影响。</p>
+          <p className="text-sm font-medium">删除 Agent「{deletable ? activeTitle : ""}」？</p>
+          <p className="mt-2 text-xs text-[var(--muted)]">该 Agent 的聊天记录和收藏会一并删除，且无法恢复。主 Agent 不受影响。</p>
           {deleteError ? <p role="alert" className="mt-2 text-xs text-[var(--status-danger)]">{deleteError}</p> : null}
           <div className="mt-3 flex justify-end gap-2 text-sm">
             <button type="button" disabled={deleting} onClick={closeDeleteDialog} className="h-8 rounded-md px-3">取消</button>
@@ -205,13 +205,13 @@ export function ChatSessionSelector({
       {onCreate ? (
         <dialog
           ref={dialogRef}
-          aria-label="新建聊天会话"
+          aria-label="新建 Agent"
           className="fixed inset-0 m-auto w-[min(22rem,90vw)] rounded-lg border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] p-4 text-[var(--text)] shadow-[var(--shadow-card)] backdrop:bg-[var(--overlay-backdrop-35)]"
           onCancel={(event) => { event.preventDefault(); closeDialog(); }}
         >
           <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
             <label className="block text-sm font-medium">
-              聊天会话名称
+              Agent 名称
               <input
                 ref={inputRef}
                 required

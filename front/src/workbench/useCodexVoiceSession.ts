@@ -803,12 +803,12 @@ export function useCodexVoiceSession({ client, botAlias, agentId, scopeKey, conv
           || overview.agents?.find((agent) => agent.id === agentId)?.activeConversationId
           || "";
         if (voiceConversationId && overviewConversationId && voiceConversationId !== overviewConversationId) {
-          throw new Error("当前聊天会话已切换，请重试语音连接");
+          throw new Error("当前 Agent 已切换，请重试语音连接");
         }
         voiceConversationId ||= overviewConversationId;
         if (voiceSessionEpoch === undefined) voiceSessionEpoch = overview.sessionEpoch;
         if (voiceSessionEpoch !== undefined && overview.sessionEpoch !== undefined && voiceSessionEpoch !== overview.sessionEpoch) {
-          throw new Error("当前聊天会话已切换，请重试语音连接");
+          throw new Error("当前 Agent 已切换，请重试语音连接");
         }
       }
       session.conversationId = voiceConversationId;

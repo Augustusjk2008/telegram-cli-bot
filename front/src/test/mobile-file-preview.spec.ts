@@ -138,7 +138,7 @@ async function openPhone(page: Page, width: number, supportsWorkspaceFileBase = 
       data = { bot, agents, session: { working_dir: root, is_processing: false, history_count: 2 } };
     } else if (path === "bots/main/sessions") data = {
       enabled: true, cli_options: [{ cli_type: "codex", available: true }],
-      items: [{ id: "main", title: "主会话" }, { id: namedSession, title: "测量复核" }]
+      items: [{ id: "main", title: "主 Agent" }, { id: namedSession, title: "测量复核" }]
         .map((s) => ({ ...s, selected_cli_type: null, effective_cli_type: "codex" })),
     };
     else if (path.endsWith("/agents")) data = { items: agents, active_agent_id: "main" };
@@ -503,7 +503,7 @@ test("Back restores the named chat, unsent draft and running reply", async ({ pa
   const { streams, kills } = await openPhone(page, 390);
   const options = page.getByRole("button", { name: "聊天选项", exact: true });
   await options.tap();
-  await page.getByRole("combobox", { name: "当前聊天会话" }).selectOption(namedSession);
+  await page.getByRole("combobox", { name: "当前 Agent" }).selectOption(namedSession);
   const link = page.getByRole("link", { name: "复核参考文件" });
   await expect(link).toBeVisible();
   const draft = page.getByPlaceholder("输入消息", { exact: true });

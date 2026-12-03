@@ -390,7 +390,7 @@ export function ChatActionBar({
           </button>
           {clusterButton}
         </div>
-        <div className={groupClassName} role="group" aria-label="聊天会话">
+        <div className={groupClassName} role="group" aria-label="Agent">
           {sessionSelector && <ChatSessionSelector {...sessionSelector} />}
           <button
             type="button"

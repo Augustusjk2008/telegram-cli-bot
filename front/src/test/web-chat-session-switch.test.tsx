@@ -8,7 +8,7 @@ import type { ChatMessage, ChatSessionSummary } from "../services/types";
 import type { WebBotClient } from "../services/webBotClient";
 import { startConversationAfterCliSwitch } from "../utils/conversationEvents";
 
-const main = { id: "main", title: "主会话" };
+const main = { id: "main", title: "主 Agent" };
 const research = { id: "ses_a", title: "调查" };
 const review = { id: "ses_b", title: "复核" };
 
@@ -55,7 +55,7 @@ function chatDirectory() {
 }
 
 async function choose(item: ChatSessionSummary) {
-  fireEvent.change(await screen.findByRole("combobox", { name: "当前聊天会话" }), { target: { value: item.id } });
+  fireEvent.change(await screen.findByRole("combobox", { name: "当前 Agent" }), { target: { value: item.id } });
 }
 
 function typeDraft(value: string) {
@@ -75,13 +75,13 @@ afterEach(() => {
 });
 
 async function openCreateDialog() {
-  await screen.findByRole("option", { name: "新建聊天会话…" });
+  await screen.findByRole("option", { name: "新建 Agent…" });
   // jsdom lacks the native modal methods. Keep the stub local to this dialog.
-  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="新建聊天会话"]')!;
+  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="新建 Agent"]')!;
   dialog.showModal ??= () => { dialog.open = true; };
   dialog.close ??= () => { dialog.open = false; };
-  fireEvent.change(screen.getByRole("combobox", { name: "当前聊天会话" }), { target: { value: "" } });
-  return within(await screen.findByRole("dialog", { name: "新建聊天会话" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "当前 Agent" }), { target: { value: "" } });
+  return within(await screen.findByRole("dialog", { name: "新建 Agent" }));
 }
 
 test("hands a named chat file link to portrait preview with the session client and draft intact", async () => {
@@ -111,7 +111,7 @@ test("preselects the Bot default even when unavailable, retains a failed choice,
   const create = vi.spyOn(client, "createChatSession").mockRejectedValueOnce(new Error("工具刚刚离线"));
   render(<ChatScreen botAlias="main" client={client} />);
   const dialog = await openCreateDialog();
-  const title = dialog.getByRole("textbox", { name: "聊天会话名称" });
+  const title = dialog.getByRole("textbox", { name: "Agent 名称" });
   expect(title).toHaveFocus();
   await user.type(title, "Review");
   await user.tab();
@@ -132,7 +132,7 @@ test("preselects the Bot default even when unavailable, retains a failed choice,
   expect(create).toHaveBeenCalledTimes(1);
   await user.click(submit);
   expect(create.mock.calls).toEqual([["main", "Review", "claude"], ["main", "Review", "claude"]]);
-  const selector = await screen.findByRole("combobox", { name: "当前聊天会话" });
+  const selector = await screen.findByRole("combobox", { name: "当前 Agent" });
   await waitFor(() => {
     expect(selector).toHaveDisplayValue("Review · claude · 空闲");
     expect(selector).toHaveFocus();
@@ -143,12 +143,12 @@ test("creates with only the title on a phase-one host and returns focus after ca
   const { root } = chatDirectory();
   const create = vi.spyOn(root.client, "createChatSession").mockResolvedValue(review);
   render(<ChatScreen botAlias="main" client={root.client} mobileLayout />);
-  expect(screen.queryByRole("combobox", { name: "当前聊天会话" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "当前 Agent" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "聊天选项" }));
   const first = await openCreateDialog();
   expect(first.queryByRole("combobox", { name: "AI 工具" })).not.toBeInTheDocument();
   fireEvent.click(first.getByRole("button", { name: "取消" }));
-  expect(screen.getByRole("combobox", { name: "当前聊天会话" })).toHaveFocus();
+  expect(screen.getByRole("combobox", { name: "当前 Agent" })).toHaveFocus();
   const dialog = await openCreateDialog();
   fireEvent.change(dialog.getByRole("textbox"), { target: { value: review.title } });
   fireEvent.click(dialog.getByRole("button", { name: "创建" }));
@@ -170,9 +170,9 @@ test("keeps a pinned chat's draft and DeepSeek controls when the Bot's default i
     await client.updateBotCli("main", "antigravity", "agy");
     await startConversationAfterCliSwitch(client, "main", "antigravity");
   });
-  const selector = screen.getByRole("combobox", { name: "当前聊天会话" });
+  const selector = screen.getByRole("combobox", { name: "当前 Agent" });
   expect(selector).toHaveDisplayValue("Pinned · DeepSeek Harness · 空闲");
-  expect(within(selector).getByRole("option", { name: /主会话.*Antigravity CLI.*Bot 默认/ })).toBeInTheDocument();
+  expect(within(selector).getByRole("option", { name: /主 Agent.*Antigravity CLI.*Bot 默认/ })).toBeInTheDocument();
   expect(screen.getByPlaceholderText("输入消息")).toHaveValue("keep this draft");
   expect(params).toHaveBeenLastCalledWith("main", "deepseek");
   fireEvent.change(screen.getByTestId("chat-attachment-input"), { target: { files: [new File(["img"], "img.png")] } });
@@ -194,7 +194,7 @@ test("refreshes an inherited chat's controls from its own overview after a Bot s
     await startConversationAfterCliSwitch(client, "main", "deepseek");
   });
   await waitFor(() => expect(params).toHaveBeenLastCalledWith("main", "deepseek"));
-  expect(screen.getByRole("combobox", { name: "当前聊天会话" })).toHaveDisplayValue("Legacy · DeepSeek Harness（Bot 默认） · 空闲");
+  expect(screen.getByRole("combobox", { name: "当前 Agent" })).toHaveDisplayValue("Legacy · DeepSeek Harness（Bot 默认） · 空闲");
   expect(screen.getByPlaceholderText("输入消息")).toHaveValue("inherited draft");
 });
 
@@ -246,8 +246,8 @@ test("restores the selected session per account, rejects missing saved sessions 
   await choose(review);
   await screen.findByText("复核历史");
   fireEvent.click(screen.getByRole("button", { name: "聊天选项" }));
-  expect(screen.getByRole("combobox", { name: "当前聊天会话" })).toHaveValue(review.id);
-  expect(screen.queryByRole("option", { name: /新建聊天会话/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "当前 Agent" })).toHaveValue(review.id);
+  expect(screen.queryByRole("option", { name: /新建 Agent/ })).not.toBeInTheDocument();
   first.rerender(chat("bob"));
   await screen.findByText("主会话历史");
   first.unmount();
@@ -263,7 +263,7 @@ test("restores the selected session per account, rejects missing saved sessions 
   await screen.findByText("主会话历史");
   expect(bind).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "聊天选项" }));
-  expect(screen.getByRole("combobox", { name: "当前聊天会话" })).toHaveValue("main");
+  expect(screen.getByRole("combobox", { name: "当前 Agent" })).toHaveValue("main");
 });
 
 test("ignores a late upload completion after switching away from its session", async () => {
@@ -303,7 +303,7 @@ test.each(["remote", "old host"])("keeps the default chat on an unsupported %s",
   else list.mockRejectedValue(new WebApiClientError("未找到", { status: 404 }));
   render(<ChatScreen botAlias="main" client={root.client} />);
   await screen.findByText("主会话历史");
-  expect(screen.queryByRole("combobox", { name: "当前聊天会话" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "当前 Agent" })).not.toBeInTheDocument();
   expect(bind).not.toHaveBeenCalled();
 });
 
@@ -313,7 +313,7 @@ test("a stale directory or history response cannot switch a user back to a previ
   const lateHistory = deferred<Awaited<ReturnType<typeof a.client.listMessages>>>();
   const chat = (visible: boolean) => <ChatScreen botAlias="main" client={root.client} isVisible={visible} />;
   const view = render(chat(true));
-  await screen.findByRole("combobox", { name: "当前聊天会话" });
+  await screen.findByRole("combobox", { name: "当前 Agent" });
   view.rerender(chat(false));
   list.mockReturnValueOnce(lateList.promise);
   a.list.mockReturnValueOnce(lateHistory.promise);
@@ -327,7 +327,7 @@ test("a stale directory or history response cannot switch a user back to a previ
     lateHistory.resolve({ items: [message("迟到的调查历史")] });
     await Promise.all([lateHistory.promise, lateList.promise]);
   });
-  expect(screen.getByRole("combobox", { name: "当前聊天会话" })).toHaveValue(review.id);
+  expect(screen.getByRole("combobox", { name: "当前 Agent" })).toHaveValue(review.id);
   expect(screen.queryByText("迟到的调查历史")).not.toBeInTheDocument();
 });
 
@@ -383,7 +383,7 @@ test("shows a retryable catalog error on the default chat without interrupting i
   typeDraft("主会话草稿");
   fireEvent.click(screen.getByRole("button", { name: "重试" }));
   fireEvent.click(screen.getByRole("button", { name: "聊天选项" }));
-  expect(await screen.findByRole("combobox", { name: "当前聊天会话" })).toHaveValue("main");
+  expect(await screen.findByRole("combobox", { name: "当前 Agent" })).toHaveValue("main");
   expect(screen.getByPlaceholderText("输入消息")).toHaveValue("主会话草稿");
   expect(screen.queryByText("服务暂时不可用")).not.toBeInTheDocument();
 });
@@ -395,7 +395,7 @@ test.each(["disabled catalog", "missing route"])("asks before opening the defaul
   if (mode === "disabled catalog") list.mockResolvedValue({ enabled: false, items: [main] });
   else list.mockRejectedValue(new WebApiClientError("此主机仅支持主会话", { status: 404 }));
   render(<ChatScreen botAlias="main" accountId="alice" client={root.client} />);
-  const open = await screen.findByRole("button", { name: "打开主会话" });
+  const open = await screen.findByRole("button", { name: "打开主 Agent" });
   expect(root.list).not.toHaveBeenCalled();
   expect(screen.queryByPlaceholderText("输入消息")).not.toBeInTheDocument();
   expect(localStorage.getItem(selection)).toBe(research.id);
@@ -413,7 +413,7 @@ test("clearing named history identifies the selected shared chat in the confirma
   fireEvent.click(screen.getByRole("button", { name: "历史会话" }));
   fireEvent.click(await screen.findByRole("button", { name: "清空" }));
   const dialog = await screen.findByRole("dialog", { name: "删除全部会话" });
-  expect(dialog).toHaveTextContent("将清空「调查」的全部聊天历史。所有有权访问此聊天会话的用户都将失去这些记录。");
+  expect(dialog).toHaveTextContent("将清空「调查」的全部聊天历史。所有有权访问此 Agent 的用户都将失去这些记录。");
   expect(dialog).not.toHaveTextContent("全部历史会话，影响所有可访问该 bot 的用户");
 });
 
@@ -465,7 +465,7 @@ test.each(["accepted", "no response"])("releases a detached queued reader with %
   await choose(research);
   await waitFor(() => expect(a.send).toHaveBeenCalledTimes(1));
   const signal = a.send.mock.calls[0][5]?.signal;
-  const chooser = screen.getByRole("combobox", { name: "当前聊天会话" });
+  const chooser = screen.getByRole("combobox", { name: "当前 Agent" });
 
   vi.useFakeTimers();
   try {
@@ -497,21 +497,21 @@ test("deletes only an idle named chat after confirmation and falls back to the d
   let items = [main, research, review];
   list.mockImplementation(async () => ({ enabled: true, items }));
   const remove = vi.spyOn(root.client, "deleteChatSession")
-    .mockRejectedValueOnce(new WebApiClientError("该聊天会话正在处理任务，请先停止或等待完成", { status: 409, code: "chat_session_busy" }))
+    .mockRejectedValueOnce(new WebApiClientError("该 Agent 正在处理任务，请先停止或等待完成", { status: 409, code: "chat_session_busy" }))
     .mockImplementation(async (_alias, id) => { items = items.filter((item) => item.id !== id); });
   render(<ChatScreen botAlias="main" client={root.client} />);
   await screen.findByText("主会话历史");
-  expect(screen.queryByRole("option", { name: /删除当前聊天会话/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: /删除当前 Agent/ })).not.toBeInTheDocument();
 
   await choose(research);
   await screen.findByText("调查历史");
-  await screen.findByRole("option", { name: "删除当前聊天会话…" });
-  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="删除聊天会话"]')!;
+  await screen.findByRole("option", { name: "删除当前 Agent…" });
+  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="删除 Agent"]')!;
   dialog.showModal ??= () => { dialog.open = true; };
   dialog.close ??= () => { dialog.open = false; };
-  fireEvent.change(screen.getByRole("combobox", { name: "当前聊天会话" }), { target: { value: "delete:" } });
-  const confirm = within(await screen.findByRole("dialog", { name: "删除聊天会话" }));
-  expect(confirm.getByText("删除聊天会话「调查」？")).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("combobox", { name: "当前 Agent" }), { target: { value: "delete:" } });
+  const confirm = within(await screen.findByRole("dialog", { name: "删除 Agent" }));
+  expect(confirm.getByText("删除 Agent「调查」？")).toBeInTheDocument();
   fireEvent.click(confirm.getByRole("button", { name: "删除" }));
   expect(await confirm.findByRole("alert")).toHaveTextContent("正在处理任务");
   expect(screen.getByText("调查历史")).toBeInTheDocument();
@@ -519,7 +519,7 @@ test("deletes only an idle named chat after confirmation and falls back to the d
   fireEvent.click(confirm.getByRole("button", { name: "删除" }));
   await screen.findByText("主会话历史");
   expect(remove).toHaveBeenLastCalledWith("main", research.id);
-  expect(screen.getByRole("combobox", { name: "当前聊天会话" })).toHaveValue("main");
+  expect(screen.getByRole("combobox", { name: "当前 Agent" })).toHaveValue("main");
   expect(screen.queryByRole("option", { name: /调查/ })).not.toBeInTheDocument();
   expect(window.localStorage.getItem('tcb.webChatSelection.["","main"]')).toBeNull();
   expect(a.send).not.toHaveBeenCalled();

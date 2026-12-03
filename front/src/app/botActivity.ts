@@ -29,7 +29,7 @@ export function getBusyActivityNames(bot: BotSummary): string[] {
   if (!chats) return names.filter(Boolean);
   const labels = chats.map((chat) => {
     const repeated = chats.some((other) => other.id !== chat.id && other.title === chat.title);
-    const name = chat.id === "main" ? "主会话" : `会话「${chat.title}」${repeated ? ` · ${chat.id.slice(-8)}` : ""}`;
+    const name = chat.id === "main" ? "主 Agent" : `Agent「${chat.title}」${repeated ? ` · ${chat.id.slice(-8)}` : ""}`;
     const tool = chat.effectiveCliType === "unknown" ? "未知工具" : cliTypeLabel(chat.effectiveCliType || "");
     return tool ? `${name}（${tool}）` : name;
   });

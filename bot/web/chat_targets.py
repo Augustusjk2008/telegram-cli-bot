@@ -75,7 +75,7 @@ def reserve_chat_catalog(manager: MultiBotManager, alias: str, *, changing_owner
 def _local_profile(manager: MultiBotManager, alias: str) -> BotProfile:
     profile = get_profile_or_raise(manager, alias)
     if profile.remote_workspace or profile.archived:
-        raise WebApiError(409, "local_chat_sessions_unavailable", "独立聊天会话仅支持本地工作区")
+        raise WebApiError(409, "local_chat_sessions_unavailable", "独立 Agent 仅支持本地工作区")
     return profile
 
 
@@ -83,7 +83,7 @@ def check_named_chat_owner(manager: MultiBotManager, alias: str, session: UserSe
     profile = _local_profile(manager, alias)
     root = Path(profile.working_dir).resolve()
     if session.bot_alias != profile.alias or Path(workspace).resolve() != root or Path(session.working_dir).resolve() != root:
-        raise WebApiError(409, "session_workdir_changed", "会话工作区已变化，请重新打开会话")
+        raise WebApiError(409, "session_workdir_changed", "Agent 工作区已变化，请重新打开 Agent")
 
 
 @contextmanager
@@ -137,7 +137,7 @@ def _session_cli(profile: BotProfile, session: UserSession) -> tuple[str, str]:
     if not isinstance(selected, str) or selected not in config.CLI_COMMANDS or (
         path is not None and (not isinstance(path, str) or "\x00" in path or not Path(path).is_absolute())
     ):
-        raise WebApiError(409, "invalid_session_cli", "会话保存的工具配置无效")
+        raise WebApiError(409, "invalid_session_cli", "Agent 保存的工具配置无效")
     return selected, path or config.CLI_COMMANDS[selected]
 
 
@@ -160,7 +160,7 @@ def list_chat_sessions(manager: MultiBotManager, alias: str, user_id: int) -> di
         bot_id = resolve_session_bot_id(manager, alias)
         runtime = get_bot_session_runtime(bot_id, alias) if not profile.archived else {}
         items = [chat_session_summary(
-            "main", "主会话", None, profile, is_processing=runtime.get("main", {}).get("is_processing", False),
+            "main", "主 Agent", None, profile, is_processing=runtime.get("main", {}).get("is_processing", False),
         )]
         options = []
         if enabled:
@@ -182,7 +182,7 @@ def create_chat_session(
     if config.UPDATE_DRAINING or config.UPDATE_REQUESTED:
         raise WebApiError(503, "update_restarting", "更新正在交接，请等待宿主重新启动")
     if not isinstance(title, str) or not 1 <= len(title.strip()) <= 80:
-        raise WebApiError(400, "invalid_session_title", "会话名称须为 1 至 80 个字符")
+        raise WebApiError(400, "invalid_session_title", "Agent 名称须为 1 至 80 个字符")
     with reserve_chat_catalog(manager, alias):
         profile = _local_profile(manager, alias)
         custom_path = None
@@ -205,18 +205,18 @@ def create_chat_session(
 def delete_chat_session(manager: MultiBotManager, alias: str, user_id: int, session_id: str) -> dict:
     """Delete an idle named chat together with its history and favorites; the default chat stays."""
     if session_id == "main":
-        raise WebApiError(400, "main_session_undeletable", "主会话不能删除")
+        raise WebApiError(400, "main_session_undeletable", "主 Agent 不能删除")
     with reserve_chat_catalog(manager, alias):
         profile = _local_profile(manager, alias)
         bot_id = resolve_session_bot_id(manager, alias)
         try:
             session = get_web_chat_session(bot_id, alias, user_id, profile.working_dir, session_id)
         except KeyError:
-            raise WebApiError(404, "session_not_found", "聊天会话不存在") from None
+            raise WebApiError(404, "session_not_found", "Agent 不存在") from None
         with session._lock:
             if (session.is_processing or session.endless_mode or session.process is not None
                     or session._lifecycle_operation or session._control_stop_task is not None):
-                raise WebApiError(409, "chat_session_busy", "该聊天会话正在处理任务，请先停止或等待完成")
+                raise WebApiError(409, "chat_session_busy", "该 Agent 正在处理任务，请先停止或等待完成")
             # Never cleared: requests that already resolved this object must not start a turn on it.
             session._lifecycle_operation = "deleted"
         try:
@@ -236,7 +236,7 @@ def delete_chat_session(manager: MultiBotManager, alias: str, user_id: int, sess
             ))
         except Exception:
             # The chat is already gone from every catalog; leftover rows are unreachable.
-            logger.warning("清理已删除聊天会话的记录失败 alias=%s session=%s", alias, session_id, exc_info=True)
+            logger.warning("清理已删除 Agent 的记录失败 alias=%s session=%s", alias, session_id, exc_info=True)
     publish_chat_sync(alias, "main", CHAT_SYNC_REASON_CONVERSATION)
     return {"id": session_id, "deleted_count": deleted_count, "deleted_favorite_count": deleted_favorite_count}
 
@@ -251,9 +251,9 @@ def resolve_named_chat_target(
                 resolve_session_bot_id(manager, alias), alias, user_id, profile.working_dir, session_id,
             )
         except KeyError:
-            raise WebApiError(404, "session_not_found", "聊天会话不存在") from None
+            raise WebApiError(404, "session_not_found", "Agent 不存在") from None
         if Path(session.working_dir).resolve() != Path(profile.working_dir).resolve():
-            raise WebApiError(409, "session_workdir_changed", "会话工作目录已变化，请在 Bot 管理中确认工作区")
+            raise WebApiError(409, "session_workdir_changed", "Agent 工作目录已变化，请在 Bot 管理中确认工作区")
         # Named sessions run ordinary text turns, including on a Bot with a cluster in its default chat.
         cli_type, cli_path = _session_cli(profile, session)
         profile = deepcopy(replace(
