@@ -104,7 +104,8 @@ describe("named Web chat client", () => {
     const alias = "bot A";
     const base = "/node/test-host/api/bots/bot%20A";
     const item = { id: "session/one", title: "Reviews" };
-    const list = { enabled: true, items: [{ id: "main", title: "主 Agent" }, item] };
+    // An older host still titles the default chat "主会话".
+    const list = { enabled: true, items: [{ id: "main", title: "主会话" }, item] };
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(ok(list))
       .mockResolvedValueOnce(ok(item))
@@ -114,7 +115,7 @@ describe("named Web chat client", () => {
     vi.stubGlobal("fetch", fetchMock);
     const root = new RealWebBotClient();
     const named = root.forChatSession(alias, item.id);
-    expect(await named.listChatSessions!(alias)).toEqual(list);
+    expect(await named.listChatSessions!(alias)).toEqual({ ...list, items: [{ id: "main", title: "主 Agent" }, item] });
     expect(await named.createChatSession!(alias, "Reviews")).toEqual(item);
     expect(root.forChatSession(alias, item.id)).toBe(named);
     expect(named.forChatSession!(alias, "main")).toBe(root);

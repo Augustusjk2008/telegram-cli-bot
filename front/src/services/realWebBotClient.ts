@@ -1894,11 +1894,14 @@ type RawChatSession = {
   effective_cli_type?: string;
 };
 
+const MAIN_AGENT_TITLE = "主 Agent";
+
 function mapChatSession(raw: RawChatSession): ChatSessionSummary {
   if (!raw || typeof raw.id !== "string" || typeof raw.title !== "string") {
     throw new Error("服务返回了无效的 Agent");
   }
-  const item: ChatSessionSummary = { id: raw.id, title: raw.title };
+  // Older hosts title the default chat "主会话"; the interface always calls it the main Agent.
+  const item: ChatSessionSummary = { id: raw.id, title: raw.id === "main" ? MAIN_AGENT_TITLE : raw.title };
   if (typeof raw.is_processing === "boolean") item.isProcessing = raw.is_processing;
   // A damaged saved choice has a public "unknown" marker. Other chats remain usable.
   const displayType = (value: string) => value === "unknown" ? "unknown" : sessionCliType(value);
@@ -4898,7 +4901,7 @@ export class RealWebBotClient implements WebBotClient {
         throw error;
       });
       if (overview.alias !== botAlias.trim().toLowerCase()) throw new Error("无法确认 Bot 的默认会话");
-      return { enabled: false, items: [{ id: "main", title: "主 Agent" }] };
+      return { enabled: false, items: [{ id: "main", title: MAIN_AGENT_TITLE }] };
     });
     if (typeof catalog?.enabled !== "boolean" || !Array.isArray(catalog.items)
       || (catalog.cli_options !== undefined && !Array.isArray(catalog.cli_options))) {
