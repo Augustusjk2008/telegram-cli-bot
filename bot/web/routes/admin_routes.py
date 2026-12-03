@@ -6,6 +6,7 @@ from aiohttp import web
 def register(app: web.Application, server) -> None:
     app.router.add_get("/api/admin/bots", server.admin_bots)
     app.router.add_get("/api/admin/cli-errors", server.admin_cli_error_stats)
+    app.router.add_get("/api/admin/translation-errors", server.admin_translation_error_stats)
     app.router.add_get("/api/admin/bots/{alias}/processing", server.admin_processing)
     app.router.add_post("/api/admin/bots", server.admin_add_bot)
     app.router.add_get("/api/admin/bots/{alias}", server.admin_single_bot)

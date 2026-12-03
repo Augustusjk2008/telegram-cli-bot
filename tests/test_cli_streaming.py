@@ -2012,7 +2012,7 @@ async def test_stream_cli_chat_continue_button_skips_only_input_translation(
     prompts: list[str] = []
 
     class _Translator:
-        async def translate(self, text, *, config, direction):
+        async def translate(self, text, *, config, direction, **_kwargs):
             translated.append((direction, text))
             return {
                 "status": "completed",

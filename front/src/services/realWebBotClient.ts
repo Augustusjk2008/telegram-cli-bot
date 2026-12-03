@@ -108,6 +108,8 @@ import type {
   CliErrorStatsItem,
   CliErrorStatsResult,
   CliErrorStatsSummary,
+  TranslationErrorStatsItem,
+  TranslationErrorStatsResult,
   CliErrorTopItem,
   CodexUsageAvailableRange,
   CodexUsageConfig,
@@ -1665,6 +1667,30 @@ type RawCliErrorStatsResult = {
   summary?: RawCliErrorStatsSummary;
   top_errors?: RawCliErrorTopItem[];
   items?: RawCliErrorStatsItem[];
+};
+
+type RawTranslationErrorStatsItem = {
+  id?: number;
+  occurred_at?: string;
+  bot_alias?: string;
+  direction?: string;
+  method?: string;
+  backend?: string;
+  error_code?: string;
+  detail?: string;
+  elapsed_ms?: number | null;
+  message_id?: string;
+};
+
+type RawTranslationErrorStatsResult = {
+  summary?: {
+    total?: number;
+    by_error?: Record<string, number>;
+    by_direction?: Record<string, number>;
+    by_bot?: Record<string, number>;
+    latest_at?: string;
+  };
+  items?: RawTranslationErrorStatsItem[];
 };
 
 type RawCodexUsageProvider = {
@@ -4201,6 +4227,34 @@ function mapCliErrorStatsResult(raw: RawCliErrorStatsResult): CliErrorStatsResul
   };
 }
 
+function mapTranslationErrorStatsItem(raw: RawTranslationErrorStatsItem): TranslationErrorStatsItem {
+  return {
+    id: Number(raw.id || 0),
+    occurredAt: raw.occurred_at || "",
+    botAlias: raw.bot_alias || "",
+    direction: raw.direction || "",
+    method: raw.method || "",
+    backend: raw.backend || "",
+    errorCode: raw.error_code || "",
+    detail: raw.detail || "",
+    elapsedMs: typeof raw.elapsed_ms === "number" ? raw.elapsed_ms : null,
+    messageId: raw.message_id || "",
+  };
+}
+
+function mapTranslationErrorStatsResult(raw: RawTranslationErrorStatsResult): TranslationErrorStatsResult {
+  return {
+    summary: {
+      total: Number(raw.summary?.total || 0),
+      byError: raw.summary?.by_error || {},
+      byDirection: raw.summary?.by_direction || {},
+      byBot: raw.summary?.by_bot || {},
+      latestAt: raw.summary?.latest_at || "",
+    },
+    items: (raw.items || []).map(mapTranslationErrorStatsItem),
+  };
+}
+
 function numberOrZero(value: unknown): number {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -5858,6 +5912,15 @@ export class RealWebBotClient implements WebBotClient {
     const query = params.toString();
     const data = await this.requestJson<RawCliErrorStatsResult>(`/api/admin/cli-errors${query ? `?${query}` : ""}`);
     return mapCliErrorStatsResult(data);
+  }
+
+  async getTranslationErrorStats(filters: { hours?: number; limit?: number } = {}): Promise<TranslationErrorStatsResult> {
+    const params = new URLSearchParams();
+    if (filters.hours) params.set("hours", String(filters.hours));
+    if (filters.limit) params.set("limit", String(filters.limit));
+    const query = params.toString();
+    const data = await this.requestJson<RawTranslationErrorStatsResult>(`/api/admin/translation-errors${query ? `?${query}` : ""}`);
+    return mapTranslationErrorStatsResult(data);
   }
 
   async getCodexUsageConfig(): Promise<CodexUsageConfig> {

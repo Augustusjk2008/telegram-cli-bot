@@ -6,6 +6,7 @@ import hashlib
 from typing import Any
 
 from .translation_config import PROMPT_TARGET_LANGUAGE, TranslationConfig
+from .translation_failures import TranslationOrigin
 from .translation_service import get_translation_service
 
 
@@ -57,6 +58,7 @@ async def prepare_chat_input(
     turn: Any,
     config: TranslationConfig | None,
     persist_input: bool = True,
+    bot_alias: str = "",
 ) -> tuple[str, dict[str, Any] | None]:
     execution_text, translated = await translate_chat_input(
         text=text,
@@ -64,6 +66,7 @@ async def prepare_chat_input(
         config=config,
         history=history if persist_input else None,
         message_id=turn.user_message_id if persist_input else "",
+        bot_alias=bot_alias,
     )
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     if persist_input:
@@ -85,6 +88,7 @@ async def translate_chat_input(
     config: TranslationConfig | None,
     history: Any | None = None,
     message_id: str = "",
+    bot_alias: str = "",
 ) -> tuple[str, dict[str, Any] | None]:
     check_chat_stopped(session)
     translated = None
@@ -100,7 +104,10 @@ async def translate_chat_input(
                     source_digest=digest,
                     translation=pending,
                 )
-            return await get_translation_service().translate(text, config=config, direction="user")
+            return await get_translation_service().translate(
+                text, config=config, direction="user",
+                origin=TranslationOrigin(bot_alias=bot_alias, message_id=message_id),
+            )
 
         task = asyncio.create_task(translate(), name="chat-input-translation")
         _INPUT_TASKS[id(session)] = task
@@ -135,6 +142,7 @@ async def translate_chat_input(
 
 def submit_answer_translation(
     *, history: Any, message: dict[str, Any], config: TranslationConfig | None, completion_state: str,
+    bot_alias: str = "",
 ) -> None:
     if config is None or not config.translate_assistant_enabled or completion_state != "completed":
         return
@@ -147,5 +155,7 @@ def submit_answer_translation(
     async def update(translation: dict[str, Any]) -> bool:
         return await asyncio.to_thread(history.update_message_translation, message_id, source_digest=digest, translation=translation)
 
-    if get_translation_service().submit_answer(text=text, config=config, message_id=message_id, update=update):
+    if get_translation_service().submit_answer(
+        text=text, config=config, message_id=message_id, update=update, bot_alias=bot_alias,
+    ):
         message["translation"] = {"status": "pending", "target_language": PROMPT_TARGET_LANGUAGE, "source_digest": digest}

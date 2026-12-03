@@ -113,6 +113,7 @@ from .theme_store import ThemeStore
 from .trace_compaction import compact_trace_event
 from .async_chat_store import ChatStoreOverloadedError, chat_store_executor_diagnostics, run_chat_store_io
 from .cli_error_stats import collect_cli_error_stats
+from .translation_failures import get_translation_failure_log
 from .diagnostics import diag_enabled, diag_log_event, diag_log_slow, diag_loop_lag_ms
 from .runtime_diagnostics import EventLoopStallWatchdog, LoopLagTracker, RuntimeDiagnosticsRegistry
 from .env_service import EnvConfigService, EnvValidationError
@@ -5011,6 +5012,16 @@ class WebApiServer:
             category=str(request.query.get("category", "") or "").strip(),
             limit=max(1, min(limit, 1000)),
         )
+        return _json({"ok": True, "data": data})
+
+    async def admin_translation_error_stats(self, request: web.Request) -> web.Response:
+        await self._with_capability(request, CAP_ADMIN_OPS)
+        try:
+            hours = int(str(request.query.get("hours", "24") or "24"))
+            limit = int(str(request.query.get("limit", "200") or "200"))
+        except ValueError as exc:
+            raise WebApiError(400, "invalid_request", "hours 和 limit 必须是整数") from exc
+        data = await asyncio.to_thread(get_translation_failure_log().collect, hours=hours, limit=limit)
         return _json({"ok": True, "data": data})
 
     async def admin_processing(self, request: web.Request) -> web.Response:

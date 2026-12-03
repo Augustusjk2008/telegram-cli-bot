@@ -73,6 +73,8 @@ import type {
   ChatTraceEvent,
   CliErrorStatsFilters,
   CliErrorStatsResult,
+  TranslationErrorStatsItem,
+  TranslationErrorStatsResult,
   CodexUsageConfig,
   CodexUsageStats,
   CodexUsageStatsQuery,
@@ -2615,6 +2617,32 @@ export class MockWebBotClient implements WebBotClient {
       },
     ],
   };
+  private translationErrorItems: TranslationErrorStatsItem[] = [
+    {
+      id: 2,
+      occurredAt: "2026-05-31T10:05:00+08:00",
+      botAlias: "main",
+      direction: "assistant",
+      method: "llm",
+      backend: "gpt-4.1-mini",
+      errorCode: "http_error",
+      detail: "http_status=502",
+      elapsedMs: 2140,
+      messageId: "msg_demo_assistant_1",
+    },
+    {
+      id: 1,
+      occurredAt: "2026-05-31T09:31:00+08:00",
+      botAlias: "reviewer",
+      direction: "user",
+      method: "llm",
+      backend: "gpt-4.1-mini",
+      errorCode: "timeout",
+      detail: "",
+      elapsedMs: 15000,
+      messageId: "msg_demo_user_1",
+    },
+  ];
   private costStatsConfig: CostStatsConfig = {
     enabled: { codex: true, claude: true },
     timeBasis: { mode: "server_local", utcOffset: "+08:00", today: "2026-07-26" },
@@ -7100,6 +7128,24 @@ export class MockWebBotClient implements WebBotClient {
       },
       topErrors: this.cliErrorStats.topErrors.filter((item) => !filters.category || item.category === filters.category),
       items: items.slice(0, filters.limit || 200),
+    };
+  }
+
+  async getTranslationErrorStats(filters: { hours?: number; limit?: number } = {}): Promise<TranslationErrorStatsResult> {
+    const items = this.translationErrorItems;
+    const count = (key: (item: TranslationErrorStatsItem) => string) => items.reduce<Record<string, number>>((acc, item) => {
+      acc[key(item)] = (acc[key(item)] || 0) + 1;
+      return acc;
+    }, {});
+    return {
+      summary: {
+        total: items.length,
+        byError: count((item) => item.errorCode),
+        byDirection: count((item) => item.direction),
+        byBot: count((item) => item.botAlias),
+        latestAt: items[0]?.occurredAt || "",
+      },
+      items: items.slice(0, filters.limit || 200).map((item) => ({ ...item })),
     };
   }
 

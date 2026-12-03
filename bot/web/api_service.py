@@ -6655,6 +6655,7 @@ async def _stream_cli_chat(
             turn=turn_handle,
             config=input_translation_config,
             persist_input=persist_input,
+            bot_alias=profile.alias,
         )
         if not persist_input:
             user_translation = None
@@ -7608,7 +7609,10 @@ async def _stream_cli_chat(
                 int(round((time.perf_counter() - complete_started_at) * 1000)),
             )
             completion_state_for_diag = completion_state
-            submit_answer_translation(history=service, message=done_message, config=translation_config, completion_state=completion_state)
+            submit_answer_translation(
+                history=service, message=done_message, config=translation_config,
+                completion_state=completion_state, bot_alias=profile.alias,
+            )
             with session._lock:
                 session.is_processing = False
             done_event = {
@@ -7936,6 +7940,7 @@ async def steer_chat(
             text=text,
             session=session,
             config=translation_config,
+            bot_alias=str(getattr(profile, "alias", "") or alias),
         )
     except ChatInputCancelled:
         _raise(409, "steering_cancelled", "追加消息已取消")

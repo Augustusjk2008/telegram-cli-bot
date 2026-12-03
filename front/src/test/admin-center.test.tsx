@@ -470,6 +470,43 @@ test("全局配置保存全局提示词预设", async () => {
   await waitFor(() => expect(updateGlobal).toHaveBeenCalledTimes(1));
 });
 
+test("错误页单独列出翻译服务失败，并与 CLI 错误共用时间范围", async () => {
+  const user = userEvent.setup();
+  const client = createAdminClient();
+  const getTranslationErrors = vi.spyOn(client, "getTranslationErrorStats");
+
+  render(<AdminCenterScreen client={client} onClose={() => undefined} initialBots={[]} />);
+  await screen.findByText("用户权限");
+  await user.click(screen.getByRole("tab", { name: "错误" }));
+
+  const section = await screen.findByRole("region", { name: "翻译失败" });
+  expect(within(section).getByText("失败总数:")).toHaveTextContent("2");
+  const rows = within(section).getAllByRole("row");
+  expect(rows[1]).toHaveTextContent("回答");
+  expect(rows[1]).toHaveTextContent("LLM API · gpt-4.1-mini");
+  expect(rows[1]).toHaveTextContent("翻译服务返回请求错误");
+  expect(rows[1]).toHaveTextContent("http_error · http_status=502");
+  expect(rows[1]).toHaveTextContent("msg_demo_assistant_1");
+  expect(getTranslationErrors).toHaveBeenLastCalledWith({ hours: 24, limit: 50 });
+
+  await user.selectOptions(screen.getByRole("combobox", { name: "时间范围" }), "72");
+  await waitFor(() => expect(getTranslationErrors).toHaveBeenLastCalledWith({ hours: 72, limit: 50 }));
+});
+
+test("翻译失败记录加载出错时仍显示 CLI 错误", async () => {
+  const user = userEvent.setup();
+  const client = createAdminClient();
+  vi.spyOn(client, "getTranslationErrorStats").mockRejectedValue(new Error("not found"));
+
+  render(<AdminCenterScreen client={client} onClose={() => undefined} initialBots={[]} />);
+  await screen.findByText("用户权限");
+  await user.click(screen.getByRole("tab", { name: "错误" }));
+
+  const section = await screen.findByRole("region", { name: "翻译失败" });
+  expect(within(section).getByRole("alert")).toHaveTextContent("not found");
+  expect(screen.getByRole("region", { name: "CLI 错误统计" })).toHaveTextContent("总错误: 3");
+});
+
 test("消息网关配置将 Telegram Token 标记为敏感项", async () => {
   const user = userEvent.setup();
   const client = createAdminClient();

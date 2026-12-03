@@ -325,6 +325,10 @@ def get_translation_config_path() -> Path:
     return get_app_data_root() / "chat-translation" / "config.json"
 
 
+def get_translation_failures_db_path() -> Path:
+    return get_app_data_root() / "chat-translation" / "failures.sqlite3"
+
+
 def get_codex_usage_db_path() -> Path:
     return get_app_data_root() / "codex-usage" / "usage.sqlite3"
 

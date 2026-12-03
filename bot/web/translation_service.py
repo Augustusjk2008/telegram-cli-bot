@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import re
+import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
@@ -16,9 +18,18 @@ from bot.async_timeouts import timeout, timeout_at
 from bot.web.openai_compatible_client import OpenAICompatibleClient, OpenAICompatibleClientError
 from bot.web.cli_prompt import CliPromptError, run_cli_prompt
 from bot.web.translation_config import PROMPT_TARGET_LANGUAGE, TranslationConfig, TranslationConfigStore
+from bot.web.translation_failures import (
+    TranslationFailure,
+    TranslationFailureLog,
+    TranslationOrigin,
+    get_translation_failure_log,
+    is_provider_failure,
+)
 
 
 TranslationUpdate = Callable[[dict[str, Any]], Awaitable[Any]]
+
+logger = logging.getLogger(__name__)
 
 class _TranslationFailure(Exception):
     pass
@@ -58,11 +69,14 @@ class TranslationService:
         client: OpenAICompatibleClient | Any | None = None,
         max_concurrency: int = 4,
         max_background_tasks: int = 32,
+        failure_log: TranslationFailureLog | None = None,
     ) -> None:
         if max_concurrency < 1 or max_background_tasks < 1:
             raise ValueError("翻译并发数和后台任务数必须大于零")
         self.config_store = config_store if config_store is not None else TranslationConfigStore()
         self.client = client if client is not None else OpenAICompatibleClient()
+        self.failure_log = failure_log if failure_log is not None else get_translation_failure_log()
+        self._failure_writes: set[asyncio.Future[None]] = set()
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._max_background_tasks = max_background_tasks
         self._requests: set[asyncio.Task[str]] = set()
@@ -72,6 +86,7 @@ class TranslationService:
 
     async def translate(
         self, text: str, *, config: TranslationConfig, direction: Literal["user", "assistant"],
+        origin: TranslationOrigin | None = None,
     ) -> dict[str, Any]:
         result: dict[str, Any] = {
             "status": "failed", "target_language": PROMPT_TARGET_LANGUAGE,
@@ -86,6 +101,8 @@ class TranslationService:
         prompt = config.user_prompt if direction == "user" else config.assistant_prompt
         task = asyncio.create_task(self._request(text, config, prompt))
         self._requests.add(task)
+        started = time.monotonic()
+        detail = ""
         try:
             async with timeout(config.request_timeout_seconds):
                 translated = await task
@@ -101,15 +118,19 @@ class TranslationService:
                 else "invalid_response" if exc.code == "invalid_remote_response"
                 else "http_error"
             )
-        except ClientError:
+            detail = f"http_status={exc.status}"
+        except ClientError as exc:
             result["error"] = "network_error"
+            detail = type(exc).__name__
         except CliPromptError as exc:
             result["error"] = exc.code
-        except (ValueError, TypeError):
+        except (ValueError, TypeError) as exc:
             result["error"] = "invalid_response"
-        except Exception:
-            # 上游异常可能携带认证信息，只保存固定分类。
+            detail = type(exc).__name__
+        except Exception as exc:
+            # 上游异常可能携带认证信息，只保存固定分类和异常类型。
             result["error"] = "translation_error"
+            detail = type(exc).__name__
         else:
             result.update(
                 status="completed", text=translated,
@@ -117,7 +138,46 @@ class TranslationService:
             )
         finally:
             self._requests.discard(task)
+        if result["status"] == "failed":
+            self._report_failure(
+                direction, config, result["error"], digest=result["source_digest"], origin=origin,
+                elapsed=time.monotonic() - started, detail=detail,
+            )
         return result
+
+    def _report_failure(
+        self, direction: str, config: TranslationConfig, error: str, *, digest: str,
+        origin: TranslationOrigin | None, elapsed: float | None = None, detail: str = "",
+    ) -> None:
+        """Log and record failures of the translation backend; skips and setup problems are not failures."""
+        if not is_provider_failure(error):
+            return
+        method = "cli" if str(config.method or "llm").strip().lower() == "cli" else "llm"
+        failure = TranslationFailure(
+            direction=direction, method=method,
+            backend=(config.cli_type if method == "cli" else config.model) or "",
+            error_code=error, detail=detail,
+            elapsed_ms=None if elapsed is None else int(elapsed * 1000),
+            origin=origin or TranslationOrigin(),
+        )
+        # 只记录固定分类和非敏感上下文：原文、译文、API Key 和上游异常消息都不进日志；
+        # source 摘要前缀可与消息 translation.source_digest 对应。
+        parts = [
+            f"error={error}", f"direction={direction}", f"method={method}",
+            f"backend={failure.backend or '-'}",
+        ]
+        if failure.origin.bot_alias:
+            parts.append(f"bot={failure.origin.bot_alias}")
+        if detail:
+            parts.append(f"detail={detail}")
+        if failure.elapsed_ms is not None:
+            parts.append(f"elapsed_ms={failure.elapsed_ms}")
+        parts.append(f"source={digest[:12]}")
+        logger.warning("聊天翻译失败 %s", " ".join(parts))
+        # 写入在线程池里进行，不受调用方取消影响；close() 会等待它们落盘。
+        future = asyncio.get_running_loop().run_in_executor(None, self.failure_log.record, failure)
+        self._failure_writes.add(future)
+        future.add_done_callback(self._failure_writes.discard)
 
     async def _request(self, text: str, config: TranslationConfig, prompt: str) -> str:
         async with self._semaphore:
@@ -170,7 +230,7 @@ class TranslationService:
 
     def submit_answer(
         self, *, text: str, config: TranslationConfig, message_id: str,
-        update: TranslationUpdate, retry: bool = False,
+        update: TranslationUpdate, retry: bool = False, bot_alias: str = "",
     ) -> bool:
         if (
             self._closed or not config.translate_assistant_enabled or not config.configured
@@ -184,6 +244,7 @@ class TranslationService:
         loop = asyncio.get_running_loop()
         task = loop.create_task(self._run_answer(
             text, config, key[1], update, loop.time() + config.request_timeout_seconds,
+            TranslationOrigin(bot_alias=bot_alias, message_id=str(message_id)),
         ))
         self._answer_tasks[key] = task
 
@@ -200,7 +261,7 @@ class TranslationService:
 
     async def _run_answer(
         self, text: str, config: TranslationConfig, digest: str, update: TranslationUpdate,
-        deadline: float,
+        deadline: float, origin: TranslationOrigin | None = None,
     ) -> None:
         state: dict[str, Any] = {
             "status": "pending", "target_language": PROMPT_TARGET_LANGUAGE,
@@ -211,11 +272,14 @@ class TranslationService:
             async with timeout_at(deadline):
                 if await update(dict(state)) is False:
                     return
-                result = await self.translate(text, config=config, direction="assistant")
+                result = await self.translate(text, config=config, direction="assistant", origin=origin)
         except asyncio.CancelledError:
             raise
         except asyncio.TimeoutError:
             result = {**state, "status": "failed", "error": "timeout"}
+            self._report_failure(
+                "assistant", config, "timeout", digest=digest, origin=origin, detail="answer_deadline",
+            )
         except Exception:
             return
         try:
@@ -234,6 +298,8 @@ class TranslationService:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        if self._failure_writes:
+            await asyncio.gather(*self._failure_writes, return_exceptions=True)
         self._answer_tasks.clear()
         self._requests.clear()
         self._recent_answers.clear()

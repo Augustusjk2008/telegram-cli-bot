@@ -36,6 +36,7 @@ import type {
   ChatTraceRequestOptions,
   CliErrorStatsFilters,
   CliErrorStatsResult,
+  TranslationErrorStatsResult,
   CodexUsageConfig,
   CodexUsageStats,
   CodexUsageStatsQuery,
@@ -248,6 +249,8 @@ export interface WebBotClient {
   getWeixinSetup(setupId: string): Promise<WeixinSetup>;
   cancelWeixinSetup(setupId: string): Promise<WeixinSetup>;
   getCliErrorStats(filters?: CliErrorStatsFilters): Promise<CliErrorStatsResult>;
+  /** Provider-side chat translation failures (skips and setup problems are not recorded). */
+  getTranslationErrorStats(filters?: { hours?: number; limit?: number }): Promise<TranslationErrorStatsResult>;
   getCodexUsageConfig(): Promise<CodexUsageConfig>;
   updateCodexUsageConfig(input: { enabled: boolean }): Promise<CodexUsageConfig>;
   getCodexUsageStats(query?: CodexUsageStatsQuery): Promise<CodexUsageStats>;

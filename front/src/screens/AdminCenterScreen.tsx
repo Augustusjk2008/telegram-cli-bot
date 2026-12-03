@@ -24,6 +24,8 @@ import type {
   BotSummary,
   Capability,
   CliErrorStatsResult,
+  TranslationErrorStatsItem,
+  TranslationErrorStatsResult,
   EnvConfigItem,
   EnvConfigPatchInput,
   EnvConfigPatchResult,
@@ -44,6 +46,7 @@ import type {
 } from "../theme";
 import type { WebBotClient } from "../services/webBotClient";
 import { getErrorMessage } from "../utils/errorMessage";
+import { TRANSLATION_FAILURE_REASONS } from "../utils/chatTranslation";
 import { ThemeIllustrationLayer } from "../theme/ThemeIllustrationLayer";
 import "../styles/admin-center.css";
 import type { UsagePanelProvider } from "../components/admin/UsagePanel";
@@ -103,7 +106,7 @@ const ADMIN_TAB_META: Record<AdminCenterTab, { label: string; description: strin
   notifications: { label: "通知", description: "任务完成推送的配置、状态与测试" },
   weixin: { label: "消息网关", description: "Telegram 接入配置，以及个人微信扫码和连接状态" },
   "lan-chat": { label: "联机聊天", description: "局域网内多实例联机聊天" },
-  "cli-errors": { label: "错误", description: "CLI 执行错误的统计与最近记录" },
+  "cli-errors": { label: "错误", description: "CLI 执行错误与聊天翻译失败的统计和最近记录" },
 };
 
 const ADMIN_TAB_GROUPS: Array<{ label: string; tabs: AdminCenterTab[] }> = [
@@ -267,6 +270,26 @@ function mergeStorageMigrationSnapshot(
   };
 }
 
+function translationErrorLabel(code: string) {
+  return TRANSLATION_FAILURE_REASONS[code] || code || "-";
+}
+
+function translationDirectionLabel(direction: string) {
+  if (direction === "user") return "提问";
+  if (direction === "assistant") return "回答";
+  return direction || "-";
+}
+
+function translationBackendLabel(item: TranslationErrorStatsItem) {
+  if (item.method === "cli") return item.backend ? `CLI · ${cliTypeLabel(item.backend)}` : "CLI";
+  return item.backend ? `LLM API · ${item.backend}` : "LLM API";
+}
+
+function formatElapsedMs(value: number | null) {
+  if (value === null) return "-";
+  return value >= 1000 ? `${(value / 1000).toFixed(1)} s` : `${value} ms`;
+}
+
 function shortErrorText(value: string) {
   const text = (value || "").trim();
   if (!text) return "-";
@@ -320,6 +343,8 @@ export function AdminCenterScreen({
   const [registerCodes, setRegisterCodes] = useState<RegisterCodeItem[]>([]);
   const [networkUpdatesRefreshKey, setNetworkUpdatesRefreshKey] = useState(0);
   const [cliErrorStats, setCliErrorStats] = useState<CliErrorStatsResult | null>(null);
+  const [translationErrorStats, setTranslationErrorStats] = useState<TranslationErrorStatsResult | null>(null);
+  const [translationErrorStatsError, setTranslationErrorStatsError] = useState("");
   const [cliErrorHours, setCliErrorHours] = useState(24);
   const [usagePanelKey, setUsagePanelKey] = useState(0);
   const [usageProvider, setUsageProvider] = useState<UsagePanelProvider>("claude");
@@ -506,8 +531,17 @@ export function AdminCenterScreen({
       setNotice("");
     }
     try {
-      const data = await client.getCliErrorStats({ hours: cliErrorHours, limit: 50 });
+      // Translation failures load independently so they never hide the CLI errors.
+      const [data, translation] = await Promise.all([
+        client.getCliErrorStats({ hours: cliErrorHours, limit: 50 }),
+        client.getTranslationErrorStats({ hours: cliErrorHours, limit: 50 }).then(
+          (value) => ({ value, error: "" }),
+          (reason: unknown) => ({ value: null, error: getErrorMessage(reason, "加载翻译失败记录失败") }),
+        ),
+      ]);
       setCliErrorStats(data);
+      setTranslationErrorStats(translation.value);
+      setTranslationErrorStatsError(translation.error);
       setLoadedTabs((prev) => ({ ...prev, "cli-errors": true }));
       if (nextNotice) {
         setNotice(nextNotice);
@@ -2182,115 +2216,188 @@ export function AdminCenterScreen({
         ) : null}
 
         {!loading && activeTab === "cli-errors" ? (
-          <section aria-labelledby="cli-error-stats-title" className="admin-island orbit-island orbit-island--reading space-y-4">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <h2 id="cli-error-stats-title" className="text-base font-semibold text-[var(--text)]">CLI 错误统计</h2>
+          <div className="admin-stack">
+            <section aria-labelledby="cli-error-stats-title" className="admin-island orbit-island orbit-island--reading space-y-4">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 id="cli-error-stats-title" className="text-base font-semibold text-[var(--text)]">CLI 错误统计</h2>
+                </div>
+                <label className="flex items-center gap-2 text-sm text-[var(--muted)]">
+                  时间范围
+                  <select
+                    value={cliErrorHours}
+                    onChange={(event) => {
+                      setCliErrorHours(Number(event.target.value));
+                      setLoadedTabs((prev) => ({ ...prev, "cli-errors": false }));
+                    }}
+                    className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
+                  >
+                    <option value={24}>24 小时</option>
+                    <option value={72}>72 小时</option>
+                    <option value={168}>7 天</option>
+                  </select>
+                </label>
               </div>
-              <label className="flex items-center gap-2 text-sm text-[var(--muted)]">
-                时间范围
-                <select
-                  value={cliErrorHours}
-                  onChange={(event) => {
-                    setCliErrorHours(Number(event.target.value));
-                    setLoadedTabs((prev) => ({ ...prev, "cli-errors": false }));
-                  }}
-                  className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm text-[var(--text)]"
-                >
-                  <option value={24}>24 小时</option>
-                  <option value={72}>72 小时</option>
-                  <option value={168}>7 天</option>
-                </select>
-              </label>
-            </div>
 
-            <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-              <p className="admin-well px-3 py-2">
-                总错误: <span className="font-semibold text-[var(--text)]">{cliErrorStats?.summary.total || 0}</span>
-              </p>
-              <p className="admin-well px-3 py-2">
-                CLI 最高: <span className="font-semibold text-[var(--text)]">{topEntryLabel(cliErrorStats?.summary.byCliType || {}, cliTypeLabel)}</span>
-              </p>
-              <p className="admin-well px-3 py-2">
-                Bot 最高: <span className="font-semibold text-[var(--text)]">{topEntryLabel(cliErrorStats?.summary.byBot || {})}</span>
-              </p>
-              <p className="admin-well px-3 py-2">
-                类别最高: <span className="font-semibold text-[var(--text)]">{topEntryLabel(cliErrorStats?.summary.byCategory || {})}</span>
-              </p>
-            </div>
+              <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+                <p className="admin-well px-3 py-2">
+                  总错误: <span className="font-semibold text-[var(--text)]">{cliErrorStats?.summary.total || 0}</span>
+                </p>
+                <p className="admin-well px-3 py-2">
+                  CLI 最高: <span className="font-semibold text-[var(--text)]">{topEntryLabel(cliErrorStats?.summary.byCliType || {}, cliTypeLabel)}</span>
+                </p>
+                <p className="admin-well px-3 py-2">
+                  Bot 最高: <span className="font-semibold text-[var(--text)]">{topEntryLabel(cliErrorStats?.summary.byBot || {})}</span>
+                </p>
+                <p className="admin-well px-3 py-2">
+                  类别最高: <span className="font-semibold text-[var(--text)]">{topEntryLabel(cliErrorStats?.summary.byCategory || {})}</span>
+                </p>
+              </div>
 
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <div className="admin-well p-3">
-                <h3 className="text-sm font-semibold text-[var(--text)]">按类别</h3>
-                <div className="mt-3 space-y-2 text-sm">
-                  {Object.entries(cliErrorStats?.summary.byCategory || {}).map(([category, count]) => (
-                    <div key={category} className="admin-well flex items-center justify-between gap-3 px-3 py-2">
-                      <span className="text-[var(--text)]">{category}</span>
-                      <span className="text-[var(--muted)]">{count}</span>
-                    </div>
-                  ))}
-                  {!Object.keys(cliErrorStats?.summary.byCategory || {}).length ? (
-                    <p className="text-[var(--muted)]">暂无错误</p>
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <div className="admin-well p-3">
+                  <h3 className="text-sm font-semibold text-[var(--text)]">按类别</h3>
+                  <div className="mt-3 space-y-2 text-sm">
+                    {Object.entries(cliErrorStats?.summary.byCategory || {}).map(([category, count]) => (
+                      <div key={category} className="admin-well flex items-center justify-between gap-3 px-3 py-2">
+                        <span className="text-[var(--text)]">{category}</span>
+                        <span className="text-[var(--muted)]">{count}</span>
+                      </div>
+                    ))}
+                    {!Object.keys(cliErrorStats?.summary.byCategory || {}).length ? (
+                      <p className="text-[var(--muted)]">暂无错误</p>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="admin-well p-3">
+                  <h3 className="text-sm font-semibold text-[var(--text)]">高频错误</h3>
+                  <div className="mt-3 space-y-2 text-sm">
+                    {(cliErrorStats?.topErrors || []).map((item) => (
+                      <div key={`${item.category}-${item.message}`} className="admin-well px-3 py-2">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-[var(--muted)]">{item.category}</span>
+                          <span className="text-[var(--text)]">{item.count} 次</span>
+                        </div>
+                        <p className="mt-1 break-all text-[var(--text)]">{item.message}</p>
+                      </div>
+                    ))}
+                    {!cliErrorStats?.topErrors.length ? <p className="text-[var(--muted)]">暂无高频错误</p> : null}
+                  </div>
+                </div>
+              </div>
+
+              <div className="overflow-hidden admin-well">
+                <div className="flex items-center gap-2 border-b border-[var(--border)] px-3 py-2">
+                  <AlertTriangle className="h-4 w-4 text-[var(--feedback-warning-text)]" />
+                  <h3 className="text-sm font-semibold text-[var(--text)]">最近错误</h3>
+                  <span className="ml-auto text-xs text-[var(--muted)]">最近: {formatShortTime(cliErrorStats?.summary.latestAt || "")}</span>
+                </div>
+                <div className="max-h-[420px] overflow-auto">
+                  <table className="min-w-full text-left text-sm">
+                    <thead className="sticky top-0 bg-[var(--surface)] text-xs text-[var(--muted)]">
+                      <tr>
+                        <th className="px-3 py-2 font-medium">时间</th>
+                        <th className="px-3 py-2 font-medium">Bot</th>
+                        <th className="px-3 py-2 font-medium">CLI</th>
+                        <th className="px-3 py-2 font-medium">类别</th>
+                        <th className="px-3 py-2 font-medium">错误</th>
+                        <th className="px-3 py-2 font-medium">ID</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(cliErrorStats?.items || []).map((item) => (
+                        <tr key={item.turnId} className="border-t border-[var(--border)] align-top">
+                          <td className="whitespace-nowrap px-3 py-2 text-[var(--muted)]">{formatShortTime(item.startedAt)}</td>
+                          <td className="px-3 py-2 text-[var(--text)]">{item.botAlias}</td>
+                          <td className="px-3 py-2 text-[var(--text)]">{cliTypeLabel(item.cliType)}</td>
+                          <td className="px-3 py-2 text-[var(--text)]">{item.category}</td>
+                          <td className="max-w-md break-all px-3 py-2 text-[var(--text)]">{shortErrorText(item.errorMessage || item.errorCode)}</td>
+                          <td className="break-all px-3 py-2 font-mono text-xs text-[var(--muted)]">
+                            {item.conversationId}<br />{item.turnId}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {!cliErrorStats?.items.length ? (
+                    <p className="px-3 py-4 text-sm text-[var(--muted)]">暂无错误记录</p>
                   ) : null}
                 </div>
               </div>
+            </section>
+            <section aria-labelledby="translation-error-stats-title" className="admin-island orbit-island orbit-island--reading space-y-4">
+              <div>
+                <h2 id="translation-error-stats-title" className="text-base font-semibold text-[var(--text)]">翻译失败</h2>
+                <p className="mt-1 text-xs text-[var(--muted)]">
+                  记录 LLM API 或翻译 CLI 返回的失败，时间范围与上方相同；模型跳过翻译、配置缺失和手动停止不计入。
+                </p>
+              </div>
 
-              <div className="admin-well p-3">
-                <h3 className="text-sm font-semibold text-[var(--text)]">高频错误</h3>
-                <div className="mt-3 space-y-2 text-sm">
-                  {(cliErrorStats?.topErrors || []).map((item) => (
-                    <div key={`${item.category}-${item.message}`} className="admin-well px-3 py-2">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-[var(--muted)]">{item.category}</span>
-                        <span className="text-[var(--text)]">{item.count} 次</span>
-                      </div>
-                      <p className="mt-1 break-all text-[var(--text)]">{item.message}</p>
-                    </div>
-                  ))}
-                  {!cliErrorStats?.topErrors.length ? <p className="text-[var(--muted)]">暂无高频错误</p> : null}
+              <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+                <p className="admin-well px-3 py-2">
+                  失败总数: <span className="font-semibold text-[var(--text)]">{translationErrorStats?.summary.total || 0}</span>
+                </p>
+                <p className="admin-well px-3 py-2">
+                  错误最高: <span className="font-semibold text-[var(--text)]">{topEntryLabel(translationErrorStats?.summary.byError || {}, translationErrorLabel)}</span>
+                </p>
+                <p className="admin-well px-3 py-2">
+                  提问 / 回答: <span className="font-semibold text-[var(--text)]">
+                    {translationErrorStats?.summary.byDirection.user || 0} / {translationErrorStats?.summary.byDirection.assistant || 0}
+                  </span>
+                </p>
+                <p className="admin-well px-3 py-2">
+                  Bot 最高: <span className="font-semibold text-[var(--text)]">{topEntryLabel(translationErrorStats?.summary.byBot || {})}</span>
+                </p>
+              </div>
+
+              <div className="overflow-hidden admin-well">
+                <div className="flex items-center gap-2 border-b border-[var(--border)] px-3 py-2">
+                  <AlertTriangle className="h-4 w-4 text-[var(--feedback-warning-text)]" />
+                  <h3 className="text-sm font-semibold text-[var(--text)]">最近翻译失败</h3>
+                  <span className="ml-auto text-xs text-[var(--muted)]">最近: {formatShortTime(translationErrorStats?.summary.latestAt || "")}</span>
+                </div>
+                <div className="max-h-[420px] overflow-auto">
+                  <table className="min-w-full text-left text-sm">
+                    <thead className="sticky top-0 bg-[var(--surface)] text-xs text-[var(--muted)]">
+                      <tr>
+                        <th className="px-3 py-2 font-medium">时间</th>
+                        <th className="px-3 py-2 font-medium">Bot</th>
+                        <th className="px-3 py-2 font-medium">方向</th>
+                        <th className="px-3 py-2 font-medium">翻译服务</th>
+                        <th className="px-3 py-2 font-medium">错误</th>
+                        <th className="px-3 py-2 font-medium">耗时</th>
+                        <th className="px-3 py-2 font-medium">消息 ID</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(translationErrorStats?.items || []).map((item) => (
+                        <tr key={item.id} className="border-t border-[var(--border)] align-top">
+                          <td className="whitespace-nowrap px-3 py-2 text-[var(--muted)]">{formatShortTime(item.occurredAt)}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-[var(--text)]">{item.botAlias || "-"}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-[var(--text)]">{translationDirectionLabel(item.direction)}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-[var(--text)]">{translationBackendLabel(item)}</td>
+                          <td className="min-w-[12rem] max-w-md px-3 py-2 text-[var(--text)]">
+                            {translationErrorLabel(item.errorCode)}
+                            <span className="block break-all font-mono text-xs text-[var(--muted)]">
+                              {item.errorCode}{item.detail ? ` · ${item.detail}` : ""}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2 text-[var(--muted)]">{formatElapsedMs(item.elapsedMs)}</td>
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-[var(--muted)]">{item.messageId || "-"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {translationErrorStatsError ? (
+                    <p role="alert" className="px-3 py-4 text-sm text-[var(--feedback-error-text)]">{translationErrorStatsError}</p>
+                  ) : !translationErrorStats?.items.length ? (
+                    <p className="px-3 py-4 text-sm text-[var(--muted)]">暂无翻译失败记录</p>
+                  ) : null}
                 </div>
               </div>
-            </div>
-
-            <div className="overflow-hidden admin-well">
-              <div className="flex items-center gap-2 border-b border-[var(--border)] px-3 py-2">
-                <AlertTriangle className="h-4 w-4 text-[var(--feedback-warning-text)]" />
-                <h3 className="text-sm font-semibold text-[var(--text)]">最近错误</h3>
-                <span className="ml-auto text-xs text-[var(--muted)]">最近: {formatShortTime(cliErrorStats?.summary.latestAt || "")}</span>
-              </div>
-              <div className="max-h-[420px] overflow-auto">
-                <table className="min-w-full text-left text-sm">
-                  <thead className="sticky top-0 bg-[var(--surface)] text-xs text-[var(--muted)]">
-                    <tr>
-                      <th className="px-3 py-2 font-medium">时间</th>
-                      <th className="px-3 py-2 font-medium">Bot</th>
-                      <th className="px-3 py-2 font-medium">CLI</th>
-                      <th className="px-3 py-2 font-medium">类别</th>
-                      <th className="px-3 py-2 font-medium">错误</th>
-                      <th className="px-3 py-2 font-medium">ID</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(cliErrorStats?.items || []).map((item) => (
-                      <tr key={item.turnId} className="border-t border-[var(--border)] align-top">
-                        <td className="whitespace-nowrap px-3 py-2 text-[var(--muted)]">{formatShortTime(item.startedAt)}</td>
-                        <td className="px-3 py-2 text-[var(--text)]">{item.botAlias}</td>
-                        <td className="px-3 py-2 text-[var(--text)]">{cliTypeLabel(item.cliType)}</td>
-                        <td className="px-3 py-2 text-[var(--text)]">{item.category}</td>
-                        <td className="max-w-md break-all px-3 py-2 text-[var(--text)]">{shortErrorText(item.errorMessage || item.errorCode)}</td>
-                        <td className="break-all px-3 py-2 font-mono text-xs text-[var(--muted)]">
-                          {item.conversationId}<br />{item.turnId}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {!cliErrorStats?.items.length ? (
-                  <p className="px-3 py-4 text-sm text-[var(--muted)]">暂无错误记录</p>
-                ) : null}
-              </div>
-            </div>
-          </section>
+            </section>
+          </div>
         ) : null}
         </div>
       </div>

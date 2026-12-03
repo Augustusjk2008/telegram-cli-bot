@@ -19,6 +19,27 @@ export const DEFAULT_CHAT_TRANSLATION_CONFIG: ChatTranslationConfig = {
   cli_options: {},
 };
 
+export const TRANSLATION_FAILURE_REASONS: Record<string, string> = {
+  timeout: "翻译请求超时",
+  translation_skipped: "翻译模型跳过了本次翻译",
+  translation_failed: "翻译模型报告翻译失败",
+  cancelled: "翻译已取消",
+  interrupted: "翻译任务已中断",
+  service_closed: "翻译服务已关闭",
+  invalid_config: "翻译服务配置不完整或无效",
+  empty_source: "原文为空，无需翻译",
+  authentication_error: "翻译服务认证失败",
+  http_error: "翻译服务返回请求错误",
+  network_error: "无法连接翻译服务",
+  invalid_response: "翻译服务返回的内容格式无效",
+  empty_response: "翻译服务未返回译文",
+  truncated: "译文因长度限制被截断",
+  translation_error: "翻译服务发生内部错误",
+  cli_not_found: "未找到翻译 CLI",
+  cli_failed: "翻译 CLI 执行失败",
+  invalid_cli_config: "翻译 CLI 配置无效",
+};
+
 export function mapChatTranslation(value: unknown): ChatTranslation | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as Record<string, unknown>;

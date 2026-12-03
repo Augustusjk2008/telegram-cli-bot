@@ -1,27 +1,7 @@
 import { useState } from "react";
 import { Languages, LoaderCircle, RotateCcw } from "lucide-react";
 import type { ChatMessage } from "../services/types";
-
-const translationFailureReasons: Record<string, string> = {
-  timeout: "翻译请求超时",
-  translation_skipped: "翻译模型跳过了本次翻译",
-  translation_failed: "翻译模型报告翻译失败",
-  cancelled: "翻译已取消",
-  interrupted: "翻译任务已中断",
-  service_closed: "翻译服务已关闭",
-  invalid_config: "翻译服务配置不完整或无效",
-  empty_source: "原文为空，无需翻译",
-  authentication_error: "翻译服务认证失败",
-  http_error: "翻译服务返回请求错误",
-  network_error: "无法连接翻译服务",
-  invalid_response: "翻译服务返回的内容格式无效",
-  empty_response: "翻译服务未返回译文",
-  truncated: "译文因长度限制被截断",
-  translation_error: "翻译服务发生内部错误",
-  cli_not_found: "未找到翻译 CLI",
-  cli_failed: "翻译 CLI 执行失败",
-  invalid_cli_config: "翻译 CLI 配置无效",
-};
+import { TRANSLATION_FAILURE_REASONS } from "../utils/chatTranslation";
 
 export function ChatTranslationControl({ item, onChange, onRetry }: {
   item: ChatMessage;
@@ -39,7 +19,7 @@ export function ChatTranslationControl({ item, onChange, onRetry }: {
     : translation.status === "pending" ? "译文待更新，当前为原文" : "翻译未完成，显示原文";
   const reason = translation.status === "pending"
     ? "翻译正在进行中"
-    : translationFailureReasons[translation.error ?? ""]
+    : TRANSLATION_FAILURE_REASONS[translation.error ?? ""]
       ?? (translation.status === "completed" ? "翻译服务未返回译文" : "未提供具体原因");
   const tooltip = canRetry ? `重试翻译：${reason}` : available ? label : `${label}：${reason}`;
   return (

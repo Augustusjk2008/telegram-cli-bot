@@ -92,7 +92,9 @@ def register(app: web.Application, server, *, service: TranslationService | None
                 translation=translation, retry_failed_answer=True,
             )
 
-        if not translation_service.submit_answer(text=text, config=config, message_id=message_id, update=update, retry=True):
+        if not translation_service.submit_answer(
+            text=text, config=config, message_id=message_id, update=update, retry=True, bot_alias=profile.alias,
+        ):
             raise WebApiError(409, "translation_busy", "翻译任务暂时无法启动，请稍后重试")
         return web.json_response({"ok": True, "data": {
             "status": "pending", "target_language": PROMPT_TARGET_LANGUAGE, "source_digest": digest,

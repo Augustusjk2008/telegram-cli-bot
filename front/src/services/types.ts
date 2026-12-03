@@ -505,6 +505,32 @@ export type CliErrorStatsResult = {
   items: CliErrorStatsItem[];
 };
 
+export type TranslationErrorStatsItem = {
+  id: number;
+  occurredAt: string;
+  botAlias: string;
+  direction: "user" | "assistant" | string;
+  method: "llm" | "cli" | string;
+  backend: string;
+  errorCode: string;
+  detail: string;
+  elapsedMs: number | null;
+  messageId: string;
+};
+
+export type TranslationErrorStatsSummary = {
+  total: number;
+  byError: Record<string, number>;
+  byDirection: Record<string, number>;
+  byBot: Record<string, number>;
+  latestAt: string;
+};
+
+export type TranslationErrorStatsResult = {
+  summary: TranslationErrorStatsSummary;
+  items: TranslationErrorStatsItem[];
+};
+
 export type CliErrorStatsFilters = {
   hours?: number;
   alias?: string;
