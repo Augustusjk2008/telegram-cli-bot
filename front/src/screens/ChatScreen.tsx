@@ -50,6 +50,9 @@ import type {
   AgentSummary,
   BotOverview,
   ChatAttachmentUploadResult,
+  ChatQueueInput,
+  ChatQueueMessage,
+  ChatQueueState,
   ChatSessionSummary,
   ChatSessionList,
   ClusterAgentTask,
@@ -156,19 +159,21 @@ type PendingChatAttachment = ChatAttachmentUploadResult & {
   id: string;
 };
 
-const DETACHED_QUEUE_ADMISSION_TIMEOUT_MS = 30_000;
-const QUEUED_CHAT_RESTORED_EVENT = "tcb-chat-queue-restored";
+// The host starts a waiting message as soon as the current turn ends; look for that turn soon.
+const QUEUED_TURN_FOLLOW_UP_DELAY_MS = 400;
 
-type QueuedChatMessage = {
-  needsHistoryCheck?: boolean;
-  rejection?: "bot_chat_capacity" | "session_busy" | "chat_catalog_busy";
+/** Refusals of a direct send before its turn exists; the message is queued on the host instead. */
+function isAdmissionRejection(code: unknown) {
+  return code === "bot_chat_capacity" || code === "session_busy" || code === "chat_catalog_busy";
+}
+
+type LegacyQueuedChatMessage = {
   text: string;
   attachments: PendingChatAttachment[];
-  sendOptions?: ChatSendOptions;
 };
 
-function isAdmissionRejection(code: unknown): code is NonNullable<QueuedChatMessage["rejection"]> {
-  return code === "bot_chat_capacity" || code === "session_busy" || code === "chat_catalog_busy";
+function hasWaitingQueuedMessage(queue?: ChatQueueState | null) {
+  return queue?.message?.status === "queued";
 }
 
 type ActiveTurnBinding = {
@@ -314,16 +319,18 @@ function writeStoredPlanMode(key: string, enabled: boolean) {
   window.localStorage.removeItem(key);
 }
 
-function readStoredQueuedMessage(key: string): QueuedChatMessage | null {
+/** Pages used to keep the queue in localStorage; hand a leftover entry back to the composer once. */
+function takeLegacyQueuedMessage(key: string): LegacyQueuedChatMessage | null {
   if (typeof window === "undefined") {
     return null;
   }
+  const rawValue = window.localStorage.getItem(key);
+  if (!rawValue) {
+    return null;
+  }
+  window.localStorage.removeItem(key);
   try {
-    const rawValue = window.localStorage.getItem(key);
-    if (!rawValue) {
-      return null;
-    }
-    const parsed = JSON.parse(rawValue) as Partial<QueuedChatMessage>;
+    const parsed = JSON.parse(rawValue) as { text?: unknown; attachments?: unknown };
     const text = typeof parsed.text === "string" ? parsed.text : "";
     const attachments = Array.isArray(parsed.attachments)
       ? parsed.attachments.filter((attachment): attachment is PendingChatAttachment => (
@@ -334,32 +341,10 @@ function readStoredQueuedMessage(key: string): QueuedChatMessage | null {
         && typeof attachment.size === "number"
       ))
       : [];
-    const sendOptions = parsed.sendOptions && typeof parsed.sendOptions === "object" ? parsed.sendOptions : undefined;
-    const nextMessage: QueuedChatMessage = {
-      needsHistoryCheck: parsed.needsHistoryCheck === true || undefined,
-      rejection: isAdmissionRejection(parsed.rejection) ? parsed.rejection : undefined,
-      text,
-      attachments,
-      sendOptions,
-    };
-    return buildComposedMessageText(nextMessage.text, nextMessage.attachments) ? nextMessage : null;
+    return buildComposedMessageText(text, attachments) ? { text, attachments } : null;
   } catch {
-    window.localStorage.removeItem(key);
     return null;
   }
-}
-
-function writeStoredQueuedMessage(key: string, message: QueuedChatMessage) {
-  if (typeof window === "undefined") {
-    return;
-  }
-  window.localStorage.setItem(key, JSON.stringify({
-    text: message.text,
-    attachments: message.attachments,
-    sendOptions: message.sendOptions,
-    rejection: message.rejection,
-    needsHistoryCheck: message.needsHistoryCheck,
-  }));
 }
 
 function agentOptions(agentId?: string, executionMode?: ChatExecutionMode): { agentId?: string; executionMode?: ChatExecutionMode } | undefined {
@@ -605,34 +590,6 @@ function buildComposedMessageText(text: string, attachments: PendingChatAttachme
     return `${trimmedText}\n\n${attachmentBlock}`;
   }
   return trimmedText || attachmentBlock;
-}
-
-function mergeQueuedChatMessage(current: QueuedChatMessage | null, incoming: QueuedChatMessage): QueuedChatMessage {
-  if (!current) {
-    return incoming;
-  }
-
-  const currentText = current.text.trim();
-  const incomingText = incoming.text.trim();
-  const text = currentText && incomingText
-    ? `${currentText}\n\n${incomingText}`
-    : currentText || incomingText;
-  const currentOptions = current.sendOptions;
-  const incomingOptions = incoming.sendOptions;
-  const sendOptions = (currentOptions || incomingOptions)
-    ? {
-      ...currentOptions,
-      ...incomingOptions,
-    }
-    : undefined;
-
-  return {
-    text,
-    rejection: current.rejection || incoming.rejection,
-    needsHistoryCheck: current.needsHistoryCheck || incoming.needsHistoryCheck,
-    attachments: [...current.attachments, ...incoming.attachments],
-    sendOptions,
-  };
 }
 
 function isAbsoluteAttachmentPath(path: string) {
@@ -1875,9 +1832,6 @@ function ChatScreenView({
   const inheritsBotCli = !sessionOptions.find((item) => item.id === sessionId)?.selectedCliType;
   const storageScope = accountId?.trim() || "";
   const planModeKey = planModeStorageKey(botAlias, storageScope, sessionId);
-  const queueKey = useCallback((agentId: string) => (
-    queuedMessageStorageKey(botAlias, agentId, storageScope, sessionId)
-  ), [botAlias, storageScope, sessionId]);
   const documentVisible = useDocumentVisible();
   const isForeground = isVisible && documentVisible;
   const [items, setItems] = useState<ChatMessage[]>([]);
@@ -1893,7 +1847,7 @@ function ChatScreenView({
   const [selectionNotice, setSelectionNotice] = useState("");
   const [endlessModeConfirmOpen, setEndlessModeConfirmOpen] = useState(false);
   const [killConfirmOpen, setKillConfirmOpen] = useState(false);
-  const [queueRestoreTarget, setQueueRestoreTarget] = useState<QueuedChatMessage | null>(null);
+  const [queueRestoreTargetId, setQueueRestoreTargetId] = useState("");
   const composerRef = useRef<ChatComposerHandle | null>(null);
   const [endlessModeActive, setEndlessModeActive] = useState(false);
   const [endlessRetryDeadlineMs, setEndlessRetryDeadlineMs] = useState<number | null>(null);
@@ -1904,7 +1858,7 @@ function ChatScreenView({
   const [modelSaving, setModelSaving] = useState(false);
   const [clusterSaving, setClusterSaving] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<PendingChatAttachment[]>(() => draft?.attachments ?? []);
-  const [queuedMessage, setQueuedMessage] = useState<QueuedChatMessage | null>(null);
+  const [queuedMessage, setQueuedMessage] = useState<ChatQueueMessage | null>(null);
   const [attachmentUploadProgress, setAttachmentUploadProgress] = useState<ChatComposerUploadProgress | null>(null);
   const attachmentUploadAbortControllerRef = useRef<AbortController | null>(null);
   const uploadingAttachments = attachmentUploadProgress !== null;
@@ -2029,7 +1983,8 @@ function ChatScreenView({
   const botOverviewRef = useRef<BotOverview | null>(null);
   const clusterSaveScopeRef = useRef({ botAlias, client });
   clusterSaveScopeRef.current = { botAlias, client };
-  const queuedMessageRef = useRef<QueuedChatMessage | null>(null);
+  const queuedMessageRef = useRef<ChatQueueMessage | null>(null);
+  const queueRevisionRef = useRef(0);
   const agentsRef = useRef<AgentSummary[]>(fallbackAgents());
   const activeAgentIdRef = useRef(activeAgentId);
   const executionModeRef = useRef(executionMode);
@@ -2055,7 +2010,6 @@ function ChatScreenView({
   const endlessModeTargetRef = useRef<ChatMessage | null>(null);
   const pollAssistantStateRef = useRef<((options?: { allowDuringSse?: boolean; forceHistory?: boolean }) => Promise<boolean>) | null>(null);
   const voiceTaskBindingRef = useRef<VoiceTaskBinding | null>(null);
-  const drainQueuedMessageIfIdleRef = useRef<((context?: { botAlias: string; agentId: string; retry?: boolean }) => Promise<void>) | null>(null);
   const clusterTaskPollTimerRef = useRef<number | null>(null);
   const revealScrollFrameRef = useRef<number | null>(null);
   const revealScrollAttemptsRef = useRef(0);
@@ -2091,32 +2045,23 @@ function ChatScreenView({
     });
   }, [planModeKey]);
 
-  const setQueuedMessageState = useCallback((
-    next: QueuedChatMessage | null,
-    agentId = activeAgentIdRef.current || "main",
-  ) => {
-    const key = queueKey(agentId);
-    queuedMessageRef.current = next;
-    setQueuedMessage(next);
-    if (next) {
-      writeStoredQueuedMessage(key, next);
-    } else {
-      window.localStorage.removeItem(key);
+  // The host owns the queue and starts its message without this page. Reads may finish out
+  // of order, so a state only replaces one with a lower revision.
+  const applyChatQueue = useCallback((state: ChatQueueState | undefined) => {
+    if (!state || state.revision < queueRevisionRef.current) {
+      return;
     }
-  }, [queueKey]);
+    queueRevisionRef.current = state.revision;
+    queuedMessageRef.current = state.message;
+    setQueuedMessage(state.message);
+  }, []);
 
-  // A definitive rejection may arrive after the user has switched away and back.
-  useEffect(() => {
-    const restore = (event: Event) => {
-      const key = queueKey(activeAgentIdRef.current || "main");
-      if (!(event instanceof CustomEvent) || event.detail !== key) return;
-      const restored = readStoredQueuedMessage(key);
-      queuedMessageRef.current = restored;
-      setQueuedMessage(restored);
-    };
-    window.addEventListener(QUEUED_CHAT_RESTORED_EVENT, restore);
-    return () => window.removeEventListener(QUEUED_CHAT_RESTORED_EVENT, restore);
-  }, [queueKey]);
+  const resetChatQueue = useCallback(() => {
+    queueRevisionRef.current = 0;
+    queuedMessageRef.current = null;
+    setQueuedMessage(null);
+    setQueueRestoreTargetId("");
+  }, []);
 
   const stopEndlessMode = useCallback(() => {
     endlessModeRef.current = false;
@@ -2202,6 +2147,7 @@ function ChatScreenView({
     setClusterTaskStatus(null);
     setClusterTaskError("");
     clusterRunIdRef.current = "";
+    queueRevisionRef.current = 0;
     setQueuedMessage(null);
     queuedMessageRef.current = null;
     setClusterTeamSnapshot(null);
@@ -2302,8 +2248,8 @@ function ChatScreenView({
   }, [botOverview?.endlessAttempt, botOverview?.endlessMode, botOverview?.endlessRetryAtMs, botOverview?.isProcessing]);
 
   useEffect(() => {
-    queuedMessageRef.current = queuedMessage;
-  }, [queuedMessage]);
+    applyChatQueue(botOverview?.chatQueue);
+  }, [applyChatQueue, botOverview?.chatQueue]);
 
   useEffect(() => {
     agentsRef.current = agents;
@@ -2602,8 +2548,8 @@ function ChatScreenView({
           const { shouldPoll } = applyHistoryView(recoveredMessages, overview, { keepStreamingRowsActive });
           if (shouldPoll) {
             scheduleAssistantPoll(ACTIVE_CHAT_POLL_INTERVAL_MS);
-          } else {
-            void drainQueuedMessageIfIdleRef.current?.({ botAlias, agentId });
+          } else if (hasWaitingQueuedMessage(overview.chatQueue)) {
+            scheduleAssistantPoll(QUEUED_TURN_FOLLOW_UP_DELAY_MS);
           }
         } catch {
           if (!fromHint) {
@@ -2661,6 +2607,7 @@ function ChatScreenView({
 
       lastStateSyncAtRef.current = Date.now();
       setBotOverview(overview);
+      applyChatQueue(overview.chatQueue);
       setWorkingDir(overview.remoteWorkspace?.root || overview.workingDir || "");
       restoreClusterRunFromOverview(overview);
       const previousItems = itemsRef.current;
@@ -2735,7 +2682,6 @@ function ChatScreenView({
       }
       if (!shouldPoll) {
         emitBotActivityForActiveAgent("idle");
-        void drainQueuedMessageIfIdleRef.current?.({ botAlias, agentId });
       }
     } catch (err) {
       succeeded = false;
@@ -2747,7 +2693,9 @@ function ChatScreenView({
       }
     } finally {
       const shouldContinue = isForegroundRef.current && !loadingRef.current;
-      const runtimeActive = streamModeRef.current === "poll" || botOverviewRef.current?.isProcessing;
+      // A waiting queued message is about to become a turn on the host; keep looking for it.
+      const runtimeActive = streamModeRef.current === "poll" || botOverviewRef.current?.isProcessing
+        || queuedMessageRef.current?.status === "queued";
       if (shouldContinue && allowDuringSse && isSseStreaming()) {
         scheduleSseRecoveryWatch();
       } else if (shouldContinue && runtimeActive) {
@@ -2846,19 +2794,15 @@ function ChatScreenView({
         setBotOverview(overview);
         setWorkingDir(overview.remoteWorkspace?.root || overview.workingDir || "");
         restoreClusterRunFromOverview(overview);
-        const storedQueuedMessage = readStoredQueuedMessage(queueKey(nextAgentId));
-        setQueuedMessageState(storedQueuedMessage, nextAgentId);
-        const { shouldPoll } = applyHistoryView(snapshot.items, overview);
+        applyChatQueue(overview.chatQueue);
+        applyHistoryView(snapshot.items, overview);
         initialLoadSettled = true;
         loadingRef.current = false;
         setLoading(false);
-        if (isForegroundRef.current && overview.isProcessing) {
+        if (isForegroundRef.current && (overview.isProcessing || hasWaitingQueuedMessage(overview.chatQueue))) {
           scheduleAssistantPoll(ACTIVE_CHAT_POLL_INTERVAL_MS);
         } else {
           stopAssistantPoll();
-        }
-        if (!shouldPoll) {
-          void drainQueuedMessageIfIdleRef.current?.({ botAlias, agentId: nextAgentId });
         }
       })
       .catch((err: Error) => {
@@ -2884,8 +2828,7 @@ function ChatScreenView({
     isVisible,
     restoreClusterRunFromOverview,
     scheduleAssistantPoll,
-    queueKey,
-    setQueuedMessageState,
+    applyChatQueue,
     stopAssistantPoll,
     stopSseRecoveryWatch,
     storageScope,
@@ -3842,7 +3785,6 @@ function ChatScreenView({
       setClusterTaskError("");
       clusterRunIdRef.current = "";
       setTraceLoadState({});
-      setQueuedMessageState(null);
       setItems(data.messages);
       setVisibleTurnCount(CHAT_INITIAL_VISIBLE_TURNS);
       setConversations((prev) => prev.map((item) => (
@@ -3892,7 +3834,6 @@ function ChatScreenView({
       setClusterTaskError("");
       clusterRunIdRef.current = "";
       setTraceLoadState({});
-      setQueuedMessageState(null);
       setItems(data.messages);
       setVisibleTurnCount(CHAT_INITIAL_VISIBLE_TURNS);
       itemsRef.current = data.messages;
@@ -3964,7 +3905,6 @@ function ChatScreenView({
     setClusterTaskError("");
     clusterRunIdRef.current = "";
     setTraceLoadState({});
-    setQueuedMessageState(null);
     setItems(data.messages);
     setVisibleTurnCount(CHAT_INITIAL_VISIBLE_TURNS);
     setConversations((prev) => [
@@ -4058,7 +3998,6 @@ function ChatScreenView({
         setClusterTaskError("");
         clusterRunIdRef.current = "";
         setTraceLoadState({});
-        setQueuedMessageState(null);
         setItems(nextMessages);
         setVisibleTurnCount(CHAT_INITIAL_VISIBLE_TURNS);
         itemsRef.current = nextMessages;
@@ -4096,7 +4035,6 @@ function ChatScreenView({
       setClusterTaskError("");
       clusterRunIdRef.current = "";
       setTraceLoadState({});
-      setQueuedMessageState(null);
       setConversations(data.items);
       setFavoriteItems([]);
       setItems(data.messages);
@@ -4113,8 +4051,7 @@ function ChatScreenView({
 
   const handleSelectAgent = useCallback((agentId: string) => {
     const normalized = agentId || "main";
-    const previousAgentId = activeAgentIdRef.current || "main";
-    setQueuedMessageState(null, previousAgentId);
+    resetChatQueue();
     activeAgentIdRef.current = normalized;
     setActiveAgentId(normalized);
     window.localStorage.setItem(activeAgentStorageKey(botAlias, storageScope), normalized);
@@ -4127,8 +4064,6 @@ function ChatScreenView({
     setConversations([]);
     setTraceLoadState({});
     setPendingAttachments([]);
-    setQueuedMessage(null);
-    queuedMessageRef.current = null;
     setHistoryPanelOpen(false);
     isStreamingRef.current = false;
     streamModeRef.current = "";
@@ -4157,13 +4092,12 @@ function ChatScreenView({
         if (overview.agents && overview.agents.length > 0) {
           setAgents(overview.agents);
         }
-        const storedQueuedMessage = readStoredQueuedMessage(queueKey(normalized));
-        setQueuedMessageState(storedQueuedMessage, normalized);
+        applyChatQueue(overview.chatQueue);
         const { shouldPoll } = applyHistoryView(snapshot.items, overview);
         loadingRef.current = false;
         setLoading(false);
-        if (!shouldPoll) {
-          void drainQueuedMessageIfIdleRef.current?.({ botAlias, agentId: normalized });
+        if (!shouldPoll && hasWaitingQueuedMessage(overview.chatQueue)) {
+          scheduleAssistantPoll(QUEUED_TURN_FOLLOW_UP_DELAY_MS);
         }
       })
       .catch((err: Error) => {
@@ -4174,7 +4108,7 @@ function ChatScreenView({
         loadingRef.current = false;
         setLoading(false);
       });
-  }, [applyHistoryView, botAlias, cancelInactiveChatTransport, client, queueKey, restoreClusterRunFromOverview, setQueuedMessageState, storageScope]);
+  }, [applyChatQueue, applyHistoryView, botAlias, cancelInactiveChatTransport, client, resetChatQueue, restoreClusterRunFromOverview, scheduleAssistantPoll, storageScope]);
 
   useEffect(() => {
     if (botOverview?.cluster?.enabled === false) {
@@ -4294,12 +4228,36 @@ function ChatScreenView({
     }
   }, [botAlias, client]);
 
+  // Puts text back in the composer without losing anything typed there since.
+  const restoreDraftToComposer = useCallback((draft: { text: string; attachments: PendingChatAttachment[] }) => {
+    if (draft.attachments.length > 0) {
+      setPendingAttachments((prev) => [
+        ...prev,
+        ...draft.attachments.filter((attachment) => !prev.some((item) => item.id === attachment.id)),
+      ]);
+    }
+    const current = composerRef.current?.getDraft() || "";
+    composerRef.current?.setDraft(current.trim() ? `${draft.text}\n\n${current}` : draft.text);
+  }, []);
+
+  // An older page kept the queue in this browser, where the host never saw it; hand it back once.
+  useEffect(() => {
+    if (loading || readOnly || activeAgentId !== "main") {
+      return;
+    }
+    const legacy = takeLegacyQueuedMessage(queuedMessageStorageKey(botAlias, "main", storageScope, sessionId));
+    if (legacy) {
+      restoreDraftToComposer(legacy);
+    }
+  }, [activeAgentId, botAlias, loading, readOnly, restoreDraftToComposer, sessionId, storageScope]);
+
   const sendMessageInternal = useCallback(async (
     text: string,
     options: {
       attachments?: PendingChatAttachment[];
       clearPendingAttachments?: boolean;
-      queuedMessage?: QueuedChatMessage;
+      /** A direct send the host refuses before its turn starts waits in the host queue instead. */
+      queueOnBusy?: ChatQueueInput;
       background?: boolean;
       reuseAssistant?: ChatMessage;
       sendOptions?: ChatSendOptions;
@@ -4321,17 +4279,7 @@ function ChatScreenView({
 
     const localStartedAtMs = Date.now();
     const sseAbortController = typeof AbortController !== "undefined" ? new AbortController() : null;
-    let awaitingQueueAdmission = Boolean(options.queuedMessage);
-    let detachedTimer: number | undefined;
-    // A queued POST is already claimed locally. Read its admission result even when
-    // the chat unmounts, so reopening the chat never has to replay the request.
-    const detachReader = () => {
-      if (awaitingQueueAdmission) {
-        detachedTimer = window.setTimeout(() => sseAbortController?.abort(), DETACHED_QUEUE_ADMISSION_TIMEOUT_MS);
-      } else {
-        sseAbortController?.abort();
-      }
-    };
+    const detachReader = () => sseAbortController?.abort();
     detachSseReaderRef.current = detachReader;
     assistantSendVersionRef.current += 1;
     const sendVersion = assistantSendVersionRef.current;
@@ -4447,11 +4395,7 @@ function ChatScreenView({
       turnId: message?.turnId || streamTurnId || undefined,
       streamStartedAtMs: localStartedAtMs,
     });
-    const acceptStreamEvent = () => {
-      awaitingQueueAdmission = false;
-      if (detachedTimer !== undefined) sseAbortController?.abort();
-      return sendVersion === assistantSendVersionRef.current;
-    };
+    const acceptStreamEvent = () => sendVersion === assistantSendVersionRef.current;
     let recoverIncompleteStream = false;
     try {
       let usingPreviewReplace = false;
@@ -4678,17 +4622,17 @@ function ChatScreenView({
       }
     } catch (err) {
       streamBatcher.flush();
-      const rejection = err instanceof WebApiClientError && isAdmissionRejection(err.code)
-        ? err.code : undefined;
-      const admissionUnknown = detachedTimer !== undefined && awaitingQueueAdmission && !rejection;
-      if (options.queuedMessage && (rejection || admissionUnknown)) {
-        const key = queueKey(sendAgentId);
-        const later = readStoredQueuedMessage(key);
-        const restored = later ? mergeQueuedChatMessage(options.queuedMessage, later) : options.queuedMessage;
-        writeStoredQueuedMessage(key, { ...restored, rejection, needsHistoryCheck: restored.needsHistoryCheck || admissionUnknown });
-        window.dispatchEvent(new CustomEvent(QUEUED_CHAT_RESTORED_EVENT, { detail: key }));
+      const refused = err instanceof WebApiClientError && isAdmissionRejection(err.code) && !streamTurnId;
+      if (options.queueOnBusy && refused) {
+        // Another page or channel took the chat first: wait on the host behind that turn.
         if (sendVersion === assistantSendVersionRef.current) {
           setItems((items) => items.filter((item) => item.id !== userMessage?.id && item.id !== assistantId));
+        }
+        try {
+          applyChatQueue(await client.enqueueChatMessage(sendBotAlias, options.queueOnBusy));
+        } catch (queueErr) {
+          restoreDraftToComposer(options.queueOnBusy);
+          setError(queueErr instanceof Error ? queueErr.message : "排队失败");
         }
         return;
       }
@@ -4741,10 +4685,6 @@ function ChatScreenView({
         options.onError?.(message);
       }
     } finally {
-      if (detachedTimer !== undefined) {
-        window.clearTimeout(detachedTimer);
-        sseAbortController?.abort();
-      }
       if (detachSseReaderRef.current === detachReader) detachSseReaderRef.current = null;
       if (sendVersion !== assistantSendVersionRef.current) {
         return;
@@ -4769,32 +4709,12 @@ function ChatScreenView({
         setStreamStartedAtMs(null);
         localStreamEndedAtRef.current = Date.now();
         emitBotActivityForActiveAgent("idle");
-        void drainQueuedMessageIfIdleRef.current?.({ botAlias: sendBotAlias, agentId: sendAgentId });
+        if (queuedMessageRef.current?.status === "queued") {
+          scheduleAssistantPoll(QUEUED_TURN_FOLLOW_UP_DELAY_MS);
+        }
       }
     }
-  }, [botAlias, client, isMainSession, markSseActivity, onUnreadResult, pollClusterTasks, queueKey, resumeTerminalAutoScroll, scheduleAssistantPoll, stopAssistantPoll, stopClusterTaskPoll, stopSseRecoveryWatch, streamBatcher]);
-
-  drainQueuedMessageIfIdleRef.current = async (context) => {
-    const targetBotAlias = context?.botAlias || botAlias;
-    const targetAgentId = context?.agentId || activeAgentIdRef.current || "main";
-    const nextQueuedMessage = queuedMessageRef.current;
-    if (!nextQueuedMessage || nextQueuedMessage.needsHistoryCheck || (nextQueuedMessage.rejection && !context?.retry) || readOnly || !isForegroundRef.current) {
-      return;
-    }
-    if (targetBotAlias !== botAlias || targetAgentId !== (activeAgentIdRef.current || "main")) {
-      return;
-    }
-    if (loadingRef.current || isStreamingRef.current) {
-      return;
-    }
-
-    setQueuedMessageState(null, targetAgentId);
-    await sendMessageInternal(nextQueuedMessage.text, {
-      queuedMessage: nextQueuedMessage,
-      attachments: nextQueuedMessage.attachments,
-      sendOptions: nextQueuedMessage.sendOptions,
-    });
-  };
+  }, [applyChatQueue, botAlias, client, isMainSession, markSseActivity, onUnreadResult, pollClusterTasks, restoreDraftToComposer, resumeTerminalAutoScroll, scheduleAssistantPoll, stopAssistantPoll, stopClusterTaskPoll, stopSseRecoveryWatch, streamBatcher]);
 
   const handleExecutePlan = useCallback(async (messageId: string, content: string) => {
     if (activeAgentIdRef.current !== "main") {
@@ -4824,7 +4744,6 @@ function ChatScreenView({
       setClusterTaskError("");
       clusterRunIdRef.current = "";
       setTraceLoadState({});
-      setQueuedMessageState(null);
       setItems(result.messages);
       setVisibleTurnCount(CHAT_INITIAL_VISIBLE_TURNS);
       setConversations((prev) => [result.conversation, ...prev.map((item) => ({ ...item, active: false }))]);
@@ -4840,7 +4759,7 @@ function ChatScreenView({
       setExecutingPlanMessageId("");
       setConversationLoading(false);
     }
-  }, [botAlias, botOverview, client, sendMessageInternal, setPlanMode, stopAssistantPoll, stopClusterTaskPoll, stopSseRecoveryWatch, setQueuedMessageState]);
+  }, [botAlias, botOverview, client, sendMessageInternal, setPlanMode, stopAssistantPoll, stopClusterTaskPoll, stopSseRecoveryWatch]);
 
   const handleSend = useCallback(async (text: string) => {
     if (activeAgentIdRef.current !== "main") {
@@ -4957,18 +4876,28 @@ function ChatScreenView({
           return false;
         }
       }
-      const nextQueuedMessage: QueuedChatMessage = {
-        text: text.trim(),
-        attachments: pendingAttachments,
-        sendOptions,
-      };
-      if (!buildComposedMessageText(nextQueuedMessage.text, nextQueuedMessage.attachments)) {
+    }
+    const queueInput: ChatQueueInput = {
+      text: text.trim(),
+      attachments: pendingAttachments,
+      ...(sendOptions?.taskMode ? { taskMode: sendOptions.taskMode } : {}),
+    };
+    // A busy chat, or one whose earlier message still waits, queues on the host; the host
+    // starts it after the current turn even when no page is open.
+    if (isStreamingRef.current || queuedMessageRef.current?.status === "queued") {
+      if (!buildComposedMessageText(queueInput.text, queueInput.attachments)) {
         return;
       }
       setError("");
-      setQueuedMessageState(mergeQueuedChatMessage(queuedMessageRef.current, nextQueuedMessage));
-      if (pendingAttachments.length > 0) {
-        setPendingAttachments([]);
+      try {
+        applyChatQueue(await client.enqueueChatMessage(botAlias, queueInput));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "排队失败");
+        return false;
+      }
+      const queuedAttachments = queueInput.attachments;
+      if (queuedAttachments.length > 0) {
+        setPendingAttachments((prev) => prev.filter((item) => !queuedAttachments.some((sent) => sent.id === item.id)));
       }
       setComposerPulseKey((value) => value + 1);
       return true;
@@ -4978,26 +4907,37 @@ function ChatScreenView({
       attachments: pendingAttachments,
       clearPendingAttachments: true,
       sendOptions,
+      queueOnBusy: queueInput,
     });
     return true;
-  }, [botAlias, client, pendingAttachments, planMode, sendMessageInternal, setPlanMode, stopEndlessMode]);
+  }, [applyChatQueue, botAlias, client, pendingAttachments, planMode, sendMessageInternal, setPlanMode, stopEndlessMode]);
 
   // Cancelling hands the queued message back to the composer instead of discarding it.
-  const restoreQueuedMessageToComposer = useCallback(() => {
+  const restoreQueuedMessageToComposer = useCallback(async () => {
     const queued = queuedMessageRef.current;
-    setQueueRestoreTarget(null);
+    setQueueRestoreTargetId("");
     if (!queued) {
       return;
     }
-    setQueuedMessageState(null);
-    if (queued.attachments.length > 0) {
-      setPendingAttachments((prev) => [
-        ...prev,
-        ...queued.attachments.filter((attachment) => !prev.some((item) => item.id === attachment.id)),
-      ]);
+    try {
+      const result = await client.cancelQueuedChatMessage(botAlias, queued.id);
+      applyChatQueue(result.chatQueue);
+      const removed = result.removed;
+      if (!removed) {
+        setError("排队消息已开始发送，无法取消");
+        return;
+      }
+      if (removed.attachments.length > 0) {
+        setPendingAttachments((prev) => [
+          ...prev,
+          ...removed.attachments.filter((attachment) => !prev.some((item) => item.id === attachment.id)),
+        ]);
+      }
+      composerRef.current?.setDraft(removed.text);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "取消排队消息失败");
     }
-    composerRef.current?.setDraft(queued.text);
-  }, [botAlias, setQueuedMessageState]);
+  }, [applyChatQueue, botAlias, client]);
 
   const handleCancelQueuedMessage = useCallback(() => {
     const queued = queuedMessageRef.current;
@@ -5005,11 +4945,28 @@ function ChatScreenView({
       return;
     }
     if (composerRef.current?.getDraft().trim()) {
-      setQueueRestoreTarget(queued);
+      setQueueRestoreTargetId(queued.id);
       return;
     }
-    restoreQueuedMessageToComposer();
+    void restoreQueuedMessageToComposer();
   }, [restoreQueuedMessageToComposer]);
+
+  const handleRetryQueuedMessage = useCallback(async () => {
+    const queued = queuedMessageRef.current;
+    if (!queued) {
+      return;
+    }
+    setError("");
+    try {
+      const state = await client.retryQueuedChatMessage(botAlias, queued.id);
+      applyChatQueue(state);
+      if (hasWaitingQueuedMessage(state)) {
+        scheduleAssistantPoll(QUEUED_TURN_FOLLOW_UP_DELAY_MS);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "重试排队消息失败");
+    }
+  }, [applyChatQueue, botAlias, client, scheduleAssistantPoll]);
 
   const handleContinueFinalAnswer = useCallback((options: { background?: boolean; reuseAssistant?: ChatMessage } = {}) => {
     if (activeAgentIdRef.current !== "main") {
@@ -5280,10 +5237,10 @@ function ChatScreenView({
     });
   }, [botAlias, client]);
 
-  const queueStatus = queuedMessage?.needsHistoryCheck ? "发送状态待确认，请先查看聊天历史"
-    : queuedMessage?.rejection === "bot_chat_capacity" ? "未发送 · Bot 并行会话已满"
-    : queuedMessage?.rejection === "chat_catalog_busy" ? "未发送 · Bot 工作区正在变更"
-    : queuedMessage?.rejection === "session_busy" ? "未发送 · 当前会话正忙" : "排队中";
+  const queueStatus = queuedMessage?.status === "failed"
+    ? `发送失败 · ${queuedMessage.errorMessage || queuedMessage.errorCode || "未知原因"}`
+    : "排队中";
+  const queueHint = queuedMessage?.status === "failed" ? "" : "当前任务结束后由宿主自动发送，可以关闭页面";
   const terminateVisible = isStreaming || endlessModeActive || actionLoading === "kill";
   useEffect(() => {
     if (!isStreaming && !endlessModeActive) {
@@ -5890,34 +5847,39 @@ function ChatScreenView({
                 <summary aria-label="排队消息" className="cursor-pointer truncate">
                   {queueStatus} · {queuedMessage.text || queuedMessage.attachments.map((attachment) => attachment.filename).join("、")}
                 </summary>
+                {queueHint ? <div className="mt-1 opacity-80">{queueHint}</div> : null}
                 <div className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words">
                   {buildComposedMessageText(queuedMessage.text, queuedMessage.attachments)}
                 </div>
               </details>
             ) : (
               <>
-                <div className="font-medium">{queueStatus}</div>
+                <div className="font-medium">
+                  {queueStatus}
+                  {queueHint ? <span className="font-normal opacity-80"> · {queueHint}</span> : null}
+                </div>
                 <div className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words">
                   {buildComposedMessageText(queuedMessage.text, queuedMessage.attachments)}
                 </div>
               </>
             )}
-            {queuedMessage.rejection && !queuedMessage.needsHistoryCheck && !chatMutationsDisabled ? (
+            {queuedMessage.status === "failed" && !chatMutationsDisabled ? (
               <button
                 type="button"
                 className="mt-1 rounded px-1 py-1 font-medium underline"
-                disabled={loading || isStreaming}
-                onClick={() => void drainQueuedMessageIfIdleRef.current?.({ botAlias, agentId: activeAgentId, retry: true })}
+                disabled={loading}
+                onClick={() => void handleRetryQueuedMessage()}
               >重试发送</button>
             ) : null}
             <button
               type="button"
-              aria-label={queuedMessage.needsHistoryCheck ? "放回输入框" : "取消排队消息"}
-              title={queuedMessage.needsHistoryCheck ? "放回输入框" : "取消排队消息"}
+              aria-label="取消排队消息"
+              title="取消排队消息，放回输入框"
+              disabled={chatMutationsDisabled}
               onClick={handleCancelQueuedMessage}
               className="absolute right-2 top-1.5 rounded-md border border-[var(--status-warning-border)] px-2 py-1 font-medium transition-colors hover:bg-[var(--workbench-hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)]"
             >
-              {queuedMessage.needsHistoryCheck ? "放回输入框" : "取消"}
+              取消
             </button>
           </div>
         ) : null}
@@ -5984,15 +5946,15 @@ function ChatScreenView({
         />
       ) : null}
 
-      {queueRestoreTarget && queueRestoreTarget === queuedMessage ? (
+      {queueRestoreTargetId && queueRestoreTargetId === queuedMessage?.id ? (
         <ChatConfirmDialog
           label="确认覆盖输入框内容"
           title="覆盖输入框内容"
           description="输入框中已有内容。取消排队后，排队消息会放回输入框并覆盖当前内容。"
           confirmLabel="覆盖并取消排队"
           cancelLabel="保留排队"
-          onCancel={() => setQueueRestoreTarget(null)}
-          onConfirm={restoreQueuedMessageToComposer}
+          onCancel={() => setQueueRestoreTargetId("")}
+          onConfirm={() => void restoreQueuedMessageToComposer()}
         />
       ) : null}
 

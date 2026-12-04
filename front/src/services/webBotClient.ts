@@ -27,6 +27,9 @@ import type {
   ChatSessionList,
   ChatSessionSummary,
   ChatMessage,
+  ChatQueueCancelResult,
+  ChatQueueInput,
+  ChatQueueState,
   ChatTranslation,
   ChatStatusUpdate,
   ChatSyncEvent,
@@ -345,6 +348,11 @@ export interface WebBotClient {
     turnId: string,
     options?: ChatSendOptions,
   ): Promise<ChatMessage | SteerMessageResult>;
+  /** Queues a message the host starts once the chat is free; appends to this account's waiting one. */
+  enqueueChatMessage(botAlias: string, input: ChatQueueInput): Promise<ChatQueueState>;
+  /** Removes the waiting message (only `id` when given) and returns it for the composer. */
+  cancelQueuedChatMessage(botAlias: string, id?: string): Promise<ChatQueueCancelResult>;
+  retryQueuedChatMessage(botAlias: string, id?: string): Promise<ChatQueueState>;
   getDebugProfile(botAlias: string): Promise<DebugProfile | null>;
   getDebugState(botAlias: string): Promise<DebugState>;
   getTerminalSession(ownerId: string): Promise<PersistentTerminalSnapshot>;

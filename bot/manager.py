@@ -97,6 +97,7 @@ def _clear_deepseek_session_binding(alias: str, user_id: int, agent_id: str) -> 
         session_epoch=stored.get("session_epoch"),
         active_conversation_id=stored.get("active_conversation_id"),
         agent_prompt_hash_seen=stored.get("agent_prompt_hash_seen"),
+        queued_chat_message=stored.get("queued_chat_message"),
         web_session_id=stored.get("web_session_id", ""),
         web_session_title=stored.get("web_session_title", ""),
         bot_alias=normalized_alias,

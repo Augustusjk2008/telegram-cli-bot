@@ -540,6 +540,11 @@ class UserSession:
     local_history_backend: str = "local_v1"
     session_epoch: int = 0
     active_conversation_id: Optional[str] = None
+    # Next Web message sent while the session was busy; persisted and started by the host
+    # (bot/web/chat_queue.py). The revision orders reads of it across concurrent requests.
+    queued_chat_message: Optional[dict] = None
+    queued_chat_revision: int = field(default=0, repr=False, compare=False)
+    _queued_chat_inflight: Optional[dict] = field(default=None, repr=False, compare=False)
     _lock: threading.RLock = field(default_factory=threading.RLock)
     _lifecycle_operation: str = field(default="", repr=False, compare=False)
     _lifecycle_token: str = field(default="", repr=False, compare=False)

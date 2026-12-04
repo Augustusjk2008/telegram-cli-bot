@@ -160,6 +160,9 @@ describe("named Web chat client", () => {
       ["POST", "/favorites", (c) => c.favoriteAnswer("bot", { conversationId: "c", messageId: "m", messageKey: "k" })],
       ["DELETE", "/favorites/f%2F1", (c) => c.deleteFavoriteAnswer("bot", "f/1")],
       ["POST", "/chat/steer", (c) => c.steerMessage("bot", "change", "turn")],
+      ["POST", "/chat/queue", (c) => c.enqueueChatMessage("bot", { text: "later", attachments: [] })],
+      ["DELETE", "/chat/queue?id=cq%2F1", (c) => c.cancelQueuedChatMessage("bot", "cq/1")],
+      ["POST", "/chat/queue/retry", (c) => c.retryQueuedChatMessage("bot", "cq_1")],
       ["POST", "/plans/execute", (c) => c.executePlan("bot", { content: "plan" })],
       ["POST", "/kill", (c) => c.killTask("bot")],
     ];

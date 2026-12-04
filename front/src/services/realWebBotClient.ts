@@ -20,6 +20,10 @@ import type {
   ChatTranslationConfig,
   ChatTranslationConfigInput,
   ChatTranslation,
+  ChatQueueCancelResult,
+  ChatQueueInput,
+  ChatQueueMessage,
+  ChatQueueState,
   AdminUser,
   AdminUserUpdateInput,
   AccountRole,
@@ -2650,6 +2654,48 @@ function mapVoiceTaskBinding(raw?: RawVoiceTaskBinding | null): VoiceTaskBinding
     ...(transcriptDetails ? { transcriptDetails } : {}),
     ...(Number.isFinite(sessionEpoch) ? { sessionEpoch } : {}),
   };
+}
+
+type RawChatQueueMessage = {
+  id?: string;
+  text?: string;
+  attachments?: { id?: string; filename?: string; saved_path?: string; size?: number }[];
+  task_mode?: string;
+  status?: string;
+  error_code?: string;
+  error_message?: string;
+  created_at?: string;
+  updated_at?: string;
+  author_name?: string;
+};
+
+type RawChatQueueState = { revision?: number; message?: RawChatQueueMessage | null };
+
+function mapChatQueueMessage(raw?: RawChatQueueMessage | null): ChatQueueMessage | null {
+  if (!raw || typeof raw !== "object" || !raw.id) {
+    return null;
+  }
+  return {
+    id: String(raw.id),
+    text: String(raw.text || ""),
+    attachments: (Array.isArray(raw.attachments) ? raw.attachments : []).map((item) => ({
+      id: String(item.id || ""),
+      filename: String(item.filename || ""),
+      savedPath: String(item.saved_path || ""),
+      size: Number(item.size || 0),
+    })),
+    taskMode: raw.task_mode === "plan" ? "plan" : "standard",
+    status: raw.status === "failed" ? "failed" : "queued",
+    errorCode: String(raw.error_code || ""),
+    errorMessage: String(raw.error_message || ""),
+    createdAt: String(raw.created_at || ""),
+    updatedAt: String(raw.updated_at || ""),
+    authorName: String(raw.author_name || ""),
+  };
+}
+
+function mapChatQueueState(raw?: RawChatQueueState | null): ChatQueueState {
+  return { revision: Number(raw?.revision || 0), message: mapChatQueueMessage(raw?.message) };
 }
 
 function mapRunningReply(raw?: RawRunningReply | null): RunningReply | null {
@@ -6190,6 +6236,7 @@ export class RealWebBotClient implements WebBotClient {
       busy_agent_ids?: string[];
       active_cluster_run?: RawActiveClusterRun | null;
       voice?: CodexVoiceCapability;
+      chat_queue?: RawChatQueueState | null;
     }>(`${this.chatBasePath(botAlias)}${suffix}`);
 
     const summary = mapBotSummary(data.bot, data.session.is_processing);
@@ -6223,6 +6270,7 @@ export class RealWebBotClient implements WebBotClient {
       busyAgentIds: summary.busyAgentIds || [],
       busyAgentNames: summary.busyAgentNames || [],
       busyAgentCount: summary.busyAgentCount || 0,
+      ...(data.chat_queue ? { chatQueue: mapChatQueueState(data.chat_queue) } : {}),
     };
     return overview;
   }
@@ -6308,6 +6356,42 @@ export class RealWebBotClient implements WebBotClient {
       items: data.items.map((item, index) => mapChatMessage(item, index)),
       ...(revision !== undefined ? { revision } : {}),
     };
+  }
+
+  async enqueueChatMessage(botAlias: string, input: ChatQueueInput): Promise<ChatQueueState> {
+    const data = await this.requestJson<{ chat_queue?: RawChatQueueState }>(`${this.chatBasePath(botAlias)}/chat/queue`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: input.text,
+        attachments: input.attachments.map((item) => ({
+          id: item.id,
+          filename: item.filename,
+          saved_path: item.savedPath,
+          size: item.size,
+        })),
+        ...(input.taskMode ? { task_mode: input.taskMode } : {}),
+      }),
+    });
+    return mapChatQueueState(data.chat_queue);
+  }
+
+  async cancelQueuedChatMessage(botAlias: string, id?: string): Promise<ChatQueueCancelResult> {
+    const query = id ? `?id=${encodeURIComponent(id)}` : "";
+    const data = await this.requestJson<{ removed?: RawChatQueueMessage | null; chat_queue?: RawChatQueueState }>(
+      `${this.chatBasePath(botAlias)}/chat/queue${query}`,
+      { method: "DELETE" },
+    );
+    return { removed: mapChatQueueMessage(data.removed), chatQueue: mapChatQueueState(data.chat_queue) };
+  }
+
+  async retryQueuedChatMessage(botAlias: string, id?: string): Promise<ChatQueueState> {
+    const data = await this.requestJson<{ chat_queue?: RawChatQueueState }>(`${this.chatBasePath(botAlias)}/chat/queue/retry`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(id ? { id } : {}),
+    });
+    return mapChatQueueState(data.chat_queue);
   }
 
   async steerMessage(

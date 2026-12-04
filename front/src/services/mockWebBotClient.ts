@@ -46,6 +46,10 @@ import type {
   ChatSyncEvent,
   AgentSummary,
   ChatSendOptions,
+  ChatQueueCancelResult,
+  ChatQueueInput,
+  ChatQueueMessage,
+  ChatQueueState,
   ConversationBulkDeleteResult,
   ConversationDeleteResult,
   ConversationArchiveResult,
@@ -2203,6 +2207,7 @@ export class MockWebBotClient implements WebBotClient {
   private readonly namedSessions = new Map<string, { id: string; title: string; selectedCliType: CliType | null }[]>();
   private readonly chatSessionClients = new Map<string, WebBotClient>();
   private readonly chatRuns = new Map<string, Map<string, AbortController>>();
+  private readonly chatQueues = new Map<string, ChatQueueState>();
   private readonly chatSyncListeners = new Set<(event: ChatSyncEvent) => void>();
   private chatSessionId = "main";
   private selectedCliType: CliType | null = null;
@@ -5062,7 +5067,77 @@ export class MockWebBotClient implements WebBotClient {
       executionMode: options.executionMode || bot.executionMode || "cli",
       globalPromptPresets: clonePromptPresets(this.globalPromptPresets),
       voice: { enabled: false, reason: this.chatSessionId !== "main" || bot.cliType === "deepseek" ? "unsupported_cli" : "disabled" },
+      chatQueue: this.mockChatQueue(botAlias),
     };
+  }
+
+  private mockChatQueueKey(botAlias: string) {
+    return JSON.stringify([botAlias, this.chatRunKey()]);
+  }
+
+  private mockChatQueue(botAlias: string): ChatQueueState {
+    const state = this.chatQueues.get(this.mockChatQueueKey(botAlias)) ?? { revision: 0, message: null };
+    return { revision: state.revision, message: state.message ? { ...state.message, attachments: [...state.message.attachments] } : null };
+  }
+
+  private setMockChatQueue(botAlias: string, message: ChatQueueMessage | null) {
+    const key = this.mockChatQueueKey(botAlias);
+    this.chatQueues.set(key, { revision: (this.chatQueues.get(key)?.revision ?? 0) + 1, message });
+    this.publishChatActivity(botAlias, "main", "conversation");
+  }
+
+  /** Mirrors the host: a waiting message starts as an ordinary turn once the chat is free. */
+  private drainMockChatQueue(botAlias: string) {
+    const message = this.mockChatQueue(botAlias).message;
+    if (!message || message.status !== "queued" || this.chatRuns.get(botAlias)?.has(this.chatRunKey())) return;
+    this.setMockChatQueue(botAlias, null);
+    const text = [message.text.trim(), message.attachments.map((item) => `Attachment path: ${item.savedPath}`).join("\n")]
+      .filter(Boolean)
+      .join("\n\n");
+    void this.sendMessage(botAlias, text, () => undefined, undefined, undefined, message.taskMode === "plan" ? { taskMode: "plan" } : undefined)
+      .catch(() => undefined);
+  }
+
+  async enqueueChatMessage(botAlias: string, input: ChatQueueInput): Promise<ChatQueueState> {
+    const current = this.mockChatQueue(botAlias).message;
+    if (current?.status === "failed") {
+      throw new WebApiClientError("排队消息发送失败，请先重试或取消它", { code: "chat_queue_failed", status: 409 });
+    }
+    const now = new Date().toISOString();
+    const text = [current?.text.trim(), input.text.trim()].filter(Boolean).join("\n\n");
+    this.setMockChatQueue(botAlias, {
+      id: current?.id || `cq_mock_${Date.now()}`,
+      text,
+      attachments: [...(current?.attachments || []), ...input.attachments],
+      taskMode: input.taskMode || current?.taskMode || "standard",
+      status: "queued",
+      errorCode: "",
+      errorMessage: "",
+      createdAt: current?.createdAt || now,
+      updatedAt: now,
+      authorName: "demo",
+    });
+    this.drainMockChatQueue(botAlias);
+    return this.mockChatQueue(botAlias);
+  }
+
+  async cancelQueuedChatMessage(botAlias: string, id?: string): Promise<ChatQueueCancelResult> {
+    const current = this.mockChatQueue(botAlias).message;
+    if (!current || (id && current.id !== id)) {
+      return { removed: null, chatQueue: this.mockChatQueue(botAlias) };
+    }
+    this.setMockChatQueue(botAlias, null);
+    return { removed: current, chatQueue: this.mockChatQueue(botAlias) };
+  }
+
+  async retryQueuedChatMessage(botAlias: string, id?: string): Promise<ChatQueueState> {
+    const current = this.mockChatQueue(botAlias).message;
+    if (!current || (id && current.id !== id)) {
+      throw new WebApiClientError("排队消息已变化，请刷新后重试", { code: "chat_queue_changed", status: 409 });
+    }
+    this.setMockChatQueue(botAlias, { ...current, status: "queued", errorCode: "", errorMessage: "" });
+    this.drainMockChatQueue(botAlias);
+    return this.mockChatQueue(botAlias);
   }
 
   connectCodexVoice(_botAlias: string, _options: CodexVoiceConnectionOptions): CodexVoiceConnection {
@@ -5624,6 +5699,9 @@ export class MockWebBotClient implements WebBotClient {
       runs.delete(key);
       if (runs.size === 0) this.chatRuns.delete(botAlias);
       this.publishChatActivity(botAlias, options?.agentId || "main", "turn_finished");
+      if ((options?.agentId || "main") === "main") {
+        queueMicrotask(() => this.drainMockChatQueue(botAlias));
+      }
     }
   }
 

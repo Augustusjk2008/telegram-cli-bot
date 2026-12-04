@@ -4,6 +4,7 @@ import type { WebBotClient } from "./webBotClient";
 
 const chatMethods = new Set<keyof WebBotClient>([
   "getBotOverview", "sendMessage", "steerMessage", "killTask",
+  "enqueueChatMessage", "cancelQueuedChatMessage", "retryQueuedChatMessage",
   "listMessages", "listMessageDelta", "getMessageTrace", "getMessageTraceEvent",
   "retryAnswerTranslation", "executePlan", "listFavoriteAnswers", "favoriteAnswer",
   "deleteFavoriteAnswer", "listConversations", "createConversation", "selectConversation",

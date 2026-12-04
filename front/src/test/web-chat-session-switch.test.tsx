@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ChatScreen } from "../screens/ChatScreen";
 import { MockWebBotClient } from "../services/mockWebBotClient";
 import { WebApiClientError } from "../services/types";
-import type { ChatMessage, ChatSessionSummary } from "../services/types";
+import type { ChatMessage, ChatQueueState, ChatSessionSummary } from "../services/types";
 import type { WebBotClient } from "../services/webBotClient";
 import { startConversationAfterCliSwitch } from "../utils/conversationEvents";
 
@@ -31,13 +31,37 @@ function sessionClient(history: string) {
     busy = true;
     return turn.promise;
   });
+  // The host's queue for this chat; it starts queued messages itself, never through the page.
+  const queue: ChatQueueState = { revision: 0, message: null };
+  const enqueue = vi.spyOn(client, "enqueueChatMessage").mockImplementation(async (_alias, input) => {
+    const current = queue.message;
+    queue.revision += 1;
+    queue.message = {
+      id: "cq", text: [current?.text, input.text].filter(Boolean).join("\n\n"),
+      attachments: [...(current?.attachments ?? []), ...input.attachments], taskMode: input.taskMode ?? "standard",
+      status: "queued", errorCode: "", errorMessage: "", createdAt: "", updatedAt: "", authorName: "alice",
+    };
+    return { ...queue };
+  });
+  const retry = vi.spyOn(client, "retryQueuedChatMessage").mockImplementation(async () => {
+    queue.revision += 1;
+    queue.message = queue.message && { ...queue.message, status: "queued", errorCode: "", errorMessage: "" };
+    return { ...queue };
+  });
   vi.spyOn(client, "getBotOverview").mockImplementation(async (alias) => ({
-    ...await overview(alias), cliType: "codex", isProcessing: busy,
+    ...await overview(alias), cliType: "codex", isProcessing: busy, chatQueue: { ...queue },
   }));
   const list = vi.spyOn(client, "listMessages").mockResolvedValue({ items: [message(history)] });
   vi.spyOn(client, "listConversations").mockResolvedValue({ activeConversationId: "", items: [] });
   const kill = vi.spyOn(client, "killTask").mockResolvedValue({ killed: true, message: "已请求停止" });
-  return { client, send, list, kill, turn, finish: () => { busy = false; turn.resolve(message("过期的 SSE 回答")); } };
+  const fail = (errorMessage: string) => {
+    queue.revision += 1;
+    queue.message = queue.message && { ...queue.message, status: "failed", errorCode: "conversation_changed", errorMessage };
+  };
+  return {
+    client, send, list, kill, turn, enqueue, retry, fail,
+    finish: () => { busy = false; turn.resolve(message("过期的 SSE 回答")); },
+  };
 }
 
 function chatDirectory() {
@@ -198,7 +222,7 @@ test("refreshes an inherited chat's controls from its own overview after a Bot s
   expect(screen.getByPlaceholderText("输入消息")).toHaveValue("inherited draft");
 });
 
-test("switches between two running sessions, restores each draft and drains the queue only in its owning session", async () => {
+test("switches between two running sessions, restores each draft and queues follow-ups only in their owning session", async () => {
   const { root, a, b } = chatDirectory();
   render(<ChatScreen botAlias="main" accountId="alice" client={root.client} />);
   await choose(research);
@@ -231,8 +255,12 @@ test("switches between two running sessions, restores each draft and drains the 
   await act(async () => { a.finish(); await a.turn.promise; });
   expect(screen.queryByText("过期的 SSE 回答")).not.toBeInTheDocument();
   await choose(research);
-  await waitFor(() => expect(a.send.mock.calls.map((call) => call[1])).toEqual(["开始调查", "继续调查"]));
+  await screen.findByText("继续调查");
+  expect(a.send.mock.calls.map((call) => call[1])).toEqual(["开始调查"]);
+  expect(a.enqueue.mock.calls.map((call) => call[1].text)).toEqual(["继续调查"]);
   expect(b.send.mock.calls.map((call) => call[1])).toEqual(["开始复核"]);
+  expect(b.enqueue).not.toHaveBeenCalled();
+  expect(root.enqueue).not.toHaveBeenCalled();
   expect(root.send).not.toHaveBeenCalled();
   expect(root.kill).not.toHaveBeenCalled();
   expect(a.kill).not.toHaveBeenCalled();
@@ -331,48 +359,33 @@ test("a stale directory or history response cannot switch a user back to a previ
   expect(screen.queryByText("迟到的调查历史")).not.toBeInTheDocument();
 });
 
-test.each(["bot_chat_capacity", "session_busy", "chat_catalog_busy"])("keeps a rejected queued follow-up and its attachment until explicit retry (%s)", async (code) => {
+test("queues a follow-up with its attachment in the owning named chat and retries a failed one there", async () => {
   const { root, a, b } = chatDirectory();
   const attachment = { filename: "notes.txt", savedPath: "/chat/notes.txt", size: 3 };
   vi.spyOn(a.client, "uploadChatAttachment").mockResolvedValue(attachment);
-  const view = render(<ChatScreen botAlias="main" accountId="alice" client={root.client} />);
+  render(<ChatScreen botAlias="main" accountId="alice" client={root.client} />);
   await choose(research);
   await screen.findByText("调查历史");
   await send("调查任务");
   fireEvent.change(screen.getByTestId("chat-attachment-input"), { target: { files: [new File(["abc"], attachment.filename)] } });
   await screen.findByRole("button", { name: "移除附件 notes.txt" });
   await send("使用笔记");
-  await choose(review);
-  await screen.findByText("复核历史");
-  await send("复核任务");
+  expect(a.enqueue).toHaveBeenCalledWith("main", { text: "使用笔记", attachments: [expect.objectContaining(attachment)] });
+  expect(screen.queryByRole("button", { name: "移除附件 notes.txt" })).not.toBeInTheDocument();
+  a.fail("Agent 已切换到其他对话，排队消息未发送");
   await act(async () => { a.finish(); await a.turn.promise; });
-  const reject = new WebApiClientError("请稍后重试", { status: 409, code });
-  a.send.mockRejectedValueOnce(reject);
-  await choose(research);
-  await screen.findByRole("button", { name: "重试发送" });
-  expect(a.send).toHaveBeenCalledTimes(2);
-  const queuedText = a.send.mock.calls[1][1];
-  expect(queuedText).toContain("使用笔记");
-  expect(queuedText).toContain(attachment.savedPath);
 
-  view.unmount();
-  render(<ChatScreen botAlias="main" accountId="alice" client={root.client} />);
-  await screen.findByRole("button", { name: "重试发送" });
   await choose(review);
   await screen.findByText("复核历史");
   expect(screen.queryByRole("button", { name: "重试发送" })).not.toBeInTheDocument();
-  expect(b.send).toHaveBeenCalledTimes(1);
-  await act(async () => { b.finish(); await b.turn.promise; });
   await choose(research);
-  const retry = await screen.findByRole("button", { name: "重试发送" });
-  expect(a.send).toHaveBeenCalledTimes(2);
-  a.send.mockResolvedValueOnce(message("笔记已处理"));
-  fireEvent.click(retry);
-  await screen.findByText("笔记已处理");
-  expect(a.send.mock.calls.map((call) => call[1])).toEqual(["调查任务", queuedText, queuedText]);
-  expect(screen.queryByRole("button", { name: "重试发送" })).not.toBeInTheDocument();
-  expect(root.send).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "重试发送" }));
+  await waitFor(() => expect(a.retry).toHaveBeenCalledWith("main", "cq"));
+  expect(b.retry).not.toHaveBeenCalled();
+  expect(root.retry).not.toHaveBeenCalled();
+  expect(a.send.mock.calls.map((call) => call[1])).toEqual(["调查任务"]);
 });
+
 
 test("shows a retryable catalog error on the default chat without interrupting its composer", async () => {
   const { root, list } = chatDirectory();
@@ -417,79 +430,21 @@ test("clearing named history identifies the selected shared chat in the confirma
   expect(dialog).not.toHaveTextContent("全部历史会话，影响所有可访问该 bot 的用户");
 });
 
-test("a queued reader survives switching away before admission and restores its attachment on a quick return", async () => {
-  const { root, a, b } = chatDirectory();
-  const key = 'tcb.webChatQueue.["alice","main","ses_a","main"]';
-  const attachment = { id: "notes", filename: "notes.txt", savedPath: "/chat/notes.txt", size: 3 };
-  localStorage.setItem(key, JSON.stringify({ text: "迟到的排队请求", attachments: [attachment] }));
-  let rejectAdmission!: () => void;
-  a.send.mockImplementationOnce((_alias, _text, _chunk, _status, _trace, options) => new Promise((_resolve, reject) => {
-    const signal = options!.signal!;
-    signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
-    rejectAdmission = () => reject(new WebApiClientError("会话正忙", { code: "bot_chat_capacity" }));
-  }));
-  render(<ChatScreen botAlias="main" accountId="alice" client={root.client} />);
-  await choose(research);
-  await waitFor(() => expect(a.send).toHaveBeenCalledTimes(1));
-  await choose(review);
-  await screen.findByText("复核历史");
-  await send("B 独立运行");
-  await choose(research);
-  await screen.findByText("调查历史");
-  expect(a.send.mock.calls[0][5]?.signal?.aborted).toBe(false);
-  await act(async () => { rejectAdmission(); });
-  const retry = await screen.findByRole("button", { name: "重试发送" });
-  expect(retry).toBeEnabled();
-  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
-    text: "迟到的排队请求", attachments: [attachment], rejection: "bot_chat_capacity",
-  });
-  expect(a.send).toHaveBeenCalledTimes(1);
-  a.send.mockResolvedValueOnce(message("已完成重试"));
-  fireEvent.click(retry);
-  await screen.findByText("已完成重试");
-  expect(a.send.mock.calls.map((call) => call[1])).toEqual([a.send.mock.calls[0][1], a.send.mock.calls[0][1]]);
-  expect(a.send.mock.calls[1][1]).toContain(attachment.savedPath);
-  expect(b.send.mock.calls.map((call) => call[1])).toEqual(["B 独立运行"]);
-});
-
-test.each(["accepted", "no response"])("releases a detached queued reader with %s and never replays an uncertain send", async (outcome) => {
+test("hands a message an older page queued in this browser back to its named chat's composer once", async () => {
   const { root, a } = chatDirectory();
   const key = 'tcb.webChatQueue.["alice","main","ses_a","main"]';
-  localStorage.setItem(key, JSON.stringify({ text: "待确认", attachments: [] }));
-  let admit!: () => void;
-  a.send.mockImplementationOnce((_alias, _text, _chunk, onStatus, _trace, options) => new Promise((_resolve, reject) => {
-    options!.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
-    admit = () => onStatus?.({ turnId: "accepted-turn" });
-  }));
+  const attachment = { id: "notes", filename: "notes.txt", savedPath: "/chat/notes.txt", size: 3 };
+  localStorage.setItem(key, JSON.stringify({ text: "迟到的排队请求", attachments: [attachment], rejection: "bot_chat_capacity" }));
   render(<ChatScreen botAlias="main" accountId="alice" client={root.client} />);
-  await choose(research);
-  await waitFor(() => expect(a.send).toHaveBeenCalledTimes(1));
-  const signal = a.send.mock.calls[0][5]?.signal;
-  const chooser = screen.getByRole("combobox", { name: "当前 Agent" });
+  await screen.findByText("主会话历史");
+  expect(localStorage.getItem(key)).not.toBeNull();
 
-  vi.useFakeTimers();
-  try {
-    await act(async () => { fireEvent.change(chooser, { target: { value: review.id } }); });
-    expect(signal?.aborted).toBe(false);
-    await act(async () => {
-      if (outcome === "accepted") admit();
-      else await vi.advanceTimersByTimeAsync(30_000);
-    });
-    expect(signal?.aborted).toBe(true);
-  } finally {
-    vi.useRealTimers();
-  }
   await choose(research);
   await screen.findByText("调查历史");
-  expect(screen.queryByRole("button", { name: "重试发送" })).not.toBeInTheDocument();
-  if (outcome === "accepted") {
-    expect(localStorage.getItem(key)).toBeNull();
-  } else {
-    expect(screen.getByText("发送状态待确认，请先查看聊天历史")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "放回输入框" }));
-    expect(screen.getByPlaceholderText("输入消息")).toHaveValue("待确认");
-  }
-  expect(a.send).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(screen.getByPlaceholderText("输入消息")).toHaveValue("迟到的排队请求"));
+  expect(screen.getByText("notes.txt")).toBeInTheDocument();
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(a.send).not.toHaveBeenCalled();
 });
 
 test("deletes only an idle named chat after confirmation and falls back to the default chat", async () => {

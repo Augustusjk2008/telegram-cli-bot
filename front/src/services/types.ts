@@ -1309,6 +1309,8 @@ export type BotOverview = {
   promptPresets?: PromptPreset[];
   globalPromptPresets?: PromptPreset[];
   executionMode?: ChatExecutionMode;
+  /** Absent on hosts without the server-side chat queue. */
+  chatQueue?: ChatQueueState;
 };
 
 export type ChatTraceEvent = {
@@ -2883,6 +2885,38 @@ export type ChatAttachmentUploadResult = {
   filename: string;
   savedPath: string;
   size: number;
+};
+
+/** A message waiting on the host until its chat can take it; the host starts it, not the page. */
+export type ChatQueueMessage = {
+  id: string;
+  text: string;
+  attachments: (ChatAttachmentUploadResult & { id: string })[];
+  taskMode: ChatTaskMode;
+  /** `failed` entries wait for an explicit retry or cancel. */
+  status: "queued" | "failed";
+  errorCode: string;
+  errorMessage: string;
+  createdAt: string;
+  updatedAt: string;
+  authorName: string;
+};
+
+/** A higher revision always describes a later queue state. */
+export type ChatQueueState = {
+  revision: number;
+  message: ChatQueueMessage | null;
+};
+
+export type ChatQueueInput = {
+  text: string;
+  attachments: (ChatAttachmentUploadResult & { id: string })[];
+  taskMode?: ChatTaskMode;
+};
+
+export type ChatQueueCancelResult = {
+  removed: ChatQueueMessage | null;
+  chatQueue: ChatQueueState;
 };
 
 export type ChatAttachmentDeleteResult = {

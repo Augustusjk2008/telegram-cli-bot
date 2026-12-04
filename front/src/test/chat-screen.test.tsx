@@ -5,7 +5,13 @@ import { ChatScreen } from "../screens/ChatScreen";
 import * as mermaidRenderer from "../markdown/mermaidRenderer";
 import { ChatStreamIncompleteError } from "../services/chatStreamError";
 import { MockWebBotClient } from "../services/mockWebBotClient";
-import { WebApiClientError, type BotOverview, type ChatMessage, type ConversationListResult } from "../services/types";
+import {
+  WebApiClientError,
+  type BotOverview,
+  type ChatMessage,
+  type ChatQueueMessage,
+  type ConversationListResult,
+} from "../services/types";
 import type { WebBotClient } from "../services/webBotClient";
 import { CONVERSATION_CREATED_EVENT } from "../utils/conversationEvents";
 
@@ -33,6 +39,33 @@ function deferred<T>() {
     resolve = next;
   });
   return { promise, resolve };
+}
+
+function queuedEntry(text: string, overrides: Partial<ChatQueueMessage> = {}): ChatQueueMessage {
+  return {
+    id: "cq_1", text, attachments: [], taskMode: "standard", status: "queued",
+    errorCode: "", errorMessage: "", createdAt: "", updatedAt: "", authorName: "alice", ...overrides,
+  };
+}
+
+/** The host's queue: it appends to the waiting entry and hands it back on cancel. */
+function hostQueue() {
+  let revision = 0;
+  let message: ChatQueueMessage | null = null;
+  const state = () => ({ revision, message });
+  return {
+    enqueueChatMessage: vi.fn<WebBotClient["enqueueChatMessage"]>(async (_alias, input) => {
+      revision += 1;
+      message = queuedEntry([message?.text, input.text].filter(Boolean).join("\n\n"));
+      return state();
+    }),
+    cancelQueuedChatMessage: vi.fn<WebBotClient["cancelQueuedChatMessage"]>(async () => {
+      const removed = message;
+      message = null;
+      revision += 1;
+      return { removed, chatQueue: state() };
+    }),
+  };
 }
 
 afterEach(() => {
@@ -789,7 +822,7 @@ test("keeps text input locked while an active persisted voice task is foreground
   expect((await screen.findAllByRole("button", { name: "关闭历史会话" })).length).toBeGreaterThan(0);
 });
 
-test("keeps regular codex messages in the existing queue while streaming", async () => {
+test("queues a message on the host while a turn streams and leaves sending it to the host", async () => {
   const user = userEvent.setup();
   const final = deferred<ChatMessage>();
   const sendMessage = vi.fn<WebBotClient["sendMessage"]>((_botAlias, _text, _onChunk, onStatus) => {
@@ -797,7 +830,8 @@ test("keeps regular codex messages in the existing queue while streaming", async
     return final.promise;
   });
   const steerMessage = vi.fn<WebBotClient["steerMessage"]>();
-  const client = createClient({ sendMessage, steerMessage });
+  const queue = hostQueue();
+  const client = createClient({ sendMessage, steerMessage, ...queue });
 
   render(<ChatScreen botAlias="main" client={client} />);
   await user.type(await screen.findByPlaceholderText("输入消息"), "原始任务");
@@ -807,10 +841,12 @@ test("keeps regular codex messages in the existing queue while streaming", async
   await user.type(screen.getByPlaceholderText("输入消息"), "排队要求");
   await user.click(screen.getByRole("button", { name: "发送" }));
 
+  await waitFor(() => expect(queue.enqueueChatMessage).toHaveBeenCalledWith("main", { text: "排队要求", attachments: [] }));
   expect(steerMessage).not.toHaveBeenCalled();
-  expect(await screen.findByText("排队中")).toBeInTheDocument();
+  expect(await screen.findByText(/排队中/)).toBeInTheDocument();
   expect(screen.getByText("排队要求")).toBeInTheDocument();
   expect(screen.getAllByTestId("chat-message-row")).toHaveLength(2);
+  expect(screen.getByPlaceholderText("输入消息")).toHaveValue("");
 
   await act(async () => {
     final.resolve({
@@ -822,44 +858,88 @@ test("keeps regular codex messages in the existing queue while streaming", async
       state: "done",
     });
   });
+  expect(await screen.findByText("完成")).toBeInTheDocument();
+  expect(sendMessage).toHaveBeenCalledTimes(1);
 });
 
 test("cancelling a queued message returns it to the composer and confirms before overwriting a draft", async () => {
   const user = userEvent.setup();
   const final = deferred<ChatMessage>();
   const sendMessage = vi.fn<WebBotClient["sendMessage"]>(() => final.promise);
-  const client = createClient({ sendMessage });
+  const queue = hostQueue();
+  const client = createClient({ sendMessage, ...queue });
 
   render(<ChatScreen botAlias="main" client={client} />);
-  const queue = async () => {
+  const enqueue = async () => {
     await user.type(screen.getByPlaceholderText("输入消息"), "排队要求");
     await user.click(screen.getByRole("button", { name: "发送" }));
-    expect(await screen.findByText("排队中")).toBeInTheDocument();
+    expect(await screen.findByText(/排队中/)).toBeInTheDocument();
   };
   await user.type(await screen.findByPlaceholderText("输入消息"), "原始任务");
   await user.click(screen.getByRole("button", { name: "发送" }));
   await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
 
-  await queue();
+  await enqueue();
   await user.click(screen.getByRole("button", { name: "取消排队消息" }));
-  expect(screen.queryByText("排队中")).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText(/排队中/)).not.toBeInTheDocument());
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.getByPlaceholderText("输入消息")).toHaveValue("排队要求");
+  expect(queue.cancelQueuedChatMessage).toHaveBeenLastCalledWith("main", "cq_1");
 
   await user.click(screen.getByRole("button", { name: "发送" }));
-  expect(await screen.findByText("排队中")).toBeInTheDocument();
+  expect(await screen.findByText(/排队中/)).toBeInTheDocument();
   await user.type(screen.getByPlaceholderText("输入消息"), "新草稿");
   await user.click(screen.getByRole("button", { name: "取消排队消息" }));
   await user.click(within(await screen.findByRole("dialog", { name: "确认覆盖输入框内容" })).getByRole("button", { name: "保留排队" }));
-  expect(screen.getByText("排队中")).toBeInTheDocument();
+  expect(screen.getByText(/排队中/)).toBeInTheDocument();
   expect(screen.getByPlaceholderText("输入消息")).toHaveValue("新草稿");
+  expect(queue.cancelQueuedChatMessage).toHaveBeenCalledTimes(1);
 
   await user.click(screen.getByRole("button", { name: "取消排队消息" }));
   await user.click(within(await screen.findByRole("dialog", { name: "确认覆盖输入框内容" })).getByRole("button", { name: "覆盖并取消排队" }));
-  expect(screen.queryByText("排队中")).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText(/排队中/)).not.toBeInTheDocument());
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.getByPlaceholderText("输入消息")).toHaveValue("排队要求");
   expect(sendMessage).toHaveBeenCalledTimes(1);
+});
+
+test("a send refused because another page holds the chat waits in the host queue", async () => {
+  const user = userEvent.setup();
+  const sendMessage = vi.fn<WebBotClient["sendMessage"]>(async () => {
+    throw new WebApiClientError("当前会话正忙", { code: "session_busy", status: 409 });
+  });
+  const queue = hostQueue();
+  render(<ChatScreen botAlias="main" client={createClient({ sendMessage, ...queue })} />);
+
+  await user.type(await screen.findByPlaceholderText("输入消息"), "稍后再做");
+  await user.click(screen.getByRole("button", { name: "发送" }));
+
+  await waitFor(() => expect(queue.enqueueChatMessage).toHaveBeenCalledWith("main", { text: "稍后再做", attachments: [] }));
+  expect(await screen.findByText(/排队中/)).toBeInTheDocument();
+  expect(screen.queryByTestId("chat-message-row")).not.toBeInTheDocument();
+  expect(screen.queryByText("当前会话正忙")).not.toBeInTheDocument();
+});
+
+test("shows a failed host queue entry from the overview and retries it", async () => {
+  const user = userEvent.setup();
+  const failed = queuedEntry("换会话前的要求", {
+    status: "failed", errorCode: "conversation_changed", errorMessage: "Agent 已切换到其他对话，排队消息未发送",
+  });
+  const retryQueuedChatMessage = vi.fn<WebBotClient["retryQueuedChatMessage"]>(async () => ({
+    revision: 6, message: { ...failed, status: "queued", errorCode: "", errorMessage: "" },
+  }));
+  render(<ChatScreen botAlias="main" client={createClient({
+    getBotOverview: async () => ({
+      alias: "main", cliType: "codex", status: "running", workingDir: "C:\\workspace", isProcessing: false,
+      chatQueue: { revision: 5, message: failed },
+    }),
+    retryQueuedChatMessage,
+  })} />);
+
+  expect(await screen.findByText("发送失败 · Agent 已切换到其他对话，排队消息未发送")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "重试发送" }));
+  expect(retryQueuedChatMessage).toHaveBeenCalledWith("main", "cq_1");
+  expect(await screen.findByText(/排队中/)).toBeInTheDocument();
 });
 
 test("starting a new session from an empty session does nothing", async () => {

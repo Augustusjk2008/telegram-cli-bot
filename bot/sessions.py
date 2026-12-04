@@ -364,6 +364,7 @@ def _save_session_to_store(session: UserSession):
             session_epoch=session.session_epoch,
             active_conversation_id=session.active_conversation_id,
             agent_prompt_hash_seen=session.agent_prompt_hash_seen,
+            queued_chat_message=session.queued_chat_message,
         )
 
 
@@ -396,6 +397,7 @@ def _build_session_from_store(
     session_epoch = 0
     active_conversation_id = None
     agent_prompt_hash_seen = None
+    queued_chat_message = None
 
     if stored_data:
         original_stored_data = dict(stored_data)
@@ -422,6 +424,8 @@ def _build_session_from_store(
             session_epoch = 0
         active_conversation_id = stored_data.get("active_conversation_id") or None
         agent_prompt_hash_seen = stored_data.get("agent_prompt_hash_seen") or None
+        from bot.web.chat_queue import restore_queued_chat_message
+        queued_chat_message = restore_queued_chat_message(stored_data.get("queued_chat_message"))
         claude_session_initialized = bool(claude_session_id)
         if (
             codex_session_id
@@ -468,6 +472,7 @@ def _build_session_from_store(
             session_epoch=session_epoch,
             active_conversation_id=active_conversation_id,
             agent_prompt_hash_seen=agent_prompt_hash_seen,
+            queued_chat_message=queued_chat_message,
         ),
         should_persist_migration,
     )

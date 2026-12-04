@@ -125,6 +125,15 @@ from .inline_completion_service import InlineCompletionService, InlineCompletion
 from .translation_service import get_translation_service
 from .lan_chat_service import LanChatService
 from . import chat_targets
+from .chat_queue import (
+    ChatQueueDispatcher,
+    cancel_queued_chat_message,
+    compose_queued_message,
+    enqueue_chat_message,
+    install_chat_queue_dispatcher,
+    retry_queued_chat_message,
+    uninstall_chat_queue_dispatcher,
+)
 from .chat_sync_events import clear_chat_sync_publisher, set_chat_sync_publisher
 from .notification_service import NOTIFICATION_FEATURE_CHAT_SYNC, ChatNotificationService
 from .os_open_service import DesktopOpenError, open_directory_in_desktop
@@ -215,6 +224,7 @@ from .api_service import (
     AuthContext,
     _require_capability,
     WebApiError,
+    get_chat_session_for_alias,
     add_managed_bot,
     archive_managed_bot,
     build_bot_summary,
@@ -1123,6 +1133,7 @@ class WebApiServer:
         self._debug_tasks: set[asyncio.Task[Any]] = set()
         self._notification_tasks: set[asyncio.Task[Any]] = set()
         self._chat_stream_tasks: set[asyncio.Task[Any]] = set()
+        self._chat_queue: ChatQueueDispatcher | None = None
         self._notification_service = ChatNotificationService(
             pushplus=PushPlusClient(
                 enabled=PUSHPLUS_ENABLED,
@@ -2788,6 +2799,127 @@ class WebApiServer:
                 events.get_nowait()
             delivered.set()
         return response
+
+    # Queued chat messages ---------------------------------------------------
+    # A message sent while its session is busy waits on the session and the host starts
+    # it later (bot/web/chat_queue.py), so no page has to stay open for it.
+
+    def _start_chat_queue(self) -> None:
+        dispatcher = ChatQueueDispatcher(
+            authorize=self._authorize_queued_chat,
+            start_stream=self._start_queued_chat_stream,
+            observe=self._observe_queued_chat_event,
+        )
+        self._chat_queue = dispatcher
+        install_chat_queue_dispatcher(dispatcher)
+
+    async def _stop_chat_queue(self) -> None:
+        dispatcher = getattr(self, "_chat_queue", None)
+        if dispatcher is None:
+            return
+        self._chat_queue = None
+        uninstall_chat_queue_dispatcher(dispatcher)
+        await dispatcher.close()
+
+    @staticmethod
+    def _chat_queue_author(auth: AuthContext) -> dict[str, Any]:
+        return {
+            "user_id": auth.user_id,
+            "account_id": auth.account_id,
+            "username": auth.username,
+            "role": auth.role,
+            "is_local_admin": auth.is_local_admin,
+        }
+
+    async def _authorize_queued_chat(self, session: Any, entry: dict[str, Any]) -> AuthContext:
+        """Re-check the queuing account: its rights may have changed since it queued."""
+        author = entry["author"]
+        capabilities = await asyncio.to_thread(self.account_capabilities, author["account_id"])
+        if not capabilities or CAP_CHAT_SEND not in capabilities:
+            raise WebApiError(403, "chat_queue_forbidden", "排队账号已没有发送消息的权限")
+        auth = AuthContext(
+            user_id=author["user_id"],
+            token_used=False,
+            account_id=author["account_id"],
+            username=author["username"],
+            role=author["role"],
+            capabilities=set(capabilities),
+            is_local_admin=bool(author["is_local_admin"]),
+        )
+        if not self._can_operate_bot(auth, session.bot_alias):
+            raise WebApiError(403, "chat_queue_forbidden", "排队账号已无权使用此 Bot")
+        return auth
+
+    async def _start_queued_chat_stream(self, session: Any, entry: dict[str, Any], auth: AuthContext):
+        alias = session.bot_alias
+        kwargs: dict[str, Any] = {
+            "actor": self._chat_actor(auth),
+            "allow_unsafe_cli": CAP_RUN_UNSAFE_CLI in auth.capabilities,
+            "allow_cluster_tier_edit": self._can_configure_bot(auth),
+            "include_trace": False,
+            "expected_conversation_id": entry["conversation_id"] or None,
+        }
+        if entry["task_mode"] != "standard":
+            kwargs["task_mode"] = entry["task_mode"]
+        if session.web_session_id:
+            kwargs["target"] = await run_chat_store_io(
+                chat_targets.resolve_named_chat_target, self.manager, alias, session.user_id, session.web_session_id,
+            )
+        return stream_chat(self.manager, alias, session.user_id, compose_queued_message(entry), **kwargs)
+
+    def _observe_queued_chat_event(self, session: Any, auth: AuthContext, event: dict[str, Any]) -> None:
+        event_type = event.get("type")
+        # Like a streamed send: named chats never notify, the default chat notifies its result.
+        if session.web_session_id or event_type not in {"done", "error"}:
+            return
+        self._schedule_chat_terminal_event(
+            auth=auth, alias=session.bot_alias, agent_id="main",
+            data=self._decorate_chat_authors(event, auth),
+            fallback_status="error" if event_type == "error" else "success",
+        )
+
+    async def _chat_queue_session(
+        self, request: web.Request, alias: str, auth: AuthContext, body: dict[str, Any] | None,
+    ) -> Any:
+        scope = await self._chat_request_scope(request, alias, auth, body)
+        if "target" in scope:
+            return scope["target"].session
+        if scope["agent_id"] != "main":
+            raise WebApiError(400, "invalid_agent_id", "只能给主 Agent 排队消息")
+        _profile, _agent, session = await run_chat_store_io(
+            get_chat_session_for_alias, self.manager, alias, self._chat_user_id(auth), "main",
+        )
+        return session
+
+    async def post_chat_queue(self, request: web.Request) -> web.Response:
+        auth = await self._with_capability(request, CAP_CHAT_SEND)
+        alias = self._manager_alias(request)
+        body = await self._parse_json(request)
+        session = await self._chat_queue_session(request, alias, auth, body)
+        raw_task_mode = body.get("task_mode", body.get("taskMode"))
+        state = enqueue_chat_message(
+            session,
+            text=body.get("message", ""),
+            attachments=body.get("attachments"),
+            task_mode=raw_task_mode if raw_task_mode not in (None, "") else None,
+            author=self._chat_queue_author(auth),
+        )
+        return _json({"ok": True, "data": {"chat_queue": state}})
+
+    async def delete_chat_queue(self, request: web.Request) -> web.Response:
+        auth = await self._with_capability(request, CAP_CHAT_SEND)
+        alias = self._manager_alias(request)
+        session = await self._chat_queue_session(request, alias, auth, None)
+        removed, state = cancel_queued_chat_message(session, expected_id=str(request.query.get("id") or "").strip())
+        return _json({"ok": True, "data": {"removed": removed, "chat_queue": state}})
+
+    async def post_chat_queue_retry(self, request: web.Request) -> web.Response:
+        auth = await self._with_capability(request, CAP_CHAT_SEND)
+        alias = self._manager_alias(request)
+        body = await self._optional_chat_body(request)
+        session = await self._chat_queue_session(request, alias, auth, body)
+        state = retry_queued_chat_message(session, expected_id=str(body.get("id") or "").strip())
+        return _json({"ok": True, "data": {"chat_queue": state}})
 
     async def post_exec(self, request: web.Request) -> web.Response:
         auth = await self._with_capability(request, CAP_TERMINAL_EXEC)
@@ -5978,6 +6110,7 @@ class WebApiServer:
         self._site = web.TCPSite(self._runner, host=self._host, port=self._port)
         await self._site.start()
         self._enable_chat_sync()
+        self._start_chat_queue()
         self._start_loop_stall_watchdog()
         self._loop_lag_task = asyncio.create_task(self._watch_loop_lag(), name="web-loop-lag-watch")
         self._update_task = asyncio.create_task(self._auto_update_loop())
@@ -6130,6 +6263,7 @@ class WebApiServer:
             task.cancel()
         if notification_tasks:
             await asyncio.gather(*notification_tasks, return_exceptions=True)
+        await self._stop_chat_queue()
         chat_stream_tasks = list(self._chat_stream_tasks)
         self._chat_stream_tasks.clear()
         for task in chat_stream_tasks:

@@ -155,6 +155,12 @@ from bot.sessions import (
 )
 from bot.utils import is_dangerous_command, split_command_argv
 from bot.web.chat_history_service import ChatHistoryService, StreamingPersistenceBuffer, restore_conversation_binding
+from bot.web.chat_queue import (
+    notify_bot_chat_slot_released,
+    notify_chat_queue_read,
+    notify_chat_session_released,
+    queue_state as chat_queue_state,
+)
 from bot.web.chat_sync_events import (
     CHAT_SYNC_REASON_CLUSTER,
     CHAT_SYNC_REASON_CONVERSATION,
@@ -583,6 +589,7 @@ def reserve_bot_chat_slot(
                 wakeups = _capacity_blocked_wakeups.pop(key, ())
             for run_id in wakeups:
                 asyncio.get_running_loop().call_soon(_schedule_cluster_parent_wakeup, manager, run_id)
+            notify_bot_chat_slot_released(profile.alias)
 
 
 def _bot_chat_slot(
@@ -625,6 +632,7 @@ def _session_lifecycle_scope(
                 session._lifecycle_token = ""
                 if not conversation_change:
                     _finish_control_execution(session, f"exec_{token}")
+        notify_chat_session_released(session)
 
 
 def _set_endless_session_state(
@@ -877,7 +885,9 @@ def get_overview(
     session_snapshot["session_epoch"] = max(0, int(getattr(session, "session_epoch", 0) or 0))
     runtime_map = get_bot_session_runtime(bot_id, alias)
     agent_runtime = {"main": runtime_map.get(session.storage_scope, {})} if session.web_session_id else runtime_map
+    notify_chat_queue_read(session)
     return {
+        "chat_queue": chat_queue_state(session),
         "bot": {
             **build_bot_summary(manager, alias, user_id, session=session, runtime_map=runtime_map),
             "execution_mode": resolved_execution_mode,
@@ -3850,6 +3860,7 @@ async def kill_user_process(
                         if session._control_stop_task is asyncio.current_task():
                             session._control_stop_task = None
                             session._control_stop_snapshot = None
+                    notify_chat_session_released(session)
 
             stop_task = asyncio.create_task(stop_captured())
             session._control_stop_task = stop_task

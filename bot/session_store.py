@@ -506,6 +506,7 @@ def save_session(
     bot_alias: str = "",
     selected_cli_type: str | None = None,
     selected_cli_path: str | None = None,
+    queued_chat_message: dict | None = None,
 ):
     """保存会话信息到持久化存储（原子读-改-写）"""
     key = _make_key(bot_id, user_id, agent_id)
@@ -546,6 +547,8 @@ def save_session(
         session_data["active_conversation_id"] = str(active_conversation_id)
     if agent_prompt_hash_seen:
         session_data["agent_prompt_hash_seen"] = agent_prompt_hash_seen
+    if isinstance(queued_chat_message, dict) and queued_chat_message:
+        session_data["queued_chat_message"] = dict(queued_chat_message)
     if session_data and "local_history_backend" not in session_data:
         session_data["local_history_backend"] = LOCAL_HISTORY_BACKEND
     # legacy history is intentionally no longer persisted
