@@ -10,7 +10,9 @@ from bot.web.runtime_binding import WebPortInUseError
 def _prevent_real_browser_open(monkeypatch):
     import bot.main as main_module
 
-    monkeypatch.setattr(main_module.webbrowser, "open", lambda *args, **kwargs: True)
+    # Stub the platform dispatcher: on Linux the launch uses subprocess.Popen,
+    # not webbrowser.open.
+    monkeypatch.setattr(main_module, "_open_local_browser_sync", lambda url: True)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("restart_requested", [False, True])

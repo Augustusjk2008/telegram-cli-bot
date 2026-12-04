@@ -39,6 +39,12 @@ os.environ.pop("CODEX_HOME", None)
 
 os.environ["TCB_DATA_DIR"] = str(_SESSION_HOME / "runtime-data")
 
+# A host started by a test falls back to the next free port (8766 while the
+# developer's own host holds 8765) and would open a real desktop browser tab.
+# On Linux that launch bypasses webbrowser.open, so disable it for the whole
+# suite, including child processes.
+os.environ["WEB_AUTO_OPEN_BROWSER"] = "false"
+
 
 @pytest.fixture
 def temp_dir(tmp_path: Path) -> Path:
