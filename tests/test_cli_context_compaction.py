@@ -169,32 +169,39 @@ def test_chat_store_returns_latest_context_usage_for_exact_native_session(tmp_pa
     ) is None
 
 
-def test_compaction_uses_actual_token_drop_when_context_window_changes() -> None:
-    previous = _codex_context_usage(50, used_tokens=120_000, context_window=240_000)
-    same_usage_new_window = _codex_context_usage(70, used_tokens=120_000, context_window=400_000)
-
-    usage, previous_used_tokens, compaction_count = api_service._with_compaction_count(
-        same_usage_new_window,
-        previous_used_tokens=api_service._context_used_tokens(previous),
+@pytest.mark.parametrize(
+    ("previous", "current", "expected_count"),
+    [
+        # Remaining context jumps from below 20% to above 80%.
+        (_codex_context_usage(15, used_tokens=210_000), _codex_context_usage(85, used_tokens=40_000), 1),
+        # Both bounds are strict.
+        (_codex_context_usage(20, used_tokens=200_000), _codex_context_usage(90, used_tokens=30_000), 0),
+        (_codex_context_usage(10, used_tokens=220_000), _codex_context_usage(80, used_tokens=50_000), 0),
+        # A large token drop that does not cross both bounds is not a compaction.
+        (_codex_context_usage(50, used_tokens=120_000), _codex_context_usage(78, used_tokens=55_000), 0),
+        # A larger context window alone raises the remaining percent without fewer tokens.
+        (
+            _codex_context_usage(15, used_tokens=170_000, context_window=200_000),
+            _codex_context_usage(83, used_tokens=170_000, context_window=1_000_000),
+            0,
+        ),
+    ],
+)
+def test_compaction_requires_remaining_context_below_20_then_above_80(
+    previous: dict[str, object],
+    current: dict[str, object],
+    expected_count: int,
+) -> None:
+    usage, previous_reading, compaction_count = api_service._with_compaction_count(
+        current,
+        previous_reading=api_service._context_reading(previous),
         compaction_count=0,
     )
 
     assert usage is not None
-    assert "compaction_count" not in usage
-    assert previous_used_tokens == 120_000
-    assert compaction_count == 0
-
-    compacted = _codex_context_usage(82, used_tokens=70_000, context_window=400_000)
-    usage, previous_used_tokens, compaction_count = api_service._with_compaction_count(
-        compacted,
-        previous_used_tokens=previous_used_tokens,
-        compaction_count=compaction_count,
-    )
-
-    assert usage is not None
-    assert usage["compaction_count"] == 1
-    assert previous_used_tokens == 70_000
-    assert compaction_count == 1
+    assert usage.get("compaction_count", 0) == expected_count
+    assert compaction_count == expected_count
+    assert previous_reading == (float(current["context_left_percent"]), current["used_tokens"])
 
 @pytest.mark.asyncio
 async def test_stream_cli_chat_switches_compaction_baseline_when_session_changes_mid_turn(
@@ -203,11 +210,11 @@ async def test_stream_cli_chat_switches_compaction_baseline_when_session_changes
 ) -> None:
     web_manager.main_profile.cli_params.set_param("codex", "model", "test-model")
     readings = [
-        _codex_context_usage(20, used_tokens=120_000),
-        _codex_context_usage(80, used_tokens=60_000),
-        _codex_context_usage(80, used_tokens=60_000),
-        _codex_context_usage(30, session_id="thread-2", used_tokens=120_000),
-        _codex_context_usage(90, session_id="thread-2", used_tokens=60_000),
+        _codex_context_usage(10, used_tokens=220_000),
+        _codex_context_usage(90, used_tokens=30_000),
+        _codex_context_usage(90, used_tokens=30_000),
+        _codex_context_usage(15, session_id="thread-2", used_tokens=210_000),
+        _codex_context_usage(90, session_id="thread-2", used_tokens=30_000),
     ]
     processes = iter(
         [

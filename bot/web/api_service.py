@@ -5024,7 +5024,13 @@ def _build_deepseek_context_usage(
     }
 
 
-CLI_CONTEXT_COMPACTION_TOKEN_THRESHOLD = 50_000
+# A compaction is inferred only when the remaining context jumps from below the
+# first threshold to above the second one while the used tokens actually drop.
+CLI_CONTEXT_COMPACTION_BEFORE_LEFT_PERCENT = 20
+CLI_CONTEXT_COMPACTION_AFTER_LEFT_PERCENT = 80
+
+# (remaining context percent, used tokens when known)
+_ContextReading = tuple[float, int | None]
 
 
 def _context_used_tokens(context_usage: dict[str, Any] | None) -> int | None:
@@ -5037,6 +5043,38 @@ def _context_used_tokens(context_usage: dict[str, Any] | None) -> int | None:
         if isinstance(value, (int, float)):
             return max(0, int(value))
     return None
+
+
+def _context_reading(context_usage: dict[str, Any] | None) -> _ContextReading | None:
+    if not isinstance(context_usage, dict):
+        return None
+    used_tokens = _context_used_tokens(context_usage)
+    left_percent = context_usage.get("context_left_percent")
+    if isinstance(left_percent, (int, float)) and not isinstance(left_percent, bool):
+        return float(left_percent), used_tokens
+    context_window = context_usage.get("context_window")
+    if (
+        used_tokens is not None
+        and isinstance(context_window, (int, float))
+        and not isinstance(context_window, bool)
+        and context_window > 0
+    ):
+        return max(0.0, min(100.0, (context_window - used_tokens) / context_window * 100)), used_tokens
+    return None
+
+
+def _is_context_compaction(previous: _ContextReading | None, current: _ContextReading) -> bool:
+    if previous is None:
+        return False
+    previous_left, previous_used = previous
+    current_left, current_used = current
+    if previous_used is not None and current_used is not None and current_used >= previous_used:
+        # A larger context window alone can raise the remaining percent.
+        return False
+    return (
+        previous_left < CLI_CONTEXT_COMPACTION_BEFORE_LEFT_PERCENT
+        and current_left > CLI_CONTEXT_COMPACTION_AFTER_LEFT_PERCENT
+    )
 
 
 def _context_compaction_count(context_usage: dict[str, Any] | None) -> int:
@@ -5053,26 +5091,23 @@ def _context_compaction_count(context_usage: dict[str, Any] | None) -> int:
 def _with_compaction_count(
     context_usage: dict[str, Any] | None,
     *,
-    previous_used_tokens: int | None,
+    previous_reading: _ContextReading | None,
     compaction_count: int,
     observed_count: int | None = None,
-) -> tuple[dict[str, Any] | None, int | None, int]:
+) -> tuple[dict[str, Any] | None, _ContextReading | None, int]:
     if not isinstance(context_usage, dict) or not context_usage:
-        return context_usage, previous_used_tokens, compaction_count
+        return context_usage, previous_reading, compaction_count
 
-    current_used_tokens = _context_used_tokens(context_usage)
+    current_reading = _context_reading(context_usage)
     if observed_count is not None:
         next_usage = dict(context_usage)
         next_usage["compaction_count"] = max(0, observed_count)
-        return next_usage, current_used_tokens, max(0, observed_count)
-    if current_used_tokens is None:
-        return dict(context_usage), previous_used_tokens, compaction_count
+        return next_usage, current_reading, max(0, observed_count)
+    if current_reading is None:
+        return dict(context_usage), previous_reading, compaction_count
 
     next_count = compaction_count
-    if (
-        previous_used_tokens is not None
-        and previous_used_tokens - current_used_tokens >= CLI_CONTEXT_COMPACTION_TOKEN_THRESHOLD
-    ):
+    if _is_context_compaction(previous_reading, current_reading):
         next_count += 1
 
     next_usage = dict(context_usage)
@@ -5081,7 +5116,7 @@ def _with_compaction_count(
     else:
         next_usage.pop("compaction_count", None)
 
-    return next_usage, current_used_tokens, next_count
+    return next_usage, current_reading, next_count
 
 
 def _with_turn_model(
@@ -6666,12 +6701,12 @@ async def _stream_cli_chat(
             int(round((time.perf_counter() - persist_started_at) * 1000)),
         )
         compaction_session_id: str | None = None
-        session_context_used_tokens: int | None = None
+        session_context_reading: _ContextReading | None = None
         session_compaction_count = 0
         session_compaction_baseline = 0
 
         async def load_compaction_session(session_id: str | None) -> None:
-            nonlocal compaction_session_id, session_context_used_tokens, session_compaction_count, session_compaction_baseline
+            nonlocal compaction_session_id, session_context_reading, session_compaction_count, session_compaction_baseline
             normalized_session_id = str(session_id or "").strip()
             if normalized_session_id == compaction_session_id:
                 return
@@ -6680,7 +6715,7 @@ async def _stream_cli_chat(
                 native_session_id=normalized_session_id,
             )
             compaction_session_id = normalized_session_id
-            session_context_used_tokens = _context_used_tokens(previous_usage)
+            session_context_reading = _context_reading(previous_usage)
             session_compaction_count = _context_compaction_count(previous_usage)
             session_compaction_baseline = session_compaction_count
 
@@ -7262,11 +7297,11 @@ async def _stream_cli_chat(
                             await load_compaction_session(status_session_id)
                             (
                                 status_context_usage,
-                                session_context_used_tokens,
+                                session_context_reading,
                                 session_compaction_count,
                             ) = _with_compaction_count(
                                 status_context_usage,
-                                previous_used_tokens=session_context_used_tokens,
+                                previous_reading=session_context_reading,
                                 compaction_count=session_compaction_count,
                                 observed_count=(session_compaction_baseline + _context_compaction_count(server_runtime.context_usage))
                                 if server_runtime is not None else None,
@@ -7581,11 +7616,11 @@ async def _stream_cli_chat(
                 await load_compaction_session(native_session_id)
                 (
                     context_usage,
-                    session_context_used_tokens,
+                    session_context_reading,
                     session_compaction_count,
                 ) = _with_compaction_count(
                     context_usage,
-                    previous_used_tokens=session_context_used_tokens,
+                    previous_reading=session_context_reading,
                     compaction_count=session_compaction_count,
                     observed_count=(session_compaction_baseline + _context_compaction_count(server_runtime.context_usage))
                     if server_runtime is not None else None,
