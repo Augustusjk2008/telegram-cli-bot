@@ -98,7 +98,11 @@ def middleware(server):
 
 
 async def _workspace_request(server, request, profile, suffix, browse_dirs):
-    if request.method == "POST" and suffix in {"chat/attachments", "chat/attachments/delete"}:
+    if (request.method, suffix) in {
+        ("POST", "chat/attachments"),
+        ("POST", "chat/attachments/delete"),
+        ("GET", "chat/attachments/image"),
+    }:
         # Chat attachments belong to this agent's local control directory.
         return None
     if suffix == "files/html-preview" and request.method == "POST":

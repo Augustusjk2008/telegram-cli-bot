@@ -7751,6 +7751,22 @@ export class RealWebBotClient implements WebBotClient {
     return mapChatAttachmentDeleteResult(data);
   }
 
+  async getChatAttachmentImage(botAlias: string, savedPath: string, signal?: AbortSignal): Promise<Blob> {
+    const params = new URLSearchParams({ saved_path: savedPath });
+    const response = await fetch(
+      withApiBase(`/api/bots/${encodeURIComponent(botAlias)}/chat/attachments/image?${params.toString()}`),
+      {
+        credentials: "same-origin",
+        headers: this.headers(),
+        signal,
+      },
+    );
+    if (!response.ok) {
+      throw new WebApiClientError("读取图片附件失败", { status: response.status });
+    }
+    return response.blob();
+  }
+
   async uploadFile(
     botAlias: string,
     file: File,

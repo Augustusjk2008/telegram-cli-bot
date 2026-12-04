@@ -257,7 +257,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         title: "模型与附件",
         body: [
           "输入框下方的工具栏用来选择「模型」和「思考深度」；DeepSeek 还会显示 Provider。",
-          "点击左侧的加号「上传附件」；剪贴板里的图片可以直接粘贴进输入框。",
+          "点击左侧的加号「上传附件」；剪贴板里的图片可以直接粘贴进输入框。图片附件在输入框和消息里显示为缩略图，点击可放大查看。",
         ],
         shot: "composer",
         hotspot: "toolbar",

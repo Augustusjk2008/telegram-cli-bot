@@ -7080,6 +7080,17 @@ export class MockWebBotClient implements WebBotClient {
     };
   }
 
+  async getChatAttachmentImage(_botAlias: string, savedPath: string, signal?: AbortSignal): Promise<Blob> {
+    signal?.throwIfAborted();
+    const filename = savedPath.split(/[\\/]+/).filter(Boolean).pop() || "image";
+    const label = filename.replace(/[<>&"']/g, "");
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">`
+      + `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#a855f7"/></linearGradient></defs>`
+      + `<rect width="640" height="400" fill="url(#g)"/>`
+      + `<text x="320" y="210" font-family="sans-serif" font-size="28" fill="#fff" text-anchor="middle">${label}</text></svg>`;
+    return new Blob([svg], { type: "image/svg+xml" });
+  }
+
   async uploadFile(
     botAlias: string,
     file: File,

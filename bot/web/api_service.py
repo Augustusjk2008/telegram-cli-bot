@@ -221,6 +221,7 @@ from bot.web.files_service import (
     display_browser_directory as _display_browser_directory,
     ensure_path_within_base_dir as _ensure_path_within_base_dir,
     get_browser_directory as _get_browser_directory,
+    get_chat_attachment_image,
     get_directory_listing,
     get_file_metadata,
     get_working_directory,

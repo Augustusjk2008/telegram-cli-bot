@@ -42,6 +42,7 @@ import { FilePreviewDialog } from "../components/FilePreviewDialog";
 import { EndlessTypingLabel, CliTranscript } from "../components/CliTranscript";
 import { ImmersiveToggleButton } from "../components/ImmersiveToggleButton";
 import { PlanDraftCard } from "../components/PlanDraftCard";
+import { ChatAttachmentImageContext, ChatAttachmentImageTile, isChatAttachmentImagePath, type ChatAttachmentImageLoader } from "../components/ChatAttachmentImage";
 import { MockWebBotClient } from "../services/mockWebBotClient";
 import { isChatStreamIncompleteError } from "../services/chatStreamError";
 import { WebApiClientError } from "../services/types";
@@ -1517,13 +1518,13 @@ const ChatMessageRow = memo(function ChatMessageRow({
                   />
                 ) : null}
                 {userAttachments.length > 0 ? (
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {userAttachments.map((attachment) => {
                       const attachmentStateKey = getRenderedAttachmentStateKey(item.id, attachment.savedPath);
                       const isDeleted = Boolean(deletedAttachmentKeys[attachmentStateKey]);
                       const isDeleting = Boolean(deletingAttachmentKeys[attachmentStateKey]);
 
-                      return (
+                      const chip = (
                         <span
                           key={attachment.savedPath}
                           title={attachment.savedPath}
@@ -1553,6 +1554,31 @@ const ChatMessageRow = memo(function ChatMessageRow({
                             </button>
                           )}
                         </span>
+                      );
+                      if (isDeleted || !isChatAttachmentImagePath(attachment.savedPath)) return chip;
+                      return (
+                        <ChatAttachmentImageTile
+                          key={attachment.savedPath}
+                          savedPath={attachment.savedPath}
+                          filename={attachment.filename}
+                          variant="bubble"
+                          fallback={chip}
+                          action={(
+                            <button
+                              type="button"
+                              aria-label={`删除附件文件 ${attachment.filename}`}
+                              disabled={isDeleting}
+                              onClick={() => onDeleteAttachment(item.id, attachment.savedPath)}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-90 hover:bg-black/80 disabled:opacity-60"
+                            >
+                              {isDeleting ? (
+                                <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          )}
+                        />
                       );
                     })}
                   </div>
@@ -5355,6 +5381,11 @@ function ChatScreenView({
     scope: JSON.stringify([botAlias, storageScope, sessionId, activeAgentId, voiceConversationId, botOverview?.sessionEpoch]),
     enabled: isVisible && !voiceForegroundActive && !loading && !conversationLoading,
   }), [botAlias, storageScope, sessionId, activeAgentId, voiceConversationId, botOverview?.sessionEpoch, isVisible, voiceForegroundActive, loading, conversationLoading]);
+  const attachmentImageLoader = useMemo<ChatAttachmentImageLoader | null>(() => (
+    typeof client.getChatAttachmentImage === "function"
+      ? (savedPath, signal) => client.getChatAttachmentImage(botAlias, savedPath, signal)
+      : null
+  ), [client, botAlias]);
   const showImmersiveButton = !embedded && isVisible && Boolean(onToggleImmersive);
   const showActionBar = !isImmersive && !voiceForegroundActive;
   const splitViewAvailable = !mobileLayout && chatWidth >= CHAT_SPLIT_MIN_WIDTH_PX;
@@ -5635,6 +5666,7 @@ function ChatScreenView({
 
   return (
     <ReadAloudContext.Provider value={readAloudContext}>
+    <ChatAttachmentImageContext.Provider value={attachmentImageLoader}>
     <main
       ref={chatRootRef}
       className={clsx("relative flex h-full flex-col", embedded ? "bg-transparent" : "bg-[var(--workbench-panel-bg)]")}
@@ -5987,6 +6019,7 @@ function ChatScreenView({
         />
       ) : null}
     </main>
+    </ChatAttachmentImageContext.Provider>
     </ReadAloudContext.Provider>
   );
 }

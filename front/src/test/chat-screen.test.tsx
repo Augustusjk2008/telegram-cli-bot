@@ -1650,6 +1650,50 @@ test("DeepSeek keeps an editable model input when the selected provider has no m
   }));
 });
 
+test("image attachments show thumbnails in the composer and bubble and enlarge on click", async () => {
+  const user = userEvent.setup();
+  const createUrl = vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:thumb");
+  const revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  const root = "C:\\attachments";
+  const loadImage = vi.fn<WebBotClient["getChatAttachmentImage"]>(async (_alias, path) => {
+    if (path.endsWith("gone.png")) throw new WebApiClientError("missing", { status: 404 });
+    return new Blob(["png"], { type: "image/png" });
+  });
+  const client = createClient({
+    uploadChatAttachment: async (_alias, file) => ({ filename: file.name, savedPath: `${root}\\${file.name}`, size: file.size }),
+    getChatAttachmentImage: loadImage,
+    listMessages: async () => ({
+      items: [{
+        id: "u1", role: "user", state: "done", createdAt: "2026-12-01T00:00:00Z",
+        text: `看图\n\nAttachment path: ${root}\\sent.png\nAttachment path: ${root}\\gone.png`,
+      }],
+    }),
+  });
+  try {
+    render(<ChatScreen botAlias="main" client={client} />);
+
+    const sent = await screen.findByRole("button", { name: "查看图片 sent.png" });
+    expect(loadImage).toHaveBeenCalledWith("main", `${root}\\sent.png`, expect.any(AbortSignal));
+    expect(await screen.findByText("gone.png")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "查看图片 gone.png" })).not.toBeInTheDocument();
+
+    await user.click(sent);
+    const viewer = await screen.findByRole("dialog", { name: "图片预览 sent.png" });
+    expect(within(viewer).getByRole("img", { name: "sent.png" })).toHaveAttribute("src", "blob:thumb");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "图片预览 sent.png" })).not.toBeInTheDocument();
+
+    await user.upload(screen.getByLabelText("上传附件"), new File(["png"], "draft.png", { type: "image/png" }));
+    await screen.findByRole("button", { name: "查看图片 draft.png" });
+    await user.click(screen.getByRole("button", { name: "移除附件 draft.png" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "查看图片 draft.png" })).not.toBeInTheDocument());
+    expect(revokeUrl).toHaveBeenCalled();
+  } finally {
+    createUrl.mockRestore();
+    revokeUrl.mockRestore();
+  }
+});
+
 test("chat attachment uploads show progress and cancelling keeps files that already finished", async () => {
   const user = userEvent.setup();
   let pendingSignal: AbortSignal | undefined;

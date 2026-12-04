@@ -14,7 +14,7 @@ from bot.models import BotProfile
 from bot.remote_workspace import RemoteWorkspaceError
 from bot.web.api_common import AuthContext, WebApiError
 from bot.web.api_common import get_session_for_alias
-from bot.web.auth_store import CAP_CHAT_SEND, CAP_GIT_OPS, CAP_MANAGE_BOTS, CAP_MUTATE_BROWSE_STATE, CAP_READ_FILE_CONTENT, CAP_TERMINAL_EXEC, CAP_VIEW_FILE_TREE, CAP_WRITE_FILES
+from bot.web.auth_store import CAP_CHAT_SEND, CAP_GIT_OPS, CAP_MANAGE_BOTS, CAP_MUTATE_BROWSE_STATE, CAP_READ_FILE_CONTENT, CAP_TERMINAL_EXEC, CAP_VIEW_CHAT_HISTORY, CAP_VIEW_FILE_TREE, CAP_WRITE_FILES
 from bot.web import api_service
 from bot.web import git_backend
 from bot.web.routes import remote_routes
@@ -170,7 +170,7 @@ def _upload_form(filename, data):
 @pytest.mark.asyncio
 async def test_remote_chat_attachment_upload_preview_download_and_delete_stay_local(tmp_path, monkeypatch):
     server, auth = _server(tmp_path, monkeypatch)
-    auth.capabilities.add(CAP_CHAT_SEND)
+    auth.capabilities.update({CAP_CHAT_SEND, CAP_VIEW_CHAT_HISTORY})
     auth.capabilities.remove(CAP_WRITE_FILES)
     service = Mock()
     service.get.side_effect = AssertionError("Chat attachments must not require SSH")
@@ -197,6 +197,12 @@ async def test_remote_chat_attachment_upload_preview_download_and_delete_stay_lo
         response = await client.get("/api/bots/main/files/download", params={"filename": str(target)})
         assert response.status == 200
         assert await response.read() == b"attachment"
+        response = await client.post("/api/bots/main/chat/attachments", data=_upload_form("shot.png", b"\x89PNG"))
+        image = Path((await response.json())["data"]["saved_path"])
+        response = await client.get("/api/bots/main/chat/attachments/image", params={"saved_path": str(image)})
+        assert response.status == 200, await response.text()
+        assert response.headers["Content-Type"] == "image/png"
+        assert await response.read() == b"\x89PNG"
         response = await client.post("/api/bots/main/chat/attachments/delete", json={"saved_path": str(target)})
         assert response.status == 200
         assert not target.exists()
@@ -217,10 +223,12 @@ async def test_remote_chat_attachment_scope_and_chat_permissions(tmp_path, monke
     async with TestClient(TestServer(server._build_app())) as client:
         response = await client.post("/api/bots/main/chat/attachments", data=_upload_form("a.txt", b"no permission"))
         assert response.status == 403
-        auth.capabilities.add(CAP_CHAT_SEND)
+        auth.capabilities.update({CAP_CHAT_SEND, CAP_VIEW_CHAT_HISTORY})
         for endpoint in ("files/read", "files/download"):
             response = await client.get(f"/api/bots/main/{endpoint}", params={"filename": str(other)})
             assert response.status == 403
+        response = await client.get("/api/bots/main/chat/attachments/image", params={"saved_path": str(other)})
+        assert response.status == 403
         for target in (other, control / "private.txt"):
             response = await client.post("/api/bots/main/chat/attachments/delete", json={"saved_path": str(target)})
             assert response.status == 403

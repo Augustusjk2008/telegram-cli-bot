@@ -158,6 +158,7 @@ def register(app: web.Application, server) -> None:
     app.router.add_post("/api/bots/{alias}/files/upload", server.upload_file)
     app.router.add_post("/api/bots/{alias}/chat/attachments", server.upload_chat_attachment)
     app.router.add_post("/api/bots/{alias}/chat/attachments/delete", server.delete_chat_attachment_view)
+    app.router.add_get("/api/bots/{alias}/chat/attachments/image", server.read_chat_attachment_image_view)
     app.router.add_post("/api/bots/{alias}/files/mkdir", server.create_directory_view)
     app.router.add_post("/api/bots/{alias}/workdir/mkdir", server.create_workdir_directory_view)
     app.router.add_post("/api/bots/{alias}/files/open-workdir", server.open_workdir_view)

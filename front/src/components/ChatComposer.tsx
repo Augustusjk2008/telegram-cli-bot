@@ -4,6 +4,7 @@ import { ChevronDown, LoaderCircle, Paperclip, Plus, Send, Settings, Square, Tra
 import type { DeepSeekProviderOption, FileUploadProgress, PromptPreset } from "../services/types";
 import { formatTransferDetail } from "../utils/transferProgress";
 import { TransferProgressBar } from "./TransferProgressBar";
+import { ChatAttachmentImageTile, isChatAttachmentImagePath } from "./ChatAttachmentImage";
 
 export type ChatComposerModelOption = {
   value: string;
@@ -552,25 +553,48 @@ export function ChatComposer({
     <div data-testid="chat-composer-root" data-layout={mobileLayout ? "mobile" : undefined} data-pulse={pulse ? "true" : "false"} className={shellClassName}>
       {attachments.length > 0 || uploadingAttachments ? (
         <div className="chat-composer-attachments mb-1.5 flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] px-2 py-1.5">
-          {attachments.map((attachment) => (
-            <span
-              key={attachment.id}
-              title={attachment.savedPath}
-              className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-elevated-bg)] px-2.5 py-1 text-xs text-[var(--text)]"
-            >
-              <Paperclip className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
-              <span className="truncate">{attachment.filename}</span>
-              <button
-                type="button"
-                aria-label={`移除附件 ${attachment.filename}`}
-                onClick={() => onRemoveAttachment(attachment.id)}
-                disabled={inputDisabled}
-                className="inline-flex h-4 w-4 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--workbench-hover-bg)] disabled:opacity-50"
+          {attachments.map((attachment) => {
+            const chip = (
+              <span
+                key={attachment.id}
+                title={attachment.savedPath}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-elevated-bg)] px-2.5 py-1 text-xs text-[var(--text)]"
               >
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          ))}
+                <Paperclip className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+                <span className="truncate">{attachment.filename}</span>
+                <button
+                  type="button"
+                  aria-label={`移除附件 ${attachment.filename}`}
+                  onClick={() => onRemoveAttachment(attachment.id)}
+                  disabled={inputDisabled}
+                  className="inline-flex h-4 w-4 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--workbench-hover-bg)] disabled:opacity-50"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            );
+            if (!isChatAttachmentImagePath(attachment.savedPath)) return chip;
+            return (
+              <ChatAttachmentImageTile
+                key={attachment.id}
+                savedPath={attachment.savedPath}
+                filename={attachment.filename}
+                variant="composer"
+                fallback={chip}
+                action={(
+                  <button
+                    type="button"
+                    aria-label={`移除附件 ${attachment.filename}`}
+                    onClick={() => onRemoveAttachment(attachment.id)}
+                    disabled={inputDisabled}
+                    className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 disabled:opacity-50"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              />
+            );
+          })}
           {uploadingAttachments ? (
             <span
               role="status"

@@ -163,3 +163,33 @@ async def test_concurrent_chat_attachments_keep_each_payload(workspace, monkeypa
     assert {completed["filename"], second["filename"]} == {"report.txt", "report-1.txt"}
     assert Path(completed["saved_path"]).read_bytes() == b"first"
     assert Path(second["saved_path"]).read_bytes() == b"second"
+
+
+def test_chat_attachment_image_reads_only_own_raster_images(workspace, monkeypatch):
+    manager, root = workspace
+    folder = root / "attachments" / "42"
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(files_service, "build_chat_attachment_dir", lambda *args, **kwargs: str(folder))
+    image = folder / "shot.PNG"
+    image.write_bytes(b"\x89PNG")
+    outside = root / "secret.png"
+    outside.write_bytes(b"secret")
+
+    result = files_service.get_chat_attachment_image(manager, "main", 42, str(image))
+    assert result == {"path": str(image.resolve()), "content_type": "image/png", "size": 4}
+
+    escape = folder / "escape.png"
+    escape.symlink_to(outside)
+    blocked = [
+        (str(outside), 403, "attachment_read_forbidden"),
+        (str(escape), 403, "attachment_read_forbidden"),
+        ("shot.PNG", 400, "invalid_saved_path"),
+        (str(folder / "missing.png"), 404, "attachment_not_found"),
+    ]
+    for name, content in (("vector.svg", b"<svg/>"), ("notes.txt", b"text")):
+        (folder / name).write_bytes(content)
+        blocked.append((str(folder / name), 415, "unsupported_attachment_image"))
+    for saved_path, status, code in blocked:
+        with pytest.raises(WebApiError) as error:
+            files_service.get_chat_attachment_image(manager, "main", 42, saved_path)
+        assert (error.value.status, error.value.code) == (status, code)

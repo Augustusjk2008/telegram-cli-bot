@@ -290,6 +290,7 @@ from .api_service import (
     stream_chat,
     select_conversation,
     delete_chat_attachment,
+    get_chat_attachment_image,
     update_cli_params,
     update_deepseek_selection,
     update_cluster_config,
@@ -4718,6 +4719,27 @@ class WebApiServer:
         body = await self._parse_json(request)
         result = delete_chat_attachment(self.manager, alias, self._chat_user_id(auth), body.get("saved_path", ""))
         return _json({"ok": True, "data": result})
+
+    async def read_chat_attachment_image_view(self, request: web.Request) -> web.StreamResponse:
+        auth = await self._with_capability(request, CAP_VIEW_CHAT_HISTORY)
+        alias = self._manager_alias(request)
+        image = await asyncio.to_thread(
+            get_chat_attachment_image,
+            self.manager,
+            alias,
+            self._chat_user_id(auth),
+            request.query.get("saved_path", ""),
+        )
+        # Saved attachment paths are never overwritten, so a private cache is safe.
+        return web.FileResponse(
+            path=image["path"],
+            headers={
+                "Content-Type": image["content_type"],
+                "Content-Disposition": "inline",
+                "Cache-Control": "private, max-age=3600",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     async def create_directory_view(self, request: web.Request) -> web.Response:
         auth = await self._with_capability(request, CAP_WRITE_FILES)

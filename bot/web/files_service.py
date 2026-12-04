@@ -31,6 +31,13 @@ _RASTER_IMAGE_CONTENT_TYPES = {
     ".gif": "image/gif",
     ".webp": "image/webp",
 }
+# Chat thumbnails only serve formats browsers render inertly; SVG stays a plain attachment.
+_CHAT_ATTACHMENT_IMAGE_CONTENT_TYPES = {
+    **_RASTER_IMAGE_CONTENT_TYPES,
+    ".avif": "image/avif",
+    ".bmp": "image/bmp",
+}
+CHAT_ATTACHMENT_IMAGE_MAX_BYTES = 25 * 1024 * 1024
 
 
 async def _write_chunks(target_path: str | Path, chunks: AsyncIterator[bytes], *, replace_existing: bool) -> tuple[Path, int]:
@@ -583,7 +590,7 @@ def _publish_attachment(staged: Path, requested: Path) -> Path:
 
 
 def resolve_chat_attachment_path(
-    alias: str, user_id: int, saved_path: str, *, profile: BotProfile | None = None,
+    alias: str, user_id: int, saved_path: str, *, profile: BotProfile | None = None, action: str = "delete",
 ) -> Path:
     candidate = Path(str(saved_path or "").strip())
     if not str(candidate):
@@ -596,6 +603,8 @@ def resolve_chat_attachment_path(
     try:
         resolved_candidate.relative_to(attachment_dir)
     except ValueError:
+        if action == "read":
+            _raise(403, "attachment_read_forbidden", "只能读取当前 Bot 当前用户上传的附件")
         _raise(403, "attachment_delete_forbidden", "只能删除当前 Bot 当前用户上传的附件")
     return resolved_candidate
 
@@ -1103,6 +1112,29 @@ def delete_chat_attachment(
         "existed": existed,
         "deleted": existed,
     }
+
+
+def get_chat_attachment_image(
+    manager: MultiBotManager,
+    alias: str,
+    user_id: int,
+    saved_path: str,
+) -> dict[str, Any]:
+    """Return a displayable chat attachment image owned by this Bot and user."""
+    profile = ensure_file_browser_supported(manager, alias)
+    target_path = resolve_chat_attachment_path(alias, user_id, saved_path, profile=profile, action="read")
+    content_type = _CHAT_ATTACHMENT_IMAGE_CONTENT_TYPES.get(target_path.suffix.lower())
+    if content_type is None:
+        _raise(415, "unsupported_attachment_image", "附件不是可预览的图片")
+    try:
+        file_stat = target_path.stat()
+    except FileNotFoundError:
+        _raise(404, "attachment_not_found", "附件不存在或已删除")
+    if not stat.S_ISREG(file_stat.st_mode):
+        _raise(400, "invalid_saved_path", "附件路径必须指向文件")
+    if file_stat.st_size > CHAT_ATTACHMENT_IMAGE_MAX_BYTES:
+        _raise(413, "attachment_image_too_large", "图片过大，无法预览")
+    return {"path": str(target_path), "content_type": content_type, "size": file_stat.st_size}
 
 
 def save_uploaded_file(
