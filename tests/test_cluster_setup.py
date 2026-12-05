@@ -77,7 +77,8 @@ def test_deepseek_mcp_patch_uses_project_bridge_without_global_harness_changes(t
 
     assert patch_path == get_deepseek_mcp_patch_path(home_dir=tmp_path)
     payload = json.loads(patch_path.read_text(encoding="utf-8"))
-    assert payload == [{
+    # A bare row with a new id is an update to a missing entry, which the Harness drops.
+    assert payload == [{"insert": [{
         "id": "orbit-tcb-cluster-mcp",
         "name": "@deepseek-ai/dsh-mcp-client",
         "config": {
@@ -88,7 +89,7 @@ def test_deepseek_mcp_patch_uses_project_bridge_without_global_harness_changes(t
             "cwd": str((tmp_path / "workspace").resolve()),
             "failOnStartupError": True,
         },
-    }]
+    }]}]
 
 
 def test_deepseek_cluster_setup_uses_runtime_injection_commands():

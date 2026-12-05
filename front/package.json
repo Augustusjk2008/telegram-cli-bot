@@ -63,6 +63,7 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
     "remark-parse": "^11.0.0",
+    "spessasynth_lib": "^4.4.12",
     "tailwind-merge": "^3.5.0",
     "unified": "^11.0.5",
     "vite": "^6.2.0"

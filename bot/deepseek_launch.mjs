@@ -25,6 +25,7 @@ const CATALOG_MAX_BYTES = 512 * 1024;
 const CATALOG_MAX_PROVIDERS = 128;
 const CATALOG_MAX_MODELS = 256;
 const BRIDGED_ENTRY_IDS = new Set(["agent-default-model", "credentials", "llm-pi-ai", "llm-deepseek"]);
+const MCP_CLIENT_PACKAGE = "@deepseek-ai/dsh-mcp-client";
 
 function findModelEntry(entries) {
   for (const row of entries) {
@@ -447,7 +448,14 @@ function desktopPatchArgs() {
   return patches;
 }
 
-function desktopPatchRequiresClusterMcp() {
+function desktopMcpClientEntryIds() {
+  // Orbit writes its MCP patches (tcb-cluster, tcb-remote) as JSON; other patches are left to the Harness.
+  const ids = [];
+  const visit = (row) => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) return;
+    if (row.name === MCP_CLIENT_PACKAGE && typeof row.id === "string" && row.id) ids.push(row.id);
+    if (Array.isArray(row.insert)) row.insert.forEach(visit);
+  };
   for (let index = 0; index < args.length; index += 1) {
     let patchPath = "";
     if (args[index] === "--patch" && index + 1 < args.length) {
@@ -458,11 +466,22 @@ function desktopPatchRequiresClusterMcp() {
     }
     if (!patchPath) continue;
     try {
-      const text = readFileSync(resolve(patchPath), "utf8").slice(0, 262144);
-      if (text.includes("@deepseek-ai/dsh-mcp-client") || text.includes("orbit-tcb-cluster-mcp")) return true;
+      const text = readFileSync(resolve(patchPath), "utf8");
+      if (text.length > 262144 || !text.includes(MCP_CLIENT_PACKAGE)) continue;
+      const rows = JSON.parse(text);
+      if (Array.isArray(rows)) rows.forEach(visit);
     } catch { /* The Desktop CLI will report an invalid user patch. */ }
   }
-  return false;
+  return ids;
+}
+
+function composedEntryIds(dumpText) {
+  const ids = new Set();
+  for (const line of dumpText.split(/\r?\n/)) {
+    const match = /^\s*(?:-\s+)?id:\s*(['"]?)([^'"\s#]+)\1\s*(?:#.*)?$/.exec(line);
+    if (match) ids.add(match[2]);
+  }
+  return ids;
 }
 
 function spawnTarget(target, targetArgs, options) {
@@ -524,11 +543,12 @@ function captureDesktopConfig(target) {
 
 async function loadDesktopModelEntry(target) {
   const dump = await captureDesktopConfig(target);
-  if (
-    desktopPatchRequiresClusterMcp()
-    && /(?:dsh-mcp-client|orbit-tcb-cluster-mcp).*not found/i.test(dump.stderr)
-  ) {
-    throw new Error("DeepSeek Harness Desktop runtime 不包含 @deepseek-ai/dsh-mcp-client，无法加载 tcb-cluster MCP；请更新 Desktop 版本");
+  // --dump-config composes rows without importing them, so this confirms the patch shape was accepted;
+  // a runtime that cannot import the client still warns at startup and runs without those tools.
+  const composed = composedEntryIds(dump.stdout);
+  const missing = desktopMcpClientEntryIds().filter((id) => !composed.has(id));
+  if (missing.length) {
+    throw new Error(`DeepSeek Harness Desktop 未加载 MCP 条目 ${missing.join(", ")}，无法使用 tcb-cluster / tcb-remote 工具；请更新 Desktop 版本`);
   }
   const lines = yamlLines(dump.stdout);
   const [document] = lines.length ? parseYamlBlock(lines, 0, lines[0].indent) : [null];

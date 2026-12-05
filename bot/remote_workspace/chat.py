@@ -26,6 +26,8 @@ REMOTE_CONFIG_ENV = "TCB_REMOTE_MCP_CONFIG"
 REMOTE_MCP_STATE_FILENAME = ".tcb-remote-mcp-state.json"
 REMOTE_MCP_LOCK_FILENAME = "mcp_config.json.lock"
 REMOTE_MCP_MANAGED_MARKER = "orbit-safe-claw"
+REMOTE_DEEPSEEK_ENTRY_ID = "orbit-tcb-remote-mcp"
+REMOTE_DEEPSEEK_PATCH_FILENAME = "dsh-remote-mcp.patch.json"
 MAX_RESPONSE_BYTES = 512_000
 _lock = threading.RLock()
 _bindings: dict[str, tuple[Any, str]] = {}
@@ -605,7 +607,22 @@ class RemoteChatConfig:
         if cli_type == "antigravity":
             # Antigravity discovers workspace-scoped MCP servers from cwd.
             return []
-        raise ValueError("Remote chat supports codex, codex_server, claude or antigravity")
+        if cli_type == "deepseek":
+            # DeepSeek Harness loads MCP servers from a per-call profile patch. It
+            # sits beside the private bridge config and references it by path only.
+            from bot.deepseek_cli import build_deepseek_mcp_patch
+
+            patch_path = self.config_path.with_name(REMOTE_DEEPSEEK_PATCH_FILENAME)
+            patch = build_deepseek_mcp_patch(REMOTE_DEEPSEEK_ENTRY_ID, {
+                "serverName": SERVER_NAME,
+                "transport": "stdio",
+                "command": sys.executable,
+                "args": args,
+                "failOnStartupError": True,
+            })
+            _private_write(patch_path, json.dumps(patch, ensure_ascii=False))
+            return ["--patch", str(patch_path)]
+        raise ValueError("Remote chat supports codex, codex_server, claude, antigravity or deepseek")
 
 
 def prepare_remote_chat(profile: Any, base_url: str = "") -> RemoteChatConfig:

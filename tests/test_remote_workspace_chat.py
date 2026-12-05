@@ -81,6 +81,33 @@ def test_instructions_and_cli_config_keep_secrets_out_of_prompt(remote_profile):
     assert prepared.cli_args("codex_server") == prepared.cli_args("codex")
 
 
+def test_remote_chat_injects_deepseek_mcp_through_a_private_insert_patch(remote_profile):
+    remote_profile.cli_type = "deepseek"
+    prepared = chat.prepare_remote_chat(remote_profile, "http://127.0.0.1:8765")
+    args = prepared.cli_args("deepseek")
+
+    assert args[0] == "--patch"
+    patch_path = Path(args[1])
+    assert patch_path.parent == prepared.config_path.parent
+    assert Path(remote_profile.working_dir) not in patch_path.parents
+    serialized = patch_path.read_text(encoding="utf-8")
+    assert json.loads(serialized) == [{"insert": [{
+        "id": "orbit-tcb-remote-mcp",
+        "name": "@deepseek-ai/dsh-mcp-client",
+        "config": {
+            "serverName": "tcb-remote",
+            "transport": "stdio",
+            "command": sys.executable,
+            "args": [str(Path(chat.__file__).with_name("mcp_stdio.py")), "--config", str(prepared.config_path)],
+            "failOnStartupError": True,
+        },
+    }]}]
+    assert _token(prepared) not in serialized
+    if os.name != "nt":
+        assert patch_path.stat().st_mode & 0o077 == 0
+    assert prepared.cli_args("deepseek") == args
+
+
 def test_remote_chat_prepares_antigravity_workspace_mcp_and_is_idempotent(remote_profile):
     remote_profile.cli_type = "antigravity"
     prepared = chat.prepare_remote_chat(remote_profile, "http://127.0.0.1:8765")

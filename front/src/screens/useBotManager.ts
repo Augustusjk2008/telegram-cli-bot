@@ -113,10 +113,6 @@ export function useBotManager({
   }, [client, includeArchived]);
 
   async function createBot(draft: CreateDraft) {
-    if (draft.cliType === "deepseek" && (draft.remoteWorkspace)) {
-      setError("DeepSeek Harness 目前仅支持本地 CLI");
-      return null;
-    }
     if (!draft.alias.trim()) {
       setError("别名不能为空");
       return null;
@@ -369,10 +365,6 @@ export function useBotManager({
     draft: EditDraft,
     options: UpdateBotWorkdirOptions = {},
   ): Promise<SaveBotEditsResult> {
-    if (draft.cliType === "deepseek" && (draft.remoteWorkspace)) {
-      setError("DeepSeek Harness 目前仅支持本地 CLI");
-      return { ok: false };
-    }
     let nextBot = bot;
 
     if (!isMainBot(bot) && draft.alias.trim() !== bot.alias) {

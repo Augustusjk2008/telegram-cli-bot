@@ -202,7 +202,7 @@ bash install.sh
 
 ### SSH 远程工作区
 
-创建智能体时选择「远程 SSH」，在连接表单选择远程系统（Linux / POSIX 或 Windows），填写 SSH 连接信息，核对首次连接的主机密钥指纹，再浏览并选择远程目录。远程设备更换后，SSH 重新登录会显示新指纹，确认后可替换原连接绑定并继续使用同一个智能体。支持聊天、文件树、UTF-8 文本读写、文件上传和独立的 SSH 终端标签；远程主机需要 SSH/SFTP，AI CLI 在 Orbit 宿主机运行。DeepSeek Harness 当前只支持本地工作区。
+创建智能体时选择「远程 SSH」，在连接表单选择远程系统（Linux / POSIX 或 Windows），填写 SSH 连接信息，核对首次连接的主机密钥指纹，再浏览并选择远程目录。远程设备更换后，SSH 重新登录会显示新指纹，确认后可替换原连接绑定并继续使用同一个智能体。支持聊天、文件树、UTF-8 文本读写、文件上传和独立的 SSH 终端标签；远程主机需要 SSH/SFTP，AI CLI 在 Orbit 宿主机运行。DeepSeek Harness 每轮通过 `--patch` 加载 `tcb-remote` MCP。
 
 Agent 仍在运行 Orbit 的电脑上执行。本地控制目录默认位于 `~/.tcb/orbit-safe-claw/remote-workspaces/`（遵循 `TCB_DATA_DIR`），自动生成 `AGENTS.md` 和 `CLAUDE.md`。项目文件留在远程主机；聊天工具、文件操作和终端复用 SSH 连接。Agent 可批量运行命令、读取指定行范围及精确替换文本，减少反复登录和大段内容传输。
 
@@ -272,7 +272,7 @@ HTML 文件上限为 1 MiB，其他单个资源上限为 16 MiB；只提供允�
 - 所有 CLI 共用 1–20 个并发槽位和低、中、高、专业四个子 Agent 档位。每档可分别设置 CLI 类型、模型和思考深度，留空时继承所选后端的配置。只有用户明确要求使用专业档时，主 Agent 才会用它委派任务。
 - 在聊天里可以让主 Agent “列出各档使用的 CLI、模型和思考深度”，或“把低档改为 Claude，思考深度设为 low”。主 Agent 通过 `get_agent_tiers` 查询当前配置和可选值，通过 `update_agent_tier` 保存用户要求的 Bot 级档位修改。宿主检查实际可执行程序、模型、可用思考深度和配置版本。新入队的任务使用新配置，已排队和运行中的任务沿用原配置。
 - 启用 Bot 级集群后，主 Agent 通过统一的 `tcb-cluster` 工具面委派子任务。Codex（exec / app-server）和 Claude 自动注入 stdio MCP；Antigravity 自动配置工作区 MCP；DeepSeek Harness 在集群轮次通过 `--patch` 加载 MCP。
-- 上述入口均支持本地集群。远程 Antigravity 暂不支持集群；DeepSeek Harness 限于本地 CLI 模式。Antigravity 工作区已有用户管理的同名 `tcb-cluster` 配置时会提示冲突，需要先处理该配置。
+- 上述入口均支持本地集群。远程 Antigravity 暂不支持集群；远程 DeepSeek Harness 在同一轮同时加载 `tcb-cluster` 和 `tcb-remote`。Antigravity 工作区已有用户管理的同名 `tcb-cluster` 配置时会提示冲突，需要先处理该配置。
 - 同一主会话的普通轮次沿用当前编组和 `run_id`；实际调整编组时切换到返回的新 ID。集群任务和进度保存在内存中，宿主重启后不会恢复正在执行的子任务。
 
 ### Telegram 单 Bot 接入
@@ -407,9 +407,9 @@ Orbit 的路径优先级为显式完整路径、PATH、Windows npm 目录和 Des
 
 Desktop 模式会临时桥接 Desktop profile 的 `agent-default-model`、`credentials`、`llm-pi-ai` 和 `llm-deepseek` 配置 entry 到 headless 调用。catalog、API、标准输出、错误输出和历史只保留 provider、模型、思考深度及默认值等元数据，不返回凭据内容。catalog 读取失败时保留当前选择和静态模型候选，并在聊天选项中显示诊断。
 
-Desktop 集群轮次会在启动前检查 `@deepseek-ai/dsh-mcp-client` 是否能被 headless profile 加载；当前已验证的 Desktop `0.2.1-rc.3` 不提供该 profile entry，因此 Orbit 会明确拒绝 Desktop 集群任务并保留普通聊天能力，等待包含该 client 的 Desktop 版本。
+Orbit 的集群和远程 MCP patch 都把 `@deepseek-ai/dsh-mcp-client` 条目写在 `insert` 列表中；未放进 `insert` 的新条目会被 Harness 当作对已有条目的修改并丢弃（`patch: entry ... not found`）。Desktop 的集群和远程轮次会在启动前用 `--dump-config` 确认这些条目已进入 headless 配置，未进入时明确拒绝并保留普通聊天能力。此前“Desktop `0.2.1-rc.3` 不提供该 client”的判断来自旧的 patch 写法，Desktop 上的 MCP 轮次尚未在 Windows 实机重新验证。
 
-官方 Desktop CLI 说明：[Terminal command](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#terminal-command)。远程工作区暂不支持。Git 提交说明生成可在本地 CLI 与 LLM API 之间选择；选择 CLI 时可使用 Codex、codex server 或 Claude，暂不支持 Antigravity 和 DeepSeek Harness。聊天翻译也可在 LLM API 与本地 CLI 之间切换；翻译使用的 CLI 类型、路径和参数在管理中心的翻译页单独配置，不跟随各 Bot 的 CLI，五种 CLI 类型均可选择。
+官方 Desktop CLI 说明：[Terminal command](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#terminal-command)。Git 提交说明生成可在本地 CLI 与 LLM API 之间选择；选择 CLI 时可使用 Codex、codex server 或 Claude，暂不支持 Antigravity 和 DeepSeek Harness。聊天翻译也可在 LLM API 与本地 CLI 之间切换；翻译使用的 CLI 类型、路径和参数在管理中心的翻译页单独配置，不跟随各 Bot 的 CLI，五种 CLI 类型均可选择。
 
 `cli_params.codex_server` 与 `cli_params.codex` 独立保存，使用相同的参数定义和默认值；切换入口不会覆盖另一入口的参数。
 全局额外参数也按标识独立配置，例如 `CLI_GLOBAL_EXTRA_ARGS={"codex_server":["-c","model_reasoning_effort=high"]}`。

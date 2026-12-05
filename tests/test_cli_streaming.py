@@ -1599,14 +1599,21 @@ async def test_deepseek_provider_switch_uses_selected_conversations_binding(usag
 
 
 @pytest.mark.asyncio
-async def test_deepseek_cluster_launches_with_mcp_patch_but_other_entry_points_fail(usage_manager, monkeypatch, tmp_path):
+async def test_deepseek_cluster_and_remote_turns_load_mcp_patches_but_commit_messages_fail(
+    usage_manager, monkeypatch, tmp_path,
+):
+    from bot.remote_workspace import chat
     from bot.web import git_service
 
     patch_path = tmp_path / "dsh-cluster-mcp.patch.json"
     patch_path.write_text("[]", encoding="utf-8")
     monkeypatch.setattr(api_service, "prepare_cluster_mcp_launcher", lambda **_kwargs: None)
     monkeypatch.setattr(api_service, "write_deepseek_mcp_patch", lambda **_kwargs: patch_path)
-    observed = _patch_deepseek_runtime(usage_manager, monkeypatch, [_DeepSeekProcess(_deepseek_events())])
+    monkeypatch.setattr(chat, "_bindings", {})
+    monkeypatch.setattr(chat, "_profile_tokens", {})
+    observed = _patch_deepseek_runtime(usage_manager, monkeypatch, [
+        _DeepSeekProcess(_deepseek_events()), _DeepSeekProcess(_deepseek_events()),
+    ])
     profile = usage_manager.main_profile
     cluster_events = await _collect_stream_events(
         api_service._stream_cli_chat(usage_manager, "main", 1001, "hello", cluster_run_id="cluster")
@@ -1614,15 +1621,20 @@ async def test_deepseek_cluster_launches_with_mcp_patch_but_other_entry_points_f
     assert cluster_events[-1]["output"] == "最终回复"
     assert "--patch" in observed["commands"][0]
     assert str(patch_path) in observed["commands"][0]
-    profile.remote_workspace = {"root": "/remote"}
-    with pytest.raises(api_service.WebApiError, match="本地工作区"):
-        await _collect_stream_events(api_service._stream_cli_chat(usage_manager, "main", 1001, "hello"))
+    profile.remote_workspace = {
+        "connection_id": "a" * 32, "host": "remote.example", "port": 22, "username": "developer",
+        "root": "/remote", "host_key_fingerprint": "SHA256:" + "a" * 43, "key_filename": "",
+    }
+    remote_events = await _collect_stream_events(api_service._stream_cli_chat(usage_manager, "main", 1001, "hello"))
+    assert remote_events[-1]["output"] == "最终回复"
+    remote_command = observed["commands"][1]
+    assert Path(remote_command[remote_command.index("--patch") + 1]).name == "dsh-remote-mcp.patch.json"
     profile.remote_workspace = None
     with pytest.raises(api_service.WebApiError, match="DeepSeek Harness"):
         await git_service._generate_git_commit_message_from_context(
             usage_manager, "main", 1001, repo_root=profile.working_dir, context={},
         )
-    assert len(observed["commands"]) == 1
+    assert len(observed["commands"]) == 2
 
 
 @pytest.mark.asyncio

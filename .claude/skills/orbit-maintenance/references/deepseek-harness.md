@@ -3,19 +3,25 @@
 ## Configuration and support scope
 
 - The CLI type is `deepseek` and the default command is `dsh`; both the main Bot and child Bots can select it. The configuration entry points are `bot/config.py`, `bot/manager.py` and `bot/cli_params.py`.
-- `execution_mode=cli` on a local workspace is currently supported, including Bot-level TCB cluster orchestration. Remote workspaces and Git commit-message generation are rejected before launch; keep the frontend and backend boundaries consistent when changing the entry points.
+- `execution_mode=cli` is supported on local and remote SSH workspaces, including Bot-level TCB cluster orchestration. Git commit-message generation is rejected before launch; keep the frontend and backend boundaries consistent when changing the entry points.
 - The provider, model and `reasoning_effort` can be selected on the chat page; an empty value or `none` inherits the Harness configuration, and the reasoning effort supports `off/low/high/max`. Both the npm build and the official Desktop build apply the selection through a temporary per-call patch and keep the rest of the configuration; the user's Harness configuration is not modified. Desktop temporarily bridges the `agent-default-model`, `credentials`, `llm-pi-ai` and `llm-deepseek` entries. Switching the provider clears the DeepSeek session binding of the current Web user and agent, while switching the model within the same provider keeps the session. The host `extra_args` only accepts `--patch <file path>` or `--patch=<file path>`; protocol parameters, the session id and the task input are controlled by the host.
 - `bot/deepseek_launch.mjs --describe-models` returns a controlled provider catalog containing only providers, models, reasoning efforts and defaults. Reading the catalog is limited in size and time; on failure the backend keeps the current selection and the static model candidates. Credential contents, API keys, actual environment variable values and the raw profile must never reach the API, stdout, stderr or history.
 - The wrapper of the official Desktop build is usually at `resources\\runtime\\cli\\bin\\dsh.cmd` under the installation directory; it uses the runtime bundled with Desktop and does not require a system Node.js. Windows auto-discovery enables the Desktop install-registration fallback only for `dsh`; an explicit full path, PATH and the npm directory keep higher priority.
-- Desktop cluster turns preflight `@deepseek-ai/dsh-mcp-client` through `--dump-config`; if the headless profile reports that `orbit-tcb-cluster-mcp` does not exist, Orbit returns a clear diagnostic before launch and pauses cluster tasks for that Desktop version. The currently verified Desktop `0.2.1-rc.3` is in this situation.
+- A Desktop turn that carries an MCP patch runs through the launcher, which reads `--dump-config` with the user's patches and refuses the turn before launch when an `@deepseek-ai/dsh-mcp-client` entry from Orbit's JSON patches is missing from the composed configuration. `--dump-config` composes rows without importing them, so a runtime that cannot import the client still starts, warns `entry did not activate` and runs without those tools. Desktop MCP turns have not been re-verified on Windows since the `insert` fix; the earlier finding that Desktop `0.2.1-rc.3` lacks the client came from the old bare-row patch.
 - `permission_mode` supports `read-only/workspace-write/danger-full-access`, defaults to `workspace-write`, and is passed to the Harness through `DSH_PERMISSION_MODE`. Web calls restrict `danger-full-access` without `allow_unsafe_cli` through `clamp_unsafe_cli_params()`; the cluster `allow_write` does not replace this layer of CLI permission configuration.
 - Frontend CLI labels and default paths are managed by `front/src/utils/cliType.ts`; for the configuration entry points see `front/src/screens/botManagerModel.ts` and `SettingsScreen.tsx`. Switching to DeepSeek on the settings page saves the CLI type and path and keeps the Bot's cluster switch.
 
 ## Local cluster integration
 
 - `bot/web/api_service.py:_cluster_mcp_injected_params()` calls `write_deepseek_mcp_patch()` and appends `--patch <path>` to the DeepSeek parameter block. `bot/cluster/setup.py` generates a patch containing `@deepseek-ai/dsh-mcp-client` that runs the project's `bot/cluster/mcp_stdio.py --config <bridge-config>` with the current Python, passes the workspace cwd, and sets `failOnStartupError=true`.
+- Every Orbit MCP patch is built by `bot/deepseek_cli.py:build_deepseek_mcp_patch()`, which puts the row in an `insert` list. The Harness (verified on npm `0.2.2-rc.5`) reads a bare row with a new id as an update to a missing entry, prints `patch: entry "<id>" not found` and loads none of its tools. MCP entries stay optional at startup: a server that cannot start or a client that cannot be imported only produces an `entry did not activate` warning.
 - The patch is managed by the host and lives in the cluster MCP configuration directory; the admin page prepares that file, and DeepSeek's MCP install, verify and remove command lists are all empty. The integration does not modify the user's global Harness configuration.
-- Tools, the explicit `run_id` and the team rules follow the shared MCP contract in [cli-agent.md](cli-agent.md). The model tier of a CLI child task maps to DeepSeek's `model` and `reasoning_effort`.
+- DeepSeek child-tier edits use the catalog of that tier's trusted executable and provider. A model's advertised reasoning efforts take precedence over provider-wide choices. The explicit `run_id`, tier tools and team rules follow the [shared cluster contract](cli-agent.md).
+
+## Remote workspace integration
+
+- `bot/remote_workspace/chat.py:RemoteChatConfig.cli_args("deepseek")` writes `dsh-remote-mcp.patch.json` (mode 600) beside the private bridge config and returns `--patch <path>`. Its `orbit-tcb-remote-mcp` row runs `bot/remote_workspace/mcp_stdio.py --config <config>` with the host Python; the token stays in the private config and the patch only references its path.
+- `_effective_cli_params()` appends the remote patch after the cluster patch, so a remote cluster turn loads `tcb-cluster` and `tcb-remote` together. Cluster children keep the remote workspace through `_cluster_execution_profile()` and receive the same patch for a DeepSeek tier. Orbit prepends the remote routing prompt to the user message, so routing does not depend on dsh reading the control directory's `AGENTS.md`.
 
 ## Execution protocol
 
@@ -30,7 +36,7 @@
 ## Sessions, history and frontend events
 
 - Sessions keep the `(bot_id, shared_user_id, agent_id)` isolation; `deepseek_session_id` is stored by `bot/models.py`, `bot/sessions.py` and `bot/session_store.py`. Only the ID returned by the Harness is used to continue a chat, and the first call of a new session omits `--session-id`.
-- History, trace and usage are persisted by the project's `ChatStore`; `bot/web/chat_history_service.py` restores the binding from the provider session ID of the selected conversation. DeepSeek history recovery does not scan external CLI session directories.
+- History, trace and usage are persisted by the project's `ChatStore`. New Harness bindings record the configured DeepSeek provider in conversation metadata. A change to that provider starts a fresh native thread on the next turn. Changing the model under the same provider keeps the thread. Existing conversations without this metadata use their saved native ID. Before Orbit changes the configured provider, it labels those legacy threads with the previous provider so cold restores can check compatibility. DeepSeek history recovery does not scan external CLI session directories.
 - The frontend CLI transcript displays the trace and keeps the legacy SSE `meta/status/trace/done` with the top-level `turn_id` and `assistant_message_id`; the incremental body is in `status.preview_text`.
 - Failures, stops and output over the limit should keep the body received so far, complete the turn once and release the processing state; a failure must never replay the user's task automatically.
 
@@ -47,5 +53,7 @@ For cluster integration, configuration or persistence changes, run as needed:
 ```bash
 python -m pytest tests/test_cluster_setup.py tests/test_manager.py tests/test_env_service.py tests/test_sessions.py tests/test_session_store.py -k deepseek -q
 ```
+
+For MCP patch or remote workspace changes, also run `python -m pytest tests/test_remote_workspace_chat.py tests/test_remote_workspace_api.py tests/test_cluster_tier_tools.py -k deepseek -q`. The Desktop launcher cases in `tests/test_deepseek_exec.py` only run on Windows; on other systems, check the composed rows with a real dsh through `dsh --profile headless --patch <file> --dump-config`.
 
 For frontend entry changes, select the relevant cases in `front/src/test/settings-screen.test.tsx`, `bot-manager-delete.test.tsx` and `real-client.test.ts`; when layout is involved, run Playwright checks against an already started service.

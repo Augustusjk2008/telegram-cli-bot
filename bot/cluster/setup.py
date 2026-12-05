@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from bot.cluster.config import TIER_EDITOR_ENV
+from bot.deepseek_cli import build_deepseek_mcp_patch
 from bot.runtime_paths import get_tcb_home_root
 
 CLUSTER_MCP_SERVER_NAME = "tcb-cluster"
@@ -360,10 +361,7 @@ def write_deepseek_mcp_patch(
     }
     if working_dir is not None:
         mcp_config["cwd"] = str(Path(working_dir).expanduser().resolve())
-    _write_json_atomic(
-        patch_path,
-        [{"id": "orbit-tcb-cluster-mcp", "name": "@deepseek-ai/dsh-mcp-client", "config": mcp_config}],
-    )
+    _write_json_atomic(patch_path, build_deepseek_mcp_patch("orbit-tcb-cluster-mcp", mcp_config))
     return patch_path
 
 

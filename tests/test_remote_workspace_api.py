@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -61,6 +62,32 @@ def test_remote_antigravity_cluster_boundary_is_explicit(tmp_path):
 
     assert error.value.status == 409
     assert error.value.code == "remote_workspace_cluster_unsupported"
+
+
+def test_remote_deepseek_cluster_turn_loads_both_mcp_patches(tmp_path, monkeypatch):
+    from bot.remote_workspace import chat
+
+    monkeypatch.setattr(chat, "_bindings", {})
+    monkeypatch.setattr(chat, "_profile_tokens", {})
+    profile = BotProfile(
+        alias="remote",
+        cli_type="deepseek",
+        cli_path="dsh",
+        working_dir=str(tmp_path / "control"),
+        remote_workspace=dict(CONFIG),
+    )
+    # A chat turn registers the capability with the host bridge URL before building parameters.
+    api_service._prepare_remote_chat_for_api(profile, "http://127.0.0.1:8765")
+
+    params = api_service._effective_cli_params(profile, profile.cli_params, "run-remote")
+
+    extra_args = params.get_params("deepseek")["extra_args"]
+    assert extra_args[0::2] == ["--patch", "--patch"]
+    servers = [
+        json.loads(Path(path).read_text(encoding="utf-8"))[0]["insert"][0]["config"]["serverName"]
+        for path in extra_args[1::2]
+    ]
+    assert servers == ["tcb-cluster", "tcb-remote"]
 
 
 @pytest.mark.asyncio

@@ -2,8 +2,8 @@
   "schemaVersion": 2,
   "id": "media-player",
   "name": "音视频播放器",
-  "version": "0.1.0",
-  "description": "使用浏览器原生控件播放工作区中的常见音频和视频文件。",
+  "version": "0.2.0",
+  "description": "使用浏览器原生控件播放工作区中的常见音频和视频文件，并在浏览器内合成播放 MIDI 文件。",
   "enabled": true,
   "config": {},
   "runtime": {
@@ -36,7 +36,9 @@
         ".opus",
         ".mp4",
         ".webm",
-        ".ogv"
+        ".ogv",
+        ".mid",
+        ".midi"
       ],
       "viewId": "player"
     }

@@ -112,12 +112,11 @@ export function AgentCreateForm({
     : `将创建 ${alias.toLowerCase()} · ${`CLI / ${cliTypeLabel(draft.cliType)}`} · ${remoteCreate ? "远程 SSH" : "本地"}`;
 
   function selectCliType(cliType: CliType) {
-    if (cliType === "deepseek") setRemoteCreate(false);
     setDraft((prev) => ({
       ...prev,
       cliType,
       cliPath: buildCreateDraft(cliType, bots).cliPath,
-      ...(cliType === "deepseek" ? { remoteWorkspace: undefined, bypassApprovalAndSandbox: false } : {}),
+      ...(cliType === "deepseek" ? { bypassApprovalAndSandbox: false } : {}),
     }));
   }
 
@@ -259,18 +258,14 @@ export function AgentCreateForm({
                 <button
                   type="button"
                   aria-pressed={remoteCreate}
-                  disabled={isDeepSeek}
-                  title={isDeepSeek ? "DeepSeek Harness 仅支持本地工作区" : undefined}
                   onClick={() => selectLocation(true)}
                 >
                   <Server aria-hidden="true" className="h-3.5 w-3.5" />
                   远程 SSH
                 </button>
               </div>
-              {isDeepSeek || remoteCreate ? (
-                <p className="am-create-hint">
-                  {isDeepSeek ? "DeepSeek Harness 仅支持本地工作区" : "智能体在本机运行，经 SSH 读写 Linux / Windows 远程目录"}
-                </p>
+              {remoteCreate ? (
+                <p className="am-create-hint">智能体在本机运行，经 SSH 读写 Linux / Windows 远程目录</p>
               ) : null}
             </div>
 

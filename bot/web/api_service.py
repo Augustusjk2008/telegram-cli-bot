@@ -504,8 +504,6 @@ def _resolve_requested_execution_mode(execution_mode: str, profile: BotProfile) 
 
 def _resolve_chat_execution_mode(profile: BotProfile, execution_mode: str, session: UserSession) -> str:
     resolved = _resolve_requested_execution_mode(execution_mode, profile)
-    if normalize_cli_type(profile.cli_type) == "deepseek" and getattr(profile, "remote_workspace", None):
-        _raise(409, "deepseek_remote_unsupported", "DeepSeek Harness 当前仅支持本地工作区")
     with session._lock:
         conversation_id = str(session.active_conversation_id or "").strip()
     if conversation_id:
@@ -3946,8 +3944,6 @@ def _append_missing_cli_arg_pairs(
 
 def _prepare_remote_chat_for_api(profile: BotProfile, base_url: str = ""):
     """Prepare a remote capability and map preparation failures to Web API errors."""
-    if normalize_cli_type(profile.cli_type) == "deepseek":
-        _raise(409, "deepseek_remote_unsupported", "DeepSeek Harness 当前仅支持本地工作区")
     from bot.remote_workspace.chat import RemoteChatPreparationError, prepare_remote_chat
 
     try:
@@ -8210,7 +8206,6 @@ _ENDLESS_TERMINAL_ERROR_CODES = {
     "session_busy",
     "invalid_execution_mode",
     "update_restarting",
-    "deepseek_remote_unsupported",
     "remote_workspace_cluster_unsupported",
 }
 

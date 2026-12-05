@@ -168,10 +168,6 @@ export function SettingsScreen({
   }, [prefilledWorkdir]);
 
   const saveRuntimeConfig = async () => {
-    if (cliTypeDraft === "deepseek" && (overview?.remoteWorkspace)) {
-      setError("DeepSeek Harness 目前仅支持本地 CLI");
-      return;
-    }
     const nextCliPath = cliPathDraft.trim();
     if (!nextCliPath) {
       setError("CLI 路径不能为空");
@@ -441,7 +437,7 @@ export function SettingsScreen({
                     <option value="codex_server">codex server</option>
                     <option value="claude">claude</option>
                     <option value="antigravity">Antigravity CLI</option>
-                    <option value="deepseek" disabled={Boolean(overview?.remoteWorkspace)}>DeepSeek Harness</option>
+                    <option value="deepseek">DeepSeek Harness</option>
                   </select>
                 </SettingsField>
                 <SettingsField label="CLI 路径" className="@md:col-span-2">

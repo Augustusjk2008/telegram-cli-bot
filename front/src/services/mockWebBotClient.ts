@@ -8607,9 +8607,6 @@ export class MockWebBotClient implements WebBotClient {
 
   async updateBotCli(botAlias: string, cliType: string, cliPath: string): Promise<BotSummary> {
     const current = this.getBotSummary(botAlias);
-    if (cliType === "deepseek" && current.remoteWorkspace) {
-      throw new WebApiClientError("DeepSeek Harness 目前仅支持本地 CLI", { status: 400 });
-    }
     const next = {
       ...current,
       cliType: cliType as BotSummary["cliType"],
@@ -8670,9 +8667,6 @@ export class MockWebBotClient implements WebBotClient {
   }
 
   async addBot(input: CreateBotInput): Promise<BotSummary> {
-    if (input.cliType === "deepseek" && input.remoteWorkspace) {
-      throw new WebApiClientError("DeepSeek Harness 目前仅支持本地 CLI", { status: 400 });
-    }
     const alias = input.alias.trim().toLowerCase();
     if (!alias) {
       throw new WebApiClientError("Bot 别名不能为空", { status: 400, code: "bot_alias_required" });

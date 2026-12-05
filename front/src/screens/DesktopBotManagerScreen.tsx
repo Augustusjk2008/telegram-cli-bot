@@ -476,7 +476,7 @@ function EditPanel({
             <option value="codex_server">codex server</option>
             <option value="claude">claude</option>
             <option value="antigravity">Antigravity CLI</option>
-            <option value="deepseek" disabled={Boolean(bot.remoteWorkspace)}>DeepSeek Harness</option>
+            <option value="deepseek">DeepSeek Harness</option>
           </select>
           </label>
         <label className="space-y-1 text-sm">

@@ -10,6 +10,7 @@ server = PluginServer("media-player")
 
 AUDIO_EXTENSIONS = {".aac", ".flac", ".m4a", ".mp3", ".oga", ".ogg", ".opus", ".wav"}
 VIDEO_EXTENSIONS = {".mp4", ".ogv", ".webm"}
+MIDI_EXTENSIONS = {".mid", ".midi"}
 
 
 def _relative_workspace_path(path_value: str) -> str:
@@ -35,6 +36,8 @@ def render_view(input_payload: dict[str, Any]) -> dict[str, Any]:
         media_type = "video"
     elif extension in AUDIO_EXTENSIONS:
         media_type = "audio"
+    elif extension in MIDI_EXTENSIONS:
+        media_type = "midi"
     else:
         raise RuntimeError("不支持的媒体格式")
 

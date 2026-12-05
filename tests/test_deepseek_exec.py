@@ -8,7 +8,7 @@ import pytest
 
 from bot.cli import DeepSeekJsonStreamParser, build_cli_command
 from bot.cli_params import CliParamsConfig
-from bot.deepseek_cli import build_deepseek_invocation
+from bot.deepseek_cli import build_deepseek_invocation, build_deepseek_mcp_patch
 
 
 def deepseek_parser(*events, limit=4096):
@@ -94,11 +94,13 @@ def desktop_dsh(tmp_path):
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 if (args.includes('--dump-config')) {
+  const inserted = [];
   for (let index = 0; index < args.length; index += 1) {
     if (args[index] !== '--patch' || index + 1 >= args.length) continue;
-    const patch = fs.readFileSync(args[index + 1], 'utf8');
-    if (patch.includes('@deepseek-ai/dsh-mcp-client')) {
-      process.stderr.write('dsh: patch: entry "orbit-tcb-cluster-mcp" not found\\n');
+    // Like the Harness loader: insert lists add rows, a bare row must name an existing entry.
+    for (const row of JSON.parse(fs.readFileSync(args[index + 1], 'utf8'))) {
+      if (Array.isArray(row.insert)) inserted.push(...row.insert);
+      else if (row.id !== 'agent-default-model') process.stderr.write(`dsh: patch: entry "${row.id}" not found\\n`);
     }
     index += 1;
   }
@@ -109,7 +111,7 @@ if (args.includes('--dump-config')) {
       provider: deepseek-official
       model: deepseek-flash
       inheritedField: keep-me
-`);
+` + inserted.map((row) => `  - id: ${row.id}\\n    name: '${row.name}'\\n`).join(''));
 } else {
   const patchIndex = args.lastIndexOf('--patch');
   const patchPath = patchIndex < 0 ? null : args[patchIndex + 1];
@@ -200,22 +202,35 @@ def test_deepseek_desktop_selection_uses_dump_config_and_cleans_patch(desktop_ds
     assert user_patch.read_bytes() == original
 
 
-def test_deepseek_desktop_cluster_patch_fails_before_launch(desktop_dsh, tmp_path):
-    cluster_patch = tmp_path / "cluster patch.json"
-    cluster_patch.write_text(json.dumps([{
-        "id": "orbit-tcb-cluster-mcp",
-        "name": "@deepseek-ai/dsh-mcp-client",
-        "config": {"command": "python"},
-    }]), encoding="utf-8")
-    config = CliParamsConfig.from_dict({"deepseek": {"extra_args": ["--patch", str(cluster_patch)]}})
+def test_deepseek_desktop_mcp_patch_runs_once_its_entry_is_composed(desktop_dsh, tmp_path):
+    mcp_patch = tmp_path / "cluster patch.json"
+    mcp_patch.write_text(json.dumps(build_deepseek_mcp_patch("orbit-tcb-cluster-mcp", {"command": "python"})), encoding="utf-8")
+    config = CliParamsConfig.from_dict({"deepseek": {"extra_args": ["--patch", str(mcp_patch)]}})
 
     command, stdin = build_cli_command("deepseek", str(desktop_dsh), "hello", {}, config)
     assert stdin is True
     assert "deepseek_launch.mjs" in command[1]
     run = subprocess.run(command, input="hello", capture_output=True, text=True, encoding="utf-8", timeout=15)
 
+    assert run.returncode == 0, run.stderr
+    result = json.loads(run.stdout.splitlines()[-1])
+    assert result["args"] == ["--profile", "headless", "--patch", str(mcp_patch), "--json", "-"]
+
+
+def test_deepseek_desktop_mcp_patch_fails_before_launch_when_its_entry_is_dropped(desktop_dsh, tmp_path):
+    legacy_patch = tmp_path / "cluster patch.json"
+    legacy_patch.write_text(json.dumps([{
+        "id": "orbit-tcb-cluster-mcp",
+        "name": "@deepseek-ai/dsh-mcp-client",
+        "config": {"command": "python"},
+    }]), encoding="utf-8")
+    config = CliParamsConfig.from_dict({"deepseek": {"extra_args": ["--patch", str(legacy_patch)]}})
+
+    command, stdin = build_cli_command("deepseek", str(desktop_dsh), "hello", {}, config)
+    run = subprocess.run(command, input="hello", capture_output=True, text=True, encoding="utf-8", timeout=15)
+
     assert run.returncode != 0
-    assert "不包含 @deepseek-ai/dsh-mcp-client" in run.stderr
+    assert "未加载 MCP 条目 orbit-tcb-cluster-mcp" in run.stderr
 
 
 def test_deepseek_desktop_routing_wins_over_adjacent_npm_package(desktop_dsh):

@@ -59,7 +59,20 @@ def _resolve_desktop_node(executable: Path) -> Path | None:
     return None
 
 
-def _desktop_patch_requires_cluster_mcp(params: dict[str, Any]) -> bool:
+DEEPSEEK_MCP_CLIENT_PACKAGE = "@deepseek-ai/dsh-mcp-client"
+
+
+def build_deepseek_mcp_patch(entry_id: str, config: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return a Harness overlay that adds one MCP client entry.
+
+    dsh adds rows only from an ``insert`` list. A bare row with a new id is an
+    update to an existing entry, so the Harness drops it with
+    ``patch: entry "<id>" not found`` and the MCP tools never load.
+    """
+    return [{"insert": [{"id": entry_id, "name": DEEPSEEK_MCP_CLIENT_PACKAGE, "config": dict(config)}]}]
+
+
+def _desktop_patch_requires_mcp_client(params: dict[str, Any]) -> bool:
     extra_args = params.get("extra_args") or []
     if not isinstance(extra_args, (list, tuple)):
         return False
@@ -79,7 +92,7 @@ def _desktop_patch_requires_cluster_mcp(params: dict[str, Any]) -> bool:
                 patch_text = Path(patch_path).read_text(encoding="utf-8")[:262_144]
             except (OSError, UnicodeError):
                 patch_text = ""
-            if "@deepseek-ai/dsh-mcp-client" in patch_text or "orbit-tcb-cluster-mcp" in patch_text:
+            if DEEPSEEK_MCP_CLIENT_PACKAGE in patch_text:
                 return True
         index += 1
     return False
@@ -173,7 +186,7 @@ def build_deepseek_invocation(resolved_cli: str, params: dict[str, Any]) -> list
             shim_node = _resolve_dsh_node_from_shim(executable, shim)
 
     if desktop_wrapper:
-        if not selection and not _desktop_patch_requires_cluster_mcp(params):
+        if not selection and not _desktop_patch_requires_mcp_client(params):
             return build_executable_invocation(resolved_cli)
         node = _resolve_desktop_node(executable)
         if not node:

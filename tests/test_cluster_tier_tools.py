@@ -176,11 +176,13 @@ async def test_antigravity_reports_actual_effort_and_rejects_ignored_settings(cl
     chosen = await call("update_agent_tier", **args, model="gemini-high")
     assert chosen["effective"]["reasoning_effort"] == "high" and chosen["configured"]["reasoning_effort"] == ""
     manager.main_profile.remote_workspace = {"connection_id": "test"}
-    for cli_type in ("antigravity", "deepseek"):
-        preview = await call("get_agent_tiers", model_tier="low", cli_type=cli_type)
-        assert preview["options"]["availability"] == "unsupported"
-        with pytest.raises(WebApiError):
-            await call("update_agent_tier", model_tier="low", expected_revision=preview["revision"], cli_type=cli_type)
+    preview = await call("get_agent_tiers", model_tier="low", cli_type="antigravity")
+    assert preview["options"]["availability"] == "unsupported"
+    with pytest.raises(WebApiError):
+        await call("update_agent_tier", model_tier="low", expected_revision=preview["revision"], cli_type="antigravity")
+    # DeepSeek children receive tcb-remote through the same per-call Harness patch as the main agent.
+    deepseek = await call("get_agent_tiers", model_tier="low", cli_type="deepseek")
+    assert deepseek["options"]["availability"] != "unsupported"
 
 
 @pytest.mark.asyncio

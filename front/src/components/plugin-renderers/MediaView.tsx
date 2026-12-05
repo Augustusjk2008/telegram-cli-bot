@@ -1,5 +1,8 @@
+import { lazy, Suspense } from "react";
 import { buildFileDownloadUrl } from "../../utils/fileLinks";
 import type { PluginRenderResult } from "../../services/types";
+
+const MidiPlayer = lazy(() => import("./MidiPlayer"));
 
 type Props = {
   botAlias: string;
@@ -32,6 +35,12 @@ export function MediaView({ botAlias, view, mediaUrl, inputPayload = {} }: Props
         >
           当前浏览器不支持视频播放。
         </video>
+      ) : mediaType === "midi" ? (
+        <div className="flex min-h-32 items-center justify-center rounded-lg bg-[var(--surface-strong)] p-6">
+          <Suspense fallback={<p role="status" className="text-xs text-[var(--muted)]">正在加载 MIDI 播放器…</p>}>
+            <MidiPlayer src={src} fileName={view.title} />
+          </Suspense>
+        </div>
       ) : (
         <div className="flex min-h-32 items-center justify-center rounded-lg bg-[var(--surface-strong)] p-6">
           <audio data-testid="plugin-audio" className="w-full" controls preload="metadata" src={src}>

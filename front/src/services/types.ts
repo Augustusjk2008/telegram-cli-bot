@@ -2501,7 +2501,7 @@ export type HexViewPayload = {
 
 export type MediaViewPayload = {
   path: string;
-  mediaType: "audio" | "video";
+  mediaType: "audio" | "video" | "midi";
 };
 
 export type PluginViewWindowRequest = Record<string, unknown>;

@@ -40,6 +40,7 @@ Packages grouped in one row use the same listed license family.
 | `mermaid` 11.14.0 | MIT; Copyright (c) 2014-2022 Knut Sveidqvist. |
 | `motion` 12.38.0 | MIT; Copyright (c) 2024 Motion B.V. |
 | `react` 19.2.4, `react-dom` 19.2.4 | MIT; Copyright (c) Meta Platforms, Inc. and affiliates. |
+| `spessasynth_lib` 4.4.12, `spessasynth_core` 4.4.15 | Apache-2.0; Copyright (c) 2026 Spessasus. Loaded only by the MIDI player, together with its emitted `spessasynth_processor` AudioWorklet asset. `spessasynth_core` contains tables and code ported from OpenMPT under BSD-3-Clause (Copyright (c) 2004-2026 OpenMPT Project Developers and Contributors; Copyright (c) 1997-2003 Olivier Lapicque); the full notice is preserved in the worklet asset. Transitive `fflate` 0.8.3 (MIT; Copyright (c) 2026 Arjun Barrett) and `stb-vorbis` 0.0.8 (Apache-2.0). |
 
 `@google/genai` 1.48.0 (Apache-2.0), `dotenv` 17.4.1
 (BSD-2-Clause), and `express` 4.22.1 (MIT) are declared as production
@@ -53,6 +54,20 @@ during this audit include ISC-licensed D3 packages and dual-licensed DOMPurify.
 They are included in the generated `THIRD_PARTY_LICENSES.txt`; the hand-written
 table above is intentionally a direct-dependency summary, not an artifact-level
 software bill of materials.
+
+## MIDI playback SoundFont
+
+The MIDI player bundles GeneralUser GS 2.0.3 by S. Christian Collins as
+`front/public/assets/soundfonts/GeneralUserGS.sf3` (8,423,728 bytes, SHA-256
+`e2ed326ff44d15f78f2fdc72403b6fa6b77ee7266d3aad0d2198bc95797bc66c`). It is
+SpessaSynth's SF3 (Ogg Vorbis) repackaging from
+[commit `6f7505087eba09bdbf345c97f5cf573fc547412e`](https://github.com/spessasus/SpessaSynth/blob/6f7505087eba09bdbf345c97f5cf573fc547412e/soundfonts/GeneralUserGS.sf3).
+The GeneralUser GS License v2.0 permits use in software projects and changes
+to the bank or its packaging; its full text ships beside the file as
+`GeneralUserGS-LICENSE.txt`. The license states that the origin of some
+samples, taken from freely available banks, cannot be fully confirmed. Review
+that statement before commercial redistribution.
+[Upstream project](https://github.com/mrbumpy409/GeneralUser-GS)
 
 ## Python application dependencies
 

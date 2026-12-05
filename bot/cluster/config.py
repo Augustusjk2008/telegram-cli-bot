@@ -263,9 +263,8 @@ def resolve_cluster_cli(profile: Any, selection: ClusterTierConfig) -> tuple[str
     cli_type = configured_cli_type or main_cli_type
     if cli_type not in CLUSTER_CLI_TYPES:
         raise ValueError(f"不支持的 cluster tier cli_type: {cli_type}")
-    if getattr(profile, "remote_workspace", None) and cli_type in {"antigravity", "deepseek"}:
-        label = "Antigravity" if cli_type == "antigravity" else "DeepSeek Harness"
-        raise ValueError(f"远程工作区暂不支持 {label} 集群编排")
+    if getattr(profile, "remote_workspace", None) and cli_type == "antigravity":
+        raise ValueError("远程工作区暂不支持 Antigravity 集群编排")
 
     configured_path = _string(selection.cli_path)
     if configured_path:
