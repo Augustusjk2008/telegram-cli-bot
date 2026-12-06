@@ -119,8 +119,8 @@ class TestManagerLoadSave:
         assert "cli_params" not in data["bots"][0]
 
     @pytest.mark.asyncio
-    async def test_add_bot_persists_bypass_approval_and_sandbox_yolo(self, temp_dir: Path):
-        cli_type = "codex"
+    @pytest.mark.parametrize("cli_type", ["codex", "deepseek"])
+    async def test_add_bot_persists_bypass_approval_and_sandbox_yolo(self, temp_dir: Path, cli_type: str):
         storage = temp_dir / "bots.json"
         storage.write_text(json.dumps({"bots": []}), encoding="utf-8")
         manager = MultiBotManager(BotProfile(alias="main"), str(storage))

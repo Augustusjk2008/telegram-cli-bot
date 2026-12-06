@@ -40,13 +40,26 @@ def test_deepseek_uses_stdin_and_only_returned_session_ids(monkeypatch):
         assert prompt not in command
 
 
-def test_deepseek_permission_mode_is_exported_to_harness_env():
-    config = CliParamsConfig.from_dict({"deepseek": {"permission_mode": "danger-full-access"}})
+@pytest.mark.parametrize(
+    ("saved", "expected_yolo", "expected_mode"),
+    [
+        ({"yolo": True}, True, "danger-full-access"),
+        ({}, False, "read-only"),
+        # The retired three-way setting keeps full access only where it was granted.
+        ({"permission_mode": "danger-full-access"}, True, "danger-full-access"),
+        ({"permission_mode": "workspace-write"}, False, "read-only"),
+        ({"permission_mode": "danger-full-access", "yolo": False}, False, "read-only"),
+    ],
+)
+def test_deepseek_skip_permission_flag_sets_the_harness_mode(saved, expected_yolo, expected_mode):
+    config = CliParamsConfig.from_dict({"deepseek": saved})
     env = {}
 
     build_cli_command("deepseek", "dsh", "hello", env, config)
 
-    assert env["DSH_PERMISSION_MODE"] == "danger-full-access"
+    assert config.deepseek["yolo"] is expected_yolo
+    assert "permission_mode" not in config.deepseek
+    assert env["DSH_PERMISSION_MODE"] == expected_mode
 
 
 @pytest.fixture

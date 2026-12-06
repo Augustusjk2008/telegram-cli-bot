@@ -499,8 +499,8 @@ function buildMockCliParams(cliType: string): CliParamsPayload {
     };
     return {
       cliType,
-      params: { provider: null, model: null, reasoning_effort: null, permission_mode: "workspace-write", extra_args: [] },
-      defaults: { provider: null, model: null, reasoning_effort: null, permission_mode: "workspace-write", extra_args: [] },
+      params: { provider: null, model: null, reasoning_effort: null, yolo: false, extra_args: [] },
+      defaults: { provider: null, model: null, reasoning_effort: null, yolo: false, extra_args: [] },
       schema: {
         provider: {
           type: "string", description: "Provider", nullable: true,
@@ -514,10 +514,7 @@ function buildMockCliParams(cliType: string): CliParamsPayload {
           type: "string", description: "思考深度", nullable: true,
           enum: ["none", "off", "low", "high", "max"],
         },
-        permission_mode: {
-          type: "string", description: "权限模式",
-          enum: ["read-only", "workspace-write", "danger-full-access"],
-        },
+        yolo: { type: "boolean", description: "跳过权限确认" },
         extra_args: { type: "string_list", description: "额外参数（仅支持 --patch）" },
       },
       providerOptions,
@@ -8716,12 +8713,10 @@ export class MockWebBotClient implements WebBotClient {
     };
     this.bots.set(alias, bot);
     const cliParams = buildMockCliParams(bot.cliType);
-    if (bot.cliType !== "deepseek") {
-      cliParams.params = {
-        ...cliParams.params,
-        yolo: Boolean(input.bypassApprovalAndSandbox),
-      };
-    }
+    cliParams.params = {
+      ...cliParams.params,
+      yolo: Boolean(input.bypassApprovalAndSandbox),
+    };
     this.cliParamsByBot.set(alias, { [bot.cliType]: cloneCliParamsPayload(cliParams) });
     if (!this.isLocalAdminSession()) {
       this.botOwners.set(alias, accountId);

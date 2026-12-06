@@ -722,7 +722,6 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         ],
         points: [
           "远程工作区上的 Antigravity 暂不支持集群。",
-          "DeepSeek Harness 的集群限于本地 CLI 模式。",
         ],
         shot: "team",
         alt: "聊天窗口里的集群编组面板",
@@ -863,7 +862,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         ],
         points: [
           "远程主机需要 SSH 和 SFTP。",
-          "DeepSeek Harness 只支持本地工作区。",
+          "五种 CLI 都可用于远程工作区。",
         ],
         shot: "form",
         hotspot: "location",

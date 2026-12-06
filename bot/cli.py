@@ -17,6 +17,7 @@ from bot.cli_params import (
     CliParamsConfig,
     build_cli_args_from_config,
     build_codex_project_trust_config_arg,
+    deepseek_permission_mode,
     get_cli_output_limits,
 )
 from bot.platform.executables import build_executable_invocation
@@ -1005,11 +1006,7 @@ def build_cli_command(
         if params.get("disable_prompts"):
             env["CLAUDE_CODE_DISABLE_PROMPTS"] = "1"
     elif kind == "deepseek":
-        permission_mode = str(
-            params_config.get_param("deepseek", "permission_mode", "workspace-write")
-            or "workspace-write"
-        ).strip()
-        env["DSH_PERMISSION_MODE"] = permission_mode or "workspace-write"
+        env["DSH_PERMISSION_MODE"] = deepseek_permission_mode(params_config.get_params("deepseek"))
     return cmd, use_stdin
 
 

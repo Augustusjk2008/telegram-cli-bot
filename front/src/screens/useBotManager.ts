@@ -127,7 +127,7 @@ export function useBotManager({
         alias: draft.alias.trim(),
         cliPath: normalizePathInput(draft.cliPath),
         workingDir: draft.remoteWorkspace ? undefined : normalizePathInput(draft.workingDir),
-        bypassApprovalAndSandbox: draft.cliType !== "deepseek" ? Boolean(draft.bypassApprovalAndSandbox) : false,
+        bypassApprovalAndSandbox: Boolean(draft.bypassApprovalAndSandbox),
       });
       setNotice("智能体已创建");
       await loadBots();

@@ -8649,7 +8649,7 @@ export class RealWebBotClient implements WebBotClient {
         ...(input.remoteWorkspace ? {
           remote_workspace: { connection_id: input.remoteWorkspace.connectionId, root: input.remoteWorkspace.root },
         } : { working_dir: input.workingDir }),
-        bypass_approval_and_sandbox: input.cliType !== "deepseek" && Boolean(input.bypassApprovalAndSandbox),
+        bypass_approval_and_sandbox: Boolean(input.bypassApprovalAndSandbox),
       }),
     });
     return mapBotSummary(data.bot, Boolean(data.bot.is_processing));

@@ -124,12 +124,11 @@ DEFAULT_ANTIGRAVITY_PARAMS = {
     "extra_args": [],
 }
 
-DEEPSEEK_PERMISSION_MODES = ["read-only", "workspace-write", "danger-full-access"]
 DEFAULT_DEEPSEEK_PARAMS = {
     "provider": None,
     "model": None,
     "reasoning_effort": None,
-    "permission_mode": "workspace-write",
+    "yolo": False,                   # DSH_PERMISSION_MODE=danger-full-access, otherwise read-only
     "extra_args": [],
 }
 DEEPSEEK_MODEL_OPTIONS = ["none", "deepseek-flash", "deepseek-v4-pro"]
@@ -163,11 +162,7 @@ PARAM_SCHEMA_MAP = {
             "nullable": True,
             "enum": DEEPSEEK_REASONING_EFFORT_OPTIONS,
         },
-        "permission_mode": {
-            "type": "string",
-            "description": "权限模式",
-            "enum": DEEPSEEK_PERMISSION_MODES,
-        },
+        "yolo": {"type": "boolean", "description": "跳过权限确认"},
         "extra_args": {
             "type": "string_list",
             "description": "Harness 配置覆盖，仅支持 --patch <文件路径>",
@@ -248,6 +243,8 @@ class CliParamsConfig:
         for cli_type in SUPPORTED_CLI_TYPES:
             cli_data = data.get(cli_type)
             if isinstance(cli_data, dict):
+                if cli_type == "deepseek":
+                    cli_data = _migrate_deepseek_permission_mode(cli_data)
                 # 合并配置，保留默认值中不存在的键
                 default = config.get_params(cli_type)
                 default.update(cli_data)
@@ -373,6 +370,24 @@ def normalize_deepseek_selection(
     }
 
 
+def deepseek_permission_mode(params: Mapping[str, Any]) -> str:
+    """Map the shared skip-permission flag onto the Harness sandbox mode."""
+    return "danger-full-access" if params.get("yolo") else "read-only"
+
+
+def _migrate_deepseek_permission_mode(params: Mapping[str, Any]) -> Dict[str, Any]:
+    """Load a saved three-way ``permission_mode`` as the shared ``yolo`` flag.
+
+    Only ``danger-full-access`` keeps full access; ``workspace-write`` and
+    ``read-only`` both become read-only, which is what an unchecked box means.
+    """
+    migrated = dict(params)
+    legacy = migrated.pop("permission_mode", None)
+    if legacy is not None and "yolo" not in migrated:
+        migrated["yolo"] = str(legacy).strip().lower() == "danger-full-access"
+    return migrated
+
+
 def normalize_deepseek_params(params: Mapping[str, Any]) -> Dict[str, Any]:
     """Return normalized DeepSeek selection fields without dropping other options."""
     normalized = dict(params)
@@ -414,8 +429,6 @@ def clamp_unsafe_cli_params(params_config: CliParamsConfig, *, allow_unsafe_cli:
             if isinstance(params, dict):
                 params["yolo"] = False
                 params["extra_args"] = _filter_unsafe_extra_args(cli_type, params.get("extra_args", []))
-                if cli_type == "deepseek" and params.get("permission_mode") == "danger-full-access":
-                    params["permission_mode"] = "workspace-write"
     return CliParamsConfig.from_dict(data)
 
 
@@ -868,7 +881,7 @@ def get_params_help(cli_type: str) -> str:
     """获取指定 CLI 类型的参数说明"""
 
     help_texts = {
-        "deepseek": "DeepSeek Harness 支持模型、思考深度和权限模式选择；headless 模式需要 danger-full-access 才能免审批运行 pwsh。extra_args 仅支持 --patch <文件路径>。",
+        "deepseek": "DeepSeek Harness 支持模型和思考深度选择；yolo（跳过权限确认）开启时以 danger-full-access 运行，关闭时为 read-only：本地只读，tcb-remote 等 MCP 工具仍可调用。extra_args 仅支持 --patch <文件路径>。",
         "claude": """
 <b>Claude CLI 可配置参数:</b>
 

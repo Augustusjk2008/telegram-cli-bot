@@ -101,7 +101,6 @@ export function AgentCreateForm({
   }, [canRunUnsafeCli, draft.bypassApprovalAndSandbox]);
 
   const alias = draft.alias.trim();
-  const isDeepSeek = draft.cliType === "deepseek";
   const missing = [
     !alias && "别名",
     remoteCreate && !draft.remoteWorkspace && "远程工作目录",
@@ -116,7 +115,6 @@ export function AgentCreateForm({
       ...prev,
       cliType,
       cliPath: buildCreateDraft(cliType, bots).cliPath,
-      ...(cliType === "deepseek" ? { bypassApprovalAndSandbox: false } : {}),
     }));
   }
 
@@ -217,30 +215,28 @@ export function AgentCreateForm({
                   />
                   <p className="am-create-hint">命令名或可执行文件的完整路径；留空使用默认命令 {defaultCliPathForType(draft.cliType)}</p>
                 </div>
-                {!isDeepSeek ? (
-                  <label className="am-create-toggle" data-locked={canRunUnsafeCli ? undefined : "true"}>
-                    <span aria-hidden="true" className="am-create-toggle-icon">
-                      <ShieldAlert className="h-4 w-4" />
+                <label className="am-create-toggle" data-locked={canRunUnsafeCli ? undefined : "true"}>
+                  <span aria-hidden="true" className="am-create-toggle-icon">
+                    <ShieldAlert className="h-4 w-4" />
+                  </span>
+                  <span className="am-create-toggle-copy">
+                    <span className="am-create-toggle-title">默认绕过审批和沙箱</span>
+                    <span className="am-create-hint">
+                      {canRunUnsafeCli ? "仅建议在可信工作区开启" : "当前账号无权开启此项"}
                     </span>
-                    <span className="am-create-toggle-copy">
-                      <span className="am-create-toggle-title">默认绕过审批和沙箱</span>
-                      <span className="am-create-hint">
-                        {canRunUnsafeCli ? "仅建议在可信工作区开启" : "当前账号无权开启此项"}
-                      </span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      aria-label="新智能体默认绕过审批和沙箱"
-                      checked={canRunUnsafeCli ? Boolean(draft.bypassApprovalAndSandbox) : false}
-                      onChange={(event) => setDraft((prev) => ({
-                        ...prev,
-                        bypassApprovalAndSandbox: canRunUnsafeCli ? event.target.checked : false,
-                      }))}
-                      disabled={!canRunUnsafeCli}
-                      className="settings-switch"
-                    />
-                  </label>
-                ) : null}
+                  </span>
+                  <input
+                    type="checkbox"
+                    aria-label="新智能体默认绕过审批和沙箱"
+                    checked={canRunUnsafeCli ? Boolean(draft.bypassApprovalAndSandbox) : false}
+                    onChange={(event) => setDraft((prev) => ({
+                      ...prev,
+                      bypassApprovalAndSandbox: canRunUnsafeCli ? event.target.checked : false,
+                    }))}
+                    disabled={!canRunUnsafeCli}
+                    className="settings-switch"
+                  />
+                </label>
               </>
           </section>
         </div>

@@ -1309,10 +1309,10 @@ async def test_deepseek_stream_publishes_context_pressure_with_turn_usage(usage_
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("allow_unsafe_cli", "expected_mode"),
-    [(False, "workspace-write"), (True, "danger-full-access")],
+    [(False, "read-only"), (True, "danger-full-access")],
 )
-async def test_deepseek_stream_applies_permission_mode(usage_manager, monkeypatch, allow_unsafe_cli, expected_mode):
-    usage_manager.main_profile.cli_params.set_param("deepseek", "permission_mode", "danger-full-access")
+async def test_deepseek_stream_applies_skip_permission_flag(usage_manager, monkeypatch, allow_unsafe_cli, expected_mode):
+    usage_manager.main_profile.cli_params.set_param("deepseek", "yolo", True)
     observed = _patch_deepseek_runtime(
         usage_manager,
         monkeypatch,
