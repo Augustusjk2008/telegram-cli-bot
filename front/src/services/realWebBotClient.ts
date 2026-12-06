@@ -10,6 +10,7 @@ import {
 import { appendFileLocation } from "../utils/fileLinks";
 import { buildWsUrl, withApiBase } from "../utils/publicBase";
 import { ChatStreamIncompleteError } from "./chatStreamError";
+import { UploadedChatImages } from "./chatAttachmentImages";
 import type {
   ThemeLibrary,
   ThemeCreateInput,
@@ -5013,6 +5014,7 @@ export class RealWebBotClient implements WebBotClient {
   }
 
   private token = "";
+  private readonly uploadedChatImages = new UploadedChatImages();
   private notificationPresence: NotificationPresenceUpdate | null = null;
   private notificationPresenceSenders = new Set<(presence: NotificationPresenceUpdate) => void>();
   private chatSyncListeners = new Set<(event: ChatSyncEvent) => void>();
@@ -5514,6 +5516,7 @@ export class RealWebBotClient implements WebBotClient {
       });
     } finally {
       this.token = "";
+      this.uploadedChatImages.clear();
     }
   }
 
@@ -7816,7 +7819,9 @@ export class RealWebBotClient implements WebBotClient {
       onProgress,
       signal,
     );
-    return mapChatAttachmentUploadResult(data);
+    const result = mapChatAttachmentUploadResult(data);
+    await this.uploadedChatImages.remember(botAlias, result, file);
+    return result;
   }
 
   async deleteChatAttachment(botAlias: string, savedPath: string): Promise<ChatAttachmentDeleteResult> {
@@ -7832,10 +7837,15 @@ export class RealWebBotClient implements WebBotClient {
         }),
       },
     );
+    this.uploadedChatImages.forget(botAlias, savedPath);
     return mapChatAttachmentDeleteResult(data);
   }
 
   async getChatAttachmentImage(botAlias: string, savedPath: string, signal?: AbortSignal): Promise<Blob> {
+    const uploaded = this.uploadedChatImages.get(botAlias, savedPath);
+    if (uploaded) {
+      return uploaded;
+    }
     const params = new URLSearchParams({ saved_path: savedPath });
     const response = await fetch(
       withApiBase(`/api/bots/${encodeURIComponent(botAlias)}/chat/attachments/image?${params.toString()}`),

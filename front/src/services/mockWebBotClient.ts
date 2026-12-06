@@ -1,4 +1,5 @@
 import { bindChatSession } from "./chatSessionClient";
+import { UploadedChatImages } from "./chatAttachmentImages";
 import themeCatalog from "../../../bot/web/theme_catalog.json";
 import themePresets from "../../../bot/web/theme_presets.json";
 import { DEFAULT_CHAT_TRANSLATION_CONFIG } from "../utils/chatTranslation";
@@ -2206,6 +2207,7 @@ export class MockWebBotClient implements WebBotClient {
   private readonly chatRuns = new Map<string, Map<string, AbortController>>();
   private readonly chatQueues = new Map<string, ChatQueueState>();
   private readonly chatSyncListeners = new Set<(event: ChatSyncEvent) => void>();
+  private readonly uploadedChatImages = new UploadedChatImages();
   private chatSessionId = "main";
   private selectedCliType: CliType | null = null;
   private chatMessages = mockChatMessages;
@@ -7138,14 +7140,17 @@ export class MockWebBotClient implements WebBotClient {
     signal?.throwIfAborted();
     emitMockUploadProgress(file, onProgress);
     const filename = file.name || "attachment.bin";
-    return {
+    const result = {
       filename,
       savedPath: `C:\\Users\\demo\\.tcb\\chat-attachments\\${botAlias}\\1001\\${filename}`,
       size: file.size,
     };
+    await this.uploadedChatImages.remember(botAlias, result, file);
+    return result;
   }
 
-  async deleteChatAttachment(_botAlias: string, savedPath: string): Promise<ChatAttachmentDeleteResult> {
+  async deleteChatAttachment(botAlias: string, savedPath: string): Promise<ChatAttachmentDeleteResult> {
+    this.uploadedChatImages.forget(botAlias, savedPath);
     const segments = savedPath.split(/[\\/]+/).filter(Boolean);
     return {
       filename: segments[segments.length - 1] || savedPath,
@@ -7155,8 +7160,12 @@ export class MockWebBotClient implements WebBotClient {
     };
   }
 
-  async getChatAttachmentImage(_botAlias: string, savedPath: string, signal?: AbortSignal): Promise<Blob> {
+  async getChatAttachmentImage(botAlias: string, savedPath: string, signal?: AbortSignal): Promise<Blob> {
     signal?.throwIfAborted();
+    const uploaded = this.uploadedChatImages.get(botAlias, savedPath);
+    if (uploaded) {
+      return uploaded;
+    }
     const filename = savedPath.split(/[\\/]+/).filter(Boolean).pop() || "image";
     const label = filename.replace(/[<>&"']/g, "");
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">`

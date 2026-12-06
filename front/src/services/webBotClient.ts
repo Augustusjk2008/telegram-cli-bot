@@ -435,7 +435,10 @@ export interface WebBotClient {
     signal?: AbortSignal,
   ): Promise<ChatAttachmentUploadResult>;
   deleteChatAttachment(botAlias: string, savedPath: string): Promise<ChatAttachmentDeleteResult>;
-  /** Reads an uploaded raster image attachment for thumbnails and the enlarged view. */
+  /**
+   * Reads an uploaded raster image attachment for thumbnails and the enlarged view.
+   * Images this client uploaded come from its own copy, without downloading them from the host.
+   */
   getChatAttachmentImage(botAlias: string, savedPath: string, signal?: AbortSignal): Promise<Blob>;
   uploadFile(
     botAlias: string,

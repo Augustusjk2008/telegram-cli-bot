@@ -238,6 +238,38 @@ describe("RealWebBotClient", () => {
     expect(FakeUploadXhr.instances[2].aborted).toBe(true);
   });
 
+  test("chat images this client uploaded are shown from its copy until deleted or logged out", async () => {
+    FakeUploadXhr.instances = [];
+    vi.stubGlobal("XMLHttpRequest", FakeUploadXhr);
+    const client = new RealWebBotClient();
+    const upload = async (name: string) => {
+      const savedPath = `C:\\attachments\\${name}`;
+      const pending = client.uploadChatAttachment("main", new File(["png!"], name));
+      FakeUploadXhr.instances.at(-1)?.respond(200, { ok: true, data: { filename: name, saved_path: savedPath, size: 4 } });
+      await pending;
+      return savedPath;
+    };
+    const deleted = await upload("deleted.png");
+    const kept = await upload("kept.png");
+
+    const image = await client.getChatAttachmentImage("main", deleted);
+    expect(image.type).toBe("image/png");
+    expect(await image.text()).toBe("png!");
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValueOnce(jsonOk({ filename: "deleted.png", saved_path: deleted, existed: true, deleted: true }));
+    await client.deleteChatAttachment("main", deleted);
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 404 });
+    await expect(client.getChatAttachmentImage("main", deleted)).rejects.toMatchObject({ status: 404 });
+
+    await expect(client.getChatAttachmentImage("main", kept)).resolves.toBeInstanceOf(Blob);
+    fetchMock.mockResolvedValueOnce(jsonOk({}));
+    await client.logout();
+    fetchMock.mockResolvedValueOnce({ ok: true, blob: async () => new Blob(["host"]) });
+    expect(await (await client.getChatAttachmentImage("main", kept)).text()).toBe("host");
+    expect(new URL(fetchMock.mock.calls.at(-1)?.[0], window.location.origin).searchParams.get("saved_path")).toBe(kept);
+  });
+
   test("update apply conflicts retain the API error and never replay the mutation", async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 409, json: async () => ({ ok: false, error: { code: "revision_conflict", message: "任务已变化" } }) });
     await expect(new RealWebBotClient().applyUpdateJob("job", 1)).rejects.toMatchObject({ status: 409, code: "revision_conflict", message: "任务已变化" });

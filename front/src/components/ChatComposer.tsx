@@ -4,7 +4,8 @@ import { ChevronDown, LoaderCircle, Paperclip, Plus, Send, Settings, Square, Tra
 import type { DeepSeekProviderOption, FileUploadProgress, PromptPreset } from "../services/types";
 import { formatTransferDetail } from "../utils/transferProgress";
 import { TransferProgressBar } from "./TransferProgressBar";
-import { ChatAttachmentImageTile, isChatAttachmentImagePath } from "./ChatAttachmentImage";
+import { ChatAttachmentImageTile } from "./ChatAttachmentImage";
+import { isChatAttachmentImagePath } from "../services/chatAttachmentImages";
 
 export type ChatComposerModelOption = {
   value: string;

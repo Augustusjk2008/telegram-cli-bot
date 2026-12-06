@@ -8,13 +8,6 @@ export type ChatAttachmentImageLoader = (savedPath: string, signal: AbortSignal)
 
 export const ChatAttachmentImageContext = createContext<ChatAttachmentImageLoader | null>(null);
 
-// Matches the raster formats the host serves from /chat/attachments/image.
-const CHAT_ATTACHMENT_IMAGE_RE = /\.(?:png|jpe?g|gif|webp|bmp|avif)$/i;
-
-export function isChatAttachmentImagePath(path: string) {
-  return CHAT_ATTACHMENT_IMAGE_RE.test(path.trim());
-}
-
 type ImageState = { status: "loading" | "failed"; url?: undefined } | { status: "ready"; url: string };
 
 function useChatAttachmentImageUrl(loader: ChatAttachmentImageLoader | null, savedPath: string): ImageState {
