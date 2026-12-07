@@ -5452,6 +5452,15 @@ export class MockWebBotClient implements WebBotClient {
     return pending;
   }
 
+  async skipInputTranslation(botAlias: string, messageId: string, options: AgentScopedOptions = {}): Promise<{ skipped: boolean }> {
+    const item = this.getAgentMessages(botAlias, options.agentId || "main").find((message) => message.id === messageId);
+    if (item?.role !== "user" || item.translation?.status !== "pending") {
+      return { skipped: false };
+    }
+    item.translation = { ...item.translation, status: "failed", text: undefined, error: "user_skipped" };
+    return { skipped: true };
+  }
+
   async getMessageTrace(botAlias: string, messageId: string, options: AgentScopedOptions = {}): Promise<ChatTraceDetails> {
     // Only scripted turns (mocks/chatScript.ts) store a trace; every other message has none.
     const meta = this.getAgentMessages(botAlias, options.agentId).find((message) => message.id === messageId)?.meta;

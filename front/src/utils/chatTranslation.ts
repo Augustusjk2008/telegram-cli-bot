@@ -24,6 +24,7 @@ export const TRANSLATION_FAILURE_REASONS: Record<string, string> = {
   translation_skipped: "翻译模型跳过了本次翻译",
   translation_failed: "翻译模型报告翻译失败",
   cancelled: "翻译已取消",
+  user_skipped: "已跳过翻译，按原文发送",
   interrupted: "翻译任务已中断",
   service_closed: "翻译服务已关闭",
   invalid_config: "翻译服务配置不完整或无效",

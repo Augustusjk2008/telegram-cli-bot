@@ -124,7 +124,8 @@ from bot.model_pricing import estimate_usage_cost
 from bot.models import AgentProfile, BotProfile, EXECUTION_MODE_CLI, UserSession
 from .chat_translation import (
     ChatInputCancelled, cancel_input_preparation, check_chat_stopped,
-    input_is_preparing, input_translation_pending, prepare_chat_input, submit_answer_translation, translate_chat_input,
+    input_is_preparing, input_translation_pending, prepare_chat_input, skip_pending_input_translation,
+    submit_answer_translation, translate_chat_input,
     translation_snapshot,
 )
 from bot.scheduler import notify_bot_removed as notify_scheduler_bot_removed
@@ -3864,6 +3865,22 @@ async def kill_user_process(
             session._control_stop_task = stop_task
             session._control_stop_snapshot = snapshot
     return await _await_cancel_safe_lifecycle_io(stop_task)
+
+
+@with_chat_target
+async def skip_user_input_translation(
+    manager: MultiBotManager,
+    alias: str,
+    user_id: int,
+    agent_id: str = "main",
+    *,
+    message_id: str = "",
+    target: ChatTarget | None = None,
+) -> dict[str, Any]:
+    """Stop waiting for the pending prompt translation and run the turn with the original text."""
+    user_id = chat_session_user_id(user_id)
+    _profile, _agent, session = target or get_chat_session_for_alias(manager, alias, user_id, agent_id)
+    return {"skipped": skip_pending_input_translation(session, message_id=str(message_id or "").strip())}
 
 
 def _build_cli_env(cli_type: str) -> dict[str, str]:

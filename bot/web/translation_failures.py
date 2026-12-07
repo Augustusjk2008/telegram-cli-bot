@@ -24,7 +24,7 @@ MAX_RECORDS = 5000
 
 _NON_PROVIDER_ERRORS = frozenset({
     "translation_skipped", "invalid_config", "empty_source", "service_closed",
-    "cancelled", "cli_not_found", "invalid_cli_config",
+    "cancelled", "user_skipped", "cli_not_found", "invalid_cli_config",
 })
 
 _SCHEMA_SQL = """

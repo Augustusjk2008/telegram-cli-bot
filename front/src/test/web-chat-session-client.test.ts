@@ -164,6 +164,7 @@ describe("named Web chat client", () => {
       ["DELETE", "/chat/queue?id=cq%2F1", (c) => c.cancelQueuedChatMessage("bot", "cq/1")],
       ["POST", "/chat/queue/retry", (c) => c.retryQueuedChatMessage("bot", "cq_1")],
       ["POST", "/plans/execute", (c) => c.executePlan("bot", { content: "plan" })],
+      ["POST", "/chat/translation/skip", (c) => c.skipInputTranslation("bot", "m_1")],
       ["POST", "/kill", (c) => c.killTask("bot")],
     ];
     for (const [method, suffix, run] of requests) {

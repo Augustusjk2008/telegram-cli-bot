@@ -267,6 +267,7 @@ from .api_service import (
     get_processing_sessions,
     get_working_directory,
     kill_user_process,
+    skip_user_input_translation,
     list_bots,
     list_archived_bots,
     list_agents,
@@ -3978,6 +3979,23 @@ class WebApiServer:
                 self._chat_user_id(auth),
                 **scope,
                 execution_mode=execution_mode,
+            ),
+        })
+
+    async def post_chat_translation_skip(self, request: web.Request) -> web.Response:
+        auth = await self._with_capability(request, CAP_CHAT_SEND)
+        alias = self._manager_alias(request)
+        body = await self._optional_chat_body(request)
+        scope = await self._chat_request_scope(request, alias, auth, body)
+        message_id = body.get("message_id", body.get("messageId"))
+        return _json({
+            "ok": True,
+            "data": await skip_user_input_translation(
+                self.manager,
+                alias,
+                self._chat_user_id(auth),
+                **scope,
+                message_id=message_id if isinstance(message_id, str) else "",
             ),
         })
 

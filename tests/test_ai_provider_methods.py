@@ -215,3 +215,47 @@ def test_git_commit_method_round_trips_with_legacy_cli_fields():
     assert config.method == "llm"
     assert GitCommitMessageCliConfig.from_dict(config.to_dict()).method == "llm"
     assert GitCommitMessageCliConfig.from_dict(config.to_dict()).timeout_seconds == 1800
+
+
+@pytest.mark.asyncio
+async def test_skipping_pending_input_translation_runs_the_turn_with_the_original_text(monkeypatch):
+    import threading
+
+    started = asyncio.Event()
+
+    class _HangingService:
+        async def translate(self, *_args, **_kwargs):
+            started.set()
+            await asyncio.Event().wait()
+
+    class _History:
+        def __init__(self):
+            self.updates = []
+
+        def update_message_translation(self, message_id, **kwargs):
+            self.updates.append((message_id, kwargs))
+            return True
+
+    monkeypatch.setattr(chat_translation, "get_translation_service", lambda: _HangingService())
+    session = SimpleNamespace(_lock=threading.Lock(), stop_requested=False)
+    history = _History()
+    config = TranslationConfig(
+        base_url="https://example.invalid", api_key="fixture", model="fixture", translate_user_enabled=True,
+    )
+    prepare = asyncio.create_task(chat_translation.prepare_chat_input(
+        text="//status 你好", session=session, history=history,
+        turn=SimpleNamespace(user_message_id="msg_user"), config=config,
+    ))
+    await asyncio.wait_for(started.wait(), 5)
+
+    assert chat_translation.skip_pending_input_translation(session, message_id="msg_other") is False
+    assert chat_translation.skip_pending_input_translation(session, message_id="msg_user") is True
+    execution_text, translation = await asyncio.wait_for(prepare, 5)
+
+    assert execution_text == "/status 你好"
+    assert (translation["status"], translation["error"]) == ("failed", "user_skipped")
+    assert history.updates[-1] == ("msg_user", {
+        "source_digest": translation["source_digest"], "translation": translation, "agent_input_text": "/status 你好",
+    })
+    assert not chat_translation.input_is_preparing(session)
+    assert chat_translation.skip_pending_input_translation(session) is False

@@ -324,6 +324,8 @@ export interface WebBotClient {
   listMessages(botAlias: string, options?: AgentScopedOptions): Promise<HistorySnapshotResult>;
   listMessageDelta(botAlias: string, afterId: string, limit?: number, options?: HistoryDeltaOptions): Promise<HistoryDeltaResult>;
   retryAnswerTranslation(botAlias: string, messageId: string, options?: AgentScopedOptions): Promise<ChatTranslation>;
+  /** Stops waiting for the pending prompt translation of `messageId` so the turn runs with the original text. */
+  skipInputTranslation(botAlias: string, messageId: string, options?: AgentScopedOptions): Promise<{ skipped: boolean }>;
   getMessageTrace(botAlias: string, messageId: string, options?: ChatTraceRequestOptions): Promise<ChatTraceDetails>;
   /** Reads one full trace event whose summary or payload arrived as a capped preview. */
   getMessageTraceEvent?(

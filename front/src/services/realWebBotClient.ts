@@ -7913,6 +7913,15 @@ export class RealWebBotClient implements WebBotClient {
     });
   }
 
+  async skipInputTranslation(botAlias: string, messageId: string, options: AgentScopedOptions = {}): Promise<{ skipped: boolean }> {
+    const data = await this.requestJson<{ skipped?: boolean }>(`${this.chatBasePath(botAlias)}/chat/translation/skip`, {
+      method: "POST",
+      headers: this.headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ ...scopedRequestBody(options), message_id: messageId }),
+    });
+    return { skipped: data.skipped === true };
+  }
+
   async killTask(botAlias: string, options: AgentScopedOptions = {}) {
     return this.requestJson<{ killed: boolean; message: string }>(`${this.chatBasePath(botAlias)}/kill`, {
       method: "POST",

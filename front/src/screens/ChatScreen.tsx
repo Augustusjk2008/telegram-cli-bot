@@ -1265,6 +1265,7 @@ type ChatMessageRowProps = {
   onFileLinkClick: (href: string) => void;
   onTranslationViewChange: (id: string, view: "original" | "translated") => void;
   onRetryAnswerTranslation: (id: string) => Promise<void>;
+  onSkipInputTranslation?: (id: string) => Promise<void>;
   onCopyFinalAnswer: (text: string) => boolean | void | Promise<boolean | void>;
   onContinueFinalAnswer?: () => void;
   onFastForward?: (message: ChatMessage) => void;
@@ -1295,6 +1296,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   onCopyFinalAnswer,
   onTranslationViewChange,
   onRetryAnswerTranslation,
+  onSkipInputTranslation,
   onContinueFinalAnswer,
   onFastForward,
   onToggleFavoriteAnswer,
@@ -1328,7 +1330,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
       questionCopyFeedbackTimerRef.current = null;
     }, 2000);
   };
-  const translationControl = <ChatTranslationControl item={item} onChange={(view) => onTranslationViewChange(item.id, view)} onRetry={() => onRetryAnswerTranslation(item.id)} />;
+  const translationControl = <ChatTranslationControl item={item} onChange={(view) => onTranslationViewChange(item.id, view)} onRetry={() => onRetryAnswerTranslation(item.id)} onSkip={onSkipInputTranslation ? () => onSkipInputTranslation(item.id) : undefined} />;
   const handleLoadMessageTrace = useCallback(() => {
     onLoadMessageTrace(item.id);
   }, [item.id, onLoadMessageTrace]);
@@ -1630,6 +1632,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
   handleFileLinkClick: (href: string) => void;
   handleTranslationViewChange: (id: string, view: "original" | "translated") => void;
   handleRetryAnswerTranslation: (id: string) => Promise<void>;
+  handleSkipInputTranslation?: (id: string) => Promise<void>;
   handleCopyFinalAnswer: (text: string) => boolean | void | Promise<boolean | void>;
   handleContinueFinalAnswer: () => void;
   handleFastForward: (message: ChatMessage) => void;
@@ -1656,6 +1659,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
   handleCopyFinalAnswer,
   handleTranslationViewChange,
   handleRetryAnswerTranslation,
+  handleSkipInputTranslation,
   handleContinueFinalAnswer,
   handleFastForward,
   handleToggleFavoriteAnswer,
@@ -1687,6 +1691,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
         onCopyFinalAnswer={handleCopyFinalAnswer}
         onTranslationViewChange={handleTranslationViewChange}
         onRetryAnswerTranslation={handleRetryAnswerTranslation}
+        onSkipInputTranslation={handleSkipInputTranslation}
         onContinueFinalAnswer={handleContinueFinalAnswer}
         onFastForward={handleFastForward}
         onToggleFavoriteAnswer={handleToggleFavoriteAnswer}
@@ -1721,6 +1726,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
     handleCopyFinalAnswer,
     handleTranslationViewChange,
     handleRetryAnswerTranslation,
+    handleSkipInputTranslation,
     handleDeleteAttachment,
     handleExecutePlan,
     handleFileLinkClick,
@@ -3440,6 +3446,24 @@ function ChatScreenView({
       )));
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "重试翻译失败");
+    }
+  }, [client, botAlias, activeAgentId, executionMode]);
+
+  const handleSkipInputTranslation = useCallback(async (id: string) => {
+    try {
+      const { skipped } = await client.skipInputTranslation(botAlias, id, {
+        agentId: activeAgentId,
+        executionMode,
+      });
+      if (skipped) {
+        setItems((current) => updateMessageById(current, id, (item) => (
+          item.translation?.status === "pending"
+            ? { ...item, translation: { ...item.translation, status: "failed", text: undefined, error: "user_skipped" } }
+            : item
+        )));
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "跳过翻译失败");
     }
   }, [client, botAlias, activeAgentId, executionMode]);
 
@@ -5582,6 +5606,7 @@ function ChatScreenView({
       handleCopyFinalAnswer={handleCopyFinalAnswer}
       handleTranslationViewChange={handleTranslationViewChange}
       handleRetryAnswerTranslation={handleRetryAnswerTranslation}
+      handleSkipInputTranslation={isStreaming && !readOnly ? handleSkipInputTranslation : undefined}
       handleContinueFinalAnswer={handleContinueFinalAnswer}
       handleFastForward={handleOpenEndlessMode}
       handleToggleFavoriteAnswer={handleToggleFavoriteAnswer}
