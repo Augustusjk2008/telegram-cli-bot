@@ -18,10 +18,17 @@ from bot.cli_params import (
 from bot.config import CLI_MODEL_OPTIONS
 from bot.models import BotProfile, GitCommitMessageCliConfig
 from bot.prompts import render_prompt
-from bot.web.openai_compatible_client import OpenAICompatibleClient
+from bot.web.openai_compatible_client import OpenAICompatibleClient, OpenAICompatibleClientError
+from bot.web.structured_reply import StructuredReplyError, load_json_object_reply
 
 DIFF_CHAR_LIMIT = 40 * 1024
-COMMIT_MESSAGE_RE = re.compile(r"<COMMIT_MESSAGE>\s*(.*?)\s*</COMMIT_MESSAGE>", re.S)
+COMMIT_TYPES = frozenset({
+    "feat", "fix", "docs", "style", "refactor", "perf", "test", "build", "ci", "chore", "revert",
+})
+COMMIT_SUBJECT_MAX_CHARS = 100
+COMMIT_BODY_MAX_BULLETS = 5
+_COMMIT_REPLY_KEYS = frozenset({"type", "scope", "subject", "body"})
+_COMMIT_SCOPE_RE = re.compile(r"[A-Za-z0-9._/-]*")
 DIFF_SECTION_RE = re.compile(r"(?m)^diff --git ")
 DIFF_SECTION_MIN_CHARS = 160
 
@@ -95,20 +102,31 @@ async def run_llm_commit_message(*, prompt_text: str, config: Any, timeout_secon
     if not getattr(config, "llm_configured", False):
         raise ValueError("未配置可用的 LLM API，请先在聊天翻译设置中填写 Base URL、API Key 和模型")
     client = OpenAICompatibleClient()
-    try:
-        raw = await client.post_chat_completion(
+    body: dict[str, Any] = {
+        "model": config.model,
+        "reasoning_effort": config.reasoning_effort,
+        "stream": False,
+        "messages": [
+            {"role": "user", "content": prompt_text},
+        ],
+    }
+
+    async def post(request_body: dict[str, Any]) -> Any:
+        return await client.post_chat_completion(
             base_url=config.base_url,
             api_key=config.api_key,
-            body={
-                "model": config.model,
-                "reasoning_effort": config.reasoning_effort,
-                "stream": False,
-                "messages": [
-                    {"role": "user", "content": prompt_text},
-                ],
-            },
+            body=request_body,
             timeout_seconds=timeout_seconds if timeout_seconds is not None else config.request_timeout_seconds,
         )
+
+    try:
+        try:
+            raw = await post({**body, "response_format": {"type": "json_object"}})
+        except OpenAICompatibleClientError as exc:
+            # Providers without JSON mode reject the field; the prompt still requires JSON.
+            if exc.status not in (400, 422):
+                raise
+            raw = await post(body)
     finally:
         await client.close()
     text = _extract_chat_completion_text(raw)
@@ -195,13 +213,51 @@ def truncate_diff_text(text: str, *, limit: int = DIFF_CHAR_LIMIT) -> tuple[str,
     return result[:limit].rstrip() + "\n\n...[truncated]", True
 
 
-def extract_commit_message(text: str) -> str:
-    match = COMMIT_MESSAGE_RE.search(str(text or ""))
-    if not match:
-        return ""
-    value = match.group(1)
-    value = value.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")
-    return value.strip()
+class CommitMessageFormatError(ValueError):
+    """The generated reply does not follow the commit message JSON format."""
+
+
+def _single_line(value: Any, field_name: str) -> str:
+    if not isinstance(value, str):
+        raise CommitMessageFormatError(f"{field_name} 必须是文本")
+    text = value.strip()
+    if "\n" in text or "\r" in text:
+        raise CommitMessageFormatError(f"{field_name} 必须是单行文本")
+    return text
+
+
+def parse_commit_message_reply(raw: str) -> str:
+    """Build the commit message from a reply that must follow the JSON format in the prompt."""
+    try:
+        data = load_json_object_reply(raw, keys=_COMMIT_REPLY_KEYS)
+    except StructuredReplyError as exc:
+        raise CommitMessageFormatError(str(exc)) from None
+    commit_type = data["type"]
+    if commit_type not in COMMIT_TYPES:
+        raise CommitMessageFormatError("type 不是允许的提交类型")
+    scope = _single_line(data["scope"], "scope")
+    if not _COMMIT_SCOPE_RE.fullmatch(scope):
+        raise CommitMessageFormatError("scope 只能包含字母、数字、.、_、/ 和 -")
+    subject = _single_line(data["subject"], "subject")
+    if not subject:
+        raise CommitMessageFormatError("subject 不能为空")
+    if len(subject) > COMMIT_SUBJECT_MAX_CHARS:
+        raise CommitMessageFormatError(f"subject 超过 {COMMIT_SUBJECT_MAX_CHARS} 个字符")
+    body = data["body"]
+    if not isinstance(body, list) or len(body) > COMMIT_BODY_MAX_BULLETS:
+        raise CommitMessageFormatError(f"body 必须是最多 {COMMIT_BODY_MAX_BULLETS} 条的列表")
+    bullets = []
+    for item in body:
+        bullet = _single_line(item, "body 条目")
+        if bullet.startswith(("- ", "* ")):
+            bullet = bullet[2:].strip()
+        if not bullet:
+            raise CommitMessageFormatError("body 条目不能为空")
+        bullets.append(bullet)
+    header = f"{commit_type}({scope}): {subject}" if scope else f"{commit_type}: {subject}"
+    if not bullets:
+        return header
+    return header + "\n\n" + "\n".join(f"- {bullet}" for bullet in bullets)
 
 
 def _apply_cli_model_options(schema: dict[str, Any], cli_type: str) -> dict[str, Any]:

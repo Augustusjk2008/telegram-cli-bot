@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from bot.models import BotProfile, GitCommitMessageCliConfig
-from bot.web.git_commit_message import extract_commit_message, run_llm_commit_message
+from bot.web.git_commit_message import parse_commit_message_reply, run_llm_commit_message
 from bot.web import git_service
 from bot.web.api_common import WebApiError
 from bot.web.translation_config import TranslationConfig, TranslationConfigError, TranslationConfigStore
@@ -129,7 +129,8 @@ async def test_git_commit_message_can_use_llm_method(monkeypatch):
         async def post_chat_completion(self, **kwargs):
             assert kwargs["body"]["model"] == "commit-model"
             observed["timeout_seconds"] = kwargs["timeout_seconds"]
-            return {"choices": [{"message": {"content": "<COMMIT_MESSAGE>\nfeat: test\n</COMMIT_MESSAGE>"}}]}
+            observed["response_format"] = kwargs["body"].get("response_format")
+            return {"choices": [{"message": {"content": '{"type": "feat", "scope": "", "subject": "test", "body": []}'}}]}
 
         async def close(self):
             return None
@@ -141,7 +142,8 @@ async def test_git_commit_message_can_use_llm_method(monkeypatch):
         model="commit-model",
     )
     response = await run_llm_commit_message(prompt_text="prompt", config=config, timeout_seconds=0.25)
-    assert extract_commit_message(response) == "feat: test"
+    assert parse_commit_message_reply(response) == "feat: test"
+    assert observed["response_format"] == {"type": "json_object"}
     assert observed["timeout_seconds"] == 0.25
 
 

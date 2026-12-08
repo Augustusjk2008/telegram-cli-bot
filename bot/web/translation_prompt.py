@@ -9,8 +9,9 @@ translate arrives as ``{"text": ...}`` and the model must reply with exactly one
 from __future__ import annotations
 
 import json
-import re
 from typing import Literal
+
+from bot.web.structured_reply import StructuredReplyError, load_json_object_reply
 
 TranslationStatus = Literal["translated", "skip", "failed"]
 
@@ -56,7 +57,6 @@ JSON rules
 
 _STATUSES = frozenset({"translated", "skip", "failed"})
 _REPLY_KEYS = frozenset({"status", "translation"})
-_FENCED_REPLY = re.compile(r"\A```(?:json)?[ \t]*\r?\n(.*?)\r?\n```\Z", re.DOTALL | re.IGNORECASE)
 
 
 class TranslationReplyError(ValueError):
@@ -86,16 +86,10 @@ def parse_translation_reply(raw: str) -> tuple[TranslationStatus, str]:
     A single surrounding ```json fence is tolerated; anything else around the
     object, other keys, other types or an empty translation is rejected.
     """
-    reply = raw.strip()
-    fenced = _FENCED_REPLY.match(reply)
-    if fenced:
-        reply = fenced.group(1).strip()
     try:
-        data = json.loads(reply)
-    except ValueError:
-        raise TranslationReplyError("reply is not a JSON object") from None
-    if not isinstance(data, dict) or set(data) != _REPLY_KEYS:
-        raise TranslationReplyError("reply must have exactly the keys status and translation")
+        data = load_json_object_reply(raw, keys=_REPLY_KEYS)
+    except StructuredReplyError as exc:
+        raise TranslationReplyError(str(exc)) from None
     status, translation = data["status"], data["translation"]
     if status not in _STATUSES or not isinstance(translation, str):
         raise TranslationReplyError("reply has an invalid status or translation")

@@ -69,9 +69,10 @@ from bot.platform.subprocess_streams import close_process_streams
 from .api_common import WebApiError, get_profile_or_raise
 from .git_commit_message import (
     DIFF_CHAR_LIMIT,
+    CommitMessageFormatError,
     build_commit_message_prompt,
     build_git_commit_cli_config,
-    extract_commit_message,
+    parse_commit_message_reply,
     run_llm_commit_message,
     truncate_diff_text,
 )
@@ -2010,10 +2011,7 @@ async def _generate_git_commit_message_from_context(
             _raise(400, "git_commit_message_api_failed", "无法连接 LLM API")
         except ValueError as exc:
             _raise(400, "git_commit_message_failed", str(exc))
-        message = extract_commit_message(response_text)
-        if not message:
-            _raise(400, "git_commit_message_parse_failed", "未提取到 commit message")
-        return {"message": message}
+        return {"message": _parse_generated_commit_message(response_text)}
 
     cli_type = str(cli_config.cli_type or "").strip().lower()
     if cli_type == "antigravity":
@@ -2109,10 +2107,15 @@ async def _generate_git_commit_message_from_context(
         detail = response_text.strip() or raw_output.strip() or "CLI 执行失败"
         _raise(400, "git_commit_message_failed", detail)
 
-    message = extract_commit_message(response_text)
-    if not message:
-        _raise(400, "git_commit_message_parse_failed", "未提取到 commit message")
-    return {"message": message}
+    return {"message": _parse_generated_commit_message(response_text)}
+
+
+def _parse_generated_commit_message(response_text: str) -> str:
+    """A reply outside the JSON format fails the generation, so a smart commit stops before staging."""
+    try:
+        return parse_commit_message_reply(response_text)
+    except CommitMessageFormatError as exc:
+        _raise(400, "git_commit_message_parse_failed", f"生成结果不符合约定的 JSON 格式（{exc}），已终止")
 
 
 def get_git_commit_message_cli_config(manager: MultiBotManager, alias: str) -> dict[str, Any]:
