@@ -76,7 +76,9 @@ export function mergeTranslation(previous: ChatMessage["translation"], next: Cha
   if (next === null && previous?.status === "completed") return previous;
   if (previous && next && previous.source_digest === next.source_digest
     && previous.target_language === next.target_language
-    && (previous.status === "completed" || (!allowRetry && previous.status === "failed" && next.status === "pending"))) {
+    // A question waiting after a failed translation may be translated again.
+    && (previous.status === "completed" || (!allowRetry && !previous.awaiting_decision
+      && previous.status === "failed" && next.status === "pending"))) {
     return previous;
   }
   return next;

@@ -321,9 +321,11 @@ async def test_failed_question_translation_waits_until_the_user_sends_the_origin
     assert not waiting.done()
 
     assert chat_translation.skip_pending_input_translation(session, message_id="msg_user") is True
-    execution_text, final = await asyncio.wait_for(waiting, 5)
+    decision = await asyncio.wait_for(waiting, 5)
 
-    assert execution_text == "/status 你好"
+    assert not decision.retry
+    assert decision.execution_text == "/status 你好"
+    final = decision.translation
     assert final == {key: value for key, value in awaiting.items() if key != "awaiting_decision"}
     assert history.updates[-1][1]["translation"] == final
     assert history.updates[-1][1]["agent_input_text"] == "/status 你好"
@@ -371,6 +373,86 @@ async def test_failed_question_translation_sends_the_original_without_waiting(mo
     assert execution_text == "/status 你好"
     assert "awaiting_decision" not in translation
     assert history.updates[-1][1]["agent_input_text"] == "/status 你好"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_question_translation_can_be_translated_again(monkeypatch):
+    import threading
+
+    _failing_translation(monkeypatch)
+    session = SimpleNamespace(_lock=threading.Lock(), stop_requested=False)
+    history = _RecordingHistory()
+    _text, awaiting = await _prepare(session, history, config=_wait_config())
+    waiting = asyncio.create_task(chat_translation.wait_for_input_decision(
+        text="//status 你好", session=session, history=history,
+        turn=SimpleNamespace(user_message_id="msg_user"), translation=awaiting,
+    ))
+    for _ in range(20):
+        if chat_translation.input_is_preparing(session):
+            break
+        await asyncio.sleep(0)
+    updates_before = len(history.updates)
+
+    assert chat_translation.retry_failed_input_translation(session, message_id="msg_other") is False
+    assert chat_translation.retry_failed_input_translation(session, message_id="msg_user") is True
+    decision = await asyncio.wait_for(waiting, 5)
+    # The waiting record stays until the next translation replaces it.
+    assert decision.retry and len(history.updates) == updates_before
+
+    class _WorkingService:
+        async def translate(self, text, *, config, **_kwargs):
+            return {"status": "completed", "text": "/status hello", "target_language": "en",
+                    "source_digest": chat_translation._digest(text)}
+
+    monkeypatch.setattr(chat_translation, "get_translation_service", lambda: _WorkingService())
+    execution_text, translation = await _prepare(session, history, config=_wait_config())
+    assert (execution_text, translation["status"]) == ("/status hello", "completed")
+    assert [update[1]["translation"]["status"] for update in history.updates[updates_before:]] == ["pending", "completed"]
+
+
+@pytest.mark.asyncio
+async def test_retry_is_only_offered_while_waiting_for_a_decision(monkeypatch):
+    import threading
+
+    started = asyncio.Event()
+
+    class _HangingService:
+        async def translate(self, *_args, **_kwargs):
+            started.set()
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(chat_translation, "get_translation_service", lambda: _HangingService())
+    session = SimpleNamespace(_lock=threading.Lock(), stop_requested=False)
+    preparing = asyncio.create_task(_prepare(session, _RecordingHistory(), config=_wait_config()))
+    await asyncio.wait_for(started.wait(), 5)
+
+    assert chat_translation.retry_failed_input_translation(session, message_id="msg_user") is False
+    assert chat_translation.skip_pending_input_translation(session, message_id="msg_user") is True
+    await asyncio.wait_for(preparing, 5)
+
+
+def test_only_a_waiting_question_translation_may_become_pending_again(tmp_path):
+    import hashlib
+    import uuid
+
+    from bot.web.chat_store import ChatStore
+
+    workspace = tmp_path / f"workspace-{uuid.uuid4().hex}"
+    store = ChatStore(workspace)
+    turn = store.begin_turn(
+        bot_id=1, bot_alias="main", user_id=2, agent_id="main", cli_type="codex",
+        working_dir=str(workspace), session_epoch=0, user_text="你好", native_provider="codex",
+    )
+    digest = hashlib.sha256("你好".encode()).hexdigest()
+    failed = {"status": "failed", "error": "timeout", "target_language": "en", "source_digest": digest}
+    pending = {"status": "pending", "target_language": "en", "source_digest": digest}
+
+    assert store.update_message_translation(turn.user_message_id, source_digest=digest, translation=failed)
+    assert not store.update_message_translation(turn.user_message_id, source_digest=digest, translation=pending)
+    assert store.update_message_translation(
+        turn.user_message_id, source_digest=digest, translation={**failed, "awaiting_decision": True},
+    )
+    assert store.update_message_translation(turn.user_message_id, source_digest=digest, translation=pending)
 
 
 def test_a_restart_clears_a_stranded_translation_decision(tmp_path):

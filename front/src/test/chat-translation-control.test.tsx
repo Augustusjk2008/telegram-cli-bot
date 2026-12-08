@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ChatTranslationControl } from "../components/ChatTranslationControl";
 import type { ChatMessage } from "../services/types";
@@ -36,10 +36,18 @@ describe("ChatTranslationControl after a failed question translation", () => {
     translation: { status: "failed", error: "timeout", target_language: "en", source_digest: "digest", awaiting_decision: true },
   };
 
-  it("offers sending the original while the turn waits for the user", () => {
+  it("offers translating again or sending the original while the turn waits for the user", async () => {
     const onSkip = vi.fn().mockResolvedValue(undefined);
-    const { rerender } = render(<ChatTranslationControl item={failed} onChange={vi.fn()} onSkip={onSkip} />);
+    const onRetryInput = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = render(
+      <ChatTranslationControl item={failed} onChange={vi.fn()} onSkip={onSkip} onRetryInput={onRetryInput} />,
+    );
 
+    fireEvent.click(screen.getByRole("button", { name: "重新翻译" }));
+    expect(onRetryInput).toHaveBeenCalledTimes(1);
+    // Both choices stay disabled until the request settles.
+    expect(screen.getByRole("button", { name: "按原文发送" })).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "按原文发送" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "按原文发送" }));
     expect(onSkip).toHaveBeenCalledTimes(1);
 

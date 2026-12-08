@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from typing import Any
+from typing import Any, NamedTuple
 
 from .translation_config import TranslationConfig
 from .translation_failures import TranslationOrigin
@@ -24,12 +24,22 @@ _NO_DECISION_ERRORS = frozenset({"translation_skipped", "empty_source"})
 class _InputStep:
     """The cancellable part of preparing a turn's input: translating it, or waiting for a decision."""
 
-    __slots__ = ("task", "message_id", "skip_requested")
+    __slots__ = ("task", "message_id", "awaiting_decision", "requested")
 
-    def __init__(self, task: asyncio.Task[Any], message_id: str) -> None:
+    def __init__(self, task: asyncio.Task[Any], message_id: str, *, awaiting_decision: bool) -> None:
         self.task = task
         self.message_id = message_id
-        self.skip_requested = False
+        self.awaiting_decision = awaiting_decision
+        # "skip" (send the original) or "retry" (translate again), set by the user's request.
+        self.requested = ""
+
+
+class InputDecision(NamedTuple):
+    """The user's answer to a failed question translation."""
+
+    retry: bool
+    execution_text: str = ""
+    translation: dict[str, Any] | None = None
 
 
 _INPUT_TASKS: dict[int, _InputStep] = {}
@@ -45,19 +55,30 @@ def cancel_input_preparation(session: Any) -> None:
         entry.task.cancel()
 
 
-def skip_pending_input_translation(session: Any, *, message_id: str = "") -> bool:
-    """Run the turn with the original text: abandon a pending translation or end the wait after a failed one."""
+def _request_input_step(session: Any, message_id: str, request: str) -> bool:
     entry = _INPUT_TASKS.get(id(session))
-    if entry is None or entry.task.done():
+    if entry is None or entry.task.done() or entry.requested:
         return False
     if message_id and message_id != entry.message_id:
+        return False
+    if request == "retry" and not entry.awaiting_decision:
         return False
     with session._lock:
         if session.stop_requested:
             return False
-    entry.skip_requested = True
+    entry.requested = request
     entry.task.cancel()
     return True
+
+
+def skip_pending_input_translation(session: Any, *, message_id: str = "") -> bool:
+    """Run the turn with the original text: abandon a pending translation or end the wait after a failed one."""
+    return _request_input_step(session, message_id, "skip")
+
+
+def retry_failed_input_translation(session: Any, *, message_id: str = "") -> bool:
+    """Translate the question again while its turn waits after a failed translation."""
+    return _request_input_step(session, message_id, "retry")
 
 
 def _outer_cancelled() -> bool:
@@ -66,19 +87,22 @@ def _outer_cancelled() -> bool:
     return bool(cancelling and cancelling())
 
 
-async def _run_input_step(session: Any, step: Any, message_id: str) -> tuple[bool, Any]:
-    """Run ``step`` so the skip and stop controls can end it; returns ``(skipped, result)``.
+async def _run_input_step(
+    session: Any, step: Any, message_id: str, *, awaiting_decision: bool = False,
+) -> tuple[str, Any]:
+    """Run ``step`` so the user's controls can end it; returns ``(request, result)``.
 
+    ``request`` is "" when the step finished, or the user's "skip" or "retry".
     Raises ``ChatInputCancelled`` when the turn was stopped.
     """
     task = asyncio.create_task(step, name="chat-input-translation")
-    entry = _InputStep(task, message_id)
+    entry = _InputStep(task, message_id, awaiting_decision=awaiting_decision)
     _INPUT_TASKS[id(session)] = entry
     try:
-        return False, await task
+        return "", await task
     except asyncio.CancelledError:
-        if entry.skip_requested and not session.stop_requested and not _outer_cancelled():
-            return True, None
+        if entry.requested and not session.stop_requested and not _outer_cancelled():
+            return entry.requested, None
         if session.stop_requested:
             raise ChatInputCancelled() from None
         raise
@@ -175,24 +199,38 @@ async def prepare_chat_input(
 
 async def wait_for_input_decision(
     *, text: str, session: Any, history: Any, turn: Any, translation: dict[str, Any],
-) -> tuple[str, dict[str, Any]]:
-    """Hold the turn after a failed question translation until the user sends the original or stops it."""
+) -> InputDecision:
+    """Hold the turn after a failed question translation until the user chooses.
+
+    Sending the original records the result and returns it; a retry leaves the
+    record waiting so the caller's next translation may replace it.  Stopping
+    raises ``ChatInputCancelled``.
+    """
     final = {key: value for key, value in translation.items() if key != AWAITING_DECISION_KEY}
     execution_text = _execution_text(text)
-    skipped = False
-    try:
-        skipped, _result = await _run_input_step(session, asyncio.Event().wait(), turn.user_message_id)
-    finally:
-        # However the wait ends, the failure reason stays on the message without the waiting mark.
+
+    async def record(agent_input_text: str | None) -> None:
+        # The failure reason stays on the message without the waiting mark.
         await asyncio.to_thread(
             history.update_message_translation,
             turn.user_message_id,
             source_digest=_digest(text),
             translation=final,
-            agent_input_text=execution_text if skipped else None,
+            agent_input_text=agent_input_text,
         )
+
+    try:
+        request, _result = await _run_input_step(
+            session, asyncio.Event().wait(), turn.user_message_id, awaiting_decision=True,
+        )
+    except BaseException:
+        await record(None)
+        raise
+    if request == "retry":
+        return InputDecision(retry=True)
+    await record(execution_text)
     check_chat_stopped(session)
-    return execution_text, final
+    return InputDecision(retry=False, execution_text=execution_text, translation=final)
 
 
 async def translate_chat_input(
@@ -224,7 +262,7 @@ async def translate_chat_input(
             )
 
         try:
-            skipped, translated = await _run_input_step(session, translate(), message_id)
+            request, translated = await _run_input_step(session, translate(), message_id)
         except ChatInputCancelled:
             if history is not None and message_id:
                 await asyncio.to_thread(
@@ -239,7 +277,7 @@ async def translate_chat_input(
                     },
                 )
             raise
-        if skipped:
+        if request == "skip":
             # The user chose to send the original text; the record says why no translation exists.
             translated = {
                 "status": "failed",

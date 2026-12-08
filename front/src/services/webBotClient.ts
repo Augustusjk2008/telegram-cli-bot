@@ -326,6 +326,8 @@ export interface WebBotClient {
   retryAnswerTranslation(botAlias: string, messageId: string, options?: AgentScopedOptions): Promise<ChatTranslation>;
   /** Stops waiting for the pending prompt translation of `messageId` so the turn runs with the original text. */
   skipInputTranslation(botAlias: string, messageId: string, options?: AgentScopedOptions): Promise<{ skipped: boolean }>;
+  /** Translates `messageId` again while its turn waits after a failed translation. */
+  retryInputTranslation(botAlias: string, messageId: string, options?: AgentScopedOptions): Promise<{ retrying: boolean }>;
   getMessageTrace(botAlias: string, messageId: string, options?: ChatTraceRequestOptions): Promise<ChatTraceDetails>;
   /** Reads one full trace event whose summary or payload arrived as a capped preview. */
   getMessageTraceEvent?(

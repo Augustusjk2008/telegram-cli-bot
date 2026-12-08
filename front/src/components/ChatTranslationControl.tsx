@@ -4,10 +4,11 @@ import type { ChatMessage } from "../services/types";
 import { TRANSLATION_FAILURE_REASONS } from "../utils/chatTranslation";
 
 const ACTION_CLASS = "chat-answer-action chat-answer-quietable inline-flex h-6 w-6 items-center justify-center rounded-md border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50";
-const DECISION_CLASS = "chat-answer-action inline-flex h-6 items-center gap-1 rounded-md border border-[var(--accent-outline)] bg-[var(--accent-soft)] px-2 text-xs text-[var(--accent)] hover:bg-[var(--workbench-hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)] disabled:pointer-events-none disabled:opacity-50";
 const IDLE_ACTION_CLASS = "border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] text-[var(--muted)] hover:border-[var(--workbench-hover-border)] hover:bg-[var(--workbench-hover-bg)] hover:text-[var(--text)]";
+// The choices after a failed question translation are tinted: the turn waits on them.
+const DECISION_CLASS = `${ACTION_CLASS} border-[var(--accent-outline)] bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--workbench-hover-bg)]`;
 
-export function ChatTranslationControl({ item, onChange, onRetry, onSkip }: {
+export function ChatTranslationControl({ item, onChange, onRetry, onSkip, onRetryInput }: {
   item: ChatMessage;
   onChange: (view: "original" | "translated") => void;
   onRetry?: () => Promise<void>;
@@ -16,9 +17,12 @@ export function ChatTranslationControl({ item, onChange, onRetry, onSkip }: {
    * translation failed: the turn then runs with the original text.
    */
   onSkip?: () => Promise<void>;
+  /** Offered with `onSkip` while the turn waits after a failed translation: translates the question again. */
+  onRetryInput?: () => Promise<void>;
 }) {
   const [retrying, setRetrying] = useState(false);
   const [skipping, setSkipping] = useState(false);
+  const [retryingInput, setRetryingInput] = useState(false);
   const translation = item.translation;
   if (!translation) return null;
   const available = translation.status === "completed" && Boolean(translation.text?.trim());
@@ -69,13 +73,38 @@ export function ChatTranslationControl({ item, onChange, onRetry, onSkip }: {
     void onSkip().finally(() => setSkipping(false));
   };
   if (awaitingDecision) {
-    const hint = `翻译失败：${reason}。按原文发送，或用终止按钮取消本次提问`;
+    // Tooltips name the action first; the stop button still cancels the question.
+    const failure = `翻译失败：${reason}；也可用终止按钮取消本次提问`;
+    const deciding = skipping || retryingInput;
     return (
       <>
         {control}
-        <button type="button" title={hint} disabled={skipping} data-keep="true" onClick={skip} className={DECISION_CLASS}>
+        {onRetryInput ? (
+          <button
+            type="button"
+            aria-label="重新翻译"
+            title={`重新翻译（${failure}）`}
+            disabled={deciding}
+            data-keep="true"
+            onClick={() => {
+              setRetryingInput(true);
+              void onRetryInput().finally(() => setRetryingInput(false));
+            }}
+            className={DECISION_CLASS}
+          >
+            <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
+          </button>
+        ) : null}
+        <button
+          type="button"
+          aria-label="按原文发送"
+          title={`按原文发送（${failure}）`}
+          disabled={deciding}
+          data-keep="true"
+          onClick={skip}
+          className={DECISION_CLASS}
+        >
           <SkipForward aria-hidden="true" className="h-3.5 w-3.5" />
-          按原文发送
         </button>
       </>
     );

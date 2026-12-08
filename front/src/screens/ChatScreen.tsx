@@ -1266,6 +1266,7 @@ type ChatMessageRowProps = {
   onTranslationViewChange: (id: string, view: "original" | "translated") => void;
   onRetryAnswerTranslation: (id: string) => Promise<void>;
   onSkipInputTranslation?: (id: string) => Promise<void>;
+  onRetryInputTranslation?: (id: string) => Promise<void>;
   onCopyFinalAnswer: (text: string) => boolean | void | Promise<boolean | void>;
   onContinueFinalAnswer?: () => void;
   onFastForward?: (message: ChatMessage) => void;
@@ -1297,6 +1298,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   onTranslationViewChange,
   onRetryAnswerTranslation,
   onSkipInputTranslation,
+  onRetryInputTranslation,
   onContinueFinalAnswer,
   onFastForward,
   onToggleFavoriteAnswer,
@@ -1330,7 +1332,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
       questionCopyFeedbackTimerRef.current = null;
     }, 2000);
   };
-  const translationControl = <ChatTranslationControl item={item} onChange={(view) => onTranslationViewChange(item.id, view)} onRetry={() => onRetryAnswerTranslation(item.id)} onSkip={onSkipInputTranslation ? () => onSkipInputTranslation(item.id) : undefined} />;
+  const translationControl = <ChatTranslationControl item={item} onChange={(view) => onTranslationViewChange(item.id, view)} onRetry={() => onRetryAnswerTranslation(item.id)} onSkip={onSkipInputTranslation ? () => onSkipInputTranslation(item.id) : undefined} onRetryInput={onRetryInputTranslation ? () => onRetryInputTranslation(item.id) : undefined} />;
   const handleLoadMessageTrace = useCallback(() => {
     onLoadMessageTrace(item.id);
   }, [item.id, onLoadMessageTrace]);
@@ -1633,6 +1635,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
   handleTranslationViewChange: (id: string, view: "original" | "translated") => void;
   handleRetryAnswerTranslation: (id: string) => Promise<void>;
   handleSkipInputTranslation?: (id: string) => Promise<void>;
+  handleRetryInputTranslation?: (id: string) => Promise<void>;
   handleCopyFinalAnswer: (text: string) => boolean | void | Promise<boolean | void>;
   handleContinueFinalAnswer: () => void;
   handleFastForward: (message: ChatMessage) => void;
@@ -1660,6 +1663,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
   handleTranslationViewChange,
   handleRetryAnswerTranslation,
   handleSkipInputTranslation,
+  handleRetryInputTranslation,
   handleContinueFinalAnswer,
   handleFastForward,
   handleToggleFavoriteAnswer,
@@ -1692,6 +1696,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
         onTranslationViewChange={handleTranslationViewChange}
         onRetryAnswerTranslation={handleRetryAnswerTranslation}
         onSkipInputTranslation={handleSkipInputTranslation}
+        onRetryInputTranslation={handleRetryInputTranslation}
         onContinueFinalAnswer={handleContinueFinalAnswer}
         onFastForward={handleFastForward}
         onToggleFavoriteAnswer={handleToggleFavoriteAnswer}
@@ -1727,6 +1732,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
     handleTranslationViewChange,
     handleRetryAnswerTranslation,
     handleSkipInputTranslation,
+    handleRetryInputTranslation,
     handleDeleteAttachment,
     handleExecutePlan,
     handleFileLinkClick,
@@ -3471,6 +3477,25 @@ function ChatScreenView({
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "跳过翻译失败");
+    }
+  }, [client, botAlias, activeAgentId, executionMode]);
+
+  const handleRetryInputTranslation = useCallback(async (id: string) => {
+    try {
+      const { retrying } = await client.retryInputTranslation(botAlias, id, {
+        agentId: activeAgentId,
+        executionMode,
+      });
+      if (retrying) {
+        setItems((current) => updateMessageById(current, id, (item) => {
+          const translation = item.translation;
+          return translation?.awaiting_decision
+            ? { ...item, translation: { status: "pending", target_language: translation.target_language, source_digest: translation.source_digest } }
+            : item;
+        }));
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "重新翻译失败");
     }
   }, [client, botAlias, activeAgentId, executionMode]);
 
@@ -5614,6 +5639,7 @@ function ChatScreenView({
       handleTranslationViewChange={handleTranslationViewChange}
       handleRetryAnswerTranslation={handleRetryAnswerTranslation}
       handleSkipInputTranslation={isStreaming && !readOnly ? handleSkipInputTranslation : undefined}
+      handleRetryInputTranslation={isStreaming && !readOnly ? handleRetryInputTranslation : undefined}
       handleContinueFinalAnswer={handleContinueFinalAnswer}
       handleFastForward={handleOpenEndlessMode}
       handleToggleFavoriteAnswer={handleToggleFavoriteAnswer}

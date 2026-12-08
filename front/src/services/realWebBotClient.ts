@@ -7924,6 +7924,15 @@ export class RealWebBotClient implements WebBotClient {
     return { skipped: data.skipped === true };
   }
 
+  async retryInputTranslation(botAlias: string, messageId: string, options: AgentScopedOptions = {}): Promise<{ retrying: boolean }> {
+    const data = await this.requestJson<{ retrying?: boolean }>(`${this.chatBasePath(botAlias)}/chat/translation/retry`, {
+      method: "POST",
+      headers: this.headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ ...scopedRequestBody(options), message_id: messageId }),
+    });
+    return { retrying: data.retrying === true };
+  }
+
   async killTask(botAlias: string, options: AgentScopedOptions = {}) {
     return this.requestJson<{ killed: boolean; message: string }>(`${this.chatBasePath(botAlias)}/kill`, {
       method: "POST",

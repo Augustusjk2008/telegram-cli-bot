@@ -416,7 +416,7 @@ export function ChatTranslationSettingsPanel({ client, onSaved }: Props) {
               </Field>
               <p id={`${uid}-failure-action-hint`} className="translation-field-hint translation-failure-hint">
                 {draft.userFailureAction === "wait"
-                  ? "包括超时，不含模型判定无需翻译。网页发起的提问会暂停，在消息上选择“按原文发送”或终止任务；Telegram、微信和定时任务仍直接发送原文。"
+                  ? "包括超时，不含模型判定无需翻译。网页发起的提问会暂停，在消息上选择“重新翻译”“按原文发送”或终止任务；Telegram、微信和定时任务仍直接发送原文。"
                   : "包括超时，不含模型判定无需翻译。提问直接以原文发送给 Agent。"}
               </p>
             </div>

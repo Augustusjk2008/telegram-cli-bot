@@ -2812,7 +2812,9 @@ class ChatStore:
             if previous.get("status") == "completed" and (translation or {}).get("status") != "completed":
                 return False
             if previous.get("status") == "failed" and (translation or {}).get("status") == "pending" and not (
-                retry_failed_answer and row["role"] == "assistant"
+                (retry_failed_answer and row["role"] == "assistant")
+                # A question whose turn waits after a failed translation may be translated again.
+                or (previous.get("awaiting_decision") and row["role"] == "user")
             ):
                 return False
             input_text = row["agent_input_text"] if agent_input_text is None else agent_input_text

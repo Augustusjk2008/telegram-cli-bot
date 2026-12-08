@@ -22,6 +22,7 @@ def register(app: web.Application, server) -> None:
         app.router.add_delete(base + "/chat/queue", server.delete_chat_queue)
         app.router.add_post(base + "/chat/queue/retry", server.post_chat_queue_retry)
         app.router.add_post(base + "/chat/translation/skip", server.post_chat_translation_skip)
+        app.router.add_post(base + "/chat/translation/retry", server.post_chat_translation_retry)
         app.router.add_get(base + "/history", server.get_history_view)
         app.router.add_get(base + "/history/delta", server.get_history_delta_view)
         app.router.add_get(base + "/history/{message_id}/trace", server.get_history_trace_view)

@@ -267,6 +267,7 @@ from .api_service import (
     get_processing_sessions,
     get_working_directory,
     kill_user_process,
+    retry_user_input_translation,
     skip_user_input_translation,
     list_bots,
     list_archived_bots,
@@ -3983,6 +3984,12 @@ class WebApiServer:
         })
 
     async def post_chat_translation_skip(self, request: web.Request) -> web.Response:
+        return await self._input_translation_request(request, skip_user_input_translation)
+
+    async def post_chat_translation_retry(self, request: web.Request) -> web.Response:
+        return await self._input_translation_request(request, retry_user_input_translation)
+
+    async def _input_translation_request(self, request: web.Request, action: Any) -> web.Response:
         auth = await self._with_capability(request, CAP_CHAT_SEND)
         alias = self._manager_alias(request)
         body = await self._optional_chat_body(request)
@@ -3990,7 +3997,7 @@ class WebApiServer:
         message_id = body.get("message_id", body.get("messageId"))
         return _json({
             "ok": True,
-            "data": await skip_user_input_translation(
+            "data": await action(
                 self.manager,
                 alias,
                 self._chat_user_id(auth),

@@ -125,7 +125,8 @@ from bot.models import AgentProfile, BotProfile, EXECUTION_MODE_CLI, UserSession
 from .chat_translation import (
     AWAITING_DECISION_KEY,
     ChatInputCancelled, cancel_input_preparation, check_chat_stopped,
-    input_is_preparing, input_translation_pending, prepare_chat_input, skip_pending_input_translation,
+    input_is_preparing, input_translation_pending, prepare_chat_input, retry_failed_input_translation,
+    skip_pending_input_translation,
     submit_answer_translation, translate_chat_input, translation_snapshot, wait_for_input_decision,
 )
 from bot.scheduler import notify_bot_removed as notify_scheduler_bot_removed
@@ -3887,6 +3888,22 @@ async def skip_user_input_translation(
     return {"skipped": skip_pending_input_translation(session, message_id=str(message_id or "").strip())}
 
 
+@with_chat_target
+async def retry_user_input_translation(
+    manager: MultiBotManager,
+    alias: str,
+    user_id: int,
+    agent_id: str = "main",
+    *,
+    message_id: str = "",
+    target: ChatTarget | None = None,
+) -> dict[str, Any]:
+    """Translate a question again while its turn waits after a failed translation."""
+    user_id = chat_session_user_id(user_id)
+    _profile, _agent, session = target or get_chat_session_for_alias(manager, alias, user_id, agent_id)
+    return {"retrying": retry_failed_input_translation(session, message_id=str(message_id or "").strip())}
+
+
 def _build_cli_env(cli_type: str) -> dict[str, str]:
     env = config.build_cli_environment()
     env.pop(TIER_EDITOR_ENV, None)
@@ -6712,6 +6729,7 @@ async def _stream_cli_chat(
         if pending_translation is not None:
             yield {"type": "status", "turn_id": turn_handle.turn_id, "assistant_message_id": turn_handle.assistant_message_id,
                    "user_message_id": turn_handle.user_message_id, "user_translation": pending_translation, "status": "正在翻译提问"}
+        ask_on_failure = bool(request is not None and request.ask_on_input_translation_failure)
         execution_text, user_translation = await prepare_chat_input(
             text=text,
             session=session,
@@ -6720,14 +6738,33 @@ async def _stream_cli_chat(
             config=input_translation_config,
             persist_input=persist_input,
             bot_alias=profile.alias,
-            ask_on_failure=bool(request is not None and request.ask_on_input_translation_failure),
+            ask_on_failure=ask_on_failure,
         )
-        if user_translation is not None and user_translation.get(AWAITING_DECISION_KEY):
+        # A failed question translation can wait for the user, who sends the original,
+        # translates it again (possibly waiting again) or stops the turn.
+        while user_translation is not None and user_translation.get(AWAITING_DECISION_KEY):
             yield {"type": "status", "turn_id": turn_handle.turn_id, "assistant_message_id": turn_handle.assistant_message_id,
                    "user_message_id": turn_handle.user_message_id, "user_translation": user_translation,
-                   "status": "提问翻译失败，等待选择：按原文发送或终止任务"}
-            execution_text, user_translation = await wait_for_input_decision(
+                   "status": "提问翻译失败，等待选择：重新翻译、按原文发送或终止任务"}
+            decision = await wait_for_input_decision(
                 text=text, session=session, history=service, turn=turn_handle, translation=user_translation,
+            )
+            if not decision.retry:
+                execution_text, user_translation = decision.execution_text, decision.translation
+                break
+            yield {"type": "status", "turn_id": turn_handle.turn_id, "assistant_message_id": turn_handle.assistant_message_id,
+                   "user_message_id": turn_handle.user_message_id,
+                   "user_translation": input_translation_pending(text, input_translation_config),
+                   "status": "正在重新翻译提问"}
+            execution_text, user_translation = await prepare_chat_input(
+                text=text,
+                session=session,
+                history=service,
+                turn=turn_handle,
+                config=input_translation_config,
+                persist_input=persist_input,
+                bot_alias=profile.alias,
+                ask_on_failure=ask_on_failure,
             )
         if not persist_input:
             user_translation = None
