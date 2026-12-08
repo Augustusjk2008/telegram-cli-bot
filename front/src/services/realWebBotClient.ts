@@ -591,6 +591,7 @@ function mapChatTranslationConfig(raw: RawChatTranslationConfig): ChatTranslatio
     cli_schema: raw.cli_schema || {},
     cli_options: raw.cli_options || {},
     target_languages: Array.isArray(raw.target_languages) ? raw.target_languages : [],
+    user_failure_action: raw.user_failure_action === "wait" ? "wait" : "send_original",
     api_key_configured: Boolean(raw.api_key_configured ?? api_key_set),
   };
 }

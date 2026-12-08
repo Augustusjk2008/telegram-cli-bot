@@ -15,9 +15,15 @@ class ChatInputCancelled(Exception):
 
 
 USER_SKIPPED_ERROR = "user_skipped"
+# Set on a failed question translation while the turn waits for the user to send the original or stop.
+AWAITING_DECISION_KEY = "awaiting_decision"
+# Failures that mean "nothing to translate" never wait for a decision.
+_NO_DECISION_ERRORS = frozenset({"translation_skipped", "empty_source"})
 
 
-class _InputTranslation:
+class _InputStep:
+    """The cancellable part of preparing a turn's input: translating it, or waiting for a decision."""
+
     __slots__ = ("task", "message_id", "skip_requested")
 
     def __init__(self, task: asyncio.Task[Any], message_id: str) -> None:
@@ -26,7 +32,7 @@ class _InputTranslation:
         self.skip_requested = False
 
 
-_INPUT_TASKS: dict[int, _InputTranslation] = {}
+_INPUT_TASKS: dict[int, _InputStep] = {}
 
 
 def input_is_preparing(session: Any) -> bool:
@@ -40,7 +46,7 @@ def cancel_input_preparation(session: Any) -> None:
 
 
 def skip_pending_input_translation(session: Any, *, message_id: str = "") -> bool:
-    """Abandon the pending input translation so the turn proceeds with the original text."""
+    """Run the turn with the original text: abandon a pending translation or end the wait after a failed one."""
     entry = _INPUT_TASKS.get(id(session))
     if entry is None or entry.task.done():
         return False
@@ -60,6 +66,26 @@ def _outer_cancelled() -> bool:
     return bool(cancelling and cancelling())
 
 
+async def _run_input_step(session: Any, step: Any, message_id: str) -> tuple[bool, Any]:
+    """Run ``step`` so the skip and stop controls can end it; returns ``(skipped, result)``.
+
+    Raises ``ChatInputCancelled`` when the turn was stopped.
+    """
+    task = asyncio.create_task(step, name="chat-input-translation")
+    entry = _InputStep(task, message_id)
+    _INPUT_TASKS[id(session)] = entry
+    try:
+        return False, await task
+    except asyncio.CancelledError:
+        if entry.skip_requested and not session.stop_requested and not _outer_cancelled():
+            return True, None
+        if session.stop_requested:
+            raise ChatInputCancelled() from None
+        raise
+    finally:
+        _INPUT_TASKS.pop(id(session), None)
+
+
 def check_chat_stopped(session: Any) -> None:
     with session._lock:
         if session.stop_requested:
@@ -76,11 +102,28 @@ def translation_snapshot(*, enabled: bool = True, profile: Any | None = None) ->
     return config.in_working_dir(getattr(profile, "working_dir", ""))
 
 
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _execution_text(text: str) -> str:
+    return "/" + text[2:] if text.startswith("//") else text
+
+
 def input_translation_pending(text: str, config: TranslationConfig | None) -> dict[str, Any] | None:
     if config is None or not config.translate_user_enabled:
         return None
-    return {"status": "pending", "target_language": config.user_target_language,
-            "source_digest": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+    return {"status": "pending", "target_language": config.user_target_language, "source_digest": _digest(text)}
+
+
+def _needs_decision(translated: dict[str, Any] | None, config: TranslationConfig | None) -> bool:
+    return bool(
+        config is not None
+        and config.user_failure_action == "wait"
+        and translated is not None
+        and translated.get("status") == "failed"
+        and translated.get("error") not in _NO_DECISION_ERRORS
+    )
 
 
 async def prepare_chat_input(
@@ -92,7 +135,14 @@ async def prepare_chat_input(
     config: TranslationConfig | None,
     persist_input: bool = True,
     bot_alias: str = "",
+    ask_on_failure: bool = False,
 ) -> tuple[str, dict[str, Any] | None]:
+    """Translate the turn's input and record the result.
+
+    With ``ask_on_failure`` a failed translation is recorded with ``awaiting_decision``
+    and returned without recording the agent input; the caller then announces it and
+    calls ``wait_for_input_decision``.
+    """
     execution_text, translated = await translate_chat_input(
         text=text,
         session=session,
@@ -101,17 +151,48 @@ async def prepare_chat_input(
         message_id=turn.user_message_id if persist_input else "",
         bot_alias=bot_alias,
     )
-    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    if persist_input and ask_on_failure and _needs_decision(translated, config):
+        awaiting = {**translated, AWAITING_DECISION_KEY: True}
+        await asyncio.to_thread(
+            history.update_message_translation,
+            turn.user_message_id,
+            source_digest=_digest(text),
+            translation=awaiting,
+        )
+        check_chat_stopped(session)
+        return execution_text, awaiting
     if persist_input:
         await asyncio.to_thread(
             history.update_message_translation,
             turn.user_message_id,
-            source_digest=digest,
+            source_digest=_digest(text),
             translation=translated,
             agent_input_text=execution_text,
         )
     check_chat_stopped(session)
     return execution_text, translated
+
+
+async def wait_for_input_decision(
+    *, text: str, session: Any, history: Any, turn: Any, translation: dict[str, Any],
+) -> tuple[str, dict[str, Any]]:
+    """Hold the turn after a failed question translation until the user sends the original or stops it."""
+    final = {key: value for key, value in translation.items() if key != AWAITING_DECISION_KEY}
+    execution_text = _execution_text(text)
+    skipped = False
+    try:
+        skipped, _result = await _run_input_step(session, asyncio.Event().wait(), turn.user_message_id)
+    finally:
+        # However the wait ends, the failure reason stays on the message without the waiting mark.
+        await asyncio.to_thread(
+            history.update_message_translation,
+            turn.user_message_id,
+            source_digest=_digest(text),
+            translation=final,
+            agent_input_text=execution_text if skipped else None,
+        )
+    check_chat_stopped(session)
+    return execution_text, final
 
 
 async def translate_chat_input(
@@ -126,7 +207,7 @@ async def translate_chat_input(
     check_chat_stopped(session)
     translated = None
     execution_text = text
-    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    digest = _digest(text)
     if config is not None and config.translate_user_enabled:
         async def translate() -> dict[str, Any]:
             pending = input_translation_pending(text, config)
@@ -142,43 +223,34 @@ async def translate_chat_input(
                 origin=TranslationOrigin(bot_alias=bot_alias, message_id=message_id),
             )
 
-        task = asyncio.create_task(translate(), name="chat-input-translation")
-        entry = _InputTranslation(task, message_id)
-        _INPUT_TASKS[id(session)] = entry
         try:
-            translated = await task
-        except asyncio.CancelledError:
-            if entry.skip_requested and not session.stop_requested and not _outer_cancelled():
-                # The user chose to send the original text; the record says why no translation exists.
-                translated = {
-                    "status": "failed",
-                    "error": USER_SKIPPED_ERROR,
-                    "target_language": config.user_target_language,
-                    "source_digest": digest,
-                }
-            elif session.stop_requested:
-                if history is not None and message_id:
-                    await asyncio.to_thread(
-                        history.update_message_translation,
-                        message_id,
-                        source_digest=digest,
-                        translation={
-                            "status": "failed",
-                            "error": "cancelled",
-                            "target_language": config.user_target_language,
-                            "source_digest": digest,
-                        },
-                    )
-                raise ChatInputCancelled() from None
-            else:
-                raise
-        finally:
-            _INPUT_TASKS.pop(id(session), None)
+            skipped, translated = await _run_input_step(session, translate(), message_id)
+        except ChatInputCancelled:
+            if history is not None and message_id:
+                await asyncio.to_thread(
+                    history.update_message_translation,
+                    message_id,
+                    source_digest=digest,
+                    translation={
+                        "status": "failed",
+                        "error": "cancelled",
+                        "target_language": config.user_target_language,
+                        "source_digest": digest,
+                    },
+                )
+            raise
+        if skipped:
+            # The user chose to send the original text; the record says why no translation exists.
+            translated = {
+                "status": "failed",
+                "error": USER_SKIPPED_ERROR,
+                "target_language": config.user_target_language,
+                "source_digest": digest,
+            }
         check_chat_stopped(session)
         if translated.get("status") == "completed":
             execution_text = translated["text"]
-    if execution_text.startswith("//"):
-        execution_text = "/" + execution_text[2:]
+    execution_text = _execution_text(execution_text)
     check_chat_stopped(session)
     return execution_text, translated
 

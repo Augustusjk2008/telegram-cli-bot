@@ -1465,6 +1465,8 @@ export type ChatTranslationConfig = {
   user_target_language: string;
   assistant_target_language: string;
   target_languages: ChatTranslationTargetLanguage[];
+  /** What a Web question does when its translation fails: send the original, or wait for the user. */
+  user_failure_action: "send_original" | "wait";
   translate_user_enabled: boolean;
   translate_assistant_enabled: boolean;
   base_url: string;
@@ -1494,6 +1496,8 @@ export type ChatTranslation = {
   source_digest: string;
   completed_at?: string;
   error?: string;
+  /** The question's translation failed and its turn waits for the user to send the original or stop. */
+  awaiting_decision?: boolean;
 };
 
 export type ChatMessage = {

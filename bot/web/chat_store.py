@@ -1009,12 +1009,18 @@ class ChatStore:
             JOIN turns AS t ON t.id = m.turn_id
             WHERE t.workspace_history_discarded_at IS NULL
               AND json_valid(m.translation_json)
-              AND json_extract(m.translation_json, '$.status') = 'pending'
+              AND (
+                json_extract(m.translation_json, '$.status') = 'pending'
+                OR json_extract(m.translation_json, '$.awaiting_decision') IS NOT NULL
+              )
             """
         ).fetchall()
         for row in rows:
             translation = _parse_json_dict(row["translation_json"])
-            translation.update(status="failed", error="interrupted")
+            # A turn waiting for the user's decision ended with the process; keep its failure reason.
+            translation.pop("awaiting_decision", None)
+            if translation.get("status") == "pending":
+                translation.update(status="failed", error="interrupted")
             conn.execute(
                 "UPDATE messages SET translation_json = ? WHERE id = ?",
                 (json.dumps(translation, ensure_ascii=False), row["id"]),
@@ -2779,7 +2785,9 @@ class ChatStore:
                 return False
             translation = {
                 key: translation[key]
-                for key in ("status", "text", "target_language", "source_digest", "completed_at", "error")
+                for key in (
+                    "status", "text", "target_language", "source_digest", "completed_at", "error", "awaiting_decision",
+                )
                 if key in translation
             }
         conn = self._connect(create=False)

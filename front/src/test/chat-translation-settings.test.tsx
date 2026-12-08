@@ -59,3 +59,17 @@ test("translation settings choose each direction's target language instead of ed
   expect(update.mock.calls[0][0]).toMatchObject({ user_target_language: "en", assistant_target_language: "ja" });
   expect(await client.getChatTranslationConfig()).toMatchObject({ assistant_target_language: "ja" });
 });
+
+test("translation settings choose whether a failed question waits for the user", async () => {
+  const client = new MockWebBotClient();
+  const update = vi.spyOn(client, "updateChatTranslationConfig");
+  const user = userEvent.setup();
+  render(<ChatTranslationSettingsPanel client={client} />);
+
+  expect(await screen.findByLabelText("提问翻译失败时")).toHaveValue("send_original");
+  await user.selectOptions(screen.getByLabelText("提问翻译失败时"), "等待我选择");
+  await user.click(screen.getByRole("button", { name: "保存聊天翻译配置" }));
+
+  await screen.findByText("已保存，下一条消息开始生效。");
+  expect(update.mock.calls[0][0]).toMatchObject({ user_failure_action: "wait" });
+});

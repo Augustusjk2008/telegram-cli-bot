@@ -353,8 +353,13 @@
 }
 
 /* Sit on the input's text baseline rather than under the field. */
-.translation-timeout > .translation-field-hint {
+.translation-timeout > .translation-field-hint,
+.translation-failure-hint {
   padding-bottom: 9px;
+}
+
+.translation-failure-hint {
+  align-self: end;
 }
 
 /* -------------------------------------------------------------- footer */
@@ -422,7 +427,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .translation-timeout > .translation-field-hint {
+  .translation-timeout > .translation-field-hint,
+  .translation-failure-hint {
     padding-bottom: 0;
   }
 

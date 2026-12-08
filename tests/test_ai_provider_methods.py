@@ -1,3 +1,4 @@
+import json
 import asyncio
 from types import SimpleNamespace
 
@@ -262,3 +263,140 @@ async def test_skipping_pending_input_translation_runs_the_turn_with_the_origina
     })
     assert not chat_translation.input_is_preparing(session)
     assert chat_translation.skip_pending_input_translation(session) is False
+
+
+class _RecordingHistory:
+    def __init__(self):
+        self.updates = []
+
+    def update_message_translation(self, message_id, **kwargs):
+        self.updates.append((message_id, kwargs))
+        return True
+
+
+def _failing_translation(monkeypatch, error="timeout"):
+    class _FailingService:
+        async def translate(self, text, *, config, **_kwargs):
+            return {
+                "status": "failed", "error": error, "target_language": config.user_target_language,
+                "source_digest": chat_translation._digest(text),
+            }
+
+    monkeypatch.setattr(chat_translation, "get_translation_service", lambda: _FailingService())
+
+
+def _wait_config(action="wait"):
+    return TranslationConfig(
+        base_url="https://example.invalid", api_key="fixture", model="fixture",
+        translate_user_enabled=True, user_failure_action=action,
+    )
+
+
+async def _prepare(session, history, *, config, ask_on_failure=True, text="//status 你好"):
+    return await chat_translation.prepare_chat_input(
+        text=text, session=session, history=history, turn=SimpleNamespace(user_message_id="msg_user"),
+        config=config, ask_on_failure=ask_on_failure,
+    )
+
+
+@pytest.mark.asyncio
+async def test_failed_question_translation_waits_until_the_user_sends_the_original(monkeypatch):
+    import threading
+
+    _failing_translation(monkeypatch)
+    session = SimpleNamespace(_lock=threading.Lock(), stop_requested=False)
+    history = _RecordingHistory()
+    _text, awaiting = await _prepare(session, history, config=_wait_config())
+
+    assert (awaiting["error"], awaiting["awaiting_decision"]) == ("timeout", True)
+    assert "agent_input_text" not in history.updates[-1][1]
+    waiting = asyncio.create_task(chat_translation.wait_for_input_decision(
+        text="//status 你好", session=session, history=history,
+        turn=SimpleNamespace(user_message_id="msg_user"), translation=awaiting,
+    ))
+    for _ in range(20):
+        if chat_translation.input_is_preparing(session):
+            break
+        await asyncio.sleep(0)
+    assert not waiting.done()
+
+    assert chat_translation.skip_pending_input_translation(session, message_id="msg_user") is True
+    execution_text, final = await asyncio.wait_for(waiting, 5)
+
+    assert execution_text == "/status 你好"
+    assert final == {key: value for key, value in awaiting.items() if key != "awaiting_decision"}
+    assert history.updates[-1][1]["translation"] == final
+    assert history.updates[-1][1]["agent_input_text"] == "/status 你好"
+
+
+@pytest.mark.asyncio
+async def test_stopping_while_waiting_for_a_decision_cancels_the_turn(monkeypatch):
+    import threading
+
+    _failing_translation(monkeypatch)
+    session = SimpleNamespace(_lock=threading.Lock(), stop_requested=False)
+    history = _RecordingHistory()
+    _text, awaiting = await _prepare(session, history, config=_wait_config())
+    waiting = asyncio.create_task(chat_translation.wait_for_input_decision(
+        text="//status 你好", session=session, history=history,
+        turn=SimpleNamespace(user_message_id="msg_user"), translation=awaiting,
+    ))
+    for _ in range(20):
+        if chat_translation.input_is_preparing(session):
+            break
+        await asyncio.sleep(0)
+
+    session.stop_requested = True
+    chat_translation.cancel_input_preparation(session)
+    with pytest.raises(chat_translation.ChatInputCancelled):
+        await asyncio.wait_for(waiting, 5)
+    assert "awaiting_decision" not in history.updates[-1][1]["translation"]
+    assert history.updates[-1][1]["agent_input_text"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("action", "ask_on_failure", "error"), [
+    ("send_original", True, "timeout"),
+    ("wait", False, "timeout"),
+    ("wait", True, "translation_skipped"),
+])
+async def test_failed_question_translation_sends_the_original_without_waiting(monkeypatch, action, ask_on_failure, error):
+    import threading
+
+    _failing_translation(monkeypatch, error)
+    session = SimpleNamespace(_lock=threading.Lock(), stop_requested=False)
+    history = _RecordingHistory()
+    execution_text, translation = await _prepare(session, history, config=_wait_config(action), ask_on_failure=ask_on_failure)
+
+    assert execution_text == "/status 你好"
+    assert "awaiting_decision" not in translation
+    assert history.updates[-1][1]["agent_input_text"] == "/status 你好"
+
+
+def test_a_restart_clears_a_stranded_translation_decision(tmp_path):
+    import hashlib
+    import sqlite3
+    import uuid
+
+    from bot.web.chat_store import ChatStore, clear_chat_store_prepare_cache
+
+    workspace = tmp_path / f"workspace-{uuid.uuid4().hex}"
+    store = ChatStore(workspace)
+    turn = store.begin_turn(
+        bot_id=1, bot_alias="main", user_id=2, agent_id="main", cli_type="codex",
+        working_dir=str(workspace), session_epoch=0, user_text="你好", native_provider="codex",
+    )
+    digest = hashlib.sha256("你好".encode()).hexdigest()
+    assert store.update_message_translation(turn.user_message_id, source_digest=digest, translation={
+        "status": "failed", "error": "timeout", "target_language": "en", "source_digest": digest,
+        "awaiting_decision": True,
+    })
+
+    clear_chat_store_prepare_cache()
+    restarted = ChatStore(workspace)
+    restarted.get_history_delta(turn.conversation_id, revision=0, limit=5)
+    with sqlite3.connect(restarted.db_path) as conn:
+        stored = json.loads(conn.execute(
+            "SELECT translation_json FROM messages WHERE id = ?", (turn.user_message_id,),
+        ).fetchone()[0])
+    assert stored == {"status": "failed", "error": "timeout", "target_language": "en", "source_digest": digest}

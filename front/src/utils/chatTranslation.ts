@@ -5,6 +5,7 @@ export const DEFAULT_CHAT_TRANSLATION_CONFIG: ChatTranslationConfig = {
   reasoning_effort: "none",
   user_target_language: "en",
   assistant_target_language: "zh-Hans",
+  user_failure_action: "send_original",
   target_languages: [
     { code: "en", label: "English" },
     { code: "zh-Hans", label: "简体中文" },
@@ -66,6 +67,7 @@ export function mapChatTranslation(value: unknown): ChatTranslation | null {
     ...(typeof raw.text === "string" ? { text: raw.text } : {}),
     ...(typeof raw.completed_at === "string" ? { completed_at: raw.completed_at } : {}),
     ...(typeof raw.error === "string" ? { error: raw.error } : {}),
+    ...(raw.awaiting_decision === true ? { awaiting_decision: true } : {}),
   };
 }
 

@@ -3456,11 +3456,18 @@ function ChatScreenView({
         executionMode,
       });
       if (skipped) {
-        setItems((current) => updateMessageById(current, id, (item) => (
-          item.translation?.status === "pending"
-            ? { ...item, translation: { ...item.translation, status: "failed", text: undefined, error: "user_skipped" } }
-            : item
-        )));
+        setItems((current) => updateMessageById(current, id, (item) => {
+          const translation = item.translation;
+          if (translation?.status === "pending") {
+            return { ...item, translation: { ...translation, status: "failed", text: undefined, error: "user_skipped" } };
+          }
+          if (translation?.awaiting_decision) {
+            // The failure reason stays; the turn no longer waits.
+            const { awaiting_decision: _awaiting, ...rest } = translation;
+            return { ...item, translation: rest };
+          }
+          return item;
+        }));
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "跳过翻译失败");

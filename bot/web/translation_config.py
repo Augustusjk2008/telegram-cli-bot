@@ -35,6 +35,9 @@ from bot.web.translation_prompt import (
 )
 
 
+USER_FAILURE_ACTIONS = frozenset({"send_original", "wait"})
+
+
 class TranslationConfigError(ValueError):
     def __init__(self, message: str) -> None:
         super().__init__(message)
@@ -98,6 +101,10 @@ class TranslationConfig:
     # The prompt is built in (``translation_prompt``); only the target languages are configurable.
     user_target_language: str = DEFAULT_USER_TARGET_LANGUAGE
     assistant_target_language: str = DEFAULT_ASSISTANT_TARGET_LANGUAGE
+    # What a Web question does when its translation fails (not when the model skips it):
+    # ``send_original`` sends it untranslated, ``wait`` holds the turn until the user
+    # sends the original or stops it.  Other channels always send the original.
+    user_failure_action: str = "send_original"
     request_timeout_seconds: float = 15
     method: str = "llm"
     # Until an administrator saves a choice, start from the installation's default CLI.
@@ -175,6 +182,12 @@ def _updated_config(
             values[name] = payload[name].strip()
     # Saved files and older clients may still carry user_prompt/assistant_prompt;
     # the prompt is built in now, so those keys are ignored and dropped on the next save.
+    if "user_failure_action" in payload:
+        action = payload["user_failure_action"]
+        if action in USER_FAILURE_ACTIONS:
+            values["user_failure_action"] = action
+        elif not stored:
+            raise TranslationConfigError("提问翻译失败时的处理方式必须是 send_original 或 wait")
     for name in ("user_target_language", "assistant_target_language"):
         if name in payload:
             if is_target_language(payload[name]):

@@ -123,10 +123,10 @@ from bot.messages import msg
 from bot.model_pricing import estimate_usage_cost
 from bot.models import AgentProfile, BotProfile, EXECUTION_MODE_CLI, UserSession
 from .chat_translation import (
+    AWAITING_DECISION_KEY,
     ChatInputCancelled, cancel_input_preparation, check_chat_stopped,
     input_is_preparing, input_translation_pending, prepare_chat_input, skip_pending_input_translation,
-    submit_answer_translation, translate_chat_input,
-    translation_snapshot,
+    submit_answer_translation, translate_chat_input, translation_snapshot, wait_for_input_decision,
 )
 from bot.scheduler import notify_bot_removed as notify_scheduler_bot_removed
 from bot.platform.output import strip_ansi_escape
@@ -352,6 +352,8 @@ class _ChatRunRequest:
     endless_parent_message_id: str = ""
     # Preserve fixed prompts from the Continue button and cluster completion notices.
     skip_input_translation: bool = False
+    # Only Web turns have someone who can answer when the question's translation fails.
+    ask_on_input_translation_failure: bool = False
     actor_user_id: int | None = None
     actor_account_id: str | None = None
     actor_username: str | None = None
@@ -399,6 +401,7 @@ def _build_chat_run_request(
     endless_group_id: str = "",
     endless_parent_message_id: str = "",
     skip_input_translation: bool = False,
+    ask_on_input_translation_failure: bool = False,
     visible_text: str | None = None,
     actor: dict[str, Any] | None = None,
 ) -> _ChatRunRequest:
@@ -418,6 +421,7 @@ def _build_chat_run_request(
         endless_group_id=str(endless_group_id or "").strip(),
         endless_parent_message_id=str(endless_parent_message_id or "").strip(),
         skip_input_translation=bool(skip_input_translation),
+        ask_on_input_translation_failure=bool(ask_on_input_translation_failure),
         actor_user_id=_optional_int(actor_data.get("user_id")),
         actor_account_id=str(actor_data.get("account_id") or "").strip() or None,
         actor_username=str(actor_data.get("username") or "").strip() or None,
@@ -6716,7 +6720,15 @@ async def _stream_cli_chat(
             config=input_translation_config,
             persist_input=persist_input,
             bot_alias=profile.alias,
+            ask_on_failure=bool(request is not None and request.ask_on_input_translation_failure),
         )
+        if user_translation is not None and user_translation.get(AWAITING_DECISION_KEY):
+            yield {"type": "status", "turn_id": turn_handle.turn_id, "assistant_message_id": turn_handle.assistant_message_id,
+                   "user_message_id": turn_handle.user_message_id, "user_translation": user_translation,
+                   "status": "提问翻译失败，等待选择：按原文发送或终止任务"}
+            execution_text, user_translation = await wait_for_input_decision(
+                text=text, session=session, history=service, turn=turn_handle, translation=user_translation,
+            )
         if not persist_input:
             user_translation = None
         base_prompt_text = build_plan_mode_prompt(execution_text, cluster_active=bool(cluster_run_id)) if is_plan_mode else execution_text
@@ -8681,6 +8693,9 @@ async def stream_chat(
                 endless_group_id=endless_group_id,
                 endless_parent_message_id=endless_parent_message_id,
                 skip_input_translation=skip_input_translation,
+                ask_on_input_translation_failure=(
+                    not str(source_channel or "").strip() and telegram_origin_chat_id is None
+                ),
                 visible_text=visible_text,
                 actor=actor,
             )

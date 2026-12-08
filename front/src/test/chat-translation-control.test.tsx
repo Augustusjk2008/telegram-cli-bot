@@ -29,3 +29,29 @@ describe("ChatTranslationControl", () => {
     expect(screen.getByRole("button", { name: "翻译未完成，显示原文：已跳过翻译，按原文发送" })).toBeDisabled();
   });
 });
+
+describe("ChatTranslationControl after a failed question translation", () => {
+  const failed: ChatMessage = {
+    ...pendingQuestion,
+    translation: { status: "failed", error: "timeout", target_language: "en", source_digest: "digest", awaiting_decision: true },
+  };
+
+  it("offers sending the original while the turn waits for the user", () => {
+    const onSkip = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = render(<ChatTranslationControl item={failed} onChange={vi.fn()} onSkip={onSkip} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "按原文发送" }));
+    expect(onSkip).toHaveBeenCalledTimes(1);
+
+    // Without a running turn, or once the choice is made, the message only shows why it is untranslated.
+    rerender(<ChatTranslationControl item={failed} onChange={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "按原文发送" })).toBeNull();
+    rerender(<ChatTranslationControl
+      item={{ ...failed, translation: { ...failed.translation!, awaiting_decision: undefined } }}
+      onChange={vi.fn()}
+      onSkip={onSkip}
+    />);
+    expect(screen.queryByRole("button", { name: "按原文发送" })).toBeNull();
+    expect(screen.getByRole("button", { name: "翻译未完成，显示原文：翻译请求超时" })).toBeDisabled();
+  });
+});

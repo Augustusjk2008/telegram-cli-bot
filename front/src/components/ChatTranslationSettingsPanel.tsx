@@ -41,6 +41,7 @@ type Draft = {
   timeout: string;
   userTargetLanguage: string;
   assistantTargetLanguage: string;
+  userFailureAction: ChatTranslationConfig["user_failure_action"];
   cliType: CliType;
   cliPath: string;
   /** Each CLI keeps its own parameters, so switching types never mixes them up. */
@@ -57,6 +58,10 @@ const REASONING_EFFORTS: Array<{ value: Draft["reasoningEffort"]; label: string 
   { value: "low", label: "低 (low)" },
   { value: "medium", label: "中 (medium)" },
   { value: "high", label: "高 (high)" },
+];
+const FAILURE_ACTIONS: Array<{ value: Draft["userFailureAction"]; label: string }> = [
+  { value: "send_original", label: "直接发送原文" },
+  { value: "wait", label: "等待我选择" },
 ];
 const TARGET_LANGUAGE_FIELDS: Array<{ key: LanguageKey; label: string }> = [
   { key: "userTargetLanguage", label: "提问译为" },
@@ -118,6 +123,7 @@ function draftFromConfig(config: ChatTranslationConfig): Draft {
     timeout: String(config.request_timeout_seconds || ""),
     userTargetLanguage: config.user_target_language,
     assistantTargetLanguage: config.assistant_target_language,
+    userFailureAction: config.user_failure_action,
     cliType: config.cli_type,
     cliPath: config.cli_path,
     cliParams,
@@ -268,6 +274,7 @@ export function ChatTranslationSettingsPanel({ client, onSaved }: Props) {
       method: draft.method,
       user_target_language: draft.userTargetLanguage,
       assistant_target_language: draft.assistantTargetLanguage,
+      user_failure_action: draft.userFailureAction,
       translate_user_enabled: draft.translateUser,
       translate_assistant_enabled: draft.translateAssistant,
       base_url: draft.baseUrl.trim(),
@@ -370,7 +377,7 @@ export function ChatTranslationSettingsPanel({ client, onSaved }: Props) {
           <section aria-labelledby={`${uid}-languages`} className="translation-section">
             <div className="translation-section-head">
               <div className="translation-section-copy">
-                <h3 id={`${uid}-languages`}>目标语言</h3>
+                <h3 id={`${uid}-languages`}>翻译规则</h3>
                 <p>翻译提示词由程序内置，模型按固定 JSON 格式返回译文。</p>
               </div>
             </div>
@@ -396,6 +403,22 @@ export function ChatTranslationSettingsPanel({ client, onSaved }: Props) {
                   </Field>
                 );
               })}
+              <Field id={`${uid}-failure-action`} label="提问翻译失败时">
+                <select
+                  id={`${uid}-failure-action`}
+                  className={FIELD_CLASS}
+                  value={draft.userFailureAction}
+                  aria-describedby={`${uid}-failure-action-hint`}
+                  onChange={(event) => update({ userFailureAction: event.target.value as Draft["userFailureAction"] })}
+                >
+                  {FAILURE_ACTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </Field>
+              <p id={`${uid}-failure-action-hint`} className="translation-field-hint translation-failure-hint">
+                {draft.userFailureAction === "wait"
+                  ? "包括超时，不含模型判定无需翻译。网页发起的提问会暂停，在消息上选择“按原文发送”或终止任务；Telegram、微信和定时任务仍直接发送原文。"
+                  : "包括超时，不含模型判定无需翻译。提问直接以原文发送给 Agent。"}
+              </p>
             </div>
           </section>
 
