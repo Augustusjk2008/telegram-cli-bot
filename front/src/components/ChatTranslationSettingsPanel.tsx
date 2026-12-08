@@ -26,7 +26,7 @@ import "./ChatTranslationSettingsPanel.css";
 
 type Method = ChatTranslationConfig["method"];
 type ParamDrafts = Record<string, string | boolean>;
-type PromptKey = "userPrompt" | "assistantPrompt";
+type LanguageKey = "userTargetLanguage" | "assistantTargetLanguage";
 
 /** Everything the form edits; compared with the loaded configuration to detect unsaved changes. */
 type Draft = {
@@ -39,8 +39,8 @@ type Draft = {
   apiKey: string;
   clearApiKey: boolean;
   timeout: string;
-  userPrompt: string;
-  assistantPrompt: string;
+  userTargetLanguage: string;
+  assistantTargetLanguage: string;
   cliType: CliType;
   cliPath: string;
   /** Each CLI keeps its own parameters, so switching types never mixes them up. */
@@ -58,9 +58,9 @@ const REASONING_EFFORTS: Array<{ value: Draft["reasoningEffort"]; label: string 
   { value: "medium", label: "中 (medium)" },
   { value: "high", label: "高 (high)" },
 ];
-const PROMPTS: Array<{ key: PromptKey; label: string }> = [
-  { key: "userPrompt", label: "用户消息翻译提示词" },
-  { key: "assistantPrompt", label: "Bot 回答翻译提示词" },
+const TARGET_LANGUAGE_FIELDS: Array<{ key: LanguageKey; label: string }> = [
+  { key: "userTargetLanguage", label: "提问译为" },
+  { key: "assistantTargetLanguage", label: "回答译为" },
 ];
 /** In option lists "none" stands for the CLI's own default. */
 const OPTION_NONE = "none";
@@ -116,8 +116,8 @@ function draftFromConfig(config: ChatTranslationConfig): Draft {
     apiKey: "",
     clearApiKey: false,
     timeout: String(config.request_timeout_seconds || ""),
-    userPrompt: config.user_prompt ?? "",
-    assistantPrompt: config.assistant_prompt ?? "",
+    userTargetLanguage: config.user_target_language,
+    assistantTargetLanguage: config.assistant_target_language,
     cliType: config.cli_type,
     cliPath: config.cli_path,
     cliParams,
@@ -190,7 +190,7 @@ type Props = {
   onSaved?: () => void;
 };
 
-/** Admin Center → 翻译: the global chat translation switches, engine and prompts. */
+/** Admin Center → 翻译: the global chat translation switches, target languages and engine. */
 export function ChatTranslationSettingsPanel({ client, onSaved }: Props) {
   const [config, setConfig] = useState<ChatTranslationConfig | null>(null);
   const [draft, setDraft] = useState<Draft>(() => draftFromConfig(DEFAULT_CHAT_TRANSLATION_CONFIG));
@@ -266,8 +266,8 @@ export function ChatTranslationSettingsPanel({ client, onSaved }: Props) {
     const cliChanged = draft.cliType !== base.cliType || draft.cliPath !== base.cliPath || Object.keys(changedParams).length > 0;
     const input: ChatTranslationConfigInput = {
       method: draft.method,
-      user_prompt: draft.userPrompt,
-      assistant_prompt: draft.assistantPrompt,
+      user_target_language: draft.userTargetLanguage,
+      assistant_target_language: draft.assistantTargetLanguage,
       translate_user_enabled: draft.translateUser,
       translate_assistant_enabled: draft.translateAssistant,
       base_url: draft.baseUrl.trim(),
@@ -366,6 +366,38 @@ export function ChatTranslationSettingsPanel({ client, onSaved }: Props) {
               </div>
             ))}
           </div>
+
+          <section aria-labelledby={`${uid}-languages`} className="translation-section">
+            <div className="translation-section-head">
+              <div className="translation-section-copy">
+                <h3 id={`${uid}-languages`}>目标语言</h3>
+                <p>翻译提示词由程序内置，模型按固定 JSON 格式返回译文。</p>
+              </div>
+            </div>
+            <div className="translation-grid">
+              {TARGET_LANGUAGE_FIELDS.map(({ key, label }) => {
+                const value = draft[key];
+                // A saved code the host no longer lists stays selectable instead of silently changing.
+                const languages = config.target_languages.some((language) => language.code === value)
+                  ? config.target_languages
+                  : [{ code: value, label: value }, ...config.target_languages];
+                return (
+                  <Field key={key} id={`${uid}-${key}`} label={label}>
+                    <select
+                      id={`${uid}-${key}`}
+                      className={FIELD_CLASS}
+                      value={value}
+                      onChange={(event) => update({ [key]: event.target.value })}
+                    >
+                      {languages.map(({ code, label: languageLabel }) => (
+                        <option key={code} value={code}>{languageLabel}</option>
+                      ))}
+                    </select>
+                  </Field>
+                );
+              })}
+            </div>
+          </section>
 
           <section aria-labelledby={`${uid}-engine`} className="translation-section">
             <div className="translation-section-head">
@@ -546,44 +578,6 @@ export function ChatTranslationSettingsPanel({ client, onSaved }: Props) {
                     : "单次翻译的最长等待时间，超时后保留原文。"}
                 </p>
               </div>
-            </div>
-          </section>
-
-          <section aria-labelledby={`${uid}-prompts`} className="translation-section">
-            <div className="translation-section-head">
-              <div className="translation-section-copy">
-                <h3 id={`${uid}-prompts`}>翻译提示词</h3>
-                <p>目标语言和保留规则都由提示词决定，两个方向分别配置。</p>
-              </div>
-            </div>
-            <div className="translation-prompts">
-              {PROMPTS.map(({ key, label }) => (
-                <Field
-                  key={key}
-                  id={`${uid}-${key}`}
-                  label={label}
-                  action={(
-                    <button
-                      type="button"
-                      aria-label={`${label}恢复默认`}
-                      className="translation-field-action"
-                      disabled={!draft[key]}
-                      onClick={() => update({ [key]: "" })}
-                    >
-                      恢复默认
-                    </button>
-                  )}
-                >
-                  <textarea
-                    id={`${uid}-${key}`}
-                    className={`${FIELD_CLASS} translation-prompt`}
-                    rows={10}
-                    value={draft[key]}
-                    placeholder="留空并保存，即恢复默认提示词"
-                    onChange={(event) => update({ [key]: event.target.value })}
-                  />
-                </Field>
-              ))}
             </div>
           </section>
 

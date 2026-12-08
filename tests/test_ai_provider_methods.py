@@ -16,7 +16,7 @@ import bot.web.translation_service as translation_service_module
 
 class _FakeTranslationClient:
     async def post_chat_completion(self, **_kwargs):
-        return {"choices": [{"message": {"content": "你好"}}]}
+        return {"choices": [{"message": {"content": '{"status": "translated", "translation": "你好"}'}}]}
 
     async def close(self):
         return None
@@ -48,7 +48,7 @@ async def test_translation_can_use_cli_method(monkeypatch):
 
     async def fake_run_cli_prompt(**kwargs):
         observed.update(kwargs)
-        return "<TRANSLATION>你好 CLI</TRANSLATION>", 0
+        return '{"status": "translated", "translation": "你好 CLI"}', 0
 
     monkeypatch.setattr(translation_service_module, "run_cli_prompt", fake_run_cli_prompt)
     service = TranslationService(client=_FakeTranslationClient())
@@ -64,6 +64,7 @@ async def test_translation_can_use_cli_method(monkeypatch):
     assert result["status"] == "completed"
     assert result["text"] == "你好 CLI"
     assert observed["cli_type"] == "codex"
+    assert observed["prompt_text"].endswith('Input:\n{"text": "hello"}')
 
 
 def test_translation_uses_its_own_cli_settings_instead_of_the_bot_cli(monkeypatch, tmp_path):

@@ -357,20 +357,6 @@
   padding-bottom: 9px;
 }
 
-/* ------------------------------------------------------------- prompts */
-
-.translation-prompts {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-}
-
-.admin-content .translation-prompt {
-  min-height: 200px;
-  resize: vertical;
-  line-height: 1.6;
-}
-
 /* -------------------------------------------------------------- footer */
 
 .translation-foot {
@@ -423,12 +409,6 @@
 }
 
 /* ----------------------------------------------------- island widths */
-
-@container translation-island (min-width: 880px) {
-  .translation-prompts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 
 @container translation-island (max-width: 560px) {
   /* A chip that wraps under the title lines up with the title text, not the far edge. */

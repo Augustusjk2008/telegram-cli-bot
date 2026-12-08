@@ -74,7 +74,7 @@ async def test_provider_failure_is_recorded_without_text_or_credentials(tmp_path
 @pytest.mark.asyncio
 async def test_skips_and_setup_problems_are_not_recorded(tmp_path, caplog):
     log = TranslationFailureLog(tmp_path / "failures.sqlite3")
-    service = TranslationService(client=_Client(content="<skip translation>"), failure_log=log)
+    service = TranslationService(client=_Client(content='{"status": "skip", "translation": ""}'), failure_log=log)
     try:
         with caplog.at_level(logging.WARNING, logger=translation_service_module.__name__):
             skipped = await service.translate("already translated", config=_CONFIG, direction="user")

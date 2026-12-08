@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import re
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
@@ -17,7 +16,13 @@ from aiohttp import ClientError
 from bot.async_timeouts import timeout, timeout_at
 from bot.web.openai_compatible_client import OpenAICompatibleClient, OpenAICompatibleClientError
 from bot.web.cli_prompt import CliPromptError, run_cli_prompt
-from bot.web.translation_config import PROMPT_TARGET_LANGUAGE, TranslationConfig, TranslationConfigStore
+from bot.web.translation_config import TranslationConfig, TranslationConfigStore
+from bot.web.translation_prompt import (
+    TranslationReplyError,
+    build_translation_input,
+    build_translation_prompt,
+    parse_translation_reply,
+)
 from bot.web.translation_failures import (
     TranslationFailure,
     TranslationFailureLog,
@@ -82,6 +87,8 @@ class TranslationService:
         self._requests: set[asyncio.Task[str]] = set()
         self._answer_tasks: dict[tuple[str, str], asyncio.Task[None]] = {}
         self._recent_answers: OrderedDict[tuple[str, str], None] = OrderedDict()
+        # (base_url, model) pairs whose API rejected ``response_format``; the prompt alone asks for JSON there.
+        self._json_mode_unsupported: set[tuple[str, str]] = set()
         self._closed = False
 
     async def translate(
@@ -89,7 +96,7 @@ class TranslationService:
         origin: TranslationOrigin | None = None,
     ) -> dict[str, Any]:
         result: dict[str, Any] = {
-            "status": "failed", "target_language": PROMPT_TARGET_LANGUAGE,
+            "status": "failed", "target_language": config.target_language(direction),
             "source_digest": source_digest(text),
         }
         if self._closed:
@@ -98,7 +105,7 @@ class TranslationService:
             return {**result, "error": "invalid_config"}
         if not text.strip():
             return {**result, "error": "empty_source"}
-        prompt = config.user_prompt if direction == "user" else config.assistant_prompt
+        prompt = build_translation_prompt(config.target_language(direction))
         task = asyncio.create_task(self._request(text, config, prompt))
         self._requests.add(task)
         started = time.monotonic()
@@ -180,53 +187,65 @@ class TranslationService:
         future.add_done_callback(self._failure_writes.discard)
 
     async def _request(self, text: str, config: TranslationConfig, prompt: str) -> str:
+        source = build_translation_input(text)
         async with self._semaphore:
             if str(config.method or "llm").strip().lower() == "cli":
-                cli_prompt = (
-                    f"{prompt}\n\n"
-                    "Return exactly one complete tag block and no text outside it:\n"
-                    "<TRANSLATION>\n"
-                    "your translation, or exactly <skip translation> / <translation failed>\n"
-                    "</TRANSLATION>\n\n"
-                    "Input text:\n"
-                    f"{text}"
-                )
                 raw_text, returncode = await run_cli_prompt(
                     cli_type=config.cli_type,
                     cli_path=config.cli_path,
                     cli_params=config.cli_params,
-                    prompt_text=cli_prompt,
+                    prompt_text=f"{prompt}\n\nInput:\n{source}",
                     working_dir=config.cli_working_dir,
                     timeout_seconds=config.request_timeout_seconds,
                 )
                 if returncode != 0:
                     raise CliPromptError("cli_failed", raw_text.strip() or "CLI 翻译失败")
-                match = re.search(r"<TRANSLATION>\s*([\s\S]*?)\s*</TRANSLATION>", raw_text, re.IGNORECASE)
-                translated = match.group(1).strip() if match else raw_text.strip()
-                if not translated or translated == "(无输出)":
+                if not raw_text.strip() or raw_text.strip() == "(无输出)":
                     raise _TranslationFailure("empty_response")
             else:
-                raw = await self.client.post_chat_completion(
-                    base_url=config.base_url,
-                    api_key=config.api_key,
-                    body={
-                        "model": config.model,
-                        "reasoning_effort": config.reasoning_effort,
-                        "stream": False,
-                        "messages": [
-                            {"role": "system", "content": prompt},
-                            {"role": "user", "content": text},
-                        ],
-                    },
-                    timeout_seconds=config.request_timeout_seconds,
-                )
-                translated = _extract_text(raw)
-            marker = translated.strip()
-            if marker == "<skip translation>":
+                raw_text = _extract_text(await self._post_completion(config, prompt, source))
+            try:
+                status, translated = parse_translation_reply(raw_text)
+            except TranslationReplyError:
+                raise _TranslationFailure("invalid_format") from None
+            if status == "skip":
                 raise _TranslationFailure("translation_skipped")
-            if marker == "<translation failed>":
+            if status == "failed":
                 raise _TranslationFailure("translation_failed")
             return translated
+
+    async def _post_completion(self, config: TranslationConfig, prompt: str, source: str) -> Any:
+        body: dict[str, Any] = {
+            "model": config.model,
+            "reasoning_effort": config.reasoning_effort,
+            "stream": False,
+            "messages": [
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": source},
+            ],
+        }
+        endpoint = (config.base_url.rstrip("/"), config.model)
+        if endpoint not in self._json_mode_unsupported:
+            try:
+                return await self._post(config, {**body, "response_format": {"type": "json_object"}})
+            except OpenAICompatibleClientError as exc:
+                # Providers without JSON mode reject the field; the prompt still asks for JSON.
+                if exc.status not in (400, 422):
+                    raise
+                raw = await self._post(config, body)
+                # Only a request that succeeds without the field shows JSON mode was the problem.
+                self._json_mode_unsupported.add(endpoint)
+                logger.info("翻译接口不支持 JSON 模式，改为仅由提示词约束 model=%s", config.model or "-")
+                return raw
+        return await self._post(config, body)
+
+    async def _post(self, config: TranslationConfig, body: dict[str, Any]) -> Any:
+        return await self.client.post_chat_completion(
+            base_url=config.base_url,
+            api_key=config.api_key,
+            body=body,
+            timeout_seconds=config.request_timeout_seconds,
+        )
 
     def submit_answer(
         self, *, text: str, config: TranslationConfig, message_id: str,
@@ -264,7 +283,7 @@ class TranslationService:
         deadline: float, origin: TranslationOrigin | None = None,
     ) -> None:
         state: dict[str, Any] = {
-            "status": "pending", "target_language": PROMPT_TARGET_LANGUAGE,
+            "status": "pending", "target_language": config.assistant_target_language,
             "source_digest": digest,
         }
 

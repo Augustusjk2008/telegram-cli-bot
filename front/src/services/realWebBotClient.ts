@@ -590,6 +590,7 @@ function mapChatTranslationConfig(raw: RawChatTranslationConfig): ChatTranslatio
     cli_defaults: raw.cli_defaults || {},
     cli_schema: raw.cli_schema || {},
     cli_options: raw.cli_options || {},
+    target_languages: Array.isArray(raw.target_languages) ? raw.target_languages : [],
     api_key_configured: Boolean(raw.api_key_configured ?? api_key_set),
   };
 }

@@ -17,7 +17,7 @@ import pytest
 from bot.manager import MultiBotManager
 from bot.models import BotProfile
 from bot.web import api_service, chat_translation
-from bot.web.translation_config import PROMPT_TARGET_LANGUAGE, TranslationConfig
+from bot.web.translation_config import TranslationConfig
 from bot.web.translation_service import source_digest
 from bot.web.api_service import (
     CliOutputLimitError,
@@ -2029,7 +2029,7 @@ async def test_stream_cli_chat_continue_button_skips_only_input_translation(
             return {
                 "status": "completed",
                 "text": "Translated",
-                "target_language": PROMPT_TARGET_LANGUAGE,
+                "target_language": config.user_target_language,
                 "source_digest": source_digest(text),
             }
 

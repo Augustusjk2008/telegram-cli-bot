@@ -10,7 +10,7 @@ from aiohttp import web
 from bot.web.api_common import WebApiError, get_profile_or_raise
 from bot.web.async_chat_store import run_chat_store_io
 from bot.web.auth_store import CAP_ADMIN_OPS, CAP_CHAT_SEND, CAP_VIEW_CHAT_HISTORY
-from bot.web.translation_config import PROMPT_TARGET_LANGUAGE, TranslationConfigError
+from bot.web.translation_config import TranslationConfigError
 from bot.web.translation_service import TranslationService, get_translation_service
 
 
@@ -97,7 +97,7 @@ def register(app: web.Application, server, *, service: TranslationService | None
         ):
             raise WebApiError(409, "translation_busy", "翻译任务暂时无法启动，请稍后重试")
         return web.json_response({"ok": True, "data": {
-            "status": "pending", "target_language": PROMPT_TARGET_LANGUAGE, "source_digest": digest,
+            "status": "pending", "target_language": config.assistant_target_language, "source_digest": digest,
         }})
 
     for base in ("/api/bots/{alias}", "/api/bots/{alias}/sessions/{session_id}"):

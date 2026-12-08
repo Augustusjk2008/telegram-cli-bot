@@ -5,7 +5,7 @@ import asyncio
 import hashlib
 from typing import Any
 
-from .translation_config import PROMPT_TARGET_LANGUAGE, TranslationConfig
+from .translation_config import TranslationConfig
 from .translation_failures import TranslationOrigin
 from .translation_service import get_translation_service
 
@@ -79,7 +79,7 @@ def translation_snapshot(*, enabled: bool = True, profile: Any | None = None) ->
 def input_translation_pending(text: str, config: TranslationConfig | None) -> dict[str, Any] | None:
     if config is None or not config.translate_user_enabled:
         return None
-    return {"status": "pending", "target_language": PROMPT_TARGET_LANGUAGE,
+    return {"status": "pending", "target_language": config.user_target_language,
             "source_digest": hashlib.sha256(text.encode("utf-8")).hexdigest()}
 
 
@@ -153,7 +153,7 @@ async def translate_chat_input(
                 translated = {
                     "status": "failed",
                     "error": USER_SKIPPED_ERROR,
-                    "target_language": PROMPT_TARGET_LANGUAGE,
+                    "target_language": config.user_target_language,
                     "source_digest": digest,
                 }
             elif session.stop_requested:
@@ -165,7 +165,7 @@ async def translate_chat_input(
                         translation={
                             "status": "failed",
                             "error": "cancelled",
-                            "target_language": PROMPT_TARGET_LANGUAGE,
+                            "target_language": config.user_target_language,
                             "source_digest": digest,
                         },
                     )
@@ -201,4 +201,6 @@ def submit_answer_translation(
     if get_translation_service().submit_answer(
         text=text, config=config, message_id=message_id, update=update, bot_alias=bot_alias,
     ):
-        message["translation"] = {"status": "pending", "target_language": PROMPT_TARGET_LANGUAGE, "source_digest": digest}
+        message["translation"] = {
+            "status": "pending", "target_language": config.assistant_target_language, "source_digest": digest,
+        }

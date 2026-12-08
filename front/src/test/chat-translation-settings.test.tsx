@@ -43,3 +43,19 @@ test("translation settings leave the CLI untouched when only the LLM API is edit
   expect(update.mock.calls[0][0]).toMatchObject({ method: "llm", model: "translator-model" });
   expect(update.mock.calls[0][0]).not.toHaveProperty("cli_type");
 });
+
+test("translation settings choose each direction's target language instead of editing prompts", async () => {
+  const client = new MockWebBotClient();
+  const update = vi.spyOn(client, "updateChatTranslationConfig");
+  const user = userEvent.setup();
+  render(<ChatTranslationSettingsPanel client={client} />);
+
+  expect(await screen.findByLabelText("提问译为")).toHaveValue("en");
+  expect(screen.queryByRole("textbox", { name: /提示词/ })).toBeNull();
+  await user.selectOptions(screen.getByLabelText("回答译为"), "日本語");
+  await user.click(screen.getByRole("button", { name: "保存聊天翻译配置" }));
+
+  await screen.findByText("已保存，下一条消息开始生效。");
+  expect(update.mock.calls[0][0]).toMatchObject({ user_target_language: "en", assistant_target_language: "ja" });
+  expect(await client.getChatTranslationConfig()).toMatchObject({ assistant_target_language: "ja" });
+});

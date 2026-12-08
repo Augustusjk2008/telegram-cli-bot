@@ -1452,11 +1452,19 @@ export type ChatTranslationCliOption = {
   schema: Record<string, CliParamField>;
 };
 
+/** A target language the built-in translation prompt supports. */
+export type ChatTranslationTargetLanguage = {
+  code: string;
+  label: string;
+};
+
 export type ChatTranslationConfig = {
   method: "llm" | "cli";
   reasoning_effort: "none" | "low" | "medium" | "high";
-  user_prompt: string;
-  assistant_prompt: string;
+  /** The prompt is built in; administrators choose only each direction's target language. */
+  user_target_language: string;
+  assistant_target_language: string;
+  target_languages: ChatTranslationTargetLanguage[];
   translate_user_enabled: boolean;
   translate_assistant_enabled: boolean;
   base_url: string;
@@ -1474,7 +1482,7 @@ export type ChatTranslationConfig = {
   llm_configured?: boolean;
 };
 
-export type ChatTranslationConfigInput = Partial<Omit<ChatTranslationConfig, "api_key_configured" | "cli_options">> & {
+export type ChatTranslationConfigInput = Partial<Omit<ChatTranslationConfig, "api_key_configured" | "cli_options" | "target_languages">> & {
   api_key?: string;
   clear_api_key?: boolean;
 };
