@@ -81,15 +81,10 @@ from .openai_compatible_client import OpenAICompatibleClientError
 GIT_COMMIT_MESSAGE_DIFF_SAMPLE_MAX_FILES = 32
 GIT_SMART_COMMIT_UNTRACKED_PREVIEW_LIMIT = 4096
 GIT_OVERVIEW_UNTRACKED_STATS_MAX_BYTES = 512 * 1024
-GIT_LOCAL_TIMEOUT_SECONDS = max(0.1, float(os.environ.get("TCB_GIT_LOCAL_TIMEOUT_SECONDS", "10")))
-GIT_INDEX_WRITE_TIMEOUT_SECONDS = max(
-    GIT_LOCAL_TIMEOUT_SECONDS,
-    float(os.environ.get("TCB_GIT_INDEX_WRITE_TIMEOUT_SECONDS", "300")),
-)
-GIT_REMOTE_TIMEOUT_SECONDS = max(1.0, float(os.environ.get("TCB_GIT_REMOTE_TIMEOUT_SECONDS", "300")))
+# Command time limits live in bot.config (TCB_GIT_LOCAL/INDEX_WRITE/REMOTE_TIMEOUT_SECONDS) and are
+# read per command, so Admin Center edits apply without a restart.
 GIT_STDOUT_MAX_BYTES = max(1024, int(os.environ.get("TCB_GIT_STDOUT_MAX_BYTES", str(2 * 1024 * 1024))))
 GIT_STDERR_MAX_BYTES = max(1024, int(os.environ.get("TCB_GIT_STDERR_MAX_BYTES", str(64 * 1024))))
-GIT_UNTRACKED_TIMEOUT_SECONDS = max(0.1, float(os.environ.get("TCB_GIT_UNTRACKED_TIMEOUT_SECONDS", "5")))
 GIT_UNTRACKED_MAX_BYTES = max(1024, int(os.environ.get("TCB_GIT_UNTRACKED_MAX_BYTES", str(2 * 1024 * 1024))))
 # Windows CreateProcess 的命令行上限是 32767 个字符；超长时 Popen 抛
 # FileNotFoundError(WinError 206)，因此带路径的 Git 命令必须分块执行。
@@ -171,15 +166,6 @@ class _GitCommandProfile:
     timeout_seconds: float
     stdout_max_bytes: int = GIT_STDOUT_MAX_BYTES
     stderr_max_bytes: int = GIT_STDERR_MAX_BYTES
-
-
-_GIT_LOCAL_PROFILE = _GitCommandProfile(GIT_LOCAL_TIMEOUT_SECONDS)
-_GIT_INDEX_WRITE_PROFILE = _GitCommandProfile(GIT_INDEX_WRITE_TIMEOUT_SECONDS)
-_GIT_REMOTE_PROFILE = _GitCommandProfile(GIT_REMOTE_TIMEOUT_SECONDS)
-_GIT_UNTRACKED_PROFILE = _GitCommandProfile(
-    GIT_UNTRACKED_TIMEOUT_SECONDS,
-    stdout_max_bytes=GIT_UNTRACKED_MAX_BYTES,
-)
 
 
 def git_service_diagnostics() -> dict[str, int]:
@@ -514,12 +500,16 @@ def _git_command_is_read_only(args: list[str]) -> bool:
 
 def _git_command_profile(args: list[str], *, remote: bool) -> _GitCommandProfile:
     if remote:
-        return _GIT_REMOTE_PROFILE
+        return _GitCommandProfile(config.TCB_GIT_REMOTE_TIMEOUT_SECONDS)
     if _git_command_writes_index(args):
-        return _GIT_INDEX_WRITE_PROFILE
+        return _GitCommandProfile(config.TCB_GIT_INDEX_WRITE_TIMEOUT_SECONDS)
     if _git_command_name(args) == "ls-files":
-        return _GIT_UNTRACKED_PROFILE
-    return _GIT_LOCAL_PROFILE
+        # Same time limit as every other local command; only the output cap differs.
+        return _GitCommandProfile(
+            config.TCB_GIT_LOCAL_TIMEOUT_SECONDS,
+            stdout_max_bytes=GIT_UNTRACKED_MAX_BYTES,
+        )
+    return _GitCommandProfile(config.TCB_GIT_LOCAL_TIMEOUT_SECONDS)
 
 
 def _git_command_env(args: list[str], env: dict[str, str] | None) -> dict[str, str] | None:

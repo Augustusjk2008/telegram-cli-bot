@@ -503,6 +503,18 @@ Codex exec 每轮费用按该轮自身的 token 计价：读取本机 Codex 会�
 
 DeepSeek 单价按 2026-10-22 的[官方人民币高峰价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)填写：`deepseek-flash` 每百万 token 的普通输入 / 缓存读取 / 输出为 2 / 0.04 / 8 元，`deepseek-v4-pro` 为 9 / 0.30 / 27 元，均无单独缓存写入费用。官方空闲时段价格减半；本项目使用 CSV 固定单价估算，不自动切换时段。其余默认模型采用 2026-09-05 核对的官方标准单价，来源保存在 `source_url` 列。订阅套餐实际扣款以及长上下文、加速模式、地区和工具调用等额外计费规则不自动套用，使用渠道价格时请自行调整 CSV。
 
+### Git 命令超时
+
+Git 页面对每条 Git 命令设有时限，超时的命令会被终止并提示「Git 命令超过资源预算: timeout」；这是 Orbit 自己的限制，Git 本身没有总时限。三项时限可在管理中心的「高级」页或 `.env` 中调整，保存后无需重启，下一条命令即生效：
+
+| 变量 | 默认值 | 适用命令 |
+|---|---|---|
+| `TCB_GIT_LOCAL_TIMEOUT_SECONDS` | 10 秒 | 不写索引也不访问远端的本地命令：`status`、`diff`、`log`、`ls-files`、`rev-parse` 等。大型仓库或磁盘较慢时可调大 |
+| `TCB_GIT_INDEX_WRITE_TIMEOUT_SECONDS` | 300 秒 | 会写索引的命令：`add`、`commit`、`merge`、`checkout`、`reset`、`stash` 等；不会低于本地命令时限 |
+| `TCB_GIT_REMOTE_TIMEOUT_SECONDS` | 300 秒 | 访问远端的 `fetch`、`pull`、`push` 等 |
+
+`ls-files`（未跟踪文件列表）与其他本地命令共用 `TCB_GIT_LOCAL_TIMEOUT_SECONDS`，原先单独的 `TCB_GIT_UNTRACKED_TIMEOUT_SECONDS`（5 秒）已移除。未跟踪文件列表超时时仍只会被标记为截断，不会让页面报错。
+
 <details>
 <summary><strong>固定公网地址与 frp 反向代理</strong></summary>
 

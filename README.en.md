@@ -471,6 +471,18 @@ Each Codex exec turn is priced from its own tokens: the increase in the cumulati
 
 DeepSeek uses [official peak CNY prices](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) checked on 2026-10-22. Per million tokens, uncached input / cache reads / output cost 2 / 0.04 / 8 yuan for `deepseek-flash` and 9 / 0.30 / 27 yuan for `deepseek-v4-pro`, with no separate cache-write charge. Official off-peak prices are half these rates; this fixed-rate CSV estimate does not switch by time of day. Other default prices were checked on 2026-09-05, with references in `source_url`. Subscription charges and additional long-context, speed, region, or tool pricing rules are not applied automatically; adjust the table for your provider's rates.
 
+### Git Command Time Limits
+
+The Git page gives every Git command a time limit. A command that exceeds it is terminated and reported as "Git 命令超过资源预算: timeout". The limit is Orbit's own; Git has no overall time limit. Three limits can be changed on the Admin Center Advanced page or in `.env`, and apply to the next command without a restart:
+
+| Variable | Default | Commands |
+|---|---|---|
+| `TCB_GIT_LOCAL_TIMEOUT_SECONDS` | 10 s | Local commands that neither write the index nor use a remote: `status`, `diff`, `log`, `ls-files`, `rev-parse`, etc. Raise it for very large repositories or slow disks |
+| `TCB_GIT_INDEX_WRITE_TIMEOUT_SECONDS` | 300 s | Commands that write the index: `add`, `commit`, `merge`, `checkout`, `reset`, `stash`, etc.; never lower than the local limit |
+| `TCB_GIT_REMOTE_TIMEOUT_SECONDS` | 300 s | `fetch`, `pull`, `push` and other commands that contact a remote |
+
+`ls-files` (the untracked-file listing) shares `TCB_GIT_LOCAL_TIMEOUT_SECONDS` with the other local commands; the separate `TCB_GIT_UNTRACKED_TIMEOUT_SECONDS` (5 s) was removed. A timed-out untracked listing is still only marked as truncated and does not make the page report an error.
+
 <details>
 <summary><strong>Fixed public address with an frp reverse proxy</strong></summary>
 

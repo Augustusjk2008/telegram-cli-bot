@@ -227,6 +227,7 @@ def _refresh_environment_config() -> None:
     global CLAUDE_DONE_QUIET_SECONDS, CLAUDE_DONE_SENTINEL_MODE, MANAGED_BOTS_FILE, WEB_ENABLED
     global WEB_HOST, WEB_PORT, WEB_PUBLIC_URL, WEB_ALLOWED_ORIGINS, WEB_DEFAULT_USER_ID
     global ENDLESS_CONTINUE_DELAY_SECONDS
+    global TCB_GIT_LOCAL_TIMEOUT_SECONDS, TCB_GIT_INDEX_WRITE_TIMEOUT_SECONDS, TCB_GIT_REMOTE_TIMEOUT_SECONDS
     global WEB_TERMINAL_SHELL_PATH, TCB_NODE_ID, WEB_BASE_PATH, EFFECTIVE_VITE_BASE_PATH
     global EFFECTIVE_VITE_API_BASE_URL, WEB_FIXED_PUBLIC_FORWARD_ENABLED, WEB_FIXED_PUBLIC_FORWARD_URL
     global TCB_HUB_FRPS_PORT, TCB_HUB_NODE_TOKEN, TCB_HUB_FRPS_TOKEN, TCB_HUB_FRPC_PATH
@@ -295,6 +296,15 @@ def _refresh_environment_config() -> None:
     WEB_HOST = _get_project_config("WEB_HOST", "0.0.0.0").strip() or "0.0.0.0"
     WEB_PORT = int(_get_project_config("WEB_PORT", "8765"))
     ENDLESS_CONTINUE_DELAY_SECONDS = max(0.0, _get_project_float("ENDLESS_CONTINUE_DELAY_SECONDS", 120.0))
+    # Web Git command time limits. Local covers every command that neither writes the
+    # index nor talks to a remote (status/diff/log/ls-files/...); the index-write limit
+    # never drops below it.
+    TCB_GIT_LOCAL_TIMEOUT_SECONDS = max(0.1, _get_project_float("TCB_GIT_LOCAL_TIMEOUT_SECONDS", 10.0))
+    TCB_GIT_INDEX_WRITE_TIMEOUT_SECONDS = max(
+        TCB_GIT_LOCAL_TIMEOUT_SECONDS,
+        _get_project_float("TCB_GIT_INDEX_WRITE_TIMEOUT_SECONDS", 300.0),
+    )
+    TCB_GIT_REMOTE_TIMEOUT_SECONDS = max(1.0, _get_project_float("TCB_GIT_REMOTE_TIMEOUT_SECONDS", 300.0))
     WEB_PUBLIC_URL = os.environ.get("WEB_PUBLIC_URL", "").strip()
     WEB_ALLOWED_ORIGINS = _split_csv_env(os.environ.get("WEB_ALLOWED_ORIGINS", ""))
     WEB_DEFAULT_USER_ID = ALLOWED_USER_IDS[0] if ALLOWED_USER_IDS else 1
