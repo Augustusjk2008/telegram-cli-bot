@@ -22,6 +22,7 @@ import type { WebBotClient } from "../services/webBotClient";
 import { DEFAULT_CHAT_TRANSLATION_CONFIG } from "../utils/chatTranslation";
 import { cliTypeLabel, defaultCliPathForType, isCodexCli } from "../utils/cliType";
 import { getErrorMessage } from "../utils/errorMessage";
+import { CustomOptionSelect } from "./CustomOptionSelect";
 import "./ChatTranslationSettingsPanel.css";
 
 type Method = ChatTranslationConfig["method"];
@@ -67,7 +68,7 @@ const TARGET_LANGUAGE_FIELDS: Array<{ key: LanguageKey; label: string }> = [
   { key: "userTargetLanguage", label: "提问译为" },
   { key: "assistantTargetLanguage", label: "回答译为" },
 ];
-/** In option lists "none" stands for the CLI's own default. */
+/** Old hosts list "none" for the CLI's own default; it is never offered, only recognised. */
 const OPTION_NONE = "none";
 const FIELD_CLASS = "w-full border px-3 py-2 text-sm";
 const SPIN = " animate-spin motion-reduce:animate-none";
@@ -81,7 +82,7 @@ function paramDrafts(option: ChatTranslationCliOption): ParamDrafts {
     } else if (field.type === "string_list") {
       drafts[key] = Array.isArray(value) ? value.map((item) => String(item)).join("\n") : "";
     } else if (value == null || value === "") {
-      drafts[key] = field.enum?.includes(OPTION_NONE) ? OPTION_NONE : "";
+      drafts[key] = "";
     } else {
       drafts[key] = String(value);
     }
@@ -137,10 +138,6 @@ function primaryParamRank(key: string) {
   return key.endsWith("effort") ? 2 : -1;
 }
 
-function optionLabel(option: string) {
-  return option === OPTION_NONE ? "默认 (none)" : option;
-}
-
 type FieldProps = {
   id: string;
   label: string;
@@ -161,22 +158,38 @@ function Field({ id, label, action, children }: FieldProps) {
   );
 }
 
+/** Model and thinking-depth parameters take any value, not only the listed ones. */
+function isFreeChoiceParam(key: string, field: CliParamField) {
+  return Boolean(field.enum) && (key === "model" || key.endsWith("effort"));
+}
+
 type ParamFieldProps = {
   id: string;
+  name: string;
   field: CliParamField;
   label: string;
   value: string;
   onChange: (value: string) => void;
 };
 
-function ParamField({ id, field, label, value, onChange }: ParamFieldProps) {
+function ParamField({ id, name, field, label, value, onChange }: ParamFieldProps) {
   // A saved value outside the current option list stays selectable instead of silently changing.
   const options = field.enum && value && !field.enum.includes(value) ? [value, ...field.enum] : field.enum;
   return (
     <Field id={id} label={label}>
-      {options ? (
+      {isFreeChoiceParam(name, field) ? (
+        <CustomOptionSelect
+          id={id}
+          label={label}
+          value={value}
+          options={(field.enum ?? []).map((option) => ({ value: option }))}
+          onCommit={onChange}
+          selectClassName={FIELD_CLASS}
+          inputClassName={FIELD_CLASS}
+        />
+      ) : options ? (
         <select id={id} value={value} onChange={(event) => onChange(event.target.value)} className={FIELD_CLASS}>
-          {options.map((option) => <option key={option} value={option}>{optionLabel(option)}</option>)}
+          {options.map((option) => <option key={option} value={option}>{option}</option>)}
         </select>
       ) : (
         <input
@@ -526,6 +539,7 @@ export function ChatTranslationSettingsPanel({ client, onSaved }: Props) {
                       <ParamField
                         key={key}
                         id={paramId(key)}
+                        name={key}
                         field={field}
                         label={paramLabel(key, field)}
                         value={String(cliDrafts[key] ?? "")}
@@ -543,6 +557,7 @@ export function ChatTranslationSettingsPanel({ client, onSaved }: Props) {
                             <ParamField
                               key={key}
                               id={paramId(key)}
+                              name={key}
                               field={field}
                               label={paramLabel(key, field)}
                               value={String(cliDrafts[key] ?? "")}

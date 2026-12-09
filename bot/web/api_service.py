@@ -2319,10 +2319,6 @@ async def update_deepseek_selection(
             user_id=chat_session_user_id(user_id),
             agent_id=agent_id,
             allowed_providers=catalog.get("_allowed_providers"),
-            allowed_models_by_provider=catalog.get("_allowed_models_by_provider"),
-            allowed_reasoning_efforts_by_provider=catalog.get(
-                "_allowed_reasoning_efforts_by_provider"
-            ),
             default_models_by_provider=catalog.get("_default_models_by_provider"),
         )
     except ValueError as exc:

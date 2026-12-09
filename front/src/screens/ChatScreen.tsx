@@ -26,6 +26,7 @@ import { clsx } from "clsx";
 import { CheckCheck, ChevronDown, ChevronUp, Copy, LoaderCircle, Paperclip, Trash2 } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { ChatActionBar } from "../components/ChatActionBar";
+import { isLegacyDefaultOption, normalizeCustomValue } from "../components/CustomOptionSelect";
 import { CodexVoiceBar } from "../components/CodexVoiceBar";
 import { ChatComposer, type ChatComposerHandle, type ChatComposerModelOption, type ChatComposerUploadProgress } from "../components/ChatComposer";
 import { ChatSplitColumns, revealSplitChatRow } from "../components/ChatSplitColumns";
@@ -457,11 +458,9 @@ function deleteAllScopedConversations(
   });
 }
 
-function toModelOptionValue(value: unknown, options: string[]) {
-  if (typeof value === "string" && value.trim()) {
-    return value;
-  }
-  return options.includes(MODEL_OPTION_NONE) ? MODEL_OPTION_NONE : "";
+/** The model the chat shows: empty means no explicit choice, so the CLI picks its own. */
+function toModelOptionValue(value: unknown) {
+  return normalizeCustomValue(value);
 }
 
 function inferAntigravityModelEffort(model: string, options: string[]) {
@@ -5221,7 +5220,7 @@ function ChatScreenView({
   }
 
   async function handleModelChange(nextModel: string) {
-    if ((!nextModel && !deepSeekModelEditable) || nextModel === selectedModel) {
+    if (nextModel === selectedModel) {
       return;
     }
 
@@ -5249,7 +5248,7 @@ function ChatScreenView({
   }
 
   async function handleReasoningEffortChange(nextReasoningEffort: string) {
-    if (!nextReasoningEffort || nextReasoningEffort === selectedReasoningEffort) {
+    if (nextReasoningEffort === selectedReasoningEffort) {
       return;
     }
 
@@ -5429,11 +5428,11 @@ function ChatScreenView({
     && hasDeepSeekProviderModelCatalog
     && selectedDeepSeekModelOptions.length === 0;
   const cliModelOptions = cliParams?.cliType === "deepseek" && hasDeepSeekProviderModelCatalog
-    ? [MODEL_OPTION_NONE, ...selectedDeepSeekModelOptions.map((model) => model.id)]
+    ? selectedDeepSeekModelOptions.map((model) => model.id)
     : cliParams?.schema.model?.enum ?? [];
   const selectedModel = deepSeekModelEditable
-    ? String(cliParams?.params.model ?? cliParams?.defaults.model ?? "")
-    : toModelOptionValue(cliParams?.params.model, cliModelOptions);
+    ? toModelOptionValue(cliParams?.params.model ?? cliParams?.defaults.model)
+    : toModelOptionValue(cliParams?.params.model);
   const cliReasoningParamKey = cliParams?.cliType === "claude" || cliParams?.cliType === "antigravity"
     ? "effort"
     : "reasoning_effort";
@@ -5443,11 +5442,11 @@ function ChatScreenView({
       || cliParams.schema[cliReasoningParamKey]?.enum
       || []
     : cliParams?.schema[cliReasoningParamKey]?.enum ?? [];
-  const cliSelectedReasoningEffort = String(
-    cliParams?.params[cliReasoningParamKey]
-      ?? cliParams?.defaults[cliReasoningParamKey]
-      ?? cliReasoningEffortOptions[0]
-      ?? "",
+  // A cleared value (null) is kept: it means the CLI's own default, not the schema default.
+  const cliSelectedReasoningEffort = normalizeCustomValue(
+    cliParams && cliReasoningParamKey in cliParams.params
+      ? cliParams.params[cliReasoningParamKey]
+      : cliParams?.defaults[cliReasoningParamKey],
   );
   const antigravityExplicitModel = cliParams?.cliType === "antigravity"
     && selectedModel
@@ -5482,19 +5481,13 @@ function ChatScreenView({
     `模型：${childSessionModel && childSessionModel !== MODEL_OPTION_NONE ? childSessionModel : "默认"}`,
     `思考深度：${childSessionReasoningEffort || "默认"}`,
   ].filter(Boolean).join(" · ");
-  const visibleModelOptions = useMemo<ChatComposerModelOption[]>(() => {
-    if (deepSeekModelEditable) {
-      return [];
-    }
-    const options = cliModelOptions.map((model) => ({
-      value: model,
-      label: model === MODEL_OPTION_NONE ? "默认" : model,
-    }));
-    if (selectedModel && !cliModelOptions.includes(selectedModel)) {
-      return [{ value: selectedModel, label: selectedModel }, ...options];
-    }
-    return options;
-  }, [cliModelOptions, deepSeekModelEditable, selectedModel]);
+  // Without listed models (no catalog, or only the host's "none" placeholder) the model is a plain text box.
+  const listedModelOptions = useMemo<ChatComposerModelOption[]>(() => cliModelOptions
+    .filter((model) => !isLegacyDefaultOption(model))
+    .map((model) => ({ value: model, label: model })), [cliModelOptions]);
+  const modelFreeText = Boolean(cliParams?.schema.model)
+    && (deepSeekModelEditable || listedModelOptions.length === 0);
+  const visibleModelOptions = modelFreeText ? [] : listedModelOptions;
   const deepSeekProviderDescription = cliParams?.cliType === "deepseek"
     ? cliParams.catalogDiagnostic || (cliParams.catalogStatus ? `catalog：${cliParams.catalogStatus}` : "")
     : "";
@@ -5730,8 +5723,8 @@ function ChatScreenView({
           onProviderChange={cliParams?.cliType === "deepseek" ? (provider) => void handleProviderChange(provider) : undefined}
           modelOptions={visibleModelOptions}
           selectedModel={selectedModel}
-          modelEditable={deepSeekModelEditable}
-          modelDisabled={loading || uploadingAttachments || chatMutationsDisabled || modelSaving || readOnly || (visibleModelOptions.length === 0 && !deepSeekModelEditable) || !cliParams}
+          modelEditable={modelFreeText}
+          modelDisabled={loading || uploadingAttachments || chatMutationsDisabled || modelSaving || readOnly || (visibleModelOptions.length === 0 && !modelFreeText) || !cliParams}
           onModelChange={(model) => void handleModelChange(model)}
           reasoningEffortOptions={visibleReasoningEffortOptions}
           selectedReasoningEffort={selectedReasoningEffort}
@@ -5970,8 +5963,8 @@ function ChatScreenView({
             onProviderChange={cliParams?.cliType === "deepseek" ? (provider) => void handleProviderChange(provider) : undefined}
             modelOptions={mobileLayout ? [] : visibleModelOptions}
             selectedModel={selectedModel}
-            modelEditable={!mobileLayout && deepSeekModelEditable}
-            modelDisabled={modelSaving || readOnly || (visibleModelOptions.length === 0 && !deepSeekModelEditable) || !cliParams}
+            modelEditable={!mobileLayout && modelFreeText}
+            modelDisabled={modelSaving || readOnly || (visibleModelOptions.length === 0 && !modelFreeText) || !cliParams}
             onModelChange={(model) => void handleModelChange(model)}
             reasoningEffortOptions={mobileLayout ? [] : visibleReasoningEffortOptions}
             selectedReasoningEffort={selectedReasoningEffort}

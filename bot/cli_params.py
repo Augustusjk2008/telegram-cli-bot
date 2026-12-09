@@ -18,6 +18,8 @@ from bot.deepseek_cli import build_deepseek_invocation
 logger = logging.getLogger(__name__)
 
 MODEL_OPTION_NONE = "none"
+# Reasoning-effort names are embedded in a quoted CLI config value, so a custom one stays a plain word.
+_CUSTOM_EFFORT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 REMOVED_CLI_MODEL_OPTIONS = {"gpt-5.2", "gpt-5.3"}
 REQUIRED_CLI_MODEL_OPTIONS = [MODEL_OPTION_NONE]
 CLI_MODEL_OPTION_TYPES = (
@@ -173,6 +175,8 @@ PARAM_SCHEMA_MAP = {
         "effort": {
             "type": "string",
             "description": "努力程度",
+            "nullable": True,
+            "allow_custom": True,
             "enum": ["max", "xhigh", "high", "medium", "low"],
         },
         "disable_prompts": {"type": "boolean", "description": "禁用交互式提示"},
@@ -187,6 +191,8 @@ PARAM_SCHEMA_MAP = {
         "reasoning_effort": {
             "type": "string",
             "description": "推理努力程度",
+            "nullable": True,
+            "allow_custom": True,
             "enum": ["ultra", "max", "xhigh", "high", "medium", "low"],
         },
         "json_output": {"type": "boolean", "description": "JSON 格式输出"},
@@ -198,6 +204,8 @@ PARAM_SCHEMA_MAP = {
         "effort": {
             "type": "string",
             "description": "推理努力程度",
+            "nullable": True,
+            "allow_custom": True,
             "enum": ANTIGRAVITY_EFFORT_OPTIONS,
         },
         "agent": {"type": "string", "description": "Agent", "nullable": True},
@@ -563,7 +571,11 @@ def coerce_param_value(cli_type: str, key: str, value: Any) -> Any:
             coerced = None
 
     enum_values = field.get("enum")
-    if enum_values and coerced is not None and coerced not in enum_values:
+    if field.get("allow_custom"):
+        # The enum only lists suggestions; the user may type any other name.
+        if coerced is not None and not _CUSTOM_EFFORT_PATTERN.fullmatch(coerced):
+            raise ValueError(f"参数 {key} 只能包含字母、数字、点、下划线和连字符")
+    elif enum_values and coerced is not None and coerced not in enum_values:
         raise ValueError(f"参数 {key} 的可选值为: {', '.join(enum_values)}")
 
     return coerced

@@ -804,11 +804,13 @@ class MultiBotManager:
         user_id: int | None = None,
         agent_id: str = "main",
         allowed_providers: Sequence[str] | None = None,
-        allowed_models_by_provider: Mapping[str, Sequence[str]] | None = None,
-        allowed_reasoning_efforts_by_provider: Mapping[str, Sequence[str]] | None = None,
         default_models_by_provider: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
-        """Persist a DeepSeek provider/model/effort selection atomically."""
+        """Persist a DeepSeek provider/model/effort selection atomically.
+
+        The provider must be a known one, but the model and thinking depth accept any
+        name: the catalog only suggests values, and users may type their own.
+        """
         normalized_alias = str(alias or "").strip().lower()
         normalized_agent_id = str(agent_id or "main").strip().lower() or "main"
         if normalized_agent_id.startswith("@"):
@@ -839,33 +841,6 @@ class MultiBotManager:
                 requested["model"] = normalize_deepseek_selection(
                     model=default_models_by_provider.get(selected_provider or "")
                 )["model"]
-
-            selected_model = requested["model"]
-            model_options = (allowed_models_by_provider or {}).get(selected_provider or "")
-            normalized_model_options = {
-                str(item or "").strip()
-                for item in (model_options or [])
-                if str(item or "").strip()
-            }
-            if selected_model is not None and normalized_model_options and selected_model not in normalized_model_options:
-                raise ValueError(
-                    f"DeepSeek model `{selected_model}` 不属于 provider `{selected_provider or 'default'}`"
-                )
-
-            effort_options = (allowed_reasoning_efforts_by_provider or {}).get(selected_provider or "")
-            normalized_effort_options = {
-                str(item or "").strip()
-                for item in (effort_options or [])
-                if str(item or "").strip()
-            }
-            if (
-                requested["reasoning_effort"] is not None
-                and normalized_effort_options
-                and requested["reasoning_effort"] not in normalized_effort_options
-            ):
-                raise ValueError(
-                    f"DeepSeek 思考深度 `{requested['reasoning_effort']}` 不属于 provider `{selected_provider or 'default'}`"
-                )
 
             provider_changed = await self._record_deepseek_provider_change(
                 profile, selected_provider, agent_id=normalized_agent_id,

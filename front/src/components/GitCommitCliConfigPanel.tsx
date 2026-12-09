@@ -17,6 +17,7 @@ import {
 } from "../screens/gitStyles";
 import { defaultCliPathForType } from "../screens/useBotManager";
 import { getErrorMessage } from "../utils/errorMessage";
+import { CustomOptionSelect, normalizeCustomValue } from "./CustomOptionSelect";
 
 const METHOD_OPTIONS: Array<{ value: "cli" | "llm"; label: string }> = [
   { value: "cli", label: "本地 CLI" },
@@ -40,6 +41,11 @@ type Props = {
 
 type DraftValues = Record<string, string | boolean>;
 
+/** Model and thinking depth take any value; the listed ones are only suggestions. */
+function isFreeChoiceParam(key: string, field: CliParamField) {
+  return Boolean(field.enum) && (key === "model" || key.endsWith("effort"));
+}
+
 function buildDraftValues(payload: GitCommitMessageCliConfig): DraftValues {
   const drafts: DraftValues = {};
   for (const [key, field] of Object.entries(payload.schema)) {
@@ -52,8 +58,8 @@ function buildDraftValues(payload: GitCommitMessageCliConfig): DraftValues {
       drafts[key] = Array.isArray(value) ? value.map((item) => String(item)).join("\n") : "";
       continue;
     }
-    if (value == null && field.enum?.includes("none")) {
-      drafts[key] = "none";
+    if (isFreeChoiceParam(key, field)) {
+      drafts[key] = normalizeCustomValue(value);
       continue;
     }
     if (value == null && field.enum?.includes("default")) {
@@ -355,7 +361,20 @@ export function GitCommitCliConfigPanel({
                     return (
                       <label key={key} htmlFor={inputId} className="min-w-0 space-y-0.5">
                         <span className={fieldLabelClassName} title={label}>{label}</span>
-                        {field.enum ? (
+                        {isFreeChoiceParam(key, field) ? (
+                          <div className="grid gap-1">
+                            <CustomOptionSelect
+                              id={inputId}
+                              label={label}
+                              value={value}
+                              options={(field.enum ?? []).map((item) => ({ value: item }))}
+                              disabled={!canManage}
+                              onCommit={(next) => updateDraft(key, next)}
+                              selectClassName={gitInputClassName}
+                              inputClassName={gitInputClassName}
+                            />
+                          </div>
+                        ) : field.enum ? (
                           <select
                             id={inputId}
                             aria-label={label}

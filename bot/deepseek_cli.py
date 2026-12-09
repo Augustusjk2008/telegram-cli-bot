@@ -108,8 +108,7 @@ def _normalize_deepseek_selection(params: dict[str, Any]) -> dict[str, str]:
         value = str(params.get(source) or "").strip()
         if value and value.casefold() != "none":
             selection[target] = value
-    if selection.get("reasoningEffort") not in {None, "off", "low", "high", "max"}:
-        raise ValueError("DeepSeek Harness 思考深度仅支持 off、low、high、max")
+    # Model and thinking depth are passed through as typed: the Harness itself rejects unknown names.
     return selection
 
 

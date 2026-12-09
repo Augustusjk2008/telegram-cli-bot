@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ChatTranslationSettingsPanel } from "../components/ChatTranslationSettingsPanel";
@@ -15,7 +15,13 @@ test("translation settings save their own CLI type, path and parameters", async 
   // Switching the type offers that CLI's command and parameters before anything is saved.
   expect(screen.getByLabelText("CLI 路径")).toHaveValue("claude");
   await user.selectOptions(screen.getByLabelText("努力程度"), "low");
-  await user.selectOptions(screen.getByLabelText("模型选择"), "none");
+  // No "默认 (none)" entry any more: the model is typed under "自定义…", and empty means the CLI's own.
+  const model = screen.getByLabelText("模型选择");
+  expect(within(model).queryByRole("option", { name: /none|默认/ })).not.toBeInTheDocument();
+  await user.selectOptions(model, "自定义…");
+  const customModel = screen.getByRole("textbox", { name: "自定义模型选择" });
+  await user.clear(customModel);
+  await user.tab();
   await user.click(screen.getByRole("button", { name: "保存聊天翻译配置" }));
 
   await screen.findByText("已保存，下一条消息开始生效。");

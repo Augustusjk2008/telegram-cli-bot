@@ -72,7 +72,7 @@ async function openWorkbench(page: Page, width: number, legacy = false, named: S
       const kind = sessions.find((item) => item.id === sessionId)?.effective_cli_type ?? bot.cli_type;
       const effort = kind === "claude" ? "effort" : "reasoning_effort";
       data = { cli_type: kind, params: { model: "none", [effort]: "high" }, defaults: { model: "none" },
-        schema: { model: { type: "string", description: "模型", enum: ["none"] },
+        schema: { model: { type: "string", description: "模型", enum: ["none", "gpt-5.5"] },
           [effort]: { type: "string", description: "思考深度", enum: ["low", "high"] } } };
     } else if (operation === "kill") {
       stops.push(sessionId ?? "main");

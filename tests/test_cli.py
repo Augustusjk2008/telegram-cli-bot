@@ -744,8 +744,9 @@ def test_resolve_native_traces_for_turns_loads_one_transcript(tmp_path, monkeypa
 
 def test_claude_effort_accepts_xhigh_and_passes_it_to_cli() -> None:
     assert coerce_param_value("claude", "effort", "xhigh") == "xhigh"
-    with pytest.raises(ValueError):
-        coerce_param_value("claude", "effort", "extra")
+    # The listed efforts are suggestions: any plain name is accepted, and empty clears the choice.
+    assert coerce_param_value("claude", "effort", " extra ") == "extra"
+    assert coerce_param_value("claude", "effort", "") is None
 
     params = CliParamsConfig.from_dict({"claude": {"effort": "xhigh"}})
     command, _ = build_cli_command(
@@ -756,3 +757,24 @@ def test_claude_effort_accepts_xhigh_and_passes_it_to_cli() -> None:
         params_config=params,
     )
     assert command[command.index("--effort") + 1] == "xhigh"
+
+
+@pytest.mark.parametrize("cli_type,key", [("codex", "reasoning_effort"), ("claude", "effort"), ("antigravity", "effort")])
+def test_custom_reasoning_effort_must_stay_a_plain_word(cli_type: str, key: str) -> None:
+    assert coerce_param_value(cli_type, key, "ultra-2.5") == "ultra-2.5"
+    # Codex embeds the value in a quoted `-c` argument, so quotes and spaces never get through.
+    for unsafe in ('high"', "high low", '"; x="', "-high", "a" * 65):
+        with pytest.raises(ValueError):
+            coerce_param_value(cli_type, key, unsafe)
+
+
+def test_cleared_reasoning_effort_adds_no_cli_flag() -> None:
+    params = CliParamsConfig.from_dict({"codex": {"reasoning_effort": None}})
+    command, _ = build_cli_command(
+        cli_type="codex",
+        resolved_cli="codex",
+        user_text="hello",
+        env={},
+        params_config=params,
+    )
+    assert not any("model_reasoning_effort" in str(part) for part in command)

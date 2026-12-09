@@ -6,6 +6,7 @@ import { formatTransferDetail } from "../utils/transferProgress";
 import { TransferProgressBar } from "./TransferProgressBar";
 import { ChatAttachmentImageTile } from "./ChatAttachmentImage";
 import { isChatAttachmentImagePath } from "../services/chatAttachmentImages";
+import { CustomOptionSelect } from "./CustomOptionSelect";
 
 export type ChatComposerModelOption = {
   value: string;
@@ -191,7 +192,6 @@ export function ChatComposer({
   });
   const [presetSaving, setPresetSaving] = useState(false);
   const [presetError, setPresetError] = useState("");
-  const [draftModel, setDraftModel] = useState(selectedModel);
   const hasDraft = message.trim().length > 0 || attachments.length > 0;
   const showStopButton = Boolean(onStop) && !hasDraft && !uploadingAttachments;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -206,14 +206,6 @@ export function ChatComposer({
   const showAnyPromptPresets = resolvedGlobalPromptPresets.length > 0 || resolvedBotPromptPresets.length > 0;
   const editingPresetScopeLabel = editingPresetScope === "global" ? "全局" : "当前 Bot";
   const showPromptPresetControls = showAnyPromptPresets || canManagePromptPresets;
-  const selectedModelOption = modelOptions.find((model) => model.value === selectedModel);
-  useEffect(() => setDraftModel(selectedModel), [selectedModel]);
-  const commitDraftModel = () => {
-    const nextModel = draftModel.trim();
-    if (nextModel !== selectedModel) {
-      onModelChange?.(nextModel);
-    }
-  };
   const composerTextareaBaseClassName = mobileLayout
     ? "block max-h-72 min-h-8 w-full resize-none border-0 bg-transparent px-1.5 py-1.5 leading-5 text-[var(--text)] outline-none placeholder:text-[var(--muted)] disabled:opacity-60"
     : "max-h-72 min-h-8 w-full resize-none border border-transparent bg-transparent px-1.5 py-1.5 leading-5 text-[var(--text)] outline-none placeholder:text-[var(--muted)] disabled:opacity-60";
@@ -224,6 +216,7 @@ export function ChatComposer({
   const actionButtonClassName = "inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--workbench-hover-bg)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50";
   const stopButtonClassName = "inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--danger)] hover:bg-[var(--workbench-hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50";
   const compactSelectClassName = "chat-compact-select h-8 w-full appearance-none rounded-md border-0 bg-transparent py-0 pl-1.5 pr-4 text-xs font-medium text-[var(--text)] hover:bg-[var(--workbench-hover-bg)] focus:outline-none focus:ring-2 focus:ring-[var(--workbench-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50";
+  const compactInputClassName = `${compactSelectClassName.replace("pl-1.5 pr-4", "px-1.5")} placeholder:font-normal placeholder:text-[var(--muted)]`;
   const presetMenuClassName = "absolute bottom-full right-10 z-40 mb-2 w-64 overflow-hidden rounded-lg border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] p-1 shadow-[var(--shadow-card)]";
   const attachmentControl = (
     <label className={attachmentButtonClassName} title={onAttachFiles ? "上传附件" : "上传附件不可用"}>
@@ -732,63 +725,35 @@ export function ChatComposer({
             ) : null}
             {modelDescription ? <span className="truncate text-xs text-[var(--muted)]" title={modelDescription}>{modelDescription}</span> : null}
             {modelOptions.length > 0 || modelEditable ? (
-              <div className={mobileLayout ? "hidden" : "relative min-w-[4.25rem] max-w-[8.5rem] flex-[0_1_8.5rem]"}>
-                {modelEditable ? (
-                  <>
-                    <input
-                      aria-label="模型"
-                      list="chat-composer-model-options"
-                      title="模型"
-                      value={draftModel}
-                      disabled={inputDisabled || modelDisabled || !onModelChange}
-                      onChange={(event) => setDraftModel(event.target.value)}
-                      onBlur={commitDraftModel}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          commitDraftModel();
-                        }
-                      }}
-                      className={compactSelectClassName}
-                    />
-                    <datalist id="chat-composer-model-options">{modelOptions.map((model) => <option key={model.value} value={model.value}>{model.label}</option>)}</datalist>
-                  </>
-                ) : (
-                  <>
-                    <select
-                      aria-label="模型"
-                      title={selectedModelOption?.title || selectedModelOption?.label || "模型"}
-                      value={selectedModel}
-                      disabled={inputDisabled || modelDisabled || !onModelChange}
-                      onChange={(event) => onModelChange?.(event.target.value)}
-                      className={compactSelectClassName}
-                    >
-                      {modelOptions.map((model) => (
-                        <option key={model.value} value={model.value} title={model.title}>
-                          {model.label}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-0.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--muted)]" />
-                  </>
-                )}
+              <div className={mobileLayout ? "hidden" : "flex min-w-0 flex-[0_1_auto] items-center gap-0.5"}>
+                <CustomOptionSelect
+                  label="模型"
+                  value={selectedModel}
+                  options={modelOptions}
+                  disabled={inputDisabled || modelDisabled || !onModelChange}
+                  onCommit={(model) => onModelChange?.(model)}
+                  className="relative block min-w-[4.25rem] max-w-[8.5rem] flex-[0_1_8.5rem]"
+                  customClassName="relative block w-[4.75rem] flex-none"
+                  selectClassName={compactSelectClassName}
+                  inputClassName={`${compactInputClassName} min-w-[4.25rem] max-w-[8.5rem] flex-[1_1_4.25rem]`}
+                  selectAdornment={<ChevronDown aria-hidden="true" className="pointer-events-none absolute right-0.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--muted)]" />}
+                />
               </div>
             ) : null}
             {reasoningEffortOptions.length > 0 ? (
-              <div className={mobileLayout ? "hidden" : "relative min-w-[3.75rem] max-w-[6.5rem] flex-[0_1_6.5rem]"}>
-                <select
-                  aria-label="思考深度"
-                  title={selectedReasoningEffort || "思考深度"}
+              <div className={mobileLayout ? "hidden" : "flex min-w-0 flex-[0_1_auto] items-center gap-0.5"}>
+                <CustomOptionSelect
+                  label="思考深度"
                   value={selectedReasoningEffort}
+                  options={reasoningEffortOptions.map((effort) => ({ value: effort }))}
                   disabled={inputDisabled || reasoningEffortDisabled || !onReasoningEffortChange}
-                  onChange={(event) => onReasoningEffortChange?.(event.target.value)}
-                  className={compactSelectClassName}
-                >
-                  {reasoningEffortOptions.map((effort) => (
-                    <option key={effort} value={effort}>{effort}</option>
-                  ))}
-                </select>
-                <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-0.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--muted)]" />
+                  onCommit={(effort) => onReasoningEffortChange?.(effort)}
+                  className="relative block min-w-[3.75rem] max-w-[6.5rem] flex-[0_1_6.5rem]"
+                  customClassName="relative block w-[4.75rem] flex-none"
+                  selectClassName={compactSelectClassName}
+                  inputClassName={`${compactInputClassName} min-w-[3.75rem] max-w-[6.5rem] flex-[1_1_3.75rem]`}
+                  selectAdornment={<ChevronDown aria-hidden="true" className="pointer-events-none absolute right-0.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--muted)]" />}
+                />
               </div>
             ) : null}
             <div className={actionGroupClassName}>

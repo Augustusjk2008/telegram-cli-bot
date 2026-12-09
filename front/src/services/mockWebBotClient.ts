@@ -8953,7 +8953,10 @@ export class MockWebBotClient implements WebBotClient {
       throw new WebApiClientError("请使用该聊天工具的模型和思考深度设置", { status: 400, code: "invalid_chat_cli_param" });
     }
     const payload = this.getCliParamsForType(botAlias, kind);
-    const nextValue = key === "model" && value === "none" ? null : value;
+    // Like the host: "none" and an empty model or thinking depth both clear the choice.
+    const clearsChoice = (key === "model" && value === "none")
+      || ((key === "model" || key.endsWith("effort")) && value === "");
+    const nextValue = clearsChoice ? null : value;
     const next = {
       ...payload,
       params: {

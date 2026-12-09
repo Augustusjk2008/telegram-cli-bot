@@ -1643,16 +1643,22 @@ test("DeepSeek selects provider, model, and thinking atomically while retaining 
   const provider = await screen.findByRole("combobox", { name: "Provider" });
   const model = await screen.findByRole("combobox", { name: "模型" });
   const thinking = screen.getByRole("combobox", { name: "思考深度" });
-  expect(model).toHaveValue("none");
-  expect(thinking).toHaveValue("none");
+  // Nothing chosen yet: no "默认" entry, the custom entry stands in with an empty box.
+  expect(within(model).queryByRole("option", { name: "默认" })).not.toBeInTheDocument();
+  expect(within(model).queryByRole("option", { name: "none" })).not.toBeInTheDocument();
+  expect(within(thinking).queryByRole("option", { name: "none" })).not.toBeInTheDocument();
+  expect(model).toHaveDisplayValue("自定义…");
+  expect(thinking).toHaveDisplayValue("自定义…");
+  expect(screen.getByRole("textbox", { name: "自定义模型" })).toHaveValue("");
+  expect(screen.getByRole("textbox", { name: "自定义思考深度" })).toHaveValue("");
   await userEvent.selectOptions(model, "deepseek-v4-pro");
   await waitFor(() => expect(model).toHaveValue("deepseek-v4-pro"));
   expect(updateSelection).toHaveBeenLastCalledWith("main", {
     provider: "deepseek",
     model: "deepseek-v4-pro",
-    reasoningEffort: "none",
+    reasoningEffort: null,
   });
-  for (const effort of ["high", "off", "none"]) {
+  for (const effort of ["high", "off"]) {
     await userEvent.selectOptions(thinking, effort);
     await waitFor(() => expect(thinking).toHaveValue(effort));
     expect(updateSelection).toHaveBeenLastCalledWith("main", {
@@ -1670,8 +1676,32 @@ test("DeepSeek selects provider, model, and thinking atomically while retaining 
     reasoningEffort: "high",
   });
   expect(await screen.findByTestId("deepseek-selection-notice")).toHaveTextContent("下一轮将建立新会话");
-  await userEvent.selectOptions(model, "none");
-  await waitFor(() => expect(model).toHaveValue("none"));
+  // Any name can be typed, for the model and for the thinking depth.
+  await userEvent.selectOptions(model, "自定义…");
+  const customModel = screen.getByRole("textbox", { name: "自定义模型" });
+  expect(customModel).toHaveValue("deepseek-v4-pro");
+  await userEvent.clear(customModel);
+  await userEvent.type(customModel, "my-private-model{Enter}");
+  await waitFor(() => expect(updateSelection).toHaveBeenLastCalledWith("main", {
+    provider: "siliconflow",
+    model: "my-private-model",
+    reasoningEffort: "high",
+  }));
+  await userEvent.selectOptions(thinking, "自定义…");
+  const customThinking = screen.getByRole("textbox", { name: "自定义思考深度" });
+  await userEvent.clear(customThinking);
+  await userEvent.type(customThinking, "ultra{Enter}");
+  await waitFor(() => expect((client.getCliParams("main"))).resolves.toMatchObject({
+    params: { model: "my-private-model", reasoning_effort: "ultra" },
+  }));
+  // An empty box returns to the CLI's own default.
+  await userEvent.clear(screen.getByRole("textbox", { name: "自定义模型" }));
+  await userEvent.tab();
+  await waitFor(() => expect(updateSelection).toHaveBeenLastCalledWith("main", {
+    provider: "siliconflow",
+    model: null,
+    reasoningEffort: "ultra",
+  }));
   expect((await client.getCliParams("main")).params.model).toBeNull();
   expect(screen.queryByTestId("codex-voice-foreground")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "开启集群模式" })).toBeDisabled();
@@ -1692,8 +1722,9 @@ test("DeepSeek preserves a selected custom model in mobile chat options", async 
   await screen.findByText("暂无消息，开始聊天吧");
   await userEvent.click(screen.getByRole("button", { name: "聊天选项" }));
   const model = await screen.findByRole("combobox", { name: "模型" });
-  expect(model).toHaveValue("deepseek-custom");
-  expect(within(model).getByRole("option", { name: "deepseek-custom" })).toBeInTheDocument();
+  // A saved name outside the catalog stays visible in the custom box.
+  expect(model).toHaveDisplayValue("自定义…");
+  expect(screen.getByRole("textbox", { name: "自定义模型" })).toHaveValue("deepseek-custom");
   const thinking = screen.getByRole("combobox", { name: "思考深度" });
   await userEvent.selectOptions(thinking, "max");
   await waitFor(() => expect(thinking).toHaveValue("max"));
@@ -1726,8 +1757,40 @@ test("DeepSeek keeps an editable model input when the selected provider has no m
   await waitFor(() => expect(updateSelection).toHaveBeenCalledWith("main", {
     provider: "deepseek",
     model: "deepseek-custom",
-    reasoningEffort: "none",
+    reasoningEffort: null,
   }));
+});
+
+test("a Codex chat accepts any model and thinking depth, and shows a text box when no models are listed", async () => {
+  const client = createClient();
+  const base = await client.getCliParams("main");
+  const listed = vi.spyOn(client, "getCliParams").mockResolvedValue({
+    ...base,
+    params: { ...base.params, model: null },
+    schema: { ...base.schema, model: { ...base.schema.model, enum: ["none"] } },
+  });
+  const update = vi.spyOn(client, "updateCliParam");
+  render(<ChatScreen botAlias="main" client={client} />);
+
+  // Only the host's "none" placeholder is listed, so the model is typed instead of picked.
+  const model = await screen.findByRole("textbox", { name: "模型" });
+  expect(screen.queryByRole("combobox", { name: "模型" })).not.toBeInTheDocument();
+  await userEvent.type(model, "my-private-model{Enter}");
+  await waitFor(() => expect(update).toHaveBeenCalledWith("main", "model", "my-private-model", "codex"));
+
+  const thinking = screen.getByRole("combobox", { name: "思考深度" });
+  expect(within(thinking).queryByRole("option", { name: "none" })).not.toBeInTheDocument();
+  await userEvent.selectOptions(thinking, "自定义…");
+  const custom = screen.getByRole("textbox", { name: "自定义思考深度" });
+  await userEvent.clear(custom);
+  await userEvent.type(custom, "ultra-plus{Enter}");
+  await waitFor(() => expect(update).toHaveBeenCalledWith("main", "reasoning_effort", "ultra-plus", "codex"));
+
+  // Clearing the box sends an empty value, which the host stores as "use the CLI's own default".
+  await userEvent.clear(screen.getByRole("textbox", { name: "自定义思考深度" }));
+  await userEvent.tab();
+  await waitFor(() => expect(update).toHaveBeenCalledWith("main", "reasoning_effort", "", "codex"));
+  listed.mockRestore();
 });
 
 test("image attachments show thumbnails in the composer and bubble and enlarge on click", async () => {

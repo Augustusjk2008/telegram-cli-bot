@@ -4,6 +4,7 @@ import type { ChatComposerModelOption } from "./ChatComposer";
 import { ChatSessionSelector, chatSessionTitle, type ChatSessionSelectorProps } from "./ChatSessionSelector";
 import { cliTypeLabel } from "../utils/cliType";
 import { toolbarButtonClass } from "./ToolbarButton";
+import { CustomOptionSelect } from "./CustomOptionSelect";
 import type {  DeepSeekProviderOption } from "../services/types";
 
 type Props = {
@@ -47,6 +48,7 @@ type Props = {
 };
 
 const groupClassName = "inline-flex shrink-0 items-center gap-1";
+const mobileOptionControlClassName = "h-8 w-full rounded-md border border-[var(--border)] bg-[var(--workbench-panel-bg)] px-2 text-xs text-[var(--text)] disabled:opacity-60";
 const iconButtonClassName = toolbarButtonClass("ghost", "icon", "h-8 w-8 rounded-md border-transparent bg-transparent");
 const activePlanButtonClassName = "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-[var(--accent-outline)] bg-[var(--workbench-active-bg)] px-2 text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--workbench-hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)] disabled:opacity-60";
 const activePlanIconButtonClassName = "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--accent-outline)] bg-[var(--workbench-active-bg)] text-[var(--accent)] transition-colors hover:bg-[var(--workbench-hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)] disabled:opacity-60";
@@ -168,17 +170,9 @@ export function ChatActionBar({
   onReasoningEffortChange,
 }: Props) {
   const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
-  const [draftModel, setDraftModel] = useState(selectedModel);
   const optionsRootRef = useRef<HTMLElement>(null);
   const optionsTriggerRef = useRef<HTMLButtonElement>(null);
   const optionsPanelRef = useRef<HTMLDivElement>(null);
-  useEffect(() => setDraftModel(selectedModel), [selectedModel]);
-  const commitDraftModel = () => {
-    const nextModel = draftModel.trim();
-    if (nextModel !== selectedModel) {
-      onModelChange?.(nextModel);
-    }
-  };
   const clusterButtonLabel = clusterEnabled ? "关闭集群模式" : "开启集群模式";
   const clusterButtonTitle = clusterDisabledReason
     ? `${clusterButtonLabel}：${clusterDisabledReason}`
@@ -317,50 +311,36 @@ export function ChatActionBar({
             ) : null}
             {modelDescription ? <p className="mb-2 text-xs text-[var(--muted)]">{modelDescription}</p> : null}
             {modelOptions.length > 0 || modelEditable ? (
-              <label className="mb-2 block text-xs text-[var(--muted)]">
+              <div className="mb-2 block text-xs text-[var(--muted)]">
                 模型
-                {modelEditable ? (
-                  <input
-                    aria-label="模型"
-                    list="chat-action-bar-model-options"
-                    value={draftModel}
-                    disabled={modelDisabled || !onModelChange}
-                    onChange={(event) => setDraftModel(event.target.value)}
-                    onBlur={commitDraftModel}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        commitDraftModel();
-                      }
-                    }}
-                    className="mt-1 h-8 w-full rounded-md border border-[var(--border)] bg-[var(--workbench-panel-bg)] px-2 text-xs text-[var(--text)]"
-                  />
-                ) : (
-                  <select
-                    aria-label="模型"
+                <div className="mt-1 grid gap-1">
+                  <CustomOptionSelect
+                    label="模型"
                     value={selectedModel}
+                    options={modelOptions.map((option) => ({ value: option.value, label: option.title || option.label }))}
                     disabled={modelDisabled || !onModelChange}
-                    onChange={(event) => onModelChange?.(event.target.value)}
-                    className="mt-1 h-8 w-full rounded-md border border-[var(--border)] bg-[var(--workbench-panel-bg)] px-2 text-xs text-[var(--text)]"
-                  >
-                    {modelOptions.map((option) => <option key={option.value} value={option.value}>{option.title || option.label}</option>)}
-                  </select>
-                )}
-                {modelEditable ? <datalist id="chat-action-bar-model-options">{modelOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</datalist> : null}
-              </label>
+                    onCommit={(model) => onModelChange?.(model)}
+                    selectClassName={mobileOptionControlClassName}
+                    inputClassName={mobileOptionControlClassName}
+                  />
+                </div>
+              </div>
             ) : null}
             {reasoningEffortOptions.length > 0 ? (
-              <label className="mb-2 block text-xs text-[var(--muted)]">
+              <div className="mb-2 block text-xs text-[var(--muted)]">
                 思考深度
-                <select
-                  value={selectedReasoningEffort}
-                  disabled={reasoningEffortDisabled || !onReasoningEffortChange}
-                  onChange={(event) => onReasoningEffortChange?.(event.target.value)}
-                  className="mt-1 h-8 w-full rounded-md border border-[var(--border)] bg-[var(--workbench-panel-bg)] px-2 text-xs text-[var(--text)]"
-                >
-                  {reasoningEffortOptions.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
-                </select>
-              </label>
+                <div className="mt-1 grid gap-1">
+                  <CustomOptionSelect
+                    label="思考深度"
+                    value={selectedReasoningEffort}
+                    options={reasoningEffortOptions.map((effort) => ({ value: effort }))}
+                    disabled={reasoningEffortDisabled || !onReasoningEffortChange}
+                    onCommit={(effort) => onReasoningEffortChange?.(effort)}
+                    selectClassName={mobileOptionControlClassName}
+                    inputClassName={mobileOptionControlClassName}
+                  />
+                </div>
+              </div>
             ) : null}
             {clusterButton}
           </div>

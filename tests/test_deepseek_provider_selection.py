@@ -164,8 +164,6 @@ async def test_deepseek_selection_is_atomic_and_provider_switch_invalidates_targ
         user_id=1,
         agent_id="reviewer",
         allowed_providers=["official", "account"],
-        allowed_models_by_provider={"account": ["account-model"]},
-        allowed_reasoning_efforts_by_provider={"account": ["high"]},
     )
     assert session.deepseek_session_id == "same-provider-session"
 
@@ -180,6 +178,39 @@ async def test_deepseek_selection_is_atomic_and_provider_switch_invalidates_targ
             agent_id="reviewer",
         )
     assert profile.cli_params.deepseek["provider"] == "account"
+
+
+@pytest.mark.asyncio
+async def test_deepseek_selection_accepts_a_model_and_thinking_depth_typed_by_the_user(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    manager = _manager_with_deepseek(tmp_path)
+    profile = manager.managed_profiles["worker"]
+    monkeypatch.setattr(api_service, "resolve_cli_executable", lambda *_args: "dsh")
+    monkeypatch.setattr(
+        api_service,
+        "discover_deepseek_catalog",
+        lambda resolved_cli, working_dir, params: _catalog(),
+    )
+
+    await api_service.update_deepseek_selection(
+        manager,
+        "worker",
+        1,
+        provider="official",
+        model=" my-private-model ",
+        reasoning_effort="ultra",
+    )
+    assert profile.cli_params.deepseek["model"] == "my-private-model"
+    assert profile.cli_params.deepseek["reasoning_effort"] == "ultra"
+
+    # An empty model or depth clears the choice, so the Harness uses its own default.
+    await api_service.update_deepseek_selection(
+        manager, "worker", 1, provider="official", model="", reasoning_effort="",
+    )
+    assert profile.cli_params.deepseek["model"] is None
+    assert profile.cli_params.deepseek["reasoning_effort"] is None
 
 
 @pytest.mark.asyncio

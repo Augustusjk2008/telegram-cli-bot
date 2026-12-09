@@ -8,7 +8,7 @@ import pytest
 
 from bot.cli import DeepSeekJsonStreamParser, build_cli_command
 from bot.cli_params import CliParamsConfig
-from bot.deepseek_cli import build_deepseek_invocation, build_deepseek_mcp_patch
+from bot.deepseek_cli import _normalize_deepseek_selection, build_deepseek_invocation, build_deepseek_mcp_patch
 
 
 def deepseek_parser(*events, limit=4096):
@@ -365,9 +365,14 @@ export function composeEntries([patches]) { return patches; }
     assert user_patch.read_bytes() == original
 
 
-def test_deepseek_rejects_unsupported_reasoning_before_launch():
-    with pytest.raises(ValueError, match="思考深度"):
-        build_deepseek_invocation("dsh", {"reasoning_effort": "ultra"})
+def test_deepseek_passes_a_custom_selection_to_the_harness_unchecked():
+    # Model and thinking depth are typed by the user; the Harness decides whether it knows them.
+    selection = _normalize_deepseek_selection(
+        {"provider": "p", "model": " my-model ", "reasoning_effort": "ultra"}
+    )
+    assert selection == {"provider": "p", "model": "my-model", "reasoningEffort": "ultra"}
+    # The old "none" placeholder still means "no explicit choice".
+    assert _normalize_deepseek_selection({"model": "none", "reasoning_effort": "None"}) == {}
 
 
 @pytest.mark.parametrize("extra", [

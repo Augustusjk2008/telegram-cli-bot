@@ -266,7 +266,7 @@ HTML 文件上限为 1 MiB，其他单个资源上限为 16 MiB；只提供允�
 
 ### 子 Agent 与集群协作
 
-- 在本地 Bot 的 Agent 选择器中，可以新建独立 Agent 或切回已有 Agent。每个 Agent 有自己的聊天记录（历史会话）和原生 CLI 线程。手机上点聊天栏顶部的模型摘要，打开「聊天选项」即可选择 Agent、模型和思考深度。有权访问该 Bot 的账号共享这些 Agent。创建时可选择本机已安装的 AI 工具，例如在同一工作区中用 Codex 实现功能，用 Claude 审查改动。Agent 选择器会显示各 Agent 使用的工具，以及「处理中」或「空闲」状态。智能体列表列出正在处理任务的主 Agent、独立 Agent 和子 Agent，多个任务并行时可分别查看。刷新页面、重启服务或更改 Bot 默认工具后，已选择工具的 Agent 仍使用原工具和原生线程。标有「Bot 默认」的主 Agent 和仅用名称创建的旧 Agent 跟随 Bot 当前的工具。每轮使用 Bot 为该工具配置的模型和思考深度。切换 Agent 时任务继续运行，停止按钮只影响选中的 Agent。选中独立 Agent 后，可在选择器中选「删除当前 Agent…」，连同其聊天记录和收藏一并删除；处理中的 Agent 需先停止，主 Agent 不能删除。同时运行的本地文字任务数受 Bot 的并行上限约束。主 Agent 还支持集群协作、语音和消息网关。
+- 在本地 Bot 的 Agent 选择器中，可以新建独立 Agent 或切回已有 Agent。每个 Agent 有自己的聊天记录（历史会话）和原生 CLI 线程。手机上点聊天栏顶部的模型摘要，打开「聊天选项」即可选择 Agent、模型和思考深度。模型和思考深度列表没有「默认」项，选「自定义…」后可输入任意名称，留空表示使用 CLI 自己的默认值。有权访问该 Bot 的账号共享这些 Agent。创建时可选择本机已安装的 AI 工具，例如在同一工作区中用 Codex 实现功能，用 Claude 审查改动。Agent 选择器会显示各 Agent 使用的工具，以及「处理中」或「空闲」状态。智能体列表列出正在处理任务的主 Agent、独立 Agent 和子 Agent，多个任务并行时可分别查看。刷新页面、重启服务或更改 Bot 默认工具后，已选择工具的 Agent 仍使用原工具和原生线程。标有「Bot 默认」的主 Agent 和仅用名称创建的旧 Agent 跟随 Bot 当前的工具。每轮使用 Bot 为该工具配置的模型和思考深度。切换 Agent 时任务继续运行，停止按钮只影响选中的 Agent。选中独立 Agent 后，可在选择器中选「删除当前 Agent…」，连同其聊天记录和收藏一并删除；处理中的 Agent 需先停止，主 Agent 不能删除。同时运行的本地文字任务数受 Bot 的并行上限约束。主 Agent 还支持集群协作、语音和消息网关。
 - 普通聊天可按显式 `agent_id` 进入隔离的 Agent 会话；集群模板用于准备 Bot 级并行槽位和模型档位。
 - 集群工具覆盖动态编组、状态查询、子 Agent 新会话、异步任务创建、按 `task_id` 精确取消、轮询和消息等待；主 Agent 取消一个子任务时不会停止同一 run 中的其他子任务。
 - 所有 CLI 共用 1–20 个并发槽位和低、中、高、专业四个子 Agent 档位。每档可分别设置 CLI 类型、模型和思考深度，留空时继承所选后端的配置。只有用户明确要求使用专业档时，主 Agent 才会用它委派任务。
@@ -403,7 +403,7 @@ CLI 选择和默认命令如下；`CLI_PATH` / `cli_path` 也可填写对应可�
 
 DeepSeek Harness 同时支持 npm 版和官方 Desktop 版。npm 版通过 `npm install -g @deepseek-ai/dsh` 安装并使用本机 Node.js；Desktop 版安装官方 Windows 应用后，可在 `Manage dsh Command → Install` 注册命令，也可以在 Orbit 中填写完整路径，例如 `D:\Programs\dsh\resources\runtime\cli\bin\dsh.cmd`。Desktop CLI 使用应用内置运行时，关闭 Desktop 窗口后仍可执行 headless 任务。
 
-Orbit 的路径优先级为显式完整路径、PATH、Windows npm 目录和 Desktop 安装注册信息。双安装环境下，已填写的 Desktop 完整路径会保持为 Desktop wrapper；provider、模型、思考深度、权限、JSONL 和 session 续接沿用同一套调用契约。聊天选项会读取 dsh profile 的 provider catalog；provider 可用时按 provider 过滤模型和思考深度，也支持只配置 provider 时输入自定义模型。选择结果按 Bot 保存，并通过本次调用的临时 patch 应用，保留 Harness 全局配置。切换 provider 会清理当前 Web 用户和 agent 的 DeepSeek session 绑定；同一 provider 内切换模型继续复用 session。
+Orbit 的路径优先级为显式完整路径、PATH、Windows npm 目录和 Desktop 安装注册信息。双安装环境下，已填写的 Desktop 完整路径会保持为 Desktop wrapper；provider、模型、思考深度、权限、JSONL 和 session 续接沿用同一套调用契约。聊天选项会读取 dsh profile 的 provider catalog；provider 可用时按 provider 列出模型和思考深度，列表末尾的「自定义…」可输入任意名称（不在 catalog 中的名称由 Harness 自行判断），留空则使用 Harness 配置；只配置 provider 时同样可直接输入模型。选择结果按 Bot 保存，并通过本次调用的临时 patch 应用，保留 Harness 全局配置。切换 provider 会清理当前 Web 用户和 agent 的 DeepSeek session 绑定；同一 provider 内切换模型继续复用 session。
 
 Desktop 模式会临时桥接 Desktop profile 的 `agent-default-model`、`credentials`、`llm-pi-ai` 和 `llm-deepseek` 配置 entry 到 headless 调用。catalog、API、标准输出、错误输出和历史只保留 provider、模型、思考深度及默认值等元数据，不返回凭据内容。catalog 读取失败时保留当前选择和静态模型候选，并在聊天选项中显示诊断。
 
