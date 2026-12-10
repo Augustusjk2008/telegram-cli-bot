@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 import time
 import uuid
@@ -30,6 +31,9 @@ from bot.web.diagnostics import diag_log_slow
 LOCAL_HISTORY_BACKEND = "local_v1"
 CLI_HISTORY_PROVIDERS = ("", "codex", "codex_server", "claude", "antigravity", "deepseek")
 PROCESS_TRACE_RAW_TYPES = {"file.edited", "file.watcher.updated"}
+_CHAT_ATTACHMENT_LINE_RE = re.compile(r"^(?:Attachment path:|附件路径为[:：])\s*(.+?)\s*$")
+_PLAN_WRAPPER_TAG_RE = re.compile(r"</?proposed_plan>", re.IGNORECASE)
+_MAX_SEARCH_TOKENS = 8
 _STORE_PREPARE_LOCK = Lock()
 _PREPARED_STORES: set[Path] = set()
 _SCHEMA_READY_STORES: set[Path] = set()
@@ -71,6 +75,134 @@ def _parse_json_dict(value: str | None) -> dict[str, Any]:
 
 def _row_text(row: sqlite3.Row, key: str) -> str:
     return str(row[key] or "")
+
+
+def _escape_like_pattern(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _normalize_search_query(query: Any) -> tuple[str, list[str]]:
+    normalized = " ".join(str(query or "").strip().split())
+    if not normalized:
+        return "", []
+    tokens = [token for token in normalized.split(" ") if token][:_MAX_SEARCH_TOKENS]
+    return normalized, tokens
+
+
+def _tokens_need_unicode_casefold(tokens: list[str]) -> bool:
+    return any(
+        any(not ch.isascii() and ch.lower() != ch.upper() for ch in token)
+        for token in tokens
+    )
+
+
+def _sqlite_icontains(haystack: Any, needle: Any) -> int:
+    folded_needle = str(needle or "")
+    if not folded_needle:
+        return 1
+    return 1 if folded_needle in str(haystack or "").casefold() else 0
+
+
+def _register_search_functions(conn: sqlite3.Connection) -> None:
+    conn.create_function("tcb_icontains", 2, _sqlite_icontains, deterministic=True)
+
+
+def _sql_text_contains(expr: str, token: str, *, unicode_casefold: bool) -> tuple[str, list[Any]]:
+    if unicode_casefold:
+        return f"tcb_icontains(COALESCE({expr}, ''), ?)", [token.casefold()]
+    return f"COALESCE({expr}, '') LIKE ? ESCAPE '\\'", [f"%{_escape_like_pattern(token)}%"]
+
+
+def _sql_completed_translation_contains(
+    expr: str,
+    token: str,
+    *,
+    unicode_casefold: bool,
+) -> tuple[str, list[Any]]:
+    if unicode_casefold:
+        return (
+            f"({expr} IS NOT NULL AND json_valid({expr})"
+            f" AND json_extract({expr}, '$.status') = 'completed'"
+            f" AND tcb_icontains(COALESCE(json_extract({expr}, '$.text'), ''), ?))",
+            [token.casefold()],
+        )
+    pattern = f"%{_escape_like_pattern(token)}%"
+    return (
+        f"({expr} IS NOT NULL AND {expr} LIKE ? ESCAPE '\\'"
+        f" AND json_valid({expr})"
+        f" AND json_extract({expr}, '$.status') = 'completed'"
+        f" AND COALESCE(json_extract({expr}, '$.text'), '') LIKE ? ESCAPE '\\')",
+        [pattern, pattern],
+    )
+
+
+def _is_likely_absolute_attachment_path(path_value: str) -> bool:
+    trimmed = path_value.strip()
+    if not trimmed:
+        return False
+    return bool(
+        trimmed.startswith("/")
+        or trimmed.startswith("\\\\")
+        or (len(trimmed) >= 3 and trimmed[0].isalpha() and trimmed[1] == ":" and trimmed[2] in ("/", "\\"))
+    )
+
+
+def _clean_searchable_message_text(role: str, content: str) -> str:
+    raw = str(content or "")
+    if not raw:
+        return ""
+    if role == "user":
+        kept_lines: list[str] = []
+        for line in raw.splitlines():
+            matched = _CHAT_ATTACHMENT_LINE_RE.match(line)
+            if matched and _is_likely_absolute_attachment_path(matched.group(1)):
+                continue
+            kept_lines.append(line)
+        return "\n".join(kept_lines).strip()
+    return _PLAN_WRAPPER_TAG_RE.sub("", raw).strip()
+
+
+def _extract_completed_translation_text(translation_json: str | None) -> str:
+    if not translation_json:
+        return ""
+    parsed = _parse_json_dict(translation_json)
+    if parsed.get("status") != "completed":
+        return ""
+    text = parsed.get("text")
+    return text.strip() if isinstance(text, str) else ""
+
+
+def _build_match_snippet(
+    text: str,
+    normalized_query: str,
+    tokens: list[str],
+    *,
+    context_before: int = 38,
+    max_length: int = 160,
+) -> str:
+    collapsed = " ".join(str(text or "").split())
+    if not collapsed:
+        return ""
+    folded = collapsed.casefold()
+    match_pos = -1
+    if normalized_query:
+        match_pos = folded.find(normalized_query.casefold())
+    if match_pos < 0:
+        positions = [folded.find(token.casefold()) for token in tokens if token]
+        valid = [pos for pos in positions if pos >= 0]
+        match_pos = min(valid) if valid else 0
+    if len(collapsed) <= max_length:
+        return collapsed
+    start = max(0, match_pos - context_before)
+    end = min(len(collapsed), start + max_length)
+    if end == len(collapsed):
+        start = max(0, end - max_length)
+    snippet = collapsed[start:end].strip()
+    if start > 0:
+        snippet = f"…{snippet}"
+    if end < len(collapsed):
+        snippet = f"{snippet}…"
+    return snippet
 
 
 def _duration_ms(started_at: str, completed_at: str | None) -> int | None:
@@ -1928,7 +2060,8 @@ class ChatStore:
             return []
 
         safe_limit = max(1, min(int(limit), 100))
-        normalized_query = str(query or "").strip()
+        normalized_query, tokens = _normalize_search_query(query)
+        unicode_casefold = _tokens_need_unicode_casefold(tokens)
         archived_clause = "" if include_archived else "AND archived_at IS NULL"
         query_clause = ""
         params: list[Any] = [bot_id, user_id, str(agent_id or "main"), working_dir]
@@ -1937,13 +2070,41 @@ class ChatStore:
             native_provider_exclude=native_provider_exclude,
         )
         params.extend(provider_params)
-        if normalized_query:
-            query_clause = "AND (title LIKE ? OR last_message_preview LIKE ?)"
-            query_value = f"%{normalized_query}%"
-            params.extend([query_value, query_value])
-        params.append(safe_limit)
+        if tokens:
+            token_clauses: list[str] = []
+            for token in tokens:
+                title_sql, title_params = _sql_text_contains("conversations.title", token, unicode_casefold=unicode_casefold)
+                preview_sql, preview_params = _sql_text_contains(
+                    "conversations.last_message_preview",
+                    token,
+                    unicode_casefold=unicode_casefold,
+                )
+                content_sql, content_params = _sql_text_contains("m.content", token, unicode_casefold=unicode_casefold)
+                trans_sql, trans_params = _sql_completed_translation_contains(
+                    "m.translation_json",
+                    token,
+                    unicode_casefold=unicode_casefold,
+                )
+                token_clauses.append(
+                    f"({title_sql} OR {preview_sql} OR EXISTS ("
+                    "SELECT 1 FROM messages AS m JOIN turns AS t ON t.id = m.turn_id "
+                    "WHERE m.conversation_id = conversations.id "
+                    "AND t.workspace_history_discarded_at IS NULL "
+                    "AND m.role IN ('user', 'assistant') "
+                    f"AND ({content_sql} OR {trans_sql})"
+                    "))"
+                )
+                params.extend(title_params)
+                params.extend(preview_params)
+                params.extend(content_params)
+                params.extend(trans_params)
+            query_clause = "AND " + " AND ".join(token_clauses)
+        fetch_limit = safe_limit * 3 if tokens else safe_limit
+        params.append(fetch_limit)
 
         with closing(conn):
+            if unicode_casefold:
+                _register_search_functions(conn)
             with conn:
                 rows = conn.execute(
                     f"""
@@ -1958,7 +2119,322 @@ class ChatStore:
                     """,
                     params,
                 ).fetchall()
-        return [self._conversation_from_row(row) for row in rows]
+                if not tokens:
+                    return [self._conversation_from_row(row) for row in rows]
+
+                folded_tokens = [token.casefold() for token in tokens]
+                matched: list[dict[str, Any]] = []
+                for row in rows:
+                    if self._conversation_matches_folded_tokens(conn, row, folded_tokens):
+                        matched.append(self._conversation_from_row(row))
+                        if len(matched) >= safe_limit:
+                            break
+                return matched
+
+    def _conversation_matches_folded_tokens(
+        self,
+        conn: sqlite3.Connection,
+        conversation_row: sqlite3.Row,
+        folded_tokens: list[str],
+    ) -> bool:
+        title_folded = str(conversation_row["title"] or "").casefold()
+        remaining = {token for token in folded_tokens if token not in title_folded}
+        if not remaining:
+            return True
+        msg_rows = conn.execute(
+            """
+            SELECT m.role, m.content, m.translation_json
+            FROM messages AS m
+            JOIN turns AS t ON t.id = m.turn_id
+            WHERE m.conversation_id = ?
+              AND t.workspace_history_discarded_at IS NULL
+              AND m.role IN ('user', 'assistant')
+            """,
+            (str(conversation_row["id"]),),
+        ).fetchall()
+        for msg in msg_rows:
+            cleaned = _clean_searchable_message_text(str(msg["role"] or ""), str(msg["content"] or "")).casefold()
+            if cleaned:
+                remaining.difference_update({token for token in list(remaining) if token in cleaned})
+                if not remaining:
+                    return True
+            translated = _extract_completed_translation_text(msg["translation_json"]).casefold()
+            if translated:
+                remaining.difference_update({token for token in list(remaining) if token in translated})
+                if not remaining:
+                    return True
+        return not remaining
+
+    def search_conversations(
+        self,
+        *,
+        bot_id: int,
+        user_id: int,
+        working_dir: str,
+        query: str,
+        agent_ids: list[str] | tuple[str, ...] | None = None,
+        limit: int = 50,
+        max_hits_per_conversation: int = 3,
+        include_archived: bool = False,
+    ) -> list[dict[str, Any]]:
+        normalized_query, tokens = _normalize_search_query(query)
+        if not tokens:
+            return []
+        if agent_ids is not None and len(agent_ids) == 0:
+            return []
+
+        conn = self._connect(create=False)
+        if conn is None:
+            return []
+
+        safe_limit = max(1, min(int(limit), 100))
+        safe_per_conv = max(1, min(int(max_hits_per_conversation), 10))
+        unicode_casefold = _tokens_need_unicode_casefold(tokens)
+        archived_clause = "" if include_archived else "AND c.archived_at IS NULL"
+        base_params: list[Any] = [bot_id, user_id, working_dir]
+        if agent_ids is not None:
+            cleaned_agents = [str(item or "main").strip() or "main" for item in agent_ids]
+            placeholders = ", ".join("?" for _ in cleaned_agents)
+            agent_clause = f"AND c.agent_id IN ({placeholders})"
+            base_params.extend(cleaned_agents)
+        else:
+            agent_clause = "AND (c.agent_id = 'main' OR c.agent_id GLOB '@ses_*')"
+
+        msg_token_clauses: list[str] = []
+        msg_token_params: list[Any] = []
+        title_token_clauses: list[str] = []
+        title_token_params: list[Any] = []
+        for token in tokens:
+            title_sql, title_p = _sql_text_contains("c.title", token, unicode_casefold=unicode_casefold)
+            content_sql, content_p = _sql_text_contains("m.content", token, unicode_casefold=unicode_casefold)
+            trans_sql, trans_p = _sql_completed_translation_contains(
+                "m.translation_json",
+                token,
+                unicode_casefold=unicode_casefold,
+            )
+            msg_token_clauses.append(f"({title_sql} OR {content_sql} OR {trans_sql})")
+            msg_token_params.extend(title_p)
+            msg_token_params.extend(content_p)
+            msg_token_params.extend(trans_p)
+            title_token_clauses.append(title_sql)
+            title_token_params.extend(title_p)
+
+        msg_Candidate_limit = max(300, safe_limit * 12)
+        with closing(conn):
+            if unicode_casefold:
+                _register_search_functions(conn)
+            with conn:
+                message_rows = conn.execute(
+                    f"""
+                    SELECT
+                        m.id AS message_id,
+                        m.turn_id AS turn_id,
+                        m.conversation_id AS conversation_id,
+                        m.role AS role,
+                        m.content AS content,
+                        m.translation_json AS translation_json,
+                        m.created_at AS message_created_at,
+                        t.seq AS turn_seq,
+                        c.agent_id AS agent_id,
+                        c.title AS conversation_title,
+                        c.last_message_preview AS last_message_preview,
+                        c.pinned AS pinned,
+                        c.updated_at AS conversation_updated_at,
+                        c.created_at AS conversation_created_at
+                    FROM messages AS m
+                    JOIN turns AS t ON t.id = m.turn_id
+                    JOIN conversations AS c ON c.id = m.conversation_id
+                    WHERE c.bot_id = ? AND c.user_id = ? AND c.working_dir = ?
+                      AND COALESCE(c.cluster_parent_conversation_id, '') = ''
+                      {archived_clause}
+                      {agent_clause}
+                      AND t.workspace_history_discarded_at IS NULL
+                      AND m.role IN ('user', 'assistant')
+                      AND {" AND ".join(msg_token_clauses)}
+                    ORDER BY
+                      c.pinned DESC,
+                      c.updated_at DESC,
+                      c.id DESC,
+                      t.seq DESC,
+                      CASE m.role WHEN 'assistant' THEN 0 ELSE 1 END ASC,
+                      m.rowid DESC
+                    LIMIT ?
+                    """,
+                    [*base_params, *msg_token_params, msg_Candidate_limit],
+                ).fetchall()
+
+                title_rows = conn.execute(
+                    f"""
+                    SELECT
+                        c.id AS conversation_id,
+                        c.agent_id AS agent_id,
+                        c.title AS conversation_title,
+                        c.last_message_preview AS last_message_preview,
+                        c.pinned AS pinned,
+                        c.updated_at AS conversation_updated_at,
+                        c.created_at AS conversation_created_at
+                    FROM conversations AS c
+                    WHERE c.bot_id = ? AND c.user_id = ? AND c.working_dir = ?
+                      AND COALESCE(c.cluster_parent_conversation_id, '') = ''
+                      {archived_clause}
+                      {agent_clause}
+                      AND {" AND ".join(title_token_clauses)}
+                    ORDER BY c.pinned DESC, c.updated_at DESC, c.created_at DESC, c.id DESC
+                    LIMIT ?
+                    """,
+                    [*base_params, *title_token_params, safe_limit * 2],
+                ).fetchall()
+
+        folded_phrase = normalized_query.casefold()
+        folded_tokens = [token.casefold() for token in tokens]
+        conv_buckets: dict[str, dict[str, Any]] = {}
+
+        for row in message_rows:
+            conv_id = str(row["conversation_id"] or "")
+            role = str(row["role"] or "")
+            title_text = str(row["conversation_title"] or "").strip()
+            title_folded = title_text.casefold()
+            title_all = bool(title_folded) and all(tok in title_folded for tok in folded_tokens)
+
+            cleaned_content = _clean_searchable_message_text(role, str(row["content"] or ""))
+            content_folded = cleaned_content.casefold()
+            translation_text = _extract_completed_translation_text(row["translation_json"])
+            trans_folded = translation_text.casefold()
+
+            content_all = bool(content_folded) and all(tok in content_folded for tok in folded_tokens)
+            trans_all = bool(trans_folded) and all(tok in trans_folded for tok in folded_tokens)
+            content_phrase = bool(content_folded) and folded_phrase in content_folded
+            trans_phrase = bool(trans_folded) and folded_phrase in trans_folded
+
+            combined_content = (
+                not content_all
+                and bool(title_folded and content_folded)
+                and any(tok in content_folded for tok in folded_tokens)
+                and all(tok in title_folded or tok in content_folded for tok in folded_tokens)
+            )
+            combined_trans = (
+                not trans_all
+                and bool(title_folded and trans_folded)
+                and any(tok in trans_folded for tok in folded_tokens)
+                and all(tok in title_folded or tok in trans_folded for tok in folded_tokens)
+            )
+
+            if content_phrase or (content_all and not trans_phrase):
+                match_source = "content"
+                matched_body = cleaned_content
+                direct_match = True
+                exact_phrase = content_phrase
+            elif trans_phrase or trans_all:
+                match_source = "translation"
+                matched_body = translation_text
+                direct_match = True
+                exact_phrase = trans_phrase
+            elif combined_content:
+                match_source = "content"
+                matched_body = cleaned_content
+                direct_match = False
+                exact_phrase = False
+            elif combined_trans:
+                match_source = "translation"
+                matched_body = translation_text
+                direct_match = False
+                exact_phrase = False
+            else:
+                continue
+
+            snippet = _build_match_snippet(matched_body, normalized_query, tokens)
+            pinned = bool(int(row["pinned"] or 0))
+            conv_updated_at = str(row["conversation_updated_at"] or row["conversation_created_at"] or "")
+            bucket = conv_buckets.setdefault(
+                conv_id,
+                {
+                    "conversation_id": conv_id,
+                    "pinned": pinned,
+                    "updated_at": conv_updated_at,
+                    "has_exact_phrase": False,
+                    "hits": [],
+                },
+            )
+            if exact_phrase or (title_folded and folded_phrase in title_folded):
+                bucket["has_exact_phrase"] = True
+            bucket["hits"].append(
+                {
+                    "_rank": (
+                        1 if exact_phrase else 0,
+                        1 if direct_match else 0,
+                        int(row["turn_seq"] or 0),
+                        1 if role == "assistant" else 0,
+                    ),
+                    "agent_id": str(row["agent_id"] or "main"),
+                    "conversation_id": conv_id,
+                    "conversation_title": title_text,
+                    "pinned": pinned,
+                    "message_id": str(row["message_id"] or ""),
+                    "turn_id": str(row["turn_id"] or ""),
+                    "role": role,
+                    "match_source": match_source,
+                    "title_matched": title_all,
+                    "snippet": snippet,
+                    "created_at": str(row["message_created_at"] or conv_updated_at),
+                    "updated_at": conv_updated_at,
+                }
+            )
+
+        for row in title_rows:
+            conv_id = str(row["conversation_id"] or "")
+            if conv_id in conv_buckets:
+                continue
+            title_text = str(row["conversation_title"] or "").strip()
+            preview_text = str(row["last_message_preview"] or "").strip()
+            pinned = bool(int(row["pinned"] or 0))
+            conv_updated_at = str(row["conversation_updated_at"] or row["conversation_created_at"] or "")
+            exact_title_phrase = bool(title_text) and folded_phrase in title_text.casefold()
+            conv_buckets[conv_id] = {
+                "conversation_id": conv_id,
+                "pinned": pinned,
+                "updated_at": conv_updated_at,
+                "has_exact_phrase": exact_title_phrase,
+                "hits": [
+                    {
+                        "_rank": (1 if exact_title_phrase else 0, 1, 0, 0),
+                        "agent_id": str(row["agent_id"] or "main"),
+                        "conversation_id": conv_id,
+                        "conversation_title": title_text,
+                        "pinned": pinned,
+                        "message_id": "",
+                        "turn_id": "",
+                        "role": "",
+                        "match_source": "title",
+                        "title_matched": True,
+                        "snippet": _build_match_snippet(preview_text or title_text, normalized_query, tokens),
+                        "created_at": conv_updated_at,
+                        "updated_at": conv_updated_at,
+                    }
+                ],
+            }
+
+        ordered_buckets = sorted(
+            conv_buckets.values(),
+            key=lambda item: (
+                1 if item["pinned"] else 0,
+                1 if item["has_exact_phrase"] else 0,
+                item["updated_at"],
+                item["conversation_id"],
+            ),
+            reverse=True,
+        )
+
+        results: list[dict[str, Any]] = []
+        for bucket in ordered_buckets:
+            hits = sorted(bucket["hits"], key=lambda hit: hit["_rank"], reverse=True)
+            total_in_conv = len(hits)
+            for hit in hits[:safe_per_conv]:
+                entry = {key: value for key, value in hit.items() if key != "_rank"}
+                entry["conversation_match_count"] = total_in_conv
+                results.append(entry)
+                if len(results) >= safe_limit:
+                    return results
+        return results
 
     def list_conversation_records(
         self,

@@ -37,6 +37,7 @@ import { ChatMessageMeta } from "../components/ChatMessageMeta";
 import { ChatMarkdownMessage, preloadChatMarkdown } from "../components/ChatMarkdownMessage";
 import { ChatPlainTextMessage } from "../components/ChatPlainTextMessage";
 import { ClusterTeamPanel } from "../components/ClusterTeamPanel";
+import { ChatInSessionSearchBar, type ChatInSessionSearchBarHandle } from "../components/ChatInSessionSearchBar";
 import { ConversationHistoryPanel, type ConversationHistoryPanelTab } from "../components/ConversationHistoryPanel";
 import { BotChatTranslationSettings } from "../components/BotChatTranslationSettings";
 import { FilePreviewDialog } from "../components/FilePreviewDialog";
@@ -69,6 +70,7 @@ import type {
   CliParamsPayload,
   DeepSeekProviderOption,
   ChatTraceEvent,
+  ConversationSearchHit,
   ConversationSelectResult,
   ConversationSummary,
   FavoriteAnswerItem,
@@ -114,6 +116,12 @@ import {
 } from "../stream/chatStreamBatch";
 import { HistoryRevisionState } from "../chat/historyDeltaState";
 import { resolveMessageVirtualKey } from "../chat/messageVirtualKey";
+import {
+  applyChatDomHighlights,
+  buildInSessionSearchMatches,
+  clearChatDomHighlights,
+  type InSessionSearchMatch,
+} from "../utils/chatSearch";
 import { ThemeIllustrationLayer } from "../theme/ThemeIllustrationLayer";
 import {
   findActiveAssistantIndex,
@@ -200,6 +208,8 @@ type ChatMessageRowModel = {
   canContinue: boolean;
   /** The last answer in the transcript; earlier answers keep their action rows quiet. */
   latestAnswer: boolean;
+  searchMatched?: boolean;
+  searchActive?: boolean;
   deletedAttachmentKeys: Record<string, boolean>;
   deletingAttachmentKeys: Record<string, boolean>;
 };
@@ -1274,6 +1284,8 @@ type ChatMessageRowProps = {
   favorite: boolean;
   canContinue: boolean;
   latestAnswer: boolean;
+  searchMatched?: boolean;
+  searchActive?: boolean;
   wideMessages: boolean;
   mobileLayout: boolean;
 };
@@ -1305,6 +1317,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
   favorite,
   canContinue,
   latestAnswer,
+  searchMatched = false,
+  searchActive = false,
   wideMessages,
   mobileLayout,
 }: ChatMessageRowProps) {
@@ -1361,7 +1375,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   const parsedUserMessage = isUser ? parseUserMessageDisplay(item.text) : null;
   const fullVisibleUserText = isUser ? parseUserMessageDisplay(displayText).visibleText : "";
   const isLongUserMessage = isUser && fullVisibleUserText.length > CHAT_LONG_USER_MESSAGE_THRESHOLD;
-  const visibleUserText = isLongUserMessage && !userMessageExpanded
+  const visibleUserText = isLongUserMessage && !(userMessageExpanded || searchMatched || searchActive)
     ? previewLongUserMessage(fullVisibleUserText)
     : fullVisibleUserText;
   const userAttachments = parsedUserMessage?.attachments || [];
@@ -1644,6 +1658,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
   handleExecutePlan: (messageId: string, content: string) => void;
   wideMessages: boolean;
   splitView: boolean;
+  stickToBottom?: boolean;
   mobileLayout: boolean;
 }>(function ChatMessageList({
   rows,
@@ -1671,11 +1686,18 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
   handleExecutePlan,
   wideMessages,
   splitView,
+  stickToBottom = true,
   mobileLayout,
 }, forwardedRef) {
   const virtualListRef = useRef<DynamicVirtualListHandle | null>(null);
   const renderRow = useCallback((row: ChatMessageRowModel) => (
-    <div key={row.messageClientStateKey} data-testid="chat-message-row" className={mobileLayout ? "chat-message-row space-y-0.5" : "chat-message-row space-y-1"}>
+    <div
+      key={row.messageClientStateKey}
+      data-testid="chat-message-row"
+      data-search-match={row.searchMatched ? "true" : undefined}
+      data-search-active={row.searchActive ? "true" : undefined}
+      className={mobileLayout ? "chat-message-row space-y-0.5" : "chat-message-row space-y-1"}
+    >
       <ChatMessageRow
         item={row.item}
         displayContextUsage={row.displayContextUsage}
@@ -1703,6 +1725,8 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
         favorite={row.favorite}
         canContinue={row.canContinue}
         latestAnswer={row.latestAnswer}
+        searchMatched={row.searchMatched}
+        searchActive={row.searchActive}
         wideMessages={wideMessages}
         mobileLayout={mobileLayout}
       />
@@ -1759,6 +1783,11 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
         const row = scrollElement.querySelectorAll<HTMLElement>("[data-testid='chat-message-row']")[index];
         return row ? revealSplitChatRow(scrollElement, row) : false;
       }
+      const row = scrollElement.querySelectorAll<HTMLElement>("[data-testid='chat-message-row']")[index];
+      if (row && scrollElement.clientHeight > 0 && row.offsetHeight > 0) {
+        scrollElement.scrollTop = Math.max(0, row.offsetTop - Math.max(0, (scrollElement.clientHeight - row.offsetHeight) / 2));
+        return true;
+      }
       scrollElement.scrollTop = Math.max(0, index * 160 - scrollElement.clientHeight / 2);
       return true;
     },
@@ -1782,7 +1811,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
       overscan={6}
       scrollElementRef={scrollContainerRef}
       preserveScrollOnPrepend
-      stickToBottom
+      stickToBottom={stickToBottom}
       dataTestId="virtualized-chat-message-list"
       className="relative"
     />
@@ -1791,6 +1820,15 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
 
 type ChatDraft = { text: string; attachments: PendingChatAttachment[] };
 
+type PendingSearchJump = {
+  id: number;
+  sessionId: string;
+  sessionTitle?: string;
+  conversationId: string;
+  messageId: string;
+  query: string;
+};
+
 type ChatRuntimeProps = Props & {
   client: WebBotClient;
   sessionId: string;
@@ -1798,6 +1836,12 @@ type ChatRuntimeProps = Props & {
   cliOptions?: ChatSessionList["cliOptions"];
   catalogNotice?: ReactNode;
   draft?: ChatDraft;
+  pendingSearchJump?: PendingSearchJump | null;
+  onConsumeSearchJump?: (id: number) => void;
+  onJumpToSessionConversation?: (
+    target: Omit<PendingSearchJump, "id">,
+    draft?: ChatDraft,
+  ) => void;
   focusSessionSelector: boolean;
   onSelectSession: (item: ChatSessionSummary, draft?: ChatDraft) => void;
   onCreateSession?: (title: string, cliType?: CliType) => Promise<ChatSessionSummary>;
@@ -1813,6 +1857,9 @@ function ChatScreenView({
   cliOptions,
   catalogNotice,
   draft,
+  pendingSearchJump,
+  onConsumeSearchJump,
+  onJumpToSessionConversation,
   focusSessionSelector,
   onSelectSession,
   onCreateSession,
@@ -1903,6 +1950,17 @@ function ChatScreenView({
   const [conversationLoading, setConversationLoading] = useState(false);
   const [deletingConversationId, setDeletingConversationId] = useState("");
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [globalSearchHits, setGlobalSearchHits] = useState<ConversationSearchHit[]>([]);
+  const [globalSearchLoading, setGlobalSearchLoading] = useState(false);
+  const [globalSearchError, setGlobalSearchError] = useState("");
+  const [searchSessionFilter, setSearchSessionFilter] = useState("all");
+  const globalSearchReqSeqRef = useRef(0);
+  const globalSearchDebounceRef = useRef<number | null>(null);
+  const inSessionSearchBarRef = useRef<ChatInSessionSearchBarHandle | null>(null);
+  const [inSessionSearchOpen, setInSessionSearchOpen] = useState(false);
+  const [inSessionSearchQuery, setInSessionSearchQuery] = useState("");
+  const [inSessionSearchActiveIndex, setInSessionSearchActiveIndex] = useState(0);
+  const consumedSearchJumpIdRef = useRef(0);
   const [agents, setAgents] = useState<AgentSummary[]>(fallbackAgents());
   const [activeAgentId, setActiveAgentId] = useState("main");
   const previewLoader = useFilePreviewLoader(client, botAlias, `${storageScope}\n${activeAgentId}\n${workingDir}\n${isVisible}\n${JSON.stringify(botOverview?.remoteWorkspace || null)}`);
@@ -3813,6 +3871,140 @@ function ChatScreenView({
     storageScope,
   ]);
 
+  const canGlobalSearch = typeof client.searchConversations === "function";
+
+  const runGlobalSearch = useCallback(async (rawQuery: string, sessionFilter = searchSessionFilter) => {
+    if (globalSearchDebounceRef.current !== null) {
+      window.clearTimeout(globalSearchDebounceRef.current);
+      globalSearchDebounceRef.current = null;
+    }
+    const trimmed = rawQuery.trim();
+    if (!client.searchConversations || !trimmed) {
+      globalSearchReqSeqRef.current += 1;
+      setGlobalSearchHits([]);
+      setGlobalSearchLoading(false);
+      setGlobalSearchError("");
+      return;
+    }
+    const reqId = ++globalSearchReqSeqRef.current;
+    setGlobalSearchLoading(true);
+    setGlobalSearchError("");
+    try {
+      const result = await client.searchConversations(botAlias, trimmed, {
+        sessionId: sessionFilter && sessionFilter !== "all" ? sessionFilter : "",
+        limit: 50,
+      });
+      if (globalSearchReqSeqRef.current !== reqId) {
+        return;
+      }
+      setGlobalSearchHits(result.items);
+    } catch (err) {
+      if (globalSearchReqSeqRef.current !== reqId) {
+        return;
+      }
+      setGlobalSearchHits([]);
+      setGlobalSearchError(err instanceof Error ? err.message : "搜索会话失败");
+    } finally {
+      if (globalSearchReqSeqRef.current === reqId) {
+        setGlobalSearchLoading(false);
+      }
+    }
+  }, [botAlias, client, searchSessionFilter]);
+
+  const scheduleGlobalSearch = useCallback((rawQuery: string, sessionFilter = searchSessionFilter) => {
+    if (globalSearchDebounceRef.current !== null) {
+      window.clearTimeout(globalSearchDebounceRef.current);
+      globalSearchDebounceRef.current = null;
+    }
+    if (!rawQuery.trim() || !client.searchConversations) {
+      globalSearchReqSeqRef.current += 1;
+      setGlobalSearchHits([]);
+      setGlobalSearchLoading(false);
+      setGlobalSearchError("");
+      return;
+    }
+    setGlobalSearchLoading(true);
+    globalSearchDebounceRef.current = window.setTimeout(() => {
+      globalSearchDebounceRef.current = null;
+      void runGlobalSearch(rawQuery, sessionFilter);
+    }, 140);
+  }, [client, runGlobalSearch, searchSessionFilter]);
+
+  useEffect(() => () => {
+    if (globalSearchDebounceRef.current !== null) {
+      window.clearTimeout(globalSearchDebounceRef.current);
+    }
+    clearChatDomHighlights();
+  }, []);
+
+  const revealInSessionMatch = useCallback((
+    match: InSessionSearchMatch,
+    queryForHighlight: string,
+    messagesSnapshot?: readonly ChatMessage[],
+  ) => {
+    cancelRevealScroll();
+    forceAutoScrollRef.current = false;
+    shouldStickToBottomRef.current = false;
+    const msgs = messagesSnapshot ?? itemsRef.current;
+    const neededTurns = visibleTurnCountForMessage(msgs, match.messageIndex);
+    setVisibleTurnCount((prev) => Math.max(prev, neededTurns));
+    window.setTimeout(() => {
+      window.requestAnimationFrame(() => {
+        messageListRef.current?.scrollToKey(match.messageClientStateKey);
+        window.requestAnimationFrame(() => {
+          const container = scrollContainerRef.current;
+          const activeRange = applyChatDomHighlights(
+            container,
+            queryForHighlight,
+            match.messageClientStateKey,
+            match.occurrenceInMessage,
+          );
+          if (activeRange && container && !splitView && container.clientHeight > 0) {
+            const rangeRect = activeRange.getBoundingClientRect();
+            const containerRect = container.getBoundingClientRect();
+            if (
+              rangeRect.height > 0
+              && (rangeRect.top < containerRect.top + 36 || rangeRect.bottom > containerRect.bottom - 36)
+            ) {
+              const delta = (rangeRect.top + rangeRect.height / 2) - (containerRect.top + containerRect.height / 2);
+              container.scrollTop = Math.max(0, container.scrollTop + delta);
+            }
+          }
+        });
+      });
+    }, 0);
+  }, [cancelRevealScroll, splitView]);
+
+  const activateInSessionSearchForTarget = useCallback((
+    rawQuery: string,
+    targetMessageId: string,
+    messagesSnapshot: readonly ChatMessage[],
+  ) => {
+    const trimmed = rawQuery.trim();
+    if (!trimmed) {
+      if (targetMessageId) {
+        scrollToFavoriteMessage(targetMessageId, "");
+      }
+      return;
+    }
+    setInSessionSearchOpen(true);
+    setInSessionSearchQuery(trimmed);
+    const built = buildInSessionSearchMatches(messagesSnapshot, trimmed, getMessageClientStateKey);
+    if (built.matches.length === 0) {
+      setInSessionSearchActiveIndex(0);
+      if (targetMessageId) {
+        scrollToFavoriteMessage(targetMessageId, "");
+      }
+      return;
+    }
+    const foundIndex = targetMessageId
+      ? built.matches.findIndex((entry) => entry.messageId === targetMessageId)
+      : -1;
+    const chosenIndex = foundIndex >= 0 ? foundIndex : built.matches.length - 1;
+    setInSessionSearchActiveIndex(chosenIndex);
+    revealInSessionMatch(built.matches[chosenIndex], built.query, messagesSnapshot);
+  }, [revealInSessionMatch]);
+
   async function handleOpenHistoryPanel(defaultTab: ConversationHistoryPanelTab = "history") {
     setHistoryPanelTab(defaultTab);
     setHistoryPanelOpen(true);
@@ -3820,10 +4012,28 @@ function ChatScreenView({
       await loadFavorites(conversationQuery);
       return;
     }
+    if (defaultTab === "search") {
+      await runGlobalSearch(conversationQuery, searchSessionFilter);
+      return;
+    }
     await loadConversations(conversationQuery);
   }
 
-  async function handleSelectConversation(conversationId: string) {
+  function handleOpenGlobalSearch(initialQuery?: string) {
+    if (!canGlobalSearch) {
+      void handleOpenHistoryPanel("history");
+      return;
+    }
+    const seedQuery = initialQuery !== undefined
+      ? initialQuery
+      : (inSessionSearchOpen && inSessionSearchQuery.trim() ? inSessionSearchQuery : conversationQuery);
+    setConversationQuery(seedQuery);
+    setHistoryPanelTab("search");
+    setHistoryPanelOpen(true);
+    void runGlobalSearch(seedQuery, searchSessionFilter);
+  }
+
+  async function handleSelectConversation(conversationId: string, jumpQuery = "", jumpMessageId = "") {
     if (isStreaming || voiceInputLocked) {
       setError("当前任务运行中，先终止或等待完成");
       return;
@@ -3842,6 +4052,7 @@ function ChatScreenView({
       clusterRunIdRef.current = "";
       setTraceLoadState({});
       setItems(data.messages);
+      itemsRef.current = data.messages;
       setVisibleTurnCount(CHAT_INITIAL_VISIBLE_TURNS);
       setConversations((prev) => prev.map((item) => (
         item.id === conversationId
@@ -3849,6 +4060,10 @@ function ChatScreenView({
           : { ...item, active: false }
       )));
       setHistoryPanelOpen(false);
+      const effectiveJumpQuery = jumpQuery.trim() || conversationQuery.trim();
+      if (effectiveJumpQuery || jumpMessageId) {
+        activateInSessionSearchForTarget(effectiveJumpQuery, jumpMessageId, data.messages);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "切换会话失败");
     } finally {
@@ -5566,6 +5781,191 @@ function ChatScreenView({
   }, [visibleItems]);
   const favoriteAnswerByMessageKey = useMemo(() => favoriteItemsByMessageKey(favoriteItems), [favoriteItems]);
   const displayContextUsage = useMemo(() => buildDisplayContextUsage(items), [items]);
+  const currentActiveConversationId = voiceConversationId;
+  const inSessionSearchIndex = useMemo(
+    () => (
+      inSessionSearchOpen
+        ? buildInSessionSearchMatches(items, inSessionSearchQuery, getMessageClientStateKey)
+        : { query: "", tokens: [], matches: [], matchedMessageKeys: new Set<string>() }
+    ),
+    [inSessionSearchOpen, inSessionSearchQuery, items],
+  );
+  const clampedInSessionSearchIndex = inSessionSearchIndex.matches.length > 0
+    ? Math.min(Math.max(0, inSessionSearchActiveIndex), inSessionSearchIndex.matches.length - 1)
+    : 0;
+  const activeInSessionMatch = inSessionSearchOpen && inSessionSearchIndex.matches.length > 0
+    ? inSessionSearchIndex.matches[clampedInSessionSearchIndex]
+    : null;
+
+  useEffect(() => {
+    if (!inSessionSearchOpen || !inSessionSearchIndex.query) {
+      clearChatDomHighlights();
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      applyChatDomHighlights(
+        scrollContainerRef.current,
+        inSessionSearchIndex.query,
+        activeInSessionMatch?.messageClientStateKey || "",
+        activeInSessionMatch?.occurrenceInMessage ?? 0,
+      );
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+    };
+  }, [
+    activeInSessionMatch?.messageClientStateKey,
+    activeInSessionMatch?.occurrenceInMessage,
+    inSessionSearchIndex.query,
+    inSessionSearchOpen,
+    splitView,
+    visibleItems,
+  ]);
+
+  const handleToggleInSessionSearch = useCallback(() => {
+    setInSessionSearchOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        window.setTimeout(() => {
+          inSessionSearchBarRef.current?.focusInput(true);
+        }, 0);
+      } else {
+        clearChatDomHighlights();
+      }
+      return next;
+    });
+  }, []);
+
+  const handleCloseInSessionSearch = useCallback(() => {
+    setInSessionSearchOpen(false);
+    clearChatDomHighlights();
+  }, []);
+
+  const handleInSessionQueryChange = useCallback((nextQuery: string) => {
+    setInSessionSearchQuery(nextQuery);
+    const built = buildInSessionSearchMatches(itemsRef.current, nextQuery, getMessageClientStateKey);
+    if (built.matches.length === 0) {
+      setInSessionSearchActiveIndex(0);
+      return;
+    }
+    const latestIdx = built.matches.length - 1;
+    setInSessionSearchActiveIndex(latestIdx);
+    revealInSessionMatch(built.matches[latestIdx], built.query, itemsRef.current);
+  }, [revealInSessionMatch]);
+
+  const handleInSessionPrev = useCallback(() => {
+    const total = inSessionSearchIndex.matches.length;
+    if (total <= 0) {
+      return;
+    }
+    const nextIdx = (clampedInSessionSearchIndex - 1 + total) % total;
+    setInSessionSearchActiveIndex(nextIdx);
+    revealInSessionMatch(inSessionSearchIndex.matches[nextIdx], inSessionSearchIndex.query, itemsRef.current);
+  }, [clampedInSessionSearchIndex, inSessionSearchIndex, revealInSessionMatch]);
+
+  const handleInSessionNext = useCallback(() => {
+    const total = inSessionSearchIndex.matches.length;
+    if (total <= 0) {
+      return;
+    }
+    const nextIdx = (clampedInSessionSearchIndex + 1) % total;
+    setInSessionSearchActiveIndex(nextIdx);
+    revealInSessionMatch(inSessionSearchIndex.matches[nextIdx], inSessionSearchIndex.query, itemsRef.current);
+  }, [clampedInSessionSearchIndex, inSessionSearchIndex, revealInSessionMatch]);
+
+  async function handleSelectSearchHit(hit: ConversationSearchHit) {
+    const targetQuery = conversationQuery.trim();
+    if (hit.sessionId && hit.sessionId !== sessionId && onJumpToSessionConversation) {
+      setHistoryPanelOpen(false);
+      onJumpToSessionConversation(
+        {
+          sessionId: hit.sessionId,
+          sessionTitle: hit.sessionTitle,
+          conversationId: hit.conversationId,
+          messageId: hit.messageId,
+          query: targetQuery,
+        },
+        childAgentReadOnly ? undefined : {
+          text: composerRef.current?.getDraft() || "",
+          attachments: pendingAttachments,
+        },
+      );
+      return;
+    }
+
+    if (hit.conversationId && hit.conversationId === currentActiveConversationId) {
+      setHistoryPanelOpen(false);
+      activateInSessionSearchForTarget(targetQuery, hit.messageId, itemsRef.current);
+      return;
+    }
+
+    if (isStreaming || voiceInputLocked) {
+      const busyMsg = "当前任务运行中，先终止或等待完成";
+      setGlobalSearchError(busyMsg);
+      setError(busyMsg);
+      return;
+    }
+
+    await handleSelectConversation(hit.conversationId, targetQuery, hit.messageId);
+  }
+
+  useEffect(() => {
+    if (!pendingSearchJump || pendingSearchJump.sessionId !== sessionId || loading) {
+      return;
+    }
+    if (consumedSearchJumpIdRef.current === pendingSearchJump.id) {
+      return;
+    }
+    consumedSearchJumpIdRef.current = pendingSearchJump.id;
+    onConsumeSearchJump?.(pendingSearchJump.id);
+    if (pendingSearchJump.conversationId && pendingSearchJump.conversationId === currentActiveConversationId) {
+      activateInSessionSearchForTarget(pendingSearchJump.query, pendingSearchJump.messageId, itemsRef.current);
+      return;
+    }
+    void handleSelectConversation(
+      pendingSearchJump.conversationId,
+      pendingSearchJump.query,
+      pendingSearchJump.messageId,
+    );
+  });
+
+  useEffect(() => {
+    if (!isVisible) {
+      return;
+    }
+    const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey)) {
+        return;
+      }
+      if (document.querySelector("[data-testid='tutorial-overlay'], dialog[open], [role='dialog'][aria-modal='true']")) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === "k" && canGlobalSearch) {
+        event.preventDefault();
+        handleOpenGlobalSearch();
+        return;
+      }
+      if (key === "f" && !historyPanelOpen) {
+        const root = chatRootRef.current;
+        const targetNode = event.target instanceof Node ? event.target : null;
+        const focusInsideChat = !embedded
+          || Boolean(root && ((targetNode && root.contains(targetNode)) || (document.activeElement && root.contains(document.activeElement))));
+        if (!focusInsideChat) {
+          return;
+        }
+        event.preventDefault();
+        setInSessionSearchOpen(true);
+        window.setTimeout(() => {
+          inSessionSearchBarRef.current?.focusInput(true);
+        }, 0);
+      }
+    };
+    window.addEventListener("keydown", onWindowKeyDown);
+    return () => window.removeEventListener("keydown", onWindowKeyDown);
+  });
+
+  const activeInSessionMessageKey = activeInSessionMatch?.messageClientStateKey || "";
   const messageRowModels = useMemo<ChatMessageRowModel[]>(() => visibleItems.map((item) => {
     const messageClientStateKey = getMessageClientStateKey(item);
     const planDraft = item.role === "assistant" && item.state === "done"
@@ -5580,10 +5980,22 @@ function ChatScreenView({
       favorite: favoriteAnswerByMessageKey.has(messageClientStateKey),
       canContinue: messageClientStateKey === latestContinuableAssistantKey,
       latestAnswer: messageClientStateKey === latestAnswerKey,
+      searchMatched: inSessionSearchIndex.matchedMessageKeys.has(messageClientStateKey),
+      searchActive: Boolean(activeInSessionMessageKey) && messageClientStateKey === activeInSessionMessageKey,
       deletedAttachmentKeys: deletedAttachmentKeysByMessage[item.id] || EMPTY_ATTACHMENT_STATE,
       deletingAttachmentKeys: deletingAttachmentKeysByMessage[item.id] || EMPTY_ATTACHMENT_STATE,
     };
-  }), [deletedAttachmentKeysByMessage, deletingAttachmentKeysByMessage, displayContextUsage, favoriteAnswerByMessageKey, latestAnswerKey, latestContinuableAssistantKey, visibleItems]);
+  }), [
+    activeInSessionMessageKey,
+    deletedAttachmentKeysByMessage,
+    deletingAttachmentKeysByMessage,
+    displayContextUsage,
+    favoriteAnswerByMessageKey,
+    inSessionSearchIndex.matchedMessageKeys,
+    latestAnswerKey,
+    latestContinuableAssistantKey,
+    visibleItems,
+  ]);
 
   function emitBotActivityForActiveAgent(activityStatus: "idle" | "busy") {
     const agentId = activeAgentIdRef.current || "main";
@@ -5641,6 +6053,7 @@ function ChatScreenView({
       handleExecutePlan={handleExecutePlan}
       wideMessages={!embedded || splitView}
       splitView={splitView}
+      stickToBottom={!inSessionSearchOpen || !inSessionSearchIndex.query}
       mobileLayout={mobileLayout}
     />
   );
@@ -5711,6 +6124,8 @@ function ChatScreenView({
           splitViewAvailable={splitViewAvailable}
           splitView={splitView}
           onToggleSplitView={() => setSplitView((current) => !current)}
+          inSessionSearchOpen={inSessionSearchOpen}
+          onToggleInSessionSearch={handleToggleInSessionSearch}
           onOpenHistoryPanel={() => void handleOpenHistoryPanel("history")}
           chatZoomPercent={chatZoomPercent}
           onChatZoomChange={setChatZoomPercent}
@@ -5733,6 +6148,21 @@ function ChatScreenView({
         />
       ) : null}
       {catalogNotice}
+      <ChatInSessionSearchBar
+        ref={inSessionSearchBarRef}
+        open={inSessionSearchOpen}
+        query={inSessionSearchQuery}
+        activeIndex={clampedInSessionSearchIndex}
+        totalMatches={inSessionSearchIndex.matches.length}
+        activeLayer={activeInSessionMatch?.matchedLayer}
+        canGlobalSearch={canGlobalSearch}
+        mobileLayout={mobileLayout}
+        onQueryChange={handleInSessionQueryChange}
+        onPrev={handleInSessionPrev}
+        onNext={handleInSessionNext}
+        onOpenGlobalSearch={(q) => handleOpenGlobalSearch(q)}
+        onClose={handleCloseInSessionSearch}
+      />
       {voiceEnabled && isVisible ? (
         <section
           data-testid="codex-voice-foreground"
@@ -5845,17 +6275,30 @@ function ChatScreenView({
         activeTab={historyPanelTab}
         loading={conversationLoading}
         favoritesLoading={favoriteLoading}
+        searchLoading={globalSearchLoading}
         conversations={conversations}
         favorites={favoriteItems}
+        searchHits={globalSearchHits}
         query={conversationQuery}
         disabled={isStreaming || voiceInputLocked}
         deletingConversationId={deletingConversationId}
         deletingFavoriteId={deletingFavoriteId}
         favoriteError={favoriteError}
+        searchError={globalSearchError}
+        canGlobalSearch={canGlobalSearch}
+        sessionOptions={sessionOptions}
+        currentSessionId={sessionId}
+        searchSessionFilter={searchSessionFilter}
+        onSearchSessionFilterChange={(nextFilter) => {
+          setSearchSessionFilter(nextFilter);
+          void runGlobalSearch(conversationQuery, nextFilter);
+        }}
         onTabChange={(tab) => {
           setHistoryPanelTab(tab);
           if (tab === "favorites") {
             void loadFavorites(conversationQuery);
+          } else if (tab === "search") {
+            void runGlobalSearch(conversationQuery, searchSessionFilter);
           } else {
             void loadConversations(conversationQuery);
           }
@@ -5864,6 +6307,8 @@ function ChatScreenView({
           setConversationQuery(nextQuery);
           if (historyPanelTab === "favorites") {
             void loadFavorites(nextQuery);
+          } else if (historyPanelTab === "search") {
+            scheduleGlobalSearch(nextQuery, searchSessionFilter);
           } else {
             void loadConversations(nextQuery);
           }
@@ -5871,6 +6316,7 @@ function ChatScreenView({
         onClose={() => setHistoryPanelOpen(false)}
         onNewConversation={() => void handleNewConversation()}
         onSelectConversation={(conversationId) => void handleSelectConversation(conversationId)}
+        onSelectSearchHit={(hit) => void handleSelectSearchHit(hit)}
         onSelectFavorite={(favorite) => void handleSelectFavorite(favorite)}
         onDeleteFavorite={(favorite) => void handleDeleteFavorite(favorite)}
         onDeleteConversation={(conversation, deleteNativeSession) => void handleDeleteConversation(conversation, deleteNativeSession)}
@@ -6066,6 +6512,8 @@ function BotChatSessions(props: Props) {
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const drafts = useRef(new Map<string, ChatDraft>());
   const selectionVersion = useRef(0);
+  const searchJumpSeqRef = useRef(0);
+  const [pendingSearchJump, setPendingSearchJump] = useState<PendingSearchJump | null>(null);
 
   useEffect(() => {
     if (!isVisible || !client.listChatSessions || !client.forChatSession) return;
@@ -6173,6 +6621,30 @@ function BotChatSessions(props: Props) {
       cliOptions={catalog.cliOptions}
       catalogNotice={catalogNotice}
       draft={drafts.current.get(sessionId)}
+      pendingSearchJump={pendingSearchJump}
+      onConsumeSearchJump={(id) => {
+        setPendingSearchJump((current) => (current?.id === id ? null : current));
+      }}
+      onJumpToSessionConversation={supportsSessions ? (target, draft) => {
+        if (draft) drafts.current.set(sessionId, draft);
+        selectionVersion.current++;
+        wantedId.current = target.sessionId;
+        window.localStorage.setItem(selectionKey, target.sessionId);
+        setCatalog((current) => current.items.some((option) => option.id === target.sessionId)
+          ? current
+          : {
+              ...current,
+              items: [
+                ...current.items,
+                { id: target.sessionId, title: target.sessionTitle || target.sessionId },
+              ],
+            });
+        setPendingSearchJump({
+          id: ++searchJumpSeqRef.current,
+          ...target,
+        });
+        setSelectedId(target.sessionId);
+      } : undefined}
       focusSessionSelector={selectionVersion.current > 0}
       onSelectSession={(item, draft) => {
         if (draft) drafts.current.set(sessionId, draft);

@@ -2442,6 +2442,102 @@ def list_conversations(
     }
 
 
+def search_bot_conversations(
+    manager: MultiBotManager,
+    alias: str,
+    user_id: int,
+    *,
+    query: str = "",
+    session_id: str = "",
+    limit: int = 50,
+) -> dict[str, Any]:
+    bounded_limit = min(100, max(1, int(limit)))
+    normalized_query = " ".join(str(query or "").strip().split())
+    normalized_session_filter = str(session_id or "").strip()
+
+    with reserve_chat_catalog(manager, alias):
+        profile = get_profile_or_raise(manager, alias)
+        shared_user_id = chat_session_user_id(user_id)
+        main_session = get_session_for_alias(manager, alias, shared_user_id)
+        named_enabled = not (profile.remote_workspace or profile.archived)
+
+        session_by_scope: dict[str, dict[str, str]] = {
+            "main": {
+                "session_id": "main",
+                "session_title": "主 Agent",
+                "active_conversation_id": str(getattr(main_session, "active_conversation_id", "") or ""),
+            }
+        }
+        if named_enabled:
+            for item in list_web_chat_sessions(main_session.bot_id, alias, shared_user_id):
+                sid = str(item.get("id") or "").strip()
+                if not sid:
+                    continue
+                scope = f"@{sid}"
+                active_conv_id = ""
+                try:
+                    named_session = get_web_chat_session(
+                        main_session.bot_id,
+                        alias,
+                        shared_user_id,
+                        profile.working_dir,
+                        sid,
+                    )
+                    active_conv_id = str(getattr(named_session, "active_conversation_id", "") or "")
+                except KeyError:
+                    pass
+                session_by_scope[scope] = {
+                    "session_id": sid,
+                    "session_title": str(item.get("title") or sid),
+                    "active_conversation_id": active_conv_id,
+                }
+
+        if normalized_session_filter and normalized_session_filter != "all":
+            target_scope = "main" if normalized_session_filter == "main" else f"@{normalized_session_filter}"
+            if target_scope not in session_by_scope:
+                raise WebApiError(404, "session_not_found", "Agent 不存在")
+            target_scopes = [target_scope]
+        else:
+            target_scopes = list(session_by_scope.keys())
+
+        if not normalized_query:
+            return {
+                "query": "",
+                "items": [],
+            }
+
+        store = _get_chat_store(main_session)
+        raw_hits = store.search_conversations(
+            bot_id=main_session.bot_id,
+            user_id=main_session.user_id,
+            working_dir=main_session.working_dir,
+            query=normalized_query,
+            agent_ids=target_scopes,
+            limit=bounded_limit,
+        )
+
+    decorated_items: list[dict[str, Any]] = []
+    for hit in raw_hits:
+        scope = str(hit.get("agent_id") or "main")
+        meta = session_by_scope.get(scope)
+        if meta is None:
+            continue
+        conv_id = str(hit.get("conversation_id") or "")
+        decorated_items.append(
+            {
+                **hit,
+                "session_id": meta["session_id"],
+                "session_title": meta["session_title"],
+                "conversation_active": bool(conv_id and conv_id == meta["active_conversation_id"]),
+            }
+        )
+
+    return {
+        "query": normalized_query,
+        "items": decorated_items,
+    }
+
+
 @with_chat_target
 def list_favorite_answers(
     manager: MultiBotManager,

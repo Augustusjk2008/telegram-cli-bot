@@ -55,6 +55,9 @@ import type {
   ConversationDeleteResult,
   ConversationArchiveResult,
   ConversationListResult,
+  ConversationSearchHit,
+  ConversationSearchOptions,
+  ConversationSearchResult,
   FavoriteAnswerInput,
   FavoriteAnswerItem,
   FavoriteAnswerListResult,
@@ -2204,6 +2207,7 @@ export class MockWebBotClient implements WebBotClient {
   );
   private readonly namedSessions = new Map<string, { id: string; title: string; selectedCliType: CliType | null }[]>();
   private readonly chatSessionClients = new Map<string, WebBotClient>();
+  private readonly chatSessionReceivers = new Map<string, MockWebBotClient>();
   private readonly chatRuns = new Map<string, Map<string, AbortController>>();
   private readonly chatQueues = new Map<string, ChatQueueState>();
   private readonly chatSyncListeners = new Set<(event: ChatSyncEvent) => void>();
@@ -2274,7 +2278,9 @@ export class MockWebBotClient implements WebBotClient {
       throw new WebApiClientError("该 Agent 正在处理任务，请先停止或等待完成", { status: 409, code: "chat_session_busy" });
     }
     this.namedSessions.set(botAlias, named.filter((item) => item.id !== sessionId));
-    this.chatSessionClients.delete(JSON.stringify([botAlias, sessionId]));
+    const sessionKey = JSON.stringify([botAlias, sessionId]);
+    this.chatSessionClients.delete(sessionKey);
+    this.chatSessionReceivers.delete(sessionKey);
   }
 
   forChatSession(botAlias: string, sessionId: string): WebBotClient {
@@ -2291,6 +2297,7 @@ export class MockWebBotClient implements WebBotClient {
       chat.conversationsByBot = new Map();
       chat.activeConversationByBot = new Map();
       chat.favoriteAnswersByBot = new Map();
+      this.chatSessionReceivers.set(JSON.stringify([botAlias, sessionId]), chat);
       return chat;
     });
   }
@@ -5176,12 +5183,161 @@ export class MockWebBotClient implements WebBotClient {
     return items;
   }
 
-  async listConversations(botAlias: string, _query = "", options: AgentScopedOptions = {}): Promise<ConversationListResult> {
+  private getConversationMessagesForSearch(botAlias: string, agentId: string, conversationId: string): ChatMessage[] {
+    const key = this.getConversationKey(botAlias, agentId);
+    const activeId = this.activeConversationByBot.get(key)
+      || (this.conversationsByBot.get(key) || []).find((item) => item.active)?.id
+      || "";
+    if (!activeId || activeId === conversationId) {
+      return this.getAgentMessages(botAlias, agentId).filter(
+        (msg) => !msg.conversationId || msg.conversationId === conversationId,
+      );
+    }
+    return this.namedConversationMessages?.get(conversationId) || [];
+  }
+
+  async listConversations(botAlias: string, query = "", options: AgentScopedOptions = {}): Promise<ConversationListResult> {
     const agentId = options.agentId || "main";
     const key = this.getConversationKey(botAlias, agentId);
-    const items = this.conversationsByBot.get(key) || [];
-    const activeConversationId = this.activeConversationByBot.get(key) || items.find((item) => item.active)?.id || "";
+    const allItems = this.conversationsByBot.get(key) || [];
+    const activeConversationId = this.activeConversationByBot.get(key) || allItems.find((item) => item.active)?.id || "";
+    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) {
+      return { items: allItems, activeConversationId };
+    }
+    const items = allItems.filter((conv) => {
+      const messages = this.getConversationMessagesForSearch(botAlias, agentId, conv.id);
+      const haystack = [
+        conv.title,
+        conv.lastMessagePreview,
+        ...messages
+          .filter((msg) => msg.role === "user" || msg.role === "assistant")
+          .flatMap((msg) => [
+            msg.text,
+            msg.translation?.status === "completed" ? msg.translation.text || "" : "",
+          ]),
+      ].join("\n").toLowerCase();
+      return tokens.every((tok) => haystack.includes(tok));
+    });
     return { items, activeConversationId };
+  }
+
+  async searchConversations(
+    botAlias: string,
+    query: string,
+    options: ConversationSearchOptions = {},
+  ): Promise<ConversationSearchResult> {
+    const normalizedQuery = query.trim().replace(/\s+/g, " ");
+    const tokens = normalizedQuery.toLowerCase().split(" ").filter(Boolean);
+    if (tokens.length === 0) {
+      return { query: "", items: [] };
+    }
+    if (!this.bots.has(botAlias)) {
+      throw new WebApiClientError("Bot 不存在", { status: 404, code: "bot_not_found" });
+    }
+    const namedList = this.chatSessionsEnabled(botAlias) ? (this.namedSessions.get(botAlias) || []) : [];
+    const requestedSession = (options.sessionId || "").trim();
+    if (requestedSession && requestedSession !== "all" && requestedSession !== "main") {
+      if (!namedList.some((item) => item.id === requestedSession)) {
+        throw new WebApiClientError("Agent 不存在", { status: 404, code: "session_not_found" });
+      }
+    }
+    const receivers: Array<{ sessionId: string; sessionTitle: string; agentId: string; receiver: MockWebBotClient }> = [];
+    if (!requestedSession || requestedSession === "all" || requestedSession === "main") {
+      receivers.push({ sessionId: "main", sessionTitle: "主 Agent", agentId: "main", receiver: this });
+    }
+    for (const named of namedList) {
+      if (requestedSession && requestedSession !== "all" && requestedSession !== named.id) {
+        continue;
+      }
+      this.forChatSession(botAlias, named.id);
+      const receiver = this.chatSessionReceivers.get(JSON.stringify([botAlias, named.id]));
+      if (receiver) {
+        receivers.push({
+          sessionId: named.id,
+          sessionTitle: named.title,
+          agentId: `@${named.id}`,
+          receiver,
+        });
+      }
+    }
+
+    const hits: ConversationSearchHit[] = [];
+    const maxLimit = Math.max(1, Math.min(100, options.limit ?? 50));
+    for (const target of receivers) {
+      const key = target.receiver.getConversationKey(botAlias, "main");
+      const conversations = target.receiver.ensureConversations(botAlias, "main");
+      const activeId = target.receiver.activeConversationByBot.get(key)
+        || conversations.find((c) => c.active)?.id
+        || "";
+      for (const conv of conversations) {
+        const titleLower = (conv.title || "").toLowerCase();
+        const titleMatched = Boolean(titleLower) && tokens.every((tok) => titleLower.includes(tok));
+        const messages = target.receiver
+          .getConversationMessagesForSearch(botAlias, "main", conv.id)
+          .filter((msg) => msg.role === "user" || msg.role === "assistant");
+        const convHits: ConversationSearchHit[] = [];
+        for (let i = messages.length - 1; i >= 0; i -= 1) {
+          const msg = messages[i];
+          const contentLower = (msg.text || "").toLowerCase();
+          const transText = msg.translation?.status === "completed" ? (msg.translation.text || "") : "";
+          const transLower = transText.toLowerCase();
+          const contentAll = Boolean(contentLower) && tokens.every((tok) => contentLower.includes(tok));
+          const transAll = Boolean(transLower) && tokens.every((tok) => transLower.includes(tok));
+          if (!contentAll && !transAll) {
+            continue;
+          }
+          const matchSource = contentAll ? "content" : "translation";
+          const body = (contentAll ? msg.text : transText).replace(/\s+/g, " ").trim();
+          convHits.push({
+            sessionId: target.sessionId,
+            sessionTitle: target.sessionTitle,
+            agentId: target.agentId,
+            conversationId: conv.id,
+            conversationTitle: conv.title || "",
+            conversationActive: conv.id === activeId,
+            pinned: Boolean(conv.pinned),
+            messageId: msg.id,
+            turnId: msg.turnId || "",
+            role: msg.role === "user" ? "user" : "assistant",
+            matchSource,
+            titleMatched,
+            snippet: body.slice(0, 160),
+            conversationMatchCount: 1,
+            createdAt: msg.createdAt || conv.updatedAt,
+            updatedAt: conv.updatedAt,
+          });
+        }
+        if (convHits.length > 0) {
+          for (const hit of convHits.slice(0, 3)) {
+            hits.push({ ...hit, conversationMatchCount: convHits.length });
+          }
+        } else if (titleMatched) {
+          hits.push({
+            sessionId: target.sessionId,
+            sessionTitle: target.sessionTitle,
+            agentId: target.agentId,
+            conversationId: conv.id,
+            conversationTitle: conv.title || "",
+            conversationActive: conv.id === activeId,
+            pinned: Boolean(conv.pinned),
+            messageId: "",
+            turnId: "",
+            role: "",
+            matchSource: "title",
+            titleMatched: true,
+            snippet: (conv.lastMessagePreview || conv.title || "").slice(0, 160),
+            conversationMatchCount: 1,
+            createdAt: conv.updatedAt,
+            updatedAt: conv.updatedAt,
+          });
+        }
+        if (hits.length >= maxLimit) {
+          return { query: normalizedQuery, items: hits.slice(0, maxLimit) };
+        }
+      }
+    }
+    return { query: normalizedQuery, items: hits.slice(0, maxLimit) };
   }
 
   async createConversation(botAlias: string, title = "", options: AgentScopedOptions = {}): Promise<ConversationSelectResult> {

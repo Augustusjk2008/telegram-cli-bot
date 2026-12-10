@@ -274,6 +274,7 @@ from .api_service import (
     list_agents,
     list_conversations,
     list_favorite_answers,
+    search_bot_conversations,
     list_installable_plugins,
     list_plugins,
     open_plugin_view,
@@ -4137,6 +4138,27 @@ class WebApiServer:
             query=query,
             **scope,
             execution_mode=execution_mode,
+        )
+        return _json({"ok": True, "data": data})
+
+    async def get_conversations_search_view(self, request: web.Request) -> web.Response:
+        auth = await self._with_capability(request, CAP_VIEW_CHAT_HISTORY)
+        alias = self._manager_alias(request)
+        raw_limit = request.query.get("limit", "50")
+        try:
+            limit = int(raw_limit)
+        except ValueError as exc:
+            raise WebApiError(400, "invalid_limit", "limit 必须是整数") from exc
+        query = request.query.get("q", "")
+        session_id = request.query.get("session_id", "")
+        data = await run_chat_store_io(
+            search_bot_conversations,
+            self.manager,
+            alias,
+            self._chat_user_id(auth),
+            query=query,
+            session_id=session_id,
+            limit=limit,
         )
         return _json({"ok": True, "data": data})
 

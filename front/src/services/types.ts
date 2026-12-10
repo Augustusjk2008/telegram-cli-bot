@@ -1563,6 +1563,37 @@ export type ConversationListResult = {
   activeConversationId: string;
 };
 
+export type ConversationSearchMatchSource = "content" | "translation" | "title";
+
+export type ConversationSearchHit = {
+  sessionId: string;
+  sessionTitle: string;
+  agentId: string;
+  conversationId: string;
+  conversationTitle: string;
+  conversationActive: boolean;
+  pinned: boolean;
+  messageId: string;
+  turnId: string;
+  role: "user" | "assistant" | "";
+  matchSource: ConversationSearchMatchSource;
+  titleMatched: boolean;
+  snippet: string;
+  conversationMatchCount: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ConversationSearchOptions = {
+  sessionId?: string;
+  limit?: number;
+};
+
+export type ConversationSearchResult = {
+  query: string;
+  items: ConversationSearchHit[];
+};
+
 export type ConversationSelectResult = {
   conversation: ConversationSummary;
   messages: ChatMessage[];

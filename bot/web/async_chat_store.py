@@ -184,6 +184,9 @@ class AsyncChatStore:
     async def list_conversations(self, **kwargs: Any) -> list[dict[str, Any]]:
         return await self.run_read(self.store.list_conversations, **kwargs)
 
+    async def search_conversations(self, **kwargs: Any) -> list[dict[str, Any]]:
+        return await self.run_read(self.store.search_conversations, **kwargs)
+
     async def list_active_history(self, **kwargs: Any) -> list[dict[str, Any]]:
         return await self.run_read(self.store.list_active_history, **kwargs)
 

@@ -168,6 +168,10 @@ import type {
   ClusterTaskStatus,
   ConversationBulkDeleteResult,
   ConversationListResult,
+  ConversationSearchHit,
+  ConversationSearchMatchSource,
+  ConversationSearchOptions,
+  ConversationSearchResult,
   ConversationDeleteResult,
   ConversationArchiveResult,
   FavoriteAnswerInput,
@@ -6472,6 +6476,58 @@ export class RealWebBotClient implements WebBotClient {
         active: activeConversationId ? item.id === activeConversationId : item.active,
       })),
       activeConversationId,
+    };
+  }
+
+  async searchConversations(
+    botAlias: string,
+    query: string,
+    options: ConversationSearchOptions = {},
+  ): Promise<ConversationSearchResult> {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      return { query: "", items: [] };
+    }
+    const params = new URLSearchParams({
+      q: trimmed,
+      limit: String(options.limit ?? 50),
+    });
+    if (options.sessionId && options.sessionId.trim()) {
+      params.set("session_id", options.sessionId.trim());
+    }
+    const data = await this.requestJson<{
+      query?: string;
+      items?: Array<Record<string, unknown>>;
+    }>(`/api/bots/${encodeURIComponent(botAlias)}/conversations/search?${params.toString()}`);
+    const items: ConversationSearchHit[] = (Array.isArray(data.items) ? data.items : []).map((raw) => {
+      const roleValue = String(raw.role || "").trim();
+      const role: ConversationSearchHit["role"] = roleValue === "user" || roleValue === "assistant" ? roleValue : "";
+      const sourceValue = String(raw.match_source || "").trim();
+      const matchSource: ConversationSearchMatchSource = (
+        sourceValue === "translation" || sourceValue === "title" ? sourceValue : "content"
+      );
+      return {
+        sessionId: String(raw.session_id || "main"),
+        sessionTitle: String(raw.session_title || "主 Agent"),
+        agentId: String(raw.agent_id || "main"),
+        conversationId: String(raw.conversation_id || ""),
+        conversationTitle: String(raw.conversation_title || ""),
+        conversationActive: Boolean(raw.conversation_active),
+        pinned: Boolean(raw.pinned),
+        messageId: String(raw.message_id || ""),
+        turnId: String(raw.turn_id || ""),
+        role,
+        matchSource,
+        titleMatched: Boolean(raw.title_matched),
+        snippet: String(raw.snippet || ""),
+        conversationMatchCount: Math.max(1, Number(raw.conversation_match_count || 1)),
+        createdAt: String(raw.created_at || ""),
+        updatedAt: String(raw.updated_at || ""),
+      };
+    });
+    return {
+      query: String(data.query ?? trimmed),
+      items,
     };
   }
 

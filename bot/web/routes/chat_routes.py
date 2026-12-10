@@ -39,5 +39,6 @@ def register(app: web.Application, server) -> None:
         app.router.add_post(base + "/plans/execute", server.post_plan_execute_view)
         app.router.add_post(base + "/kill", server.post_kill)
 
+    app.router.add_get(bot + "/conversations/search", server.get_conversations_search_view)
     app.router.add_get(bot + "/chat/voice", server.chat_voice_ws)
     app.router.add_post(bot + "/reset", server.post_reset)

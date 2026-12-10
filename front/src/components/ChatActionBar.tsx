@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ClipboardList, Columns2, History, LoaderCircle, Maximize2, Minimize2, Network, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronDown, ClipboardList, Columns2, History, LoaderCircle, Maximize2, Minimize2, Network, RotateCcw, Search, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { ChatComposerModelOption } from "./ChatComposer";
 import { ChatSessionSelector, chatSessionTitle, type ChatSessionSelectorProps } from "./ChatSessionSelector";
 import { cliTypeLabel } from "../utils/cliType";
@@ -25,6 +25,8 @@ type Props = {
   splitViewAvailable?: boolean;
   splitView?: boolean;
   onToggleSplitView?: () => void;
+  inSessionSearchOpen?: boolean;
+  onToggleInSessionSearch?: () => void;
   onOpenHistoryPanel: () => void;
   chatZoomPercent?: number;
   onChatZoomChange?: (percent: number) => void;
@@ -148,6 +150,8 @@ export function ChatActionBar({
   splitViewAvailable = false,
   splitView = false,
   onToggleSplitView,
+  inSessionSearchOpen = false,
+  onToggleInSessionSearch,
   onOpenHistoryPanel,
   chatZoomPercent = 100,
   onChatZoomChange,
@@ -256,6 +260,18 @@ export function ChatActionBar({
             disabled={planDisabled}
             className={planMode ? activePlanIconButtonClassName : iconButtonClassName}
           ><ClipboardList className="h-4 w-4" /></button>
+          {onToggleInSessionSearch ? (
+            <button
+              type="button"
+              aria-label="会话内搜索"
+              aria-pressed={inSessionSearchOpen}
+              title="会话内搜索 (Ctrl+F) · 跨会话搜索 (Ctrl+K)"
+              onClick={onToggleInSessionSearch}
+              className={inSessionSearchOpen ? activePlanIconButtonClassName : iconButtonClassName}
+            >
+              <Search className="h-4 w-4" />
+            </button>
+          ) : null}
           <button type="button" aria-label="历史会话" title="历史会话" onClick={onOpenHistoryPanel} className={iconButtonClassName}><History className="h-4 w-4" /></button>
           {onChatZoomChange && onResetChatZoom ? <ChatZoomControl percent={chatZoomPercent} onChange={onChatZoomChange} onReset={onResetChatZoom} /> : null}
           {embedded && onToggleFocus ? (
@@ -372,6 +388,18 @@ export function ChatActionBar({
         </div>
         <div className={groupClassName} role="group" aria-label="Agent">
           {sessionSelector && <ChatSessionSelector {...sessionSelector} />}
+          {onToggleInSessionSearch ? (
+            <button
+              type="button"
+              aria-label="会话内搜索"
+              aria-pressed={inSessionSearchOpen}
+              title="会话内搜索 (Ctrl+F) · 跨会话搜索 (Ctrl+K)"
+              onClick={onToggleInSessionSearch}
+              className={inSessionSearchOpen ? activePlanIconButtonClassName : iconButtonClassName}
+            >
+              <Search className="h-4 w-4" />
+            </button>
+          ) : null}
           <button
             type="button"
             aria-label="历史会话"

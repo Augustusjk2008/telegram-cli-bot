@@ -136,6 +136,8 @@ import type {
   ClusterStatus,
   ClusterTaskStatus,
   ConversationListResult,
+  ConversationSearchOptions,
+  ConversationSearchResult,
   ConversationBulkDeleteResult,
   ConversationDeleteResult,
   ConversationArchiveResult,
@@ -301,6 +303,7 @@ export interface WebBotClient {
   getBotOverview(botAlias: string, options?: AgentScopedOptions): Promise<BotOverview>;
   connectCodexVoice(botAlias: string, options: CodexVoiceConnectionOptions): CodexVoiceConnection;
   listConversations(botAlias: string, query?: string, options?: AgentScopedOptions): Promise<ConversationListResult>;
+  searchConversations?(botAlias: string, query: string, options?: ConversationSearchOptions): Promise<ConversationSearchResult>;
   createConversation(botAlias: string, title?: string, options?: AgentScopedOptions): Promise<ConversationSelectResult>;
   selectConversation(botAlias: string, conversationId: string, options?: AgentScopedOptions): Promise<ConversationSelectResult>;
   listFavoriteAnswers(botAlias: string, query?: string, options?: AgentScopedOptions): Promise<FavoriteAnswerListResult>;
