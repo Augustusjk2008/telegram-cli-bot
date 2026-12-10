@@ -110,6 +110,38 @@ describe("CliTranscript", () => {
     expect(within(transcript).getAllByText("过程 2")).toHaveLength(1);
   });
 
+  it("hides legacy DeepSeek thinking entries while keeping current reasoning", () => {
+    const entries = buildCliTranscriptEntries({
+      trace: [
+        {
+          id: "trace-legacy-thinking",
+          kind: "reasoning",
+          rawType: "deepseek_thinking",
+          summary: "旧版思考内容",
+          sequence: 1,
+        },
+        {
+          id: "trace-tool",
+          kind: "tool_call",
+          rawType: "deepseek_tool_call",
+          toolName: "read",
+          summary: "读取文件",
+          sequence: 2,
+        },
+        {
+          id: "trace-reasoning",
+          kind: "reasoning",
+          summary: "当前思考",
+          sequence: 3,
+        },
+      ],
+    });
+
+    expect(entries.map((entry) => entry.id)).toEqual(["trace-tool", "trace-reasoning"]);
+    expect(entries.map((entry) => entry.label)).toEqual(["read", "思考"]);
+    expect(JSON.stringify(entries)).not.toContain("旧版思考内容");
+  });
+
   it("keeps endless errors and Continue records collapsed", () => {
     const entries: CliTranscriptEntry[] = [
       {

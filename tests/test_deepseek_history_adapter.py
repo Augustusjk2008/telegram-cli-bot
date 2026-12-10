@@ -22,7 +22,7 @@ def _jsonl(*events: dict) -> str:
     return "".join(json.dumps(event, ensure_ascii=False) + "\n" for event in events)
 
 
-def test_deepseek_trace_pairs_interleaved_tools_and_separates_thinking_from_body():
+def test_deepseek_trace_pairs_interleaved_tools_without_exposing_thinking():
     state = create_stream_trace_state("deepseek")
     raw = _jsonl(
         {"type": "session", "sessionId": "session-tools", "cwd": "workspace"},
@@ -49,15 +49,13 @@ def test_deepseek_trace_pairs_interleaved_tools_and_separates_thinking_from_body
     assert calls["shell-1"]["payload"]["input"] == {"command": "Get-Location"}
     assert results["read-1"]["payload"]["result"] == {"text": "中文内容"}
     assert results["shell-1"]["summary"] == "workspace"
-    thinking = next(event for event in trace if event["kind"] == "reasoning")
-    assert thinking["summary"] == "先读取文件"
-    assert thinking["payload"]["truncated"] is True
     assert [event["kind"] for event in trace] == [
-        "reasoning", "tool_call", "tool_call", "tool_result", "tool_result",
+        "tool_call", "tool_call", "tool_result", "tool_result",
     ]
     assert all(not event["raw_type"].startswith("deepseek_") or event["raw_type"] in {
-        "deepseek_thinking", "deepseek_tool_call", "deepseek_tool_result",
+        "deepseek_tool_call", "deepseek_tool_result",
     } for event in trace)
+    assert "先读取文件" not in json.dumps(trace, ensure_ascii=False)
     assert all(event["kind"] != "permission" for event in trace)
     assert all(event["payload"]["type"] not in {"session", "text", "final", "extension"} for event in trace)
 
@@ -84,15 +82,26 @@ def test_deepseek_trace_deduplicates_step_replay_without_losing_later_steps():
     for step in (1, 1, 2):
         trace.extend(consume_stream_trace_chunk("deepseek", _jsonl(
             {"type": "status", "phase": "step_start", "turn": 1, "step": step},
-            {"type": "thinking", "text": "检查结果"},
+            {"type": "tool_call", "callId": "read-1", "tool": "read", "input": {"file_path": "probe.txt"}},
             {"type": "status", "phase": "step_end", "turn": 1, "step": step,
              "usage": {"inputTokens": 120, "cacheReadTokens": 384}},
         ), state))
 
-    assert len(trace) == 2
-    assert [event["kind"] for event in trace] == ["reasoning", "reasoning"]
-    assert [event["payload"]["step"] for event in trace if event["kind"] == "reasoning"] == [1, 2]
-    assert all(event["raw_type"] == "deepseek_thinking" for event in trace)
+    assert [event["kind"] for event in trace] == ["tool_call", "tool_call"]
+    assert [event["payload"]["step"] for event in trace] == [1, 2]
+    assert {event["call_id"] for event in trace} == {"read-1"}
+
+
+def test_deepseek_thinking_stays_out_of_the_trace():
+    trace = consume_stream_trace_chunk("deepseek", _jsonl(
+        {"type": "status", "phase": "turn_start", "turn": 1},
+        {"type": "thinking", "text": "不应出现在过程详情中的推理", "truncated": False},
+        {"type": "tool_result", "callId": "read-1", "status": "completed", "result": "ok"},
+        {"type": "thinking", "text": "仍然不应出现"},
+    ), create_stream_trace_state("deepseek"))
+
+    assert [event["kind"] for event in trace] == ["tool_result"]
+    assert "不应出现" not in json.dumps(trace, ensure_ascii=False)
 
 
 @pytest.mark.parametrize(("reason", "kind"), [("error", "error"), ("aborted", "cancelled")])
@@ -151,7 +160,8 @@ async def test_deepseek_history_refresh_preserves_saved_trace_usage_and_session(
     assert [(event["kind"], event["summary"]) for event in saved_trace["trace"]] == [
         (event["kind"], event["summary"]) for event in trace
     ]
-    assert saved_trace["trace"][0]["payload"]["truncated"] is True
+    assert [event["kind"] for event in saved_trace["trace"]] == ["tool_call", "tool_result"]
+    assert "读取中" not in json.dumps(saved_trace, ensure_ascii=False)
     assert reopened.store.get_conversation(handle.conversation_id)["native_provider"] == "deepseek"
     assert native_scan.call_count == 0
 

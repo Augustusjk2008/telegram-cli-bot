@@ -1016,10 +1016,9 @@ def _consume_live_deepseek_line(item: dict[str, Any], state: dict[str, Any]) -> 
     }
     payload.update(item)
     if event_type == "thinking":
-        text = _stringify_value(item.get("text"))
-        return [
-            _trace_event("reasoning", raw_type="deepseek_thinking", summary=text, payload=payload)
-        ] if text else []
+        # Harness thinking is internal reasoning, not process output. Codex and
+        # Claude also keep reasoning out of the trace, so dsh matches them.
+        return []
     if event_type == "tool_call":
         name = _stringify_value(item.get("tool")) or "tool"
         return [

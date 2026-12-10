@@ -442,11 +442,18 @@ function sortTranscriptEntries(entries: CliTranscriptEntry[]) {
     .map((item) => item.entry);
 }
 
+/** Older DeepSeek turns stored raw thinking text as a trace entry; keep it hidden. */
+function isLegacyDeepSeekThinkingTrace(trace: ChatTraceEvent) {
+  return asString(trace.rawType).trim() === "deepseek_thinking";
+}
+
 export function buildCliTranscriptEntries(input: {
   trace?: ChatTraceEvent[];
   endlessEvents?: ChatEndlessEvent[];
 }): CliTranscriptEntry[] {
-  const trace = mergeChatTraceEvents([input.trace]);
-  const processEntries = (trace || []).map((event, index) => traceToEntry(event, index, index + 1));
+  const trace = (mergeChatTraceEvents([input.trace]) || []).filter(
+    (event) => !isLegacyDeepSeekThinkingTrace(event),
+  );
+  const processEntries = trace.map((event, index) => traceToEntry(event, index, index + 1));
   return sortTranscriptEntries([...processEntries, ...(input.endlessEvents || []).map(endlessEventToEntry)]);
 }
