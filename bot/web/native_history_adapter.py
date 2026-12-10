@@ -881,6 +881,8 @@ def create_stream_trace_state(provider: str) -> dict[str, Any]:
         "seen": set(),
         "antigravity_pending_response": [],
         "antigravity_terminal_seen": False,
+        "deepseek_pending_text": [],
+        "deepseek_pending_text_step": None,
         "claude_parser_state": _new_claude_parser_state(),
     }
 
@@ -1000,12 +1002,44 @@ def _consume_live_claude_line(item: dict[str, Any], state: dict[str, Any]) -> li
     return [dict(event) for event in turn["trace"]]
 
 
+def _deepseek_text_meta_payload(item: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+    payload = {
+        key: state[f"deepseek_{key}"]
+        for key in ("turn", "step")
+        if state.get(f"deepseek_{key}") is not None
+    }
+    for key in ("type", "truncated"):
+        if key in item:
+            payload[key] = item[key]
+    return payload
+
+
+def _flush_deepseek_pending_text(state: dict[str, Any]) -> list[dict[str, Any]]:
+    pending = state.get("deepseek_pending_text")
+    state["deepseek_pending_text"] = []
+    state["deepseek_pending_text_step"] = None
+    if not isinstance(pending, list):
+        return []
+    return [event for event in pending if isinstance(event, dict)]
+
+
 def _consume_live_deepseek_line(item: dict[str, Any], state: dict[str, Any]) -> list[dict[str, Any]]:
     event_type = str(item.get("type") or "").strip()
+    flushed_on_step_boundary: list[dict[str, Any]] = []
     if event_type == "status":
         phase = str(item.get("phase") or "")
         if phase == "turn_start":
             state["deepseek_step"] = None
+            state["deepseek_pending_text"] = []
+            state["deepseek_pending_text_step"] = None
+        elif phase == "step_start":
+            next_step = (
+                item.get("turn") if type(item.get("turn")) is int else state.get("deepseek_turn"),
+                item.get("step") if type(item.get("step")) is int else state.get("deepseek_step"),
+            )
+            pending_step = state.get("deepseek_pending_text_step")
+            if pending_step is not None and pending_step != next_step:
+                flushed_on_step_boundary = _flush_deepseek_pending_text(state)
         for field in ("turn", "step"):
             if type(item.get(field)) is int:
                 state[f"deepseek_{field}"] = item[field]
@@ -1016,12 +1050,49 @@ def _consume_live_deepseek_line(item: dict[str, Any], state: dict[str, Any]) -> 
     }
     payload.update(item)
     if event_type == "thinking":
-        # Harness thinking is internal reasoning, not process output. Codex and
-        # Claude also keep reasoning out of the trace, so dsh matches them.
+        step_key = (state.get("deepseek_turn"), state.get("deepseek_step"))
+        pending_step = state.get("deepseek_pending_text_step")
+        flushed = _flush_deepseek_pending_text(state) if pending_step is not None and pending_step != step_key else []
+        raw_text = item.get("text")
+        text = raw_text.strip() if isinstance(raw_text, str) else ""
+        return flushed + ([
+            _trace_event(
+                "reasoning",
+                raw_type="deepseek_thinking",
+                summary=text,
+                payload=_deepseek_text_meta_payload(item, state),
+            )
+        ] if text else [])
+    if event_type == "text":
+        # Hold step text until a tool event or a later step confirms it is
+        # intermediate commentary rather than the final answer repeated in `final`.
+        raw_text = item.get("text")
+        text = raw_text.strip() if isinstance(raw_text, str) else ""
+        if not text:
+            return []
+        step_key = (state.get("deepseek_turn"), state.get("deepseek_step"))
+        pending_step = state.get("deepseek_pending_text_step")
+        flushed = _flush_deepseek_pending_text(state) if pending_step is not None and pending_step != step_key else []
+        state["deepseek_pending_text_step"] = step_key
+        pending = state.setdefault("deepseek_pending_text", [])
+        if isinstance(pending, list):
+            pending.append(
+                _trace_event(
+                    "commentary",
+                    raw_type="deepseek_text",
+                    summary=text,
+                    payload=_deepseek_text_meta_payload(item, state),
+                )
+            )
+        return flushed
+    if event_type == "final":
+        state["deepseek_pending_text"] = []
+        state["deepseek_pending_text_step"] = None
         return []
     if event_type == "tool_call":
+        flushed = _flush_deepseek_pending_text(state)
         name = _stringify_value(item.get("tool")) or "tool"
-        return [
+        return flushed + [
             _trace_event(
                 "tool_call",
                 raw_type="deepseek_tool_call",
@@ -1033,7 +1104,8 @@ def _consume_live_deepseek_line(item: dict[str, Any], state: dict[str, Any]) -> 
             )
         ]
     if event_type == "tool_result":
-        return [
+        flushed = _flush_deepseek_pending_text(state)
+        return flushed + [
             _trace_event(
                 "tool_result",
                 raw_type="deepseek_tool_result",
@@ -1053,7 +1125,9 @@ def _consume_live_deepseek_line(item: dict[str, Any], state: dict[str, Any]) -> 
         ]
     if event_type == "status":
         if phase != "turn_end":
-            return []
+            return flushed_on_step_boundary
+        state["deepseek_pending_text"] = []
+        state["deepseek_pending_text_step"] = None
         reason = item.get("reason")
         kind = "status"
         summary = ""
@@ -1067,8 +1141,6 @@ def _consume_live_deepseek_line(item: dict[str, Any], state: dict[str, Any]) -> 
         return [
             _trace_event(kind, raw_type=f"deepseek_{phase}", summary=summary, payload=payload)
         ]
-    # text/final belong to the CLI body parser; keeping them out of trace also
-    # avoids repeating the final answer when Harness emits both projections.
     return []
 
 

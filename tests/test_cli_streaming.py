@@ -1474,7 +1474,8 @@ async def test_deepseek_stream_persists_trace_and_restores_conversation_binding(
     assert {(e["kind"], e["call_id"]) for e in trace if e["kind"].startswith("tool_")} == {
         ("tool_call", "read-1"), ("tool_result", "read-1"),
     }
-    assert [e["kind"] for e in trace] == ["tool_call", "tool_result"]
+    assert [e["kind"] for e in trace] == ["reasoning", "tool_call", "tool_result"]
+    assert trace[0]["summary"] == "思考过程"
     usage = done["message"]["meta"]["context_usage"]
     assert usage == {"provider": "deepseek", "source": "deepseek_headless", "session_id": "session-dsh",
                      "usage_scope": "turn", "status_text": "本轮用量", "input_tokens": 134,

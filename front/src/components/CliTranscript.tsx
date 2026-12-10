@@ -122,9 +122,13 @@ function isEndlessTranscriptEntry(entry: CliTranscriptEntry) {
   return entry.kind === "endless_error" || entry.kind === "endless_continue";
 }
 
+function isReasoningEntry(entry: CliTranscriptEntry) {
+  return entry.trace?.kind === "reasoning";
+}
+
 function cutsTranscriptGroup(entry: CliTranscriptEntry) {
   return (
-    entry.kind === "process"
+    (entry.kind === "process" && !entry.collapsedByDefault)
     || ["error", "cancelled", "endless_error", "endless_continue"].includes(entry.kind)
   );
 }
@@ -137,7 +141,7 @@ function shouldWrapTranscriptGroup(entries: CliTranscriptEntry[]) {
   if (entries.length <= 1) {
     return false;
   }
-  return entries.some((entry) => entry.kind === "tool" || isToolResultEntry(entry));
+  return entries.some((entry) => entry.kind === "tool" || isToolResultEntry(entry) || isReasoningEntry(entry));
 }
 
 function groupTranscriptEntries(entries: CliTranscriptEntry[]): TranscriptRenderItem[] {
@@ -186,8 +190,13 @@ function groupTranscriptEntries(entries: CliTranscriptEntry[]): TranscriptRender
 }
 
 function describeTranscriptGroup(entries: CliTranscriptEntry[]) {
+  const reasoningCount = entries.filter(isReasoningEntry).length;
   const toolCount = entries.filter((entry) => entry.kind === "tool").length;
-  return `${entries.length} 条事件${toolCount > 0 ? ` · ${toolCount} 次工具` : ""}`;
+  return [
+    `${entries.length} 条事件`,
+    reasoningCount > 0 ? `${reasoningCount} 次思考` : "",
+    toolCount > 0 ? `${toolCount} 次工具` : "",
+  ].filter(Boolean).join(" · ");
 }
 
 function retryAttempts(item: Extract<TranscriptRenderItem, { kind: "retry" }>) {
@@ -386,7 +395,7 @@ const TranscriptEntryRow = memo(function TranscriptEntryRow({
 }) {
   const rowClassName = nested ? "py-1" : "border-t border-[var(--workbench-hairline)] py-1";
   if (
-    entry.kind === "process"
+    (entry.kind === "process" && !entry.collapsedByDefault)
     || entry.kind === "error"
     || entry.kind === "cancelled"
     || entry.kind === "endless_error"
@@ -429,9 +438,14 @@ const ToolTranscriptEntryRow = memo(function ToolTranscriptEntryRow({
   const trace = entry.trace;
   const traceRef = useRef(trace);
   traceRef.current = trace;
-  // Only a capped payload changes what this row shows: the summary line is clipped to one
-  // line either way, and kinds without a body have nothing to load.
-  const detailKey = trace && typeof trace.payloadChars === "number" && typeof traceEntryBody(trace) === "string"
+  // Only a capped body changes what this row shows: the summary line is clipped to one
+  // line either way, and kinds whose body already lives in untruncated summary need no fetch.
+  const isBodyTruncated = trace
+    ? trace.kind === "reasoning"
+      ? typeof trace.summaryChars === "number" || (!trace.summary.trim() && typeof trace.payloadChars === "number")
+      : typeof trace.payloadChars === "number" && typeof traceEntryBody(trace) === "string"
+    : false;
+  const detailKey = trace && isBodyTruncated
     ? traceDetailKey(trace)
     : "";
   const [detail, setDetail] = useState<{ key: string; body?: string } | null>(null);
@@ -467,8 +481,10 @@ const ToolTranscriptEntryRow = memo(function ToolTranscriptEntryRow({
     };
   }, [detailKey, detailRetry, expanded, loadDetail, loadedDetailKey]);
   const body = detail && detail.key === detailKey ? detail.body : entry.body;
+  const summaryPreview = stripThinkingBlocks(entry.summary).replace(/\s+/g, " ").trim();
   return (
     <details
+      data-transcript-entry-id={entry.id}
       className={rowClassName}
       open={expanded}
       onToggle={(event) => setExpanded(event.currentTarget.open)}
@@ -478,7 +494,7 @@ const ToolTranscriptEntryRow = memo(function ToolTranscriptEntryRow({
         className="cursor-pointer truncate text-[var(--muted)] marker:text-[var(--muted)]"
       >
         <span className="font-medium text-[var(--text)]">{entry.label}</span>
-        {entry.summary ? <span className="ml-2">{entry.summary}</span> : null}
+        {summaryPreview ? <span className="ml-2">{summaryPreview}</span> : null}
       </summary>
       {expanded ? <EntryBody body={body} /> : null}
       {expanded && detailKey && failedDetailKey === detailKey ? (

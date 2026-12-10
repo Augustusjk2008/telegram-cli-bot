@@ -110,36 +110,106 @@ describe("CliTranscript", () => {
     expect(within(transcript).getAllByText("过程 2")).toHaveLength(1);
   });
 
-  it("hides legacy DeepSeek thinking entries while keeping current reasoning", () => {
+  it("keeps DeepSeek thinking collapsed inside process groups while keeping commentary expanded", async () => {
+    const loadDetail = vi.fn(async () => null);
     const entries = buildCliTranscriptEntries({
       trace: [
         {
-          id: "trace-legacy-thinking",
+          id: "trace-thinking-1",
           kind: "reasoning",
           rawType: "deepseek_thinking",
-          summary: "旧版思考内容",
+          summary: "第一行思考\n第二行详细推理内容",
+          payload: { type: "thinking", text: "第一行思考" },
+          payloadChars: 12_000,
           sequence: 1,
         },
         {
-          id: "trace-tool",
+          id: "trace-tool-1",
           kind: "tool_call",
           rawType: "deepseek_tool_call",
           toolName: "read",
-          summary: "读取文件",
+          callId: "call-1",
+          summary: "probe.txt",
+          payload: { input: { file_path: "probe.txt" } },
           sequence: 2,
         },
         {
-          id: "trace-reasoning",
-          kind: "reasoning",
-          summary: "当前思考",
+          id: "trace-result-1",
+          kind: "tool_result",
+          rawType: "deepseek_tool_result",
+          callId: "call-1",
+          summary: "文件内容",
+          payload: { result: "文件内容" },
           sequence: 3,
+        },
+        {
+          id: "trace-commentary",
+          kind: "commentary",
+          rawType: "deepseek_text",
+          summary: "已读取文件，接下来检查配置。",
+          sequence: 4,
+        },
+        {
+          id: "trace-thinking-2",
+          kind: "reasoning",
+          rawType: "deepseek_thinking",
+          summary: "第二步思考",
+          sequence: 5,
+        },
+        {
+          id: "trace-tool-2",
+          kind: "tool_call",
+          rawType: "deepseek_tool_call",
+          toolName: "pwsh",
+          callId: "call-2",
+          summary: "Get-Location",
+          payload: { input: { command: "Get-Location" } },
+          sequence: 6,
         },
       ],
     });
 
-    expect(entries.map((entry) => entry.id)).toEqual(["trace-tool", "trace-reasoning"]);
-    expect(entries.map((entry) => entry.label)).toEqual(["read", "思考"]);
-    expect(JSON.stringify(entries)).not.toContain("旧版思考内容");
+    expect(entries.map((entry) => [entry.label, entry.collapsedByDefault])).toEqual([
+      ["思考", true],
+      ["read", true],
+      ["工具结果", true],
+      ["过程", false],
+      ["思考", true],
+      ["pwsh", true],
+    ]);
+
+    render(
+      <CliTranscript
+        entries={entries}
+        resultText="最终回答"
+        state="done"
+        traceLoaded
+        onLoadTraceEventDetail={loadDetail}
+      />,
+    );
+
+    const transcript = screen.getByTestId("cli-transcript");
+    // Commentary stays visible at top level and splits adjacent thinking+tool groups.
+    expect(within(transcript).getByText("已读取文件，接下来检查配置。")).toBeInTheDocument();
+    const groups = within(transcript).getAllByTestId("cli-event-group");
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toHaveTextContent("3 条事件 · 1 次思考 · 1 次工具");
+    expect(groups[1]).toHaveTextContent("2 条事件 · 1 次思考 · 1 次工具");
+    expect(within(transcript).queryByText(/第二行详细推理内容/)).not.toBeInTheDocument();
+
+    // Expanding the group shows the collapsed thinking row; expanding thinking reveals full body without extra fetch.
+    (groups[0] as HTMLDetailsElement).open = true;
+    fireEvent(groups[0], new Event("toggle"));
+    const thinkingRow = transcript.querySelector('[data-transcript-entry-id="trace-thinking-1"]') as HTMLDetailsElement;
+    expect(thinkingRow.open).toBe(false);
+    expect(thinkingRow.querySelector("summary")).toHaveTextContent("思考第一行思考 第二行详细推理内容");
+    expect(thinkingRow.querySelector("pre")).toBeNull();
+
+    thinkingRow.open = true;
+    fireEvent(thinkingRow, new Event("toggle"));
+    await act(async () => {});
+    expect(thinkingRow.querySelector("pre")?.textContent).toBe("第一行思考\n第二行详细推理内容");
+    expect(loadDetail).not.toHaveBeenCalled();
   });
 
   it("keeps endless errors and Continue records collapsed", () => {

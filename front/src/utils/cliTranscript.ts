@@ -334,8 +334,11 @@ export function mergeChatTraceEvents(
   return merged.length > 0 ? merged : undefined;
 }
 
-/** Body text shown when a tool call or tool result entry is expanded. */
+/** Body text shown when a collapsible entry (tool call, tool result, or reasoning) is expanded. */
 export function traceEntryBody(trace: ChatTraceEvent) {
+  if (trace.kind === "reasoning") {
+    return trace.summary.trim() || asString(asRecord(trace.payload).text).trim() || undefined;
+  }
   return entryKind(trace) === "tool" || trace.kind === "tool_result" ? payloadText(trace) : undefined;
 }
 
@@ -392,6 +395,7 @@ function traceToEntry(trace: ChatTraceEvent, index: number, seq = traceOrder(tra
   const kind = entryKind(trace);
   const body = traceEntryBody(trace);
   const summary = traceEntrySummary(trace);
+  const collapsedByDefault = trace.kind === "reasoning" || !["process", "error", "cancelled"].includes(kind);
   return {
     id: trace.id || `${trace.kind || "trace"}-${seq}-${index}`,
     seq,
@@ -399,7 +403,7 @@ function traceToEntry(trace: ChatTraceEvent, index: number, seq = traceOrder(tra
     label: entryLabel(kind, trace),
     summary,
     body,
-    collapsedByDefault: !["process", "error", "cancelled"].includes(kind),
+    collapsedByDefault,
     trace,
     ...(trace.createdAt ? { createdAt: trace.createdAt } : {}),
   };
@@ -442,18 +446,11 @@ function sortTranscriptEntries(entries: CliTranscriptEntry[]) {
     .map((item) => item.entry);
 }
 
-/** Older DeepSeek turns stored raw thinking text as a trace entry; keep it hidden. */
-function isLegacyDeepSeekThinkingTrace(trace: ChatTraceEvent) {
-  return asString(trace.rawType).trim() === "deepseek_thinking";
-}
-
 export function buildCliTranscriptEntries(input: {
   trace?: ChatTraceEvent[];
   endlessEvents?: ChatEndlessEvent[];
 }): CliTranscriptEntry[] {
-  const trace = (mergeChatTraceEvents([input.trace]) || []).filter(
-    (event) => !isLegacyDeepSeekThinkingTrace(event),
-  );
+  const trace = mergeChatTraceEvents([input.trace]) || [];
   const processEntries = trace.map((event, index) => traceToEntry(event, index, index + 1));
   return sortTranscriptEntries([...processEntries, ...(input.endlessEvents || []).map(endlessEventToEntry)]);
 }
