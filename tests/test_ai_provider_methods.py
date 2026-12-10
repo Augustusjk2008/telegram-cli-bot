@@ -361,6 +361,7 @@ async def test_stopping_while_waiting_for_a_decision_cancels_the_turn(monkeypatc
     ("send_original", True, "timeout"),
     ("wait", False, "timeout"),
     ("wait", True, "translation_skipped"),
+    ("wait", True, "user_skipped"),
 ])
 async def test_failed_question_translation_sends_the_original_without_waiting(monkeypatch, action, ask_on_failure, error):
     import threading
@@ -423,12 +424,48 @@ async def test_retry_is_only_offered_while_waiting_for_a_decision(monkeypatch):
 
     monkeypatch.setattr(chat_translation, "get_translation_service", lambda: _HangingService())
     session = SimpleNamespace(_lock=threading.Lock(), stop_requested=False)
-    preparing = asyncio.create_task(_prepare(session, _RecordingHistory(), config=_wait_config()))
+    history = _RecordingHistory()
+    preparing = asyncio.create_task(_prepare(session, history, config=_wait_config()))
     await asyncio.wait_for(started.wait(), 5)
 
     assert chat_translation.retry_failed_input_translation(session, message_id="msg_user") is False
     assert chat_translation.skip_pending_input_translation(session, message_id="msg_user") is True
-    await asyncio.wait_for(preparing, 5)
+    execution_text, translation = await asyncio.wait_for(preparing, 5)
+    # Explicit user skip already chose "send original" and must not pause for a second decision under wait policy.
+    assert execution_text == "/status 你好"
+    assert (translation["status"], translation["error"]) == ("failed", "user_skipped")
+    assert "awaiting_decision" not in translation
+    assert history.updates[-1][1]["agent_input_text"] == "/status 你好"
+
+
+@pytest.mark.asyncio
+async def test_cancelling_translation_service_translate_cancels_inner_request_task():
+    from bot.web.translation_service import TranslationService
+
+    request_started = asyncio.Event()
+    request_cancelled = asyncio.Event()
+
+    class _HangingClient:
+        async def post_chat_completion(self, **_kwargs):
+            request_started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                request_cancelled.set()
+                raise
+
+        async def close(self):
+            pass
+
+    service = TranslationService(client=_HangingClient())
+    config = _wait_config()
+    outer = asyncio.create_task(service.translate("你好", config=config, direction="user"))
+    await asyncio.wait_for(request_started.wait(), 5)
+    outer.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await outer
+    await asyncio.wait_for(request_cancelled.wait(), 5)
+    assert len(service._requests) == 0
 
 
 def test_only_a_waiting_question_translation_may_become_pending_again(tmp_path):

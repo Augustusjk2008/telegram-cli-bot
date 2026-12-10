@@ -17,8 +17,8 @@ class ChatInputCancelled(Exception):
 USER_SKIPPED_ERROR = "user_skipped"
 # Set on a failed question translation while the turn waits for the user to send the original or stop.
 AWAITING_DECISION_KEY = "awaiting_decision"
-# Failures that mean "nothing to translate" never wait for a decision.
-_NO_DECISION_ERRORS = frozenset({"translation_skipped", "empty_source"})
+# Failures that mean "nothing to translate" or an explicit user skip never wait for a decision.
+_NO_DECISION_ERRORS = frozenset({USER_SKIPPED_ERROR, "translation_skipped", "empty_source"})
 
 
 class _InputStep:

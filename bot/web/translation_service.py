@@ -144,6 +144,9 @@ class TranslationService:
                 completed_at=datetime.now(timezone.utc).isoformat(),
             )
         finally:
+            if not task.done():
+                task.cancel()
+                task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
             self._requests.discard(task)
         if result["status"] == "failed":
             self._report_failure(
