@@ -624,6 +624,77 @@ class CodexJsonStreamParser:
         )
 
 
+CLAUDE_RESULT_SEGMENT_SEPARATOR = "\n\n"
+
+
+def _claude_result_event(line: str, event: Any = None) -> Optional[Dict[str, Any]]:
+    if event is None:
+        if '"result"' not in line:
+            return None
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+    if isinstance(event, dict) and event.get("type") == "result":
+        return event
+    return None
+
+
+class _ClaudeReplySegments:
+    """Final replies of one Claude invocation, one per ``result`` event.
+
+    A background-task notification wakes the same ``claude -p`` process for another
+    segment that ends with its own ``result``; keeping only the last reply would replace
+    the main report with the short follow-up written after the wake-up.
+    """
+
+    def __init__(self, max_bytes: Optional[int] = None) -> None:
+        self.max_bytes = max_bytes
+        self._closed: Dict[Any, str] = {}
+        self._pending = _BoundedText(max_bytes) if max_bytes else None
+        self._pending_text = ""
+        self.truncated = False
+
+    def _bound(self, text: str) -> str:
+        if not self.max_bytes:
+            return text
+        encoded = text.encode("utf-8", errors="replace")
+        if len(encoded) <= self.max_bytes:
+            return text
+        self.truncated = True
+        return encoded[-self.max_bytes :].decode("utf-8", errors="ignore")
+
+    @property
+    def pending(self) -> str:
+        return self._pending.text if self._pending is not None else self._pending_text
+
+    def observe_completed(self, text: str) -> None:
+        if self._pending is not None:
+            self._pending.replace(text)
+            self.truncated = self.truncated or self._pending.truncated
+        else:
+            self._pending_text = text
+
+    def close(self, event: Dict[str, Any], completed_text: Optional[str]) -> None:
+        text = (completed_text or self.pending or "").strip()
+        index = event.get("result_index")
+        # 同一 result 重复出现时按 result_index 覆盖，不重复拼接。
+        key = index if type(index) is int and index >= 0 else ("seq", len(self._closed))
+        if text:
+            self._closed[key] = self._bound(text)
+        if self._pending is not None:
+            self._pending = _BoundedText(self._pending.max_bytes)
+        self._pending_text = ""
+
+    @property
+    def text(self) -> str:
+        parts = [part for part in self._closed.values() if part]
+        pending = self.pending.strip()
+        if pending:
+            parts.append(pending)
+        return self._bound(CLAUDE_RESULT_SEGMENT_SEPARATOR.join(parts))
+
+
 class ClaudeJsonStreamParser:
     def __init__(
         self,
@@ -632,7 +703,7 @@ class ClaudeJsonStreamParser:
         final_text_max_bytes: int,
     ) -> None:
         self._raw_tail = _BoundedText(raw_tail_max_bytes)
-        self._completed = _BoundedText(final_text_max_bytes)
+        self._completed = _ClaudeReplySegments(final_text_max_bytes)
         self._delta = _BoundedText(final_text_max_bytes)
         self._errors = _BoundedText(raw_tail_max_bytes)
         self._plain = _BoundedText(raw_tail_max_bytes)
@@ -680,8 +751,11 @@ class ClaudeJsonStreamParser:
                     self._result_costs[index if index is not None else ("seq", len(self._result_costs))] = costs
         if parsed["session_id"]:
             self.session_id = parsed["session_id"]
-        if parsed["completed_text"]:
-            self._completed.replace(parsed["completed_text"])
+        result_event = _claude_result_event(stripped, parsed_event)
+        if result_event is not None:
+            self._completed.close(result_event, parsed["completed_text"])
+        elif parsed["completed_text"]:
+            self._completed.observe_completed(parsed["completed_text"])
         if parsed["delta_text"]:
             self._delta.append(parsed["delta_text"])
         if parsed["error_text"]:
@@ -727,14 +801,14 @@ class ClaudeJsonStreamParser:
     def result(self) -> CliStreamParseResult:
         selected = next(
             (
-                item
+                (text, item)
                 for item in (self._completed, self._delta, self._errors, self._plain)
-                if item.text.strip()
+                if (text := item.text).strip()
             ),
             None,
         )
-        final_text = selected.text.strip() if selected is not None else "(无输出)"
-        if selected is not None and selected.truncated:
+        final_text = selected[0].strip() if selected is not None else "(无输出)"
+        if selected is not None and selected[1].truncated:
             final_text = f"[回复前部已截断]\n{final_text}"
         error_text = self._errors.text.strip() or self._plain.text.strip() or None
         if error_text and (self._errors.truncated or self._plain.truncated):
@@ -1597,7 +1671,7 @@ def parse_claude_stream_json_line(
 def parse_claude_stream_json_output(raw_output: str) -> Tuple[str, Optional[str]]:
     """解析 Claude stream-json 的完整输出文本，提取 assistant 文本和 session_id。"""
     raw_lines: List[str] = []
-    completed_parts: List[str] = []
+    replies = _ClaudeReplySegments()
     delta_parts: List[str] = []
     error_parts: List[str] = []
     session_id: Optional[str] = None
@@ -1610,17 +1684,17 @@ def parse_claude_stream_json_output(raw_output: str) -> Tuple[str, Optional[str]
         parsed = parse_claude_stream_json_line(stripped)
         if parsed["session_id"]:
             session_id = parsed["session_id"]
-        if parsed["completed_text"]:
-            completed_parts.append(parsed["completed_text"])
+        result_event = _claude_result_event(stripped)
+        if result_event is not None:
+            replies.close(result_event, parsed["completed_text"])
+        elif parsed["completed_text"]:
+            replies.observe_completed(parsed["completed_text"])
         if parsed["delta_text"]:
             delta_parts.append(parsed["delta_text"])
         if parsed["error_text"]:
             error_parts.append(parsed["error_text"])
 
-    if completed_parts:
-        final_text = completed_parts[-1].strip()
-    else:
-        final_text = "".join(delta_parts).strip()
+    final_text = replies.text.strip() or "".join(delta_parts).strip()
 
     if not final_text and error_parts:
         final_text = "\n".join(part for part in error_parts if part.strip()).strip()

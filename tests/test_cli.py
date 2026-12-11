@@ -20,6 +20,7 @@ from bot.cli import (
     parse_antigravity_json_output,
     parse_antigravity_model_options,
     parse_antigravity_statusline_json,
+    parse_claude_stream_json_output,
     parse_codex_json_line,
 )
 from bot.cli_params import (
@@ -367,6 +368,32 @@ class TestIncrementalCliParsers:
             }))
 
         assert parser.result().reported_cost is None
+
+    def test_claude_parsers_keep_replies_from_every_background_wake_up(self):
+        def assistant(text):
+            return json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+
+        def result(index, text):
+            return json.dumps({"type": "result", "result": text, "result_index": index})
+
+        lines = [
+            assistant("checking the take"),
+            assistant("Full report"),
+            result(0, "Full report"),
+            result(0, "Full report"),
+            # 后台任务通知唤醒同一进程，产生只回应通知的后续段落。
+            assistant("The watcher only timed out; the report above stands."),
+            result(1, "The watcher only timed out; the report above stands."),
+            # 进程在下一段落尚未产生 result 时结束（例如被停止）。
+            assistant("partial follow-up"),
+        ]
+        expected = "Full report\n\nThe watcher only timed out; the report above stands.\n\npartial follow-up"
+
+        parser = ClaudeJsonStreamParser(raw_tail_max_bytes=4096, final_text_max_bytes=4096)
+        for line in lines:
+            parser.consume_line(line)
+        assert parser.result().final_text == expected
+        assert parse_claude_stream_json_output("\n".join(lines))[0] == expected
 
     def test_codex_parser_keeps_final_text_and_bounded_raw_tail(self):
         parser = CodexJsonStreamParser(raw_tail_max_bytes=96, final_text_max_bytes=1024)
