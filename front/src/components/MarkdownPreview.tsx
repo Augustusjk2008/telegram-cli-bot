@@ -1,10 +1,10 @@
-import { Children, isValidElement, type ComponentPropsWithoutRef, type ReactNode, useEffect, useRef, useState } from "react";
+import { Children, isValidElement, type ComponentPropsWithoutRef, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CheckCheck, Copy } from "lucide-react";
 import "katex/dist/katex.min.css";
 import rehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { copyText } from "../utils/clipboard";
@@ -264,31 +264,136 @@ export function MarkdownContent({ content, variant = "preview", onFileLinkClick,
   const isDesktopPreview = variant === "desktop-preview";
   const normalizedContent = normalizeLatexMathDelimiters(content);
   const lastLocalLinkActivationRef = useRef<{ href: string; at: number } | null>(null);
+  const onFileLinkClickRef = useRef(onFileLinkClick);
+  const hasFileLinkHandler = Boolean(onFileLinkClick);
+  useLayoutEffect(() => {
+    onFileLinkClickRef.current = onFileLinkClick;
+  }, [onFileLinkClick]);
   const containerClassName = isChat
     ? "chat-body-content chat-markdown-content min-w-0 w-full text-[var(--chat-markdown-text,var(--text))]"
     : isDesktopPreview
       ? "markdown-preview-scroll h-full overflow-auto rounded-xl bg-transparent px-5 py-4 text-[15px] leading-7 text-[var(--chat-markdown-text,var(--text))]"
       : "max-h-[50vh] overflow-auto rounded-xl bg-transparent px-5 py-4 text-[15px] leading-7 text-[var(--chat-markdown-text,var(--text))]";
 
-  function activateLocalLink(
-    event: { preventDefault: () => void; stopPropagation: () => void },
-    href: string,
-  ) {
-    event.preventDefault();
-    event.stopPropagation();
-    if (!onFileLinkClick) {
-      return;
+  // Component types must stay referentially stable: a new function per render makes React
+  // remount every rendered element, replacing the text nodes and clearing any text selection.
+  const components = useMemo<Components>(() => {
+    function activateLocalLink(
+      event: { preventDefault: () => void; stopPropagation: () => void },
+      href: string,
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      const onFileLinkClick = onFileLinkClickRef.current;
+      if (!onFileLinkClick) {
+        return;
+      }
+
+      const now = Date.now();
+      const lastActivation = lastLocalLinkActivationRef.current;
+      if (lastActivation && lastActivation.href === href && now - lastActivation.at < 400) {
+        return;
+      }
+
+      lastLocalLinkActivationRef.current = { href, at: now };
+      onFileLinkClick(href);
     }
 
-    const now = Date.now();
-    const lastActivation = lastLocalLinkActivationRef.current;
-    if (lastActivation && lastActivation.href === href && now - lastActivation.at < 400) {
-      return;
-    }
+    return {
+      h1: ({ children, node }) => <h1 style={{ textAlign: markdownTextAlign(node) }} className={isChat ? "break-words text-3xl font-semibold tracking-tight [overflow-wrap:anywhere]" : "mb-4 break-words text-3xl font-semibold tracking-tight [overflow-wrap:anywhere]"}>{children}</h1>,
+      h2: ({ children, node }) => <h2 style={{ textAlign: markdownTextAlign(node) }} className={isChat ? "break-words text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]" : "mb-3 mt-8 break-words text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]"}>{children}</h2>,
+      h3: ({ children, node }) => <h3 style={{ textAlign: markdownTextAlign(node) }} className={isChat ? "break-words text-xl font-semibold [overflow-wrap:anywhere]" : "mb-3 mt-6 break-words text-xl font-semibold [overflow-wrap:anywhere]"}>{children}</h3>,
+      h4: ({ children, node }) => <h4 style={{ textAlign: markdownTextAlign(node) }} className={isChat ? "break-words text-lg font-semibold [overflow-wrap:anywhere]" : "mb-2 mt-5 break-words text-lg font-semibold [overflow-wrap:anywhere]"}>{children}</h4>,
+      p: ({ children, node }) => <p style={{ textAlign: markdownTextAlign(node) }} className={isChat ? "break-words [overflow-wrap:anywhere]" : "my-3 break-words [overflow-wrap:anywhere]"}>{children}</p>,
+      ul: ({ children }) => <ul className={isChat ? "list-disc space-y-2 pl-6" : "my-4 list-disc space-y-2 pl-6"}>{children}</ul>,
+      ol: ({ children, node: _node, ...props }) => <ol {...props} className={isChat ? "list-decimal space-y-2 pl-6" : "my-4 list-decimal space-y-2 pl-6"}>{children}</ol>,
+      li: ({ children }) => <li className="break-words pl-1 [overflow-wrap:anywhere]">{children}</li>,
+      blockquote: ({ children }) => (
+        <blockquote className={isChat
+          ? "break-words border-l-4 border-[var(--chat-markdown-accent-outline,var(--accent-outline))] bg-[var(--chat-markdown-card,var(--surface-strong))] px-4 py-3 text-[var(--chat-markdown-muted,var(--muted))] [overflow-wrap:anywhere]"
+          : "my-5 break-words border-l-4 border-[var(--chat-markdown-accent-outline,var(--accent-outline))] bg-[var(--chat-markdown-card,var(--surface-strong))] px-4 py-3 text-[var(--chat-markdown-muted,var(--muted))] [overflow-wrap:anywhere]"}
+        >
+          {children}
+        </blockquote>
+      ),
+      a: ({ href, children }) => {
+        const nextHref = href || "";
+        const handleFileLink = Boolean(hasFileLinkHandler && nextHref && isLikelyLocalFileHref(nextHref));
 
-    lastLocalLinkActivationRef.current = { href, at: now };
-    onFileLinkClick(href);
-  }
+        return (
+          <a
+            className="break-all font-medium text-[var(--chat-markdown-accent,var(--accent))] underline decoration-[var(--chat-markdown-accent-outline,var(--accent-outline))] underline-offset-4"
+            data-local-file-href={handleFileLink ? nextHref : undefined}
+            href={nextHref || undefined}
+            rel={handleFileLink ? undefined : "noreferrer"}
+            target={handleFileLink ? undefined : "_blank"}
+            onMouseDown={handleFileLink ? (event) => {
+              activateLocalLink(event, nextHref);
+            } : undefined}
+            onClick={handleFileLink ? (event) => {
+              activateLocalLink(event, nextHref);
+            } : undefined}
+          >
+            {children}
+          </a>
+        );
+      },
+      pre: ({ children }) => <MarkdownPre isChat={isChat}>{children}</MarkdownPre>,
+      code: ({ node, className, children, ...props }) => (
+        <MarkdownCode node={node} className={className} isChat={isChat} {...props}>
+          {children}
+        </MarkdownCode>
+      ),
+      table: ({ children }) => (
+        <div className={isChat ? "overflow-x-auto" : "my-5 overflow-x-auto"}>
+          <table className="min-w-full border-collapse overflow-hidden rounded-xl border border-[var(--chat-markdown-border,var(--border))] bg-[var(--chat-markdown-surface,var(--surface))] text-[var(--chat-markdown-text,var(--text))]">
+            {children}
+          </table>
+        </div>
+      ),
+      thead: ({ children }) => <thead className="bg-[var(--chat-markdown-accent-soft,var(--accent-soft))]">{children}</thead>,
+      tbody: ({ children }) => <tbody>{children}</tbody>,
+      tr: ({ children }) => <tr className="border-b border-[var(--chat-markdown-border,var(--border))] last:border-b-0">{children}</tr>,
+      th: ({ children }) => <th className="break-words px-3 py-2 text-left text-sm font-semibold [overflow-wrap:anywhere]">{children}</th>,
+      td: ({ children }) => <td className="break-words px-3 py-2 align-top text-sm [overflow-wrap:anywhere]">{children}</td>,
+      hr: () => <hr className={isChat ? "border-0 border-t border-[var(--chat-markdown-border,var(--border))]" : "my-6 border-0 border-t border-[var(--chat-markdown-border,var(--border))]"} />,
+      img: ({ src, alt, width, height }) => {
+        const rawSrc = src || "";
+        const resolvedSrc = rawSrc
+          ? resolveImageSrc?.(rawSrc) || (isSafeMarkdownHref(rawSrc) && isExternalHref(rawSrc) ? rawSrc : "")
+          : "";
+
+        if (resolvedSrc) {
+          return (
+            <span className={isChat ? "my-2 block" : "my-4 block"}>
+              <img
+                src={resolvedSrc}
+                alt={alt || rawSrc || "Markdown 图片"}
+                width={width}
+                height={height}
+                loading="lazy"
+                decoding="async"
+                className="inline-block h-auto max-w-full rounded-lg border border-[var(--chat-markdown-border,var(--border))] bg-[var(--chat-markdown-surface,var(--surface))]"
+              />
+              {alt ? (
+                <span className="mt-2 block text-xs leading-5 text-[var(--chat-markdown-muted,var(--muted))]">{alt}</span>
+              ) : null}
+            </span>
+          );
+        }
+
+        return (
+          <span className={isChat
+            ? "block rounded-xl border border-dashed border-[var(--chat-markdown-accent-outline,var(--accent-outline))] bg-[var(--chat-markdown-accent-soft,var(--accent-soft))] px-4 py-3 text-sm text-[var(--chat-markdown-muted,var(--muted))]"
+            : "my-4 block rounded-xl border border-dashed border-[var(--chat-markdown-accent-outline,var(--accent-outline))] bg-[var(--chat-markdown-accent-soft,var(--accent-soft))] px-4 py-3 text-sm text-[var(--chat-markdown-muted,var(--muted))]"}
+          >
+            <span className="mr-2 font-medium text-[var(--chat-markdown-text,var(--text))]">图片路径</span>
+            <span className="break-all">{rawSrc || alt || "(未提供路径)"}</span>
+          </span>
+        );
+      },
+    };
+  }, [hasFileLinkHandler, isChat, resolveImageSrc]);
 
   return (
     <div className={containerClassName}>
@@ -296,100 +401,7 @@ export function MarkdownContent({ content, variant = "preview", onFileLinkClick,
         remarkPlugins={MARKDOWN_REMARK_PLUGINS}
         rehypePlugins={isChat ? MARKDOWN_REHYPE_PLUGINS : MARKDOWN_PREVIEW_REHYPE_PLUGINS}
         urlTransform={safeUrlTransform}
-        components={{
-          h1: ({ children, node }) => <h1 style={{ textAlign: markdownTextAlign(node) }} className={isChat ? "break-words text-3xl font-semibold tracking-tight [overflow-wrap:anywhere]" : "mb-4 break-words text-3xl font-semibold tracking-tight [overflow-wrap:anywhere]"}>{children}</h1>,
-          h2: ({ children, node }) => <h2 style={{ textAlign: markdownTextAlign(node) }} className={isChat ? "break-words text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]" : "mb-3 mt-8 break-words text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]"}>{children}</h2>,
-          h3: ({ children, node }) => <h3 style={{ textAlign: markdownTextAlign(node) }} className={isChat ? "break-words text-xl font-semibold [overflow-wrap:anywhere]" : "mb-3 mt-6 break-words text-xl font-semibold [overflow-wrap:anywhere]"}>{children}</h3>,
-          h4: ({ children, node }) => <h4 style={{ textAlign: markdownTextAlign(node) }} className={isChat ? "break-words text-lg font-semibold [overflow-wrap:anywhere]" : "mb-2 mt-5 break-words text-lg font-semibold [overflow-wrap:anywhere]"}>{children}</h4>,
-          p: ({ children, node }) => <p style={{ textAlign: markdownTextAlign(node) }} className={isChat ? "break-words [overflow-wrap:anywhere]" : "my-3 break-words [overflow-wrap:anywhere]"}>{children}</p>,
-          ul: ({ children }) => <ul className={isChat ? "list-disc space-y-2 pl-6" : "my-4 list-disc space-y-2 pl-6"}>{children}</ul>,
-          ol: ({ children, node: _node, ...props }) => <ol {...props} className={isChat ? "list-decimal space-y-2 pl-6" : "my-4 list-decimal space-y-2 pl-6"}>{children}</ol>,
-          li: ({ children }) => <li className="break-words pl-1 [overflow-wrap:anywhere]">{children}</li>,
-          blockquote: ({ children }) => (
-            <blockquote className={isChat
-              ? "break-words border-l-4 border-[var(--chat-markdown-accent-outline,var(--accent-outline))] bg-[var(--chat-markdown-card,var(--surface-strong))] px-4 py-3 text-[var(--chat-markdown-muted,var(--muted))] [overflow-wrap:anywhere]"
-              : "my-5 break-words border-l-4 border-[var(--chat-markdown-accent-outline,var(--accent-outline))] bg-[var(--chat-markdown-card,var(--surface-strong))] px-4 py-3 text-[var(--chat-markdown-muted,var(--muted))] [overflow-wrap:anywhere]"}
-            >
-              {children}
-            </blockquote>
-          ),
-          a: ({ href, children }) => {
-            const nextHref = href || "";
-            const handleFileLink = Boolean(onFileLinkClick && nextHref && isLikelyLocalFileHref(nextHref));
-
-            return (
-              <a
-                className="break-all font-medium text-[var(--chat-markdown-accent,var(--accent))] underline decoration-[var(--chat-markdown-accent-outline,var(--accent-outline))] underline-offset-4"
-                data-local-file-href={handleFileLink ? nextHref : undefined}
-                href={nextHref || undefined}
-                rel={handleFileLink ? undefined : "noreferrer"}
-                target={handleFileLink ? undefined : "_blank"}
-                onMouseDown={handleFileLink ? (event) => {
-                  activateLocalLink(event, nextHref);
-                } : undefined}
-                onClick={handleFileLink ? (event) => {
-                  activateLocalLink(event, nextHref);
-                } : undefined}
-              >
-                {children}
-              </a>
-            );
-          },
-          pre: ({ children }) => <MarkdownPre isChat={isChat}>{children}</MarkdownPre>,
-          code: ({ node, className, children, ...props }) => (
-            <MarkdownCode node={node} className={className} isChat={isChat} {...props}>
-              {children}
-            </MarkdownCode>
-          ),
-          table: ({ children }) => (
-            <div className={isChat ? "overflow-x-auto" : "my-5 overflow-x-auto"}>
-              <table className="min-w-full border-collapse overflow-hidden rounded-xl border border-[var(--chat-markdown-border,var(--border))] bg-[var(--chat-markdown-surface,var(--surface))] text-[var(--chat-markdown-text,var(--text))]">
-                {children}
-              </table>
-            </div>
-          ),
-          thead: ({ children }) => <thead className="bg-[var(--chat-markdown-accent-soft,var(--accent-soft))]">{children}</thead>,
-          tbody: ({ children }) => <tbody>{children}</tbody>,
-          tr: ({ children }) => <tr className="border-b border-[var(--chat-markdown-border,var(--border))] last:border-b-0">{children}</tr>,
-          th: ({ children }) => <th className="break-words px-3 py-2 text-left text-sm font-semibold [overflow-wrap:anywhere]">{children}</th>,
-          td: ({ children }) => <td className="break-words px-3 py-2 align-top text-sm [overflow-wrap:anywhere]">{children}</td>,
-          hr: () => <hr className={isChat ? "border-0 border-t border-[var(--chat-markdown-border,var(--border))]" : "my-6 border-0 border-t border-[var(--chat-markdown-border,var(--border))]"} />,
-          img: ({ src, alt, width, height }) => {
-            const rawSrc = src || "";
-            const resolvedSrc = rawSrc
-              ? resolveImageSrc?.(rawSrc) || (isSafeMarkdownHref(rawSrc) && isExternalHref(rawSrc) ? rawSrc : "")
-              : "";
-
-            if (resolvedSrc) {
-              return (
-                <span className={isChat ? "my-2 block" : "my-4 block"}>
-                  <img
-                    src={resolvedSrc}
-                    alt={alt || rawSrc || "Markdown 图片"}
-                    width={width}
-                    height={height}
-                    loading="lazy"
-                    decoding="async"
-                    className="inline-block h-auto max-w-full rounded-lg border border-[var(--chat-markdown-border,var(--border))] bg-[var(--chat-markdown-surface,var(--surface))]"
-                  />
-                  {alt ? (
-                    <span className="mt-2 block text-xs leading-5 text-[var(--chat-markdown-muted,var(--muted))]">{alt}</span>
-                  ) : null}
-                </span>
-              );
-            }
-
-            return (
-              <span className={isChat
-                ? "block rounded-xl border border-dashed border-[var(--chat-markdown-accent-outline,var(--accent-outline))] bg-[var(--chat-markdown-accent-soft,var(--accent-soft))] px-4 py-3 text-sm text-[var(--chat-markdown-muted,var(--muted))]"
-                : "my-4 block rounded-xl border border-dashed border-[var(--chat-markdown-accent-outline,var(--accent-outline))] bg-[var(--chat-markdown-accent-soft,var(--accent-soft))] px-4 py-3 text-sm text-[var(--chat-markdown-muted,var(--muted))]"}
-              >
-                <span className="mr-2 font-medium text-[var(--chat-markdown-text,var(--text))]">图片路径</span>
-                <span className="break-all">{rawSrc || alt || "(未提供路径)"}</span>
-              </span>
-            );
-          },
-        }}
+        components={components}
       >
         {normalizedContent}
       </ReactMarkdown>

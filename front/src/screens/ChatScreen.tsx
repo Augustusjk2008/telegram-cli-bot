@@ -3461,7 +3461,18 @@ function ChatScreenView({
   const previewStatusText = getFilePreviewStatusText(previewResult);
   const canLoadFull = !htmlPreview && !isFilePreviewFullyLoaded(previewResult) && !isFilePreviewTooLarge(previewResult);
 
+  // Parents pass fresh preview callbacks on every render (the desktop workbench re-renders each
+  // second while a turn runs). Read them through refs so this handler, and with it every memoized
+  // message body, stays stable and does not rebuild its DOM under an active text selection.
+  const requestDesktopPreviewRef = useRef(onRequestDesktopPreview);
+  const requestMobilePreviewRef = useRef(onRequestMobilePreview);
+  useLayoutEffect(() => {
+    requestDesktopPreviewRef.current = onRequestDesktopPreview;
+    requestMobilePreviewRef.current = onRequestMobilePreview;
+  }, [onRequestDesktopPreview, onRequestMobilePreview]);
   const handleFileLinkClick = useCallback((href: string) => {
+    const onRequestDesktopPreview = requestDesktopPreviewRef.current;
+    const onRequestMobilePreview = requestMobilePreviewRef.current;
     const overview = botOverviewRef.current;
     const remote = overview?.remoteWorkspace;
     const directory = workingDirRef.current;
@@ -3492,7 +3503,7 @@ function ChatScreenView({
       return;
     }
     void loadPreview(nextPath, "preview");
-  }, [botAlias, client, embedded, loadPreview, onRequestDesktopPreview, onRequestMobilePreview, sessionId]);
+  }, [botAlias, client, embedded, loadPreview, sessionId]);
 
   const handleTranslationViewChange = useCallback((id: string, view: "original" | "translated") => {
     setItems((current) => updateMessageById(current, id, (item) => ({ ...item, translationView: view })));
