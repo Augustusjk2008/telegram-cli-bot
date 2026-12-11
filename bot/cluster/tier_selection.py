@@ -104,7 +104,7 @@ def validate_tier_selection(
     if selection.model and selection.model not in options["models"]:
         raise ClusterToolError("cluster_tier_invalid", "Choose a listed model or use an empty string to inherit.", options)
     if (
-        execution.cli_type == "deepseek" and options.get("catalog_status") == "ready"
+        execution.cli_type in {"deepseek", "opencode"} and options.get("catalog_status") == "ready"
         and execution.model and options["models"] and execution.model not in options["models"]
     ):
         raise ClusterToolError(

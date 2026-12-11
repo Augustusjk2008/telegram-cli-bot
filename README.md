@@ -9,7 +9,7 @@
 <h1 align="center">Orbit Safe Claw</h1>
 
 <p align="center">
-  <strong>在浏览器中统一操控 Codex、Claude、Antigravity、DeepSeek Harness 的多工作区 AI 开发控制台。</strong>
+  <strong>在浏览器中统一操控 Codex、Claude、Antigravity、DeepSeek Harness、OpenCode 的多工作区 AI 开发控制台。</strong>
 </p>
 
 <p align="center">

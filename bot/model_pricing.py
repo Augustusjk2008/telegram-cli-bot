@@ -50,8 +50,9 @@ def _model_price(model: str) -> tuple[str, dict[str, Any]] | None:
     except (OSError, ValueError):
         return None
     prices = _read_prices(path, stat.st_mtime_ns, stat.st_size)
-    # 优先匹配完整模型 ID，其次匹配 provider/model 中的模型名。
-    for key in dict.fromkeys((model.strip(), model.strip().rsplit("/", 1)[-1])):
+    # 优先匹配完整模型 ID，其次匹配 provider/model#variant 中的模型名。
+    clean = model.strip().partition("#")[0].strip()
+    for key in dict.fromkeys((clean, clean.rsplit("/", 1)[-1])):
         if key in prices:
             return key, prices[key]
     return None
@@ -90,7 +91,7 @@ def estimate_usage_cost(
             ordinary_input = input_tokens - cache_read - cache_write
             if ordinary_input < 0:
                 return None
-        elif protocol in {"claude", "deepseek"}:
+        elif protocol in {"claude", "deepseek", "opencode"}:
             # Harness 的 inputTokens 已排除缓存输入，与 Claude 的用量桶一致。
             ordinary_input = _token_count(usage, "input_tokens")
             output = _token_count(usage, "output_tokens")

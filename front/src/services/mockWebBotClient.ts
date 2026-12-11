@@ -448,6 +448,7 @@ function defaultCliPathForType(cliType: string) {
   if (cliType === "claude") return "claude";
   if (cliType === "antigravity") return "agy";
   if (cliType === "deepseek") return "dsh";
+  if (cliType === "opencode") return "opencode";
   return "codex";
 }
 
@@ -524,6 +525,57 @@ function buildMockCliParams(cliType: string): CliParamsPayload {
       providerOptions,
       modelOptionsByProvider,
       selectedProvider: "deepseek",
+      catalogStatus: "ready",
+    };
+  }
+  if (cliType === "opencode") {
+    const providerOptions = [
+      {
+        id: "openai",
+        label: "openai",
+        defaultModel: "gpt-6.2-sol",
+        reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+      },
+      {
+        id: "anthropic",
+        label: "anthropic",
+        defaultModel: "claude-sonnet-4-6",
+        reasoningEfforts: ["low", "medium", "high", "max"],
+      },
+    ];
+    const modelOptionsByProvider: Record<string, DeepSeekModelOption[]> = {
+      openai: [
+        { id: "gpt-6.2-sol", label: "GPT-6.2 Sol (gpt-6.2-sol)", reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+        { id: "gpt-5.2-pro", label: "GPT-5.2 Pro (gpt-5.2-pro)", reasoningEfforts: ["medium", "high", "xhigh"] },
+      ],
+      anthropic: [
+        { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6 (claude-sonnet-4-6)", reasoningEfforts: ["low", "medium", "high", "max"] },
+        { id: "claude-opus-4-6", label: "Claude Opus 4.6 (claude-opus-4-6)", reasoningEfforts: ["low", "medium", "high", "max"] },
+      ],
+    };
+    return {
+      cliType,
+      params: { provider: null, model: null, reasoning_effort: null, yolo: false, extra_args: [] },
+      defaults: { provider: null, model: null, reasoning_effort: null, yolo: false, extra_args: [] },
+      schema: {
+        provider: {
+          type: "string", description: "Provider", nullable: true,
+          enum: providerOptions.map((provider) => provider.id),
+        },
+        model: {
+          type: "string", description: "模型选择", nullable: true,
+          enum: ["none", "gpt-6.2-sol", "gpt-5.2-pro"],
+        },
+        reasoning_effort: {
+          type: "string", description: "思考深度", nullable: true,
+          enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+        },
+        yolo: { type: "boolean", description: "跳过权限确认" },
+        extra_args: { type: "string_list", description: "额外运行参数" },
+      },
+      providerOptions,
+      modelOptionsByProvider,
+      selectedProvider: "openai",
       catalogStatus: "ready",
     };
   }
@@ -714,6 +766,7 @@ function createMockEnvItems(): EnvConfigItem[] {
         { value: "claude", label: "claude" },
         { value: "antigravity", label: "Antigravity CLI" },
         { value: "deepseek", label: "DeepSeek Harness" },
+        { value: "opencode", label: "OpenCode" },
       ],
     },
     {
@@ -3509,7 +3562,7 @@ export class MockWebBotClient implements WebBotClient {
     const ownerAccountId = this.botOwners.get(base.alias) || base.ownerAccountId || "";
     return {
       ...base,
-      ...(base.cliType === "deepseek" ? {
+      ...(base.cliType === "deepseek" || base.cliType === "opencode" ? {
         executionMode: "cli" as const,
         voice: { enabled: false, reason: "unsupported_cli" },
       } : {}),
@@ -4914,7 +4967,7 @@ export class MockWebBotClient implements WebBotClient {
         .filter(Boolean),
     ]));
     const targetStatus = (cliType: string): ClusterMcpTargetStatus => {
-      if (cliType === "deepseek") return { state: "runtime_ready", message: "集群轮次自动注入 MCP" };
+      if (cliType === "deepseek" || cliType === "opencode") return { state: "runtime_ready", message: "集群轮次自动注入 MCP" };
       if (cliType === "antigravity") return {
         state: "installed",
         message: "Antigravity 工作区 MCP 已配置",
@@ -4938,6 +4991,7 @@ export class MockWebBotClient implements WebBotClient {
         codex: targets.codex || { state: "not_checked", message: "未使用" },
         claude: targets.claude || { state: "not_checked", message: "未使用" },
         deepseek: targets.deepseek || { state: "not_checked", message: "未使用" },
+        opencode: targets.opencode || { state: "not_checked", message: "未使用" },
         antigravity: targets.antigravity || { state: "not_checked", message: "未使用" },
         targets,
         byCliType: targets,
@@ -4978,7 +5032,8 @@ export class MockWebBotClient implements WebBotClient {
     const launcherPath = "C:\\Users\\demo\\.tcb\\bin\\tcb-cluster-mcp.cmd";
     const configPath = "C:\\Users\\demo\\.tcb\\cluster-mcp\\config.json";
     const activeCliType = bot.cliType;
-    if (activeCliType === "deepseek") {
+    if (activeCliType === "deepseek" || activeCliType === "opencode") {
+      const label = activeCliType === "opencode" ? "OpenCode" : "DeepSeek Harness";
       return {
         serverName: "tcb-cluster",
         launcherPath,
@@ -4988,8 +5043,8 @@ export class MockWebBotClient implements WebBotClient {
         verifyCommand: [],
         removeCommand: [],
         mcpSetupState: "runtime",
-        mcpSetupSnippet: "DeepSeek Harness 集群轮次会自动注入 tcb-cluster MCP，无需修改 Harness 全局配置。",
-        message: "DeepSeek Harness 集群 MCP 已准备。",
+        mcpSetupSnippet: `${label} 集群轮次会自动注入 tcb-cluster MCP，无需修改全局配置。`,
+        message: `${label} 集群 MCP 已准备。`,
       };
     }
     if (activeCliType === "antigravity") {
@@ -5072,7 +5127,7 @@ export class MockWebBotClient implements WebBotClient {
       activeAgentId: agentId,
       executionMode: options.executionMode || bot.executionMode || "cli",
       globalPromptPresets: clonePromptPresets(this.globalPromptPresets),
-      voice: { enabled: false, reason: this.chatSessionId !== "main" || bot.cliType === "deepseek" ? "unsupported_cli" : "disabled" },
+      voice: { enabled: false, reason: this.chatSessionId !== "main" || bot.cliType === "deepseek" || bot.cliType === "opencode" ? "unsupported_cli" : "disabled" },
       chatQueue: this.mockChatQueue(botAlias),
     };
   }
@@ -8791,7 +8846,11 @@ export class MockWebBotClient implements WebBotClient {
     const next = {
       ...current,
       cliType: cliType as BotSummary["cliType"],
-      cliPath: cliType === "deepseek" ? cliPath.trim() || "dsh" : cliPath.trim(),
+      cliPath: cliType === "deepseek"
+        ? cliPath.trim() || "dsh"
+        : cliType === "opencode"
+          ? cliPath.trim() || "opencode"
+          : cliPath.trim(),
     };
     this.bots.set(botAlias, next);
     return this.getBotSummary(botAlias);
@@ -9105,7 +9164,7 @@ export class MockWebBotClient implements WebBotClient {
 
   async updateCliParam(botAlias: string, key: string, value: unknown, cliType?: string): Promise<CliParamsPayload> {
     const kind = this.settingsCliType(botAlias, cliType);
-    if (this.chatSessionId !== "main" && kind === "deepseek") {
+    if (this.chatSessionId !== "main" && (kind === "deepseek" || kind === "opencode")) {
       throw new WebApiClientError("请使用该聊天工具的模型和思考深度设置", { status: 400, code: "invalid_chat_cli_param" });
     }
     const payload = this.getCliParamsForType(botAlias, kind);
@@ -9119,7 +9178,7 @@ export class MockWebBotClient implements WebBotClient {
         ...payload.params,
         [key]: nextValue,
       },
-      ...(payload.cliType === "deepseek" && key === "provider"
+      ...((payload.cliType === "deepseek" || payload.cliType === "opencode") && key === "provider"
         ? { selectedProvider: String(nextValue || payload.selectedProvider || "").trim() || undefined }
         : {}),
     };
@@ -9129,11 +9188,12 @@ export class MockWebBotClient implements WebBotClient {
 
   async updateDeepSeekSelection(botAlias: string, selection: DeepSeekSelectionRequest): Promise<DeepSeekSelectionResponse> {
     this.checkChatAgent(selection.agentId);
-    const payload = this.getCliParamsForType(botAlias, this.settingsCliType(botAlias, "deepseek"));
+    const targetCliType = selection.cliType === "opencode" ? "opencode" : "deepseek";
+    const payload = this.getCliParamsForType(botAlias, this.settingsCliType(botAlias, targetCliType));
     const currentProvider = String(payload.selectedProvider || payload.params.provider || "").trim();
     const nextProvider = String(selection.provider || "").trim();
     const effectiveNextProvider = nextProvider || currentProvider;
-    const providerChanged = currentProvider !== effectiveNextProvider;
+    const providerChanged = targetCliType === "deepseek" && currentProvider !== effectiveNextProvider;
     const nextModel = !selection.model || selection.model === "none" ? null : selection.model;
     const next = {
       ...payload,
@@ -9155,7 +9215,7 @@ export class MockWebBotClient implements WebBotClient {
         },
       },
     };
-    this.cliParamsByBot.set(botAlias, { ...this.cliParamsByBot.get(botAlias), deepseek: cloneCliParamsPayload(next) });
+    this.cliParamsByBot.set(botAlias, { ...this.cliParamsByBot.get(botAlias), [targetCliType]: cloneCliParamsPayload(next) });
     return {
       ...cloneCliParamsPayload(next),
       providerChanged,

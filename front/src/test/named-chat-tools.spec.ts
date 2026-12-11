@@ -22,7 +22,7 @@ async function openWorkbench(page: Page, width: number, legacy = false, named: S
   const sends = new Map<string, Route>();
   const stops: string[] = [];
   const settingsRequests: string[] = [];
-  const options = ["codex", "codex_server", "claude", "antigravity", "deepseek"]
+  const options = ["codex", "codex_server", "claude", "antigravity", "deepseek", "opencode"]
     .map((cli_type) => ({ cli_type, available: cli_type !== "deepseek" }));
   await page.routeWebSocket("**/*", (socket) => {
     if (!socket.url().includes("/api/notifications/ws")) return socket.close();

@@ -5369,9 +5369,10 @@ function ChatScreenView({
   }
 
   async function handleDeepSeekSelectionChange(input: { provider?: string; model?: string; reasoningEffort?: string }) {
-    if (cliParams?.cliType !== "deepseek") {
+    if (cliParams?.cliType !== "deepseek" && cliParams?.cliType !== "opencode") {
       return;
     }
+    const targetCliType = cliParams.cliType;
     const nextProvider = input.provider ?? selectedDeepSeekProvider;
     const providerChanged = nextProvider !== selectedDeepSeekProvider;
     const providerOption = deepSeekProviderOptions.find((provider) => provider.id === nextProvider);
@@ -5394,20 +5395,22 @@ function ChatScreenView({
       ? defaultReasoningEffort
       : selectedReasoningEffort;
     const next = await client.updateDeepSeekSelection(botAlias, {
+      ...(targetCliType === "opencode" ? { cliType: "opencode" } : {}),
       provider: nextProvider || null,
       model: nextModel && nextModel !== MODEL_OPTION_NONE ? nextModel : null,
       reasoningEffort: nextReasoningEffort || null,
       ...(activeAgentId !== "main" ? { agentId: activeAgentId } : {}),
     });
     setCliParams(next);
-    if (next.selectionNotice || next.sessionReset || next.providerChanged || providerChanged) {
+    const requiresSessionReset = targetCliType === "deepseek" && (next.selectionNotice || next.sessionReset || next.providerChanged || providerChanged);
+    if (requiresSessionReset) {
       const notice = next.selectionNotice || "已切换 DeepSeek Provider，下一轮将建立新会话。";
       setSelectionNotice(notice);
       if (providerChanged) {
         appendSystemMessage(notice);
       }
     }
-    if (providerChanged || next.sessionReset || next.providerChanged) {
+    if (requiresSessionReset) {
       try {
         const refreshedOverview = await getScopedOverview(client, botAlias, activeAgentIdRef.current, executionModeRef.current);
         botOverviewRef.current = refreshedOverview;
@@ -5442,7 +5445,7 @@ function ChatScreenView({
     setModelSaving(true);
     setError("");
     try {
-      if (cliParams?.cliType === "deepseek") {
+      if (cliParams?.cliType === "deepseek" || cliParams?.cliType === "opencode") {
         await handleDeepSeekSelectionChange({ model: nextModel });
       } else if (cliParams) {
         let next = await client.updateCliParam(botAlias, "model", nextModel, cliParams.cliType);
@@ -5470,7 +5473,7 @@ function ChatScreenView({
     setModelSaving(true);
     setError("");
     try {
-      if (cliParams?.cliType === "deepseek") {
+      if (cliParams?.cliType === "deepseek" || cliParams?.cliType === "opencode") {
         await handleDeepSeekSelectionChange({ reasoningEffort: nextReasoningEffort });
       } else if (cliParams) {
         const next = await client.updateCliParam(botAlias, cliReasoningParamKey, nextReasoningEffort, cliParams.cliType);
@@ -5626,23 +5629,24 @@ function ChatScreenView({
   const canManagePromptPresets = !readOnly && (botOverview?.effectiveCapabilities
     ? botOverview.effectiveCapabilities.includes("admin_ops")
     : true);
-  const deepSeekProviderOptions: DeepSeekProviderOption[] = cliParams?.cliType === "deepseek"
-    ? cliParams.providerOptions || []
+  const isProviderCatalogCli = cliParams?.cliType === "deepseek" || cliParams?.cliType === "opencode";
+  const deepSeekProviderOptions: DeepSeekProviderOption[] = isProviderCatalogCli
+    ? cliParams?.providerOptions || []
     : [];
-  const selectedDeepSeekProvider = cliParams?.cliType === "deepseek"
-    ? String(cliParams.selectedProvider || cliParams.params.provider || (deepSeekProviderOptions.length === 1 ? deepSeekProviderOptions[0].id : ""))
+  const selectedDeepSeekProvider = isProviderCatalogCli
+    ? String(cliParams?.selectedProvider || cliParams?.params.provider || (deepSeekProviderOptions.length === 1 ? deepSeekProviderOptions[0].id : ""))
     : "";
   const selectedDeepSeekProviderOption = deepSeekProviderOptions.find((provider) => provider.id === selectedDeepSeekProvider);
-  const hasDeepSeekProviderModelCatalog = cliParams?.cliType === "deepseek"
+  const hasDeepSeekProviderModelCatalog = isProviderCatalogCli
     && Boolean(selectedDeepSeekProvider)
-    && Boolean(cliParams.modelOptionsByProvider && Object.prototype.hasOwnProperty.call(cliParams.modelOptionsByProvider, selectedDeepSeekProvider));
+    && Boolean(cliParams?.modelOptionsByProvider && Object.prototype.hasOwnProperty.call(cliParams.modelOptionsByProvider, selectedDeepSeekProvider));
   const selectedDeepSeekModelOptions = hasDeepSeekProviderModelCatalog
     ? cliParams?.modelOptionsByProvider?.[selectedDeepSeekProvider] || []
     : [];
-  const deepSeekModelEditable = cliParams?.cliType === "deepseek"
+  const deepSeekModelEditable = isProviderCatalogCli
     && hasDeepSeekProviderModelCatalog
     && selectedDeepSeekModelOptions.length === 0;
-  const cliModelOptions = cliParams?.cliType === "deepseek" && hasDeepSeekProviderModelCatalog
+  const cliModelOptions = isProviderCatalogCli && hasDeepSeekProviderModelCatalog
     ? selectedDeepSeekModelOptions.map((model) => model.id)
     : cliParams?.schema.model?.enum ?? [];
   const selectedModel = deepSeekModelEditable
@@ -5651,10 +5655,10 @@ function ChatScreenView({
   const cliReasoningParamKey = cliParams?.cliType === "claude" || cliParams?.cliType === "antigravity"
     ? "effort"
     : "reasoning_effort";
-  const cliReasoningEffortOptions = cliParams?.cliType === "deepseek"
+  const cliReasoningEffortOptions = isProviderCatalogCli
     ? selectedDeepSeekModelOptions.find((model) => model.id === selectedModel)?.reasoningEfforts
       || selectedDeepSeekProviderOption?.reasoningEfforts
-      || cliParams.schema[cliReasoningParamKey]?.enum
+      || cliParams?.schema[cliReasoningParamKey]?.enum
       || []
     : cliParams?.schema[cliReasoningParamKey]?.enum ?? [];
   // A cleared value (null) is kept: it means the CLI's own default, not the schema default.
@@ -5686,7 +5690,7 @@ function ChatScreenView({
     ? activeTaskModelTier
     : "medium";
   const childSessionModel = botOverview?.cluster?.modelTiers[childModelTier] || selectedModel;
-  const childSessionProvider = cliParams?.cliType === "deepseek"
+  const childSessionProvider = isProviderCatalogCli
     ? selectedDeepSeekProviderOption?.label || selectedDeepSeekProvider || "默认"
     : "";
   const childSessionReasoningEffort = botOverview?.cluster?.reasoningEfforts[childModelTier] || selectedReasoningEffort;
@@ -5699,12 +5703,19 @@ function ChatScreenView({
   // Without listed models (no catalog, or only the host's "none" placeholder) the model is a plain text box.
   const listedModelOptions = useMemo<ChatComposerModelOption[]>(() => cliModelOptions
     .filter((model) => !isLegacyDefaultOption(model))
-    .map((model) => ({ value: model, label: model })), [cliModelOptions]);
+    .map((model) => {
+      const rich = selectedDeepSeekModelOptions.find((entry) => entry.id === model);
+      return {
+        value: model,
+        label: cliParams?.cliType === "opencode" ? (rich?.label || model) : model,
+        ...(rich?.label && rich.label !== model ? { title: rich.label } : {}),
+      };
+    }), [cliModelOptions, cliParams?.cliType, selectedDeepSeekModelOptions]);
   const modelFreeText = Boolean(cliParams?.schema.model)
     && (deepSeekModelEditable || listedModelOptions.length === 0);
   const visibleModelOptions = modelFreeText ? [] : listedModelOptions;
-  const deepSeekProviderDescription = cliParams?.cliType === "deepseek"
-    ? cliParams.catalogDiagnostic || (cliParams.catalogStatus ? `catalog：${cliParams.catalogStatus}` : "")
+  const deepSeekProviderDescription = isProviderCatalogCli
+    ? cliParams?.catalogDiagnostic || (cliParams?.catalogStatus ? `catalog：${cliParams.catalogStatus}` : "")
     : "";
   const messageContentWidthClass = embedded
     ? `mx-auto w-full max-w-5xl ${mobileLayout ? "space-y-2" : "space-y-3"}`
@@ -6131,11 +6142,11 @@ function ChatScreenView({
           onChatZoomChange={setChatZoomPercent}
           onResetChatZoom={() => setChatZoomPercent(100)}
           mobileLayout={mobileLayout}
-          providerOptions={isMainSession ? deepSeekProviderOptions : []}
+          providerOptions={(isMainSession || cliParams?.cliType === "opencode") ? deepSeekProviderOptions : []}
           selectedProvider={selectedDeepSeekProvider}
           providerDescription={deepSeekProviderDescription}
           providerDisabled={loading || uploadingAttachments || chatMutationsDisabled || modelSaving || readOnly || !cliParams}
-          onProviderChange={cliParams?.cliType === "deepseek" ? (provider) => void handleProviderChange(provider) : undefined}
+          onProviderChange={isProviderCatalogCli ? (provider) => void handleProviderChange(provider) : undefined}
           modelOptions={visibleModelOptions}
           selectedModel={selectedModel}
           modelEditable={modelFreeText}
@@ -6402,11 +6413,11 @@ function ChatScreenView({
             attachmentUploadProgress={attachmentUploadProgress}
             onCancelAttachmentUpload={handleCancelAttachmentUpload}
             placeholder={voiceInputLocked ? "请先结束语音再发送文字，混合输入将在 M2 支持" : composerPlaceholder}
-            providerOptions={isMainSession ? deepSeekProviderOptions : []}
+            providerOptions={(isMainSession || cliParams?.cliType === "opencode") ? deepSeekProviderOptions : []}
             selectedProvider={selectedDeepSeekProvider}
             providerDescription={deepSeekProviderDescription}
             providerDisabled={modelSaving || readOnly || !cliParams}
-            onProviderChange={cliParams?.cliType === "deepseek" ? (provider) => void handleProviderChange(provider) : undefined}
+            onProviderChange={isProviderCatalogCli ? (provider) => void handleProviderChange(provider) : undefined}
             modelOptions={mobileLayout ? [] : visibleModelOptions}
             selectedModel={selectedModel}
             modelEditable={!mobileLayout && modelFreeText}

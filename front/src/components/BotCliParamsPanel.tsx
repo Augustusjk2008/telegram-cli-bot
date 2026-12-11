@@ -239,7 +239,7 @@ export function BotCliParamsPanel({
             加载中...
           </div>
         ) : null}
-        {cliParams?.cliType === "deepseek" ? (
+        {cliParams?.cliType === "deepseek" || cliParams?.cliType === "opencode" ? (
           <div className="space-y-0.5 rounded-md border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-elevated-bg)] px-2.5 py-1.5 text-[11px] leading-4 text-[var(--muted)]">
             <p>Provider、模型和思考深度可在聊天中原子选择。勾选「跳过权限确认」以完全访问运行；未勾选时本地只读，不能修改文件，远程工作区和集群工具仍可使用。</p>
             <p>

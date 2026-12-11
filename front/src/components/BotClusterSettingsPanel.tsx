@@ -273,10 +273,10 @@ export function BotClusterSettingsPanel({ botAlias, client, overview, canManage 
       )}
     >
       <div className="space-y-2.5">
-        {inheritedCliType === "deepseek" ? (
+        {inheritedCliType === "deepseek" || inheritedCliType === "opencode" ? (
           <div className="space-y-0.5 rounded-md border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-elevated-bg)] px-2.5 py-1.5 text-[11px] leading-4 text-[var(--muted)]">
-            {inheritedCliType === "deepseek" ? <p>DeepSeek Harness：集群轮次自动注入 MCP。</p> : null}
-            {inheritedCliType === "deepseek" ? <p>集群档位继承主 Bot 的 Provider：DeepSeek。</p> : null}
+            {inheritedCliType === "deepseek" ? <p>DeepSeek Harness：集群轮次自动注入 MCP。</p> : <p>OpenCode：集群轮次自动通过环境变量注入 MCP。</p>}
+            {inheritedCliType === "deepseek" ? <p>集群档位继承主 Bot 的 Provider：DeepSeek。</p> : <p>集群档位可单独配置或继承主 Bot 的 Provider。</p>}
           </div>
         ) : null}
         {error ? <p role="alert" className="text-xs text-[var(--feedback-error-text-deep)]">{error}</p> : null}

@@ -622,7 +622,19 @@ class RemoteChatConfig:
             })
             _private_write(patch_path, json.dumps(patch, ensure_ascii=False))
             return ["--patch", str(patch_path)]
-        raise ValueError("Remote chat supports codex, codex_server, claude, antigravity or deepseek")
+        if cli_type == "opencode":
+            from bot.opencode_cli import ORBIT_OPENCODE_MCP_FLAG, build_opencode_mcp_server_entry
+
+            mcp_path = self.config_path.with_name("opencode-remote-mcp.json")
+            payload = {
+                SERVER_NAME: build_opencode_mcp_server_entry(
+                    Path(__file__).with_name("mcp_stdio.py"),
+                    self.config_path,
+                )
+            }
+            _private_write(mcp_path, json.dumps(payload, ensure_ascii=False))
+            return [ORBIT_OPENCODE_MCP_FLAG, str(mcp_path)]
+        raise ValueError("Remote chat supports codex, codex_server, claude, antigravity, deepseek or opencode")
 
 
 def prepare_remote_chat(profile: Any, base_url: str = "") -> RemoteChatConfig:

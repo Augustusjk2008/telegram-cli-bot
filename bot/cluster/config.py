@@ -6,7 +6,7 @@ from typing import Any
 BOT_WRITE_POLICIES = {"main_only", "all_agents"}
 AGENT_SESSION_POLICIES = {"persistent", "ephemeral", "fork"}
 MODEL_TIER_KEYS = ("low", "medium", "high", "professional")
-CLUSTER_CLI_TYPES = frozenset({"codex", "codex_server", "claude", "antigravity", "deepseek"})
+CLUSTER_CLI_TYPES = frozenset({"codex", "codex_server", "claude", "antigravity", "deepseek", "opencode"})
 TIER_EDITOR_ENV = "TCB_CLUSTER_TIER_EDITOR"
 TIER_EDITOR_HEADER = "X-TCB-Cluster-Tier-Editor"
 
@@ -82,8 +82,8 @@ class ClusterTierConfig:
             raise ValueError(f"不支持的 cluster tier cli_type: {raw_cli_type} (支持: {supported})")
         cli_type = raw_cli_type
         provider = _string(source.get("provider"))
-        if provider and cli_type and cli_type != "deepseek":
-            raise ValueError("provider 只能用于 DeepSeek cluster tier")
+        if provider and cli_type and cli_type not in {"deepseek", "opencode"}:
+            raise ValueError("provider 只能用于 DeepSeek 或 OpenCode cluster tier")
         return cls(
             cli_type=cli_type,
             cli_path=_string(source.get("cli_path", source.get("cliPath"))),
@@ -304,7 +304,7 @@ def resolve_cluster_execution(
     params = CliParamsConfig.from_dict(profile_params.to_dict() if profile_params is not None else None)
     target_params = params.get_params(cli_type)
     model = _tier_value(tier_config.model) or _tier_value(target_params.get("model"))
-    reasoning_key = "reasoning_effort" if cli_type in {"codex", "codex_server", "deepseek"} else "effort"
+    reasoning_key = "reasoning_effort" if cli_type in {"codex", "codex_server", "deepseek", "opencode"} else "effort"
     reasoning_effort = (
         _tier_value(tier_config.reasoning_effort)
         or _tier_value(target_params.get(reasoning_key))
@@ -314,10 +314,10 @@ def resolve_cluster_execution(
     if cli_type == "deepseek" and reasoning_effort not in {"", "off", "low", "high", "max"}:
         raise ValueError("DeepSeek reasoning_effort 无效")
     configured_provider = _tier_value(tier_config.provider)
-    if configured_provider and cli_type != "deepseek":
-        raise ValueError("provider 只能用于 DeepSeek cluster tier")
-    provider = _tier_value(target_params.get("provider")) if cli_type == "deepseek" else ""
-    if cli_type == "deepseek" and configured_provider:
+    if configured_provider and cli_type not in {"deepseek", "opencode"}:
+        raise ValueError("provider 只能用于 DeepSeek 或 OpenCode cluster tier")
+    provider = _tier_value(target_params.get("provider")) if cli_type in {"deepseek", "opencode"} else ""
+    if cli_type in {"deepseek", "opencode"} and configured_provider:
         provider = configured_provider
         target_params["provider"] = provider
     target_params["model"] = model or None

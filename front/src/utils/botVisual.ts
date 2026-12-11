@@ -17,6 +17,7 @@ const BOT_IDENTITY_COLORS = {
   claude: "var(--identity-claude)",
   antigravity: "var(--identity-antigravity)",
   deepseek: "var(--identity-deepseek)",
+  opencode: "var(--identity-opencode, var(--identity-codex))",
 } as const;
 
 function hashAlias(alias: string) {
@@ -42,6 +43,7 @@ function identityKey(cliType: string | undefined) {
   if (cliType === "claude") return "claude" as const;
   if (cliType === "antigravity") return "antigravity" as const;
   if (cliType === "deepseek") return "deepseek" as const;
+  if (cliType === "opencode") return "opencode" as const;
   if (cliType === "codex_server") return "codexServer" as const;
   return "codex" as const;
 }

@@ -9,7 +9,7 @@ import { cliTypeLabel } from "../utils/cliType";
 import {  isMainBot } from "./botManagerModel";
 import { buildCreateDraft, defaultCliPathForType, type CreateDraft } from "./useBotManager";
 
-const CLI_TYPE_CHOICES: CliType[] = ["codex", "codex_server", "claude", "antigravity", "deepseek"];
+const CLI_TYPE_CHOICES: CliType[] = ["codex", "codex_server", "claude", "antigravity", "deepseek", "opencode"];
 
 type Props = {
   client: WebBotClient;

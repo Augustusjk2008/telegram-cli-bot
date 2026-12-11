@@ -19,6 +19,7 @@ const CLI_LABELS: Record<string, string> = {
   codex_server: "codex server",
   antigravity: "Antigravity CLI",
   deepseek: "DeepSeek Harness",
+  opencode: "OpenCode",
 };
 
 function cliLabel(cliType: string) {
@@ -33,6 +34,7 @@ function targetStatuses(status: ClusterStatus): Array<[string, ClusterMcpTargetS
     ["codex_server", status.mcp.codexServer],
     ["claude", status.mcp.claude],
     ["deepseek", status.mcp.deepseek],
+    ["opencode", status.mcp.opencode],
     ["antigravity", status.mcp.antigravity],
   ];
   const active = legacy.find(([cliType]) => cliType === status.mcp.activeCliType);
@@ -140,6 +142,7 @@ export function ClusterSetupPanel({ botAlias, client, canManage = true }: Props)
                   {target.installCommand?.length ? <pre className="mt-2 overflow-x-auto rounded-md bg-[var(--surface-strong)] px-2 py-1.5 text-[11px] leading-4">安装：{commandText(target.installCommand)}</pre> : null}
                   {target.verifyCommand?.length ? <pre className="mt-2 overflow-x-auto rounded-md bg-[var(--surface-strong)] px-2 py-1.5 text-[11px] leading-4">验证：{commandText(target.verifyCommand)}</pre> : null}
                   {target.deepseekPatchPath ? <p className="mt-1 break-all text-xs text-[var(--muted)]">DeepSeek patch：{target.deepseekPatchPath}</p> : null}
+                  {target.opencodeMcpPath ? <p className="mt-1 break-all text-xs text-[var(--muted)]">OpenCode MCP：{target.opencodeMcpPath}</p> : null}
                 </div>
               ))}
             </div>

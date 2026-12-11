@@ -883,6 +883,8 @@ def create_stream_trace_state(provider: str) -> dict[str, Any]:
         "antigravity_terminal_seen": False,
         "deepseek_pending_text": [],
         "deepseek_pending_text_step": None,
+        "opencode_pending_text": [],
+        "opencode_step": 0,
         "claude_parser_state": _new_claude_parser_state(),
     }
 
@@ -1144,6 +1146,145 @@ def _consume_live_deepseek_line(item: dict[str, Any], state: dict[str, Any]) -> 
     return []
 
 
+def _flush_opencode_pending_text(state: dict[str, Any]) -> list[dict[str, Any]]:
+    pending = state.get("opencode_pending_text")
+    state["opencode_pending_text"] = []
+    if not isinstance(pending, list):
+        return []
+    return [event for event in pending if isinstance(event, dict)]
+
+
+def _sanitize_opencode_part_payload(item: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+    part = item.get("part") if isinstance(item.get("part"), dict) else {}
+    clean_part = dict(part)
+    meta = clean_part.get("metadata")
+    if isinstance(meta, dict) and "reasoningEncryptedContent" in meta:
+        clean_meta = {k: v for k, v in meta.items() if k != "reasoningEncryptedContent"}
+        clean_part["metadata"] = clean_meta
+    return {
+        "step": int(state.get("opencode_step") or 0),
+        "type": str(item.get("type") or ""),
+        "part_id": str(clean_part.get("id") or clean_part.get("partID") or ""),
+        "part": clean_part,
+    }
+
+
+def _consume_live_opencode_line(item: dict[str, Any], state: dict[str, Any]) -> list[dict[str, Any]]:
+    event_type = str(item.get("type") or "").strip()
+    part = item.get("part") if isinstance(item.get("part"), dict) else {}
+
+    if event_type == "step_start":
+        flushed = _flush_opencode_pending_text(state)
+        state["opencode_step"] = int(state.get("opencode_step") or 0) + 1
+        return flushed
+
+    if event_type == "reasoning":
+        raw_text = part.get("text") if isinstance(part.get("text"), str) else item.get("text")
+        text = raw_text.strip() if isinstance(raw_text, str) else ""
+        if not text:
+            return []
+        return [
+            _trace_event(
+                "reasoning",
+                raw_type="opencode_reasoning",
+                summary=text,
+                payload=_sanitize_opencode_part_payload(item, state),
+            )
+        ]
+
+    if event_type == "text":
+        raw_text = part.get("text") if isinstance(part.get("text"), str) else item.get("text")
+        text = raw_text.strip() if isinstance(raw_text, str) else ""
+        if not text:
+            return []
+        pending = state.setdefault("opencode_pending_text", [])
+        if isinstance(pending, list):
+            pending.append(
+                _trace_event(
+                    "commentary",
+                    raw_type="opencode_text",
+                    summary=text,
+                    payload=_sanitize_opencode_part_payload(item, state),
+                )
+            )
+        return []
+
+    if event_type == "tool_use":
+        flushed = _flush_opencode_pending_text(state)
+        tool_name = _stringify_value(part.get("tool") or part.get("name")) or "tool"
+        call_id = _stringify_value(part.get("id") or part.get("callID") or part.get("partID"))
+        tool_state = part.get("state") if isinstance(part.get("state"), dict) else {}
+        tool_input = tool_state.get("input")
+        status = _stringify_value(tool_state.get("status")).lower()
+        title = _stringify_value(tool_state.get("title")) or tool_name
+
+        events = flushed + [
+            _trace_event(
+                "tool_call",
+                raw_type="opencode_tool_call",
+                title=tool_name,
+                tool_name=tool_name,
+                call_id=call_id,
+                summary=_summarize_tool_payload(tool_name, tool_input),
+                payload=_bounded_antigravity_payload({
+                    "tool": tool_name,
+                    "title": title,
+                    "call_id": call_id,
+                    "input": tool_input,
+                    "status": status,
+                }),
+            )
+        ]
+        if status in {"completed", "error", "failed"} or "output" in tool_state or "error" in tool_state:
+            raw_out = tool_state.get("output") if "output" in tool_state else tool_state.get("error")
+            events.append(
+                _trace_event(
+                    "tool_result",
+                    raw_type="opencode_tool_result",
+                    call_id=call_id,
+                    summary=_stringify_value(raw_out)[:8_000] or title or "工具调用已返回",
+                    payload=_bounded_antigravity_payload({
+                        "tool": tool_name,
+                        "title": title,
+                        "status": status,
+                        "output": tool_state.get("output"),
+                        "error": tool_state.get("error"),
+                    }),
+                )
+            )
+        return events
+
+    if event_type == "step_finish":
+        reason = _stringify_value(part.get("reason")).lower()
+        if reason in {"stop", "end_turn", "completed", "length", "max_tokens"}:
+            state["opencode_pending_text"] = []
+            return []
+        if reason == "tool-calls":
+            return _flush_opencode_pending_text(state)
+        return []
+
+    if event_type == "error":
+        flushed = _flush_opencode_pending_text(state)
+        err_obj = item.get("error")
+        err_msg = ""
+        if isinstance(err_obj, dict):
+            err_msg = _stringify_value(err_obj.get("message") or err_obj.get("type"))
+        elif isinstance(err_obj, str):
+            err_msg = err_obj.strip()
+        if not err_msg:
+            err_msg = _stringify_value(item.get("message")) or "OpenCode 执行失败"
+        return flushed + [
+            _trace_event(
+                "error",
+                raw_type="opencode_error",
+                summary=err_msg,
+                payload=_bounded_antigravity_payload(item),
+            )
+        ]
+
+    return []
+
+
 def _bounded_antigravity_payload(value: Any, *, limit: int = 8_000) -> Any:
     serialized = _safe_json_dumps(value)
     if len(serialized) <= limit:
@@ -1289,6 +1430,8 @@ def consume_stream_trace_event(
         candidate_events = _consume_live_antigravity_line(item, state)
     elif provider == "deepseek":
         candidate_events = _consume_live_deepseek_line(item, state)
+    elif provider == "opencode":
+        candidate_events = _consume_live_opencode_line(item, state)
     else:
         candidate_events = []
 
@@ -1297,6 +1440,9 @@ def consume_stream_trace_event(
         if provider == "deepseek":
             payload = event.get("payload") or {}
             event_key += (str(payload.get("turn", "")), str(payload.get("step", "")))
+        elif provider == "opencode":
+            payload = event.get("payload") or {}
+            event_key += (str(payload.get("step", "")), str(payload.get("part_id", "")))
         if event_key in state["seen"]:
             continue
         state["seen"].add(event_key)

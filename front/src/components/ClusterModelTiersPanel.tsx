@@ -36,6 +36,7 @@ const CLI_OPTIONS: Array<{ value: CliType; label: string }> = [
   { value: "claude", label: "Claude" },
   { value: "antigravity", label: "Antigravity" },
   { value: "deepseek", label: "DeepSeek Harness" },
+  { value: "opencode", label: "OpenCode" },
 ];
 
 const EMPTY_TIER_CONFIG: ClusterTierConfig = {
@@ -59,7 +60,7 @@ function paramsForTier(
 }
 
 function modelOptionsForTier(config: ClusterTierConfig, params: CliParamsPayload | undefined, fallback: string[]) {
-  if (params?.cliType === "deepseek") {
+  if (params?.cliType === "deepseek" || params?.cliType === "opencode") {
     const providerId = config.provider || params.selectedProvider || String(params.params.provider || "");
     const providerModels = params.modelOptionsByProvider?.[providerId] || [];
     if (providerModels.length) return providerModels.map((model) => model.id);
@@ -73,7 +74,7 @@ function reasoningOptionsForTier(
   fallback: string[] | ((model: string) => string[]),
 ) {
   if (!params) return typeof fallback === "function" ? fallback(config.model) : fallback;
-  if (params.cliType === "deepseek") {
+  if (params.cliType === "deepseek" || params.cliType === "opencode") {
     const providerId = config.provider || params.selectedProvider || String(params.params.provider || "");
     const model = params.modelOptionsByProvider?.[providerId]?.find((item) => item.id === config.model);
     if (model?.reasoningEfforts?.length) return model.reasoningEfforts;
@@ -138,7 +139,7 @@ export function ClusterModelTiersPanel({
           const params = paramsForTier(config, String(inheritedCliType || "codex"), cliParamsByType);
           const models = uniqueOptions(modelOptionsForTier(config, params, modelOptions));
           const efforts = uniqueOptions(reasoningOptionsForTier(config, params, reasoningOptions));
-          const providerOptions = params?.cliType === "deepseek" ? params.providerOptions || [] : [];
+          const providerOptions = params?.cliType === "deepseek" || params?.cliType === "opencode" ? params.providerOptions || [] : [];
           const providerId = config.provider || params?.selectedProvider || String(params?.params.provider || "");
           const unavailableModel = Boolean(config.model && !models.includes(config.model));
           const unavailableEffort = Boolean(config.reasoningEffort && !efforts.includes(config.reasoningEffort));

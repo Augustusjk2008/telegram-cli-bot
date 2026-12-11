@@ -20,6 +20,7 @@ from bot.cli_params import (
     deepseek_permission_mode,
     get_cli_output_limits,
 )
+from bot.opencode_cli import apply_opencode_runtime_env
 from bot.platform.executables import build_executable_invocation
 from bot.platform.executables import resolve_cli_executable as _resolve_cli_executable
 
@@ -239,6 +240,199 @@ class DeepSeekJsonStreamParser:
             provider=self.provider,
             terminal_usage_complete=usage_complete,
         )
+
+
+class OpenCodeJsonStreamParser:
+    """Parse `opencode run --standalone --format json --thinking` JSONL event stream."""
+
+    def __init__(self, *, raw_tail_max_bytes: int, final_text_max_bytes: int) -> None:
+        self._raw_tail = _BoundedText(raw_tail_max_bytes)
+        self._current_step_text = _BoundedText(final_text_max_bytes)
+        self._latest_nonempty_step_text = _BoundedText(final_text_max_bytes)
+        self._errors = _BoundedText(raw_tail_max_bytes)
+        self._step_index = 0
+        self._step_usage: dict[str, dict[str, int]] = {}
+        self._max_step_context_tokens = 0
+        self._reported_cost_usd = 0.0
+        self._has_reported_cost = False
+        self.model: Optional[str] = None
+        self.provider: Optional[str] = None
+        self.session_id: Optional[str] = None
+        self.terminal_status: Optional[str] = None
+        self.total_bytes = 0
+
+    def consume_line(self, line: str, *, parsed_event: Dict[str, Any] | None = None) -> Dict[str, Optional[str]]:
+        value = str(line or "")
+        self.total_bytes += len(value.encode("utf-8", errors="replace"))
+        self._raw_tail.append(value)
+        parsed: Dict[str, Optional[str]] = {
+            "session_id": None,
+            "completed_text": None,
+            "delta_text": None,
+            "error_text": None,
+        }
+        stripped = value.strip()
+        if not stripped:
+            return parsed
+        if parsed_event is None:
+            try:
+                event = json.loads(stripped)
+            except (json.JSONDecodeError, RecursionError):
+                self._errors.append("OpenCode 输出了无效 JSON", separator="\n")
+                return parsed
+        else:
+            event = parsed_event
+        if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+            self._errors.append("OpenCode 事件缺少有效 type", separator="\n")
+            return parsed
+
+        kind = event["type"].strip()
+        part = event.get("part") if isinstance(event.get("part"), dict) else {}
+
+        raw_sid = event.get("sessionID") or part.get("sessionID") or event.get("session_id")
+        if isinstance(raw_sid, str) and raw_sid.strip():
+            sid = raw_sid.strip()
+            if self.session_id is None:
+                self.session_id = sid
+                parsed["session_id"] = sid
+
+        if kind == "step_start":
+            self._step_index += 1
+            self._current_step_text.replace("")
+        elif kind == "text":
+            text_val = part.get("text") if isinstance(part.get("text"), str) else event.get("text")
+            if isinstance(text_val, str) and text_val:
+                self._current_step_text.append(text_val, separator="")
+                if self._current_step_text.text.strip():
+                    self._latest_nonempty_step_text.replace(self._current_step_text.text)
+                parsed["delta_text"] = text_val
+        elif kind == "step_finish":
+            self._record_step_finish(part)
+            reason = str(part.get("reason") or "").strip().lower()
+            if reason in {"stop", "end_turn", "completed", "length", "max_tokens"}:
+                self.terminal_status = "completed"
+                if self.preview_text:
+                    parsed["completed_text"] = self.preview_text
+            elif reason in {"error", "failed"}:
+                self.terminal_status = "error"
+                err_msg = _extract_codex_error_text(part) or "OpenCode 步骤执行失败"
+                self._errors.append(err_msg, separator="\n")
+                parsed["error_text"] = err_msg
+        elif kind == "error":
+            self.terminal_status = "error"
+            err_msg = _extract_codex_error_text(event) or "OpenCode 执行失败"
+            self._errors.append(err_msg, separator="\n")
+            parsed["error_text"] = err_msg
+        return parsed
+
+    def _record_step_finish(self, part: Dict[str, Any]) -> None:
+        step_key = str(part.get("id") or f"step_{self._step_index}")
+        raw_cost = part.get("cost")
+        if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool) and math.isfinite(raw_cost) and raw_cost >= 0:
+            self._has_reported_cost = True
+            self._reported_cost_usd += float(raw_cost)
+
+        tokens = part.get("tokens")
+        if not isinstance(tokens, dict):
+            return
+        cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+        try:
+            inp = max(0, int(tokens.get("input", 0) or 0))
+            out = max(0, int(tokens.get("output", 0) or 0))
+            reasoning = max(0, int(tokens.get("reasoning", 0) or 0))
+            c_read = max(0, int(cache.get("read", 0) or 0))
+            c_write = max(0, int(cache.get("write", 0) or 0))
+        except (TypeError, ValueError):
+            return
+
+        step_total = inp + out + c_read + c_write
+        self._max_step_context_tokens = max(self._max_step_context_tokens, step_total)
+        self._step_usage[step_key] = {
+            "input_tokens": inp,
+            "output_tokens": out,
+            "reasoning_tokens": reasoning,
+            "cache_read_input_tokens": c_read,
+            "cache_creation_input_tokens": c_write,
+            "total_tokens": step_total,
+        }
+
+    @property
+    def terminal_usage(self) -> Optional[Dict[str, Any]]:
+        rows = list(self._step_usage.values())
+        if not rows:
+            return None
+        summed = {
+            key: sum(row.get(key, 0) for row in rows)
+            for key in (
+                "input_tokens",
+                "output_tokens",
+                "reasoning_tokens",
+                "cache_read_input_tokens",
+                "cache_creation_input_tokens",
+                "total_tokens",
+            )
+        }
+        if self._max_step_context_tokens > 0:
+            summed["context_occupancy_tokens"] = self._max_step_context_tokens
+        return summed
+
+    @property
+    def preview_text(self) -> Optional[str]:
+        current = self._current_step_text.text.strip()
+        if current:
+            return current
+        latest = self._latest_nonempty_step_text.text.strip()
+        return latest or None
+
+    def result(self) -> CliStreamParseResult:
+        error = self._errors.text.strip()
+        if not error:
+            if not self.session_id:
+                error = "OpenCode 未返回会话 ID"
+            elif self.terminal_status != "completed":
+                error = "OpenCode 未返回成功结束状态"
+        text = self.preview_text or "(无输出)"
+        if self._latest_nonempty_step_text.truncated or self._current_step_text.truncated:
+            text = f"[回复前部已截断]\n{text}"
+        reported_cost = (
+            {
+                "models": [self.model] if self.model else [],
+                "total": round(self._reported_cost_usd, 6),
+                "currency": "USD",
+            }
+            if self._has_reported_cost and self._reported_cost_usd > 0
+            else None
+        )
+        return CliStreamParseResult(
+            final_text=text,
+            session_id=self.session_id,
+            error_text=error or None,
+            raw_tail=self._raw_tail.text,
+            total_bytes=self.total_bytes,
+            truncated=any(
+                buf.truncated
+                for buf in (self._raw_tail, self._current_step_text, self._latest_nonempty_step_text, self._errors)
+            ),
+            terminal_usage=self.terminal_usage,
+            terminal_status="failed" if error else self.terminal_status,
+            terminal_error=error or None,
+            model=self.model,
+            provider=self.provider,
+            terminal_usage_complete=self.terminal_usage is not None,
+            reported_cost=reported_cost,
+        )
+
+
+def parse_opencode_json_output(raw_output: str) -> CliStreamParseResult:
+    limits = get_cli_output_limits()
+    output_size = max(limits.final_text_max_bytes, len(str(raw_output or "").encode("utf-8", errors="replace")) + 1024)
+    parser = OpenCodeJsonStreamParser(
+        raw_tail_max_bytes=limits.raw_tail_max_bytes,
+        final_text_max_bytes=output_size,
+    )
+    for line in str(raw_output or "").splitlines(keepends=True):
+        parser.consume_line(line)
+    return parser.result()
 
 
 def _parse_terminal_usage(
@@ -1007,6 +1201,8 @@ def build_cli_command(
             env["CLAUDE_CODE_DISABLE_PROMPTS"] = "1"
     elif kind == "deepseek":
         env["DSH_PERMISSION_MODE"] = deepseek_permission_mode(params_config.get_params("deepseek"))
+    elif kind == "opencode":
+        apply_opencode_runtime_env(env, params_config.get_params("opencode"), resolved_cli=resolved_cli)
     return cmd, use_stdin
 
 

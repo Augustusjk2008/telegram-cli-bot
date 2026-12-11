@@ -520,6 +520,7 @@ class UserSession:
     claude_session_id: Optional[str] = None
     antigravity_conversation_id: Optional[str] = None
     deepseek_session_id: Optional[str] = None
+    opencode_session_id: Optional[str] = None
     claude_session_initialized: bool = False
     process: Optional[subprocess.Popen] = None
     is_processing: bool = False
@@ -710,6 +711,7 @@ class UserSession:
             self.claude_session_id = None
             self.antigravity_conversation_id = None
             self.deepseek_session_id = None
+            self.opencode_session_id = None
             self.claude_session_initialized = False
             self.active_conversation_id = None
             self._cluster_prompt_state = None

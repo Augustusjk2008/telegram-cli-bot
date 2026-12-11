@@ -24,6 +24,7 @@ from bot.cli_params import (
     get_default_params,
     normalize_deepseek_selection,
     normalize_deepseek_value,
+    normalize_opencode_selection,
 )
 from bot.cluster import ClusterToolError
 from bot.cluster.config import ClusterTierConfig, normalize_bot_cluster_config, with_cluster_tier
@@ -863,6 +864,61 @@ class MultiBotManager:
                 "params": dict(profile.cli_params.get_params("deepseek")),
                 "provider_changed": provider_changed,
                 "session_invalidated": session_invalidated,
+            }
+
+    async def update_opencode_selection(
+        self,
+        alias: str,
+        provider: Any,
+        model: Any,
+        reasoning_effort: Any,
+        *,
+        default_models_by_provider: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Persist an OpenCode V2 provider/model/effort selection atomically.
+
+        OpenCode sessions allow switching provider and model across turns without
+        invalidating `opencode_session_id`.
+        """
+        normalized_alias = str(alias or "").strip().lower()
+        requested = normalize_opencode_selection(provider, model, reasoning_effort)
+        if requested["reasoning_effort"] is not None:
+            from bot.cli_params import coerce_param_value
+
+            requested["reasoning_effort"] = coerce_param_value(
+                "opencode",
+                "reasoning_effort",
+                requested["reasoning_effort"],
+            )
+
+        async with self._lock:
+            profile = self._get_profile_for_update(normalized_alias)
+            current_params = profile.cli_params.get_params("opencode")
+            current = normalize_opencode_selection(
+                provider=current_params.get("provider"),
+                model=current_params.get("model"),
+                reasoning_effort=current_params.get("reasoning_effort"),
+            )
+            selected_provider = requested["provider"]
+            if (
+                selected_provider != current["provider"]
+                and requested["model"] is None
+                and default_models_by_provider
+            ):
+                requested["model"] = normalize_opencode_selection(
+                    model=default_models_by_provider.get(selected_provider or "")
+                )["model"]
+
+            profile.cli_params.opencode.update(requested)
+            if normalized_alias == self.main_profile.alias:
+                self._persist_main_profile()
+            else:
+                self._save_profiles()
+
+            return {
+                "params": dict(profile.cli_params.get_params("opencode")),
+                "provider_changed": False,
+                "session_invalidated": False,
             }
 
     async def reset_bot_cli_params(self, alias: str, cli_type: Optional[str] = None) -> None:

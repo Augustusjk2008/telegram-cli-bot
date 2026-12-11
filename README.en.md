@@ -9,7 +9,7 @@
 <h1 align="center">Orbit Safe Claw</h1>
 
 <p align="center">
-  <strong>A self-hosted, multi-workspace AI development console for controlling Codex, Claude, Antigravity, and DeepSeek Harness from your browser.</strong>
+  <strong>A self-hosted, multi-workspace AI development console for controlling Codex, Claude, Antigravity, DeepSeek Harness, and OpenCode from your browser.</strong>
 </p>
 
 <p align="center">

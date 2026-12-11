@@ -45,6 +45,8 @@ def restore_conversation_binding(profile: BotProfile, session: UserSession, conv
             if meta["deepseek_provider"] != selected_provider:
                 native_id = None
         session.deepseek_session_id = native_id
+    elif provider == "opencode":
+        session.opencode_session_id = native_id
 
 
 class StreamingPersistenceBuffer:
@@ -883,7 +885,7 @@ class ChatHistoryService:
             conversation_id = str(context.get("conversation_id") or "")
             if conversation_id:
                 conversation = None
-                if session.web_session_id or cli_data_provider(profile.cli_type) == "deepseek":
+                if session.web_session_id or cli_data_provider(profile.cli_type) in {"deepseek", "opencode"}:
                     conversation = self.store.get_conversation(conversation_id)
                 with session._lock:
                     session.active_conversation_id = conversation_id
@@ -1095,6 +1097,7 @@ class ChatHistoryService:
                 "claude_session_id": session.claude_session_id,
                 "antigravity_conversation_id": session.antigravity_conversation_id,
                 "deepseek_session_id": getattr(session, "deepseek_session_id", None),
+                "opencode_session_id": getattr(session, "opencode_session_id", None),
                 "claude_session_initialized": session.claude_session_initialized,
             },
             "active_conversation_id": _active_conversation_id(session),

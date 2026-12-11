@@ -29,7 +29,7 @@ from bot.web import trace_body_policy, trace_previews
 from bot.web.diagnostics import diag_log_slow
 
 LOCAL_HISTORY_BACKEND = "local_v1"
-CLI_HISTORY_PROVIDERS = ("", "codex", "codex_server", "claude", "antigravity", "deepseek")
+CLI_HISTORY_PROVIDERS = ("", "codex", "codex_server", "claude", "antigravity", "deepseek", "opencode")
 PROCESS_TRACE_RAW_TYPES = {"file.edited", "file.watcher.updated"}
 _CHAT_ATTACHMENT_LINE_RE = re.compile(r"^(?:Attachment path:|附件路径为[:：])\s*(.+?)\s*$")
 _PLAN_WRAPPER_TAG_RE = re.compile(r"</?proposed_plan>", re.IGNORECASE)

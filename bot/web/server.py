@@ -306,6 +306,7 @@ from .api_service import (
     get_chat_attachment_image,
     update_cli_params,
     update_deepseek_selection,
+    update_opencode_selection,
     update_cluster_config,
     update_bot_cli,
     update_bot_execution_config,
@@ -4022,11 +4023,13 @@ class WebApiServer:
         selection = body.get("selection")
         scope = await self._chat_request_scope(request, alias, auth, body) if "session_id" in request.match_info else {}
         target = scope.get("target")
-        if isinstance(selection, dict) and str(body.get("cli_type") or "").strip().lower() == "deepseek":
+        req_cli_type = str(body.get("cli_type") or "").strip().lower()
+        if isinstance(selection, dict) and req_cli_type in {"deepseek", "opencode"}:
             selection_agent_id = selection.get("agent_id", selection.get("agentId"))
             if target and selection_agent_id not in (None, "", "main"):
                 raise WebApiError(400, "invalid_agent_id", "独立 Agent 仅支持 main")
-            data = await update_deepseek_selection(
+            updater = update_opencode_selection if req_cli_type == "opencode" else update_deepseek_selection
+            data = await updater(
                 self.manager,
                 alias=alias,
                 user_id=self._chat_user_id(auth),

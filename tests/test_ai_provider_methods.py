@@ -116,7 +116,7 @@ def test_enabling_cli_translation_requires_a_runnable_cli(monkeypatch, tmp_path)
 def test_translation_settings_describe_every_cli_without_host_controlled_parameters():
     options = TranslationConfig().to_public_dict()["cli_options"]
 
-    assert set(options) == {"codex", "codex_server", "claude", "antigravity", "deepseek"}
+    assert set(options) == {"codex", "codex_server", "claude", "antigravity", "deepseek", "opencode"}
     for option in options.values():
         assert not {"session_id", "stream_json", "json_output"} & set(option["schema"])
         assert set(option["schema"]) <= set(option["params"])

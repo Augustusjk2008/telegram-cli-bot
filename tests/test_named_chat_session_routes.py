@@ -133,9 +133,9 @@ async def test_local_catalog_pins_only_the_selected_tool_and_trusted_custom_path
     profile.cli_type = "codex"
     profile.cli_path = str(tmp_path / "private-codex")
     profile.cluster = replace(profile.cluster, enabled=True)
-    commands = {"codex": "codex", "codex_server": "codex", "claude": "claude", "antigravity": "agy", "deepseek": "dsh"}
+    commands = {"codex": "codex", "codex_server": "codex", "claude": "claude", "antigravity": "agy", "deepseek": "dsh", "opencode": "opencode"}
     monkeypatch.setattr(config, "default_cli_path", commands.__getitem__)
-    available = {profile.cli_path, "claude", "agy", "dsh"}
+    available = {profile.cli_path, "claude", "agy", "dsh", "opencode"}
     monkeypatch.setattr(chat_targets, "resolve_cli_executable", lambda command, _: command if command in available else None)
     catalog = await data(api, "GET", SESSIONS, token="reader")
     assert catalog["cli_options"] == [{"cli_type": kind, "available": True} for kind in commands]

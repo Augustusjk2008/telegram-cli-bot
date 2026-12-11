@@ -203,6 +203,7 @@ def _snapshot_rank(data: dict[str, Any] | None) -> tuple[int, int, int, str]:
         + int(bool(snapshot.get("claude_session_id")))
         + int(bool(snapshot.get("antigravity_conversation_id")))
         + int(bool(snapshot.get("deepseek_session_id")))
+        + int(bool(snapshot.get("opencode_session_id")))
     )
     session_epoch = max(0, int(snapshot.get("session_epoch", 0) or 0))
     last_activity = str(snapshot.get("last_activity") or "")
@@ -277,6 +278,8 @@ def _merge_session_snapshots(source: dict[str, Any] | None, target: dict[str, An
         merged.pop("claude_session_id", None)
     if not merged.get("antigravity_conversation_id"):
         merged.pop("antigravity_conversation_id", None)
+    if not merged.get("opencode_session_id"):
+        merged.pop("opencode_session_id", None)
     merged.pop("kimi_session_id", None)
     if not merged.get("active_conversation_id"):
         merged.pop("active_conversation_id", None)
@@ -469,6 +472,7 @@ def migrate_local_history_snapshot(data: dict[str, Any] | None, *, default_worki
     next_data["claude_session_id"] = None
     next_data["antigravity_conversation_id"] = None
     next_data["deepseek_session_id"] = None
+    next_data["opencode_session_id"] = None
     next_data.pop("kimi_session_id", None)
     next_data["claude_session_initialized"] = False
     next_data.pop("running_user_text", None)
@@ -501,6 +505,7 @@ def save_session(
     agent_id: str = "main",
     antigravity_conversation_id: Optional[str] = None,
     deepseek_session_id: Optional[str] = None,
+    opencode_session_id: Optional[str] = None,
     web_session_id: str = "",
     web_session_title: str = "",
     bot_alias: str = "",
@@ -531,6 +536,8 @@ def save_session(
         session_data["antigravity_conversation_id"] = antigravity_conversation_id
     if deepseek_session_id:
         session_data["deepseek_session_id"] = deepseek_session_id
+    if opencode_session_id:
+        session_data["opencode_session_id"] = opencode_session_id
     if isinstance(working_dir, str) and working_dir:
         session_data["working_dir"] = working_dir
     if isinstance(browse_dir, str) and browse_dir:

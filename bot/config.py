@@ -200,7 +200,14 @@ def _effective_frontend_base_path(name: str, web_base_path: str) -> str:
 DEFAULT_APP_UPDATE_REPOSITORY = "https://github.com/Augustusjk2008/telegram-cli-bot"
 
 # ============ 常量定义 ============
-CLI_COMMANDS = {"codex": "codex", "codex_server": "codex", "claude": "claude", "antigravity": "agy", "deepseek": "dsh"}
+CLI_COMMANDS = {
+    "codex": "codex",
+    "codex_server": "codex",
+    "claude": "claude",
+    "antigravity": "agy",
+    "deepseek": "dsh",
+    "opencode": "opencode",
+}
 SUPPORTED_CLI_TYPES = set(CLI_COMMANDS)
 CLI_ENV_EXCLUDED_NAMES = frozenset({
     "ANTHROPIC_API_KEY",

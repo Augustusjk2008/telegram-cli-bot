@@ -54,7 +54,7 @@ _HOST_CONTROLLED_CLI_PARAMS = ("session_id", "stream_json", "json_output")
 def _cli_model_options(cli_type: str) -> list[str]:
     """Model choices for the settings form, from the same table the chat model picker uses."""
     table = app_config.CLI_MODEL_OPTIONS
-    if cli_type in {"antigravity", "deepseek"} and not isinstance(table, Mapping):
+    if cli_type in {"antigravity", "deepseek", "opencode"} and not isinstance(table, Mapping):
         # A legacy flat list only describes Codex and Claude models.
         options = None
     else:

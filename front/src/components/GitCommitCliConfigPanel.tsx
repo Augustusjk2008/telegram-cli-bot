@@ -336,6 +336,7 @@ export function GitCommitCliConfigPanel({
                     <option value="codex">codex</option>
                     <option value="codex_server">codex server</option>
                     <option value="claude">claude</option>
+                    <option value="opencode">OpenCode</option>
                     {cliTypeDraft === "deepseek" ? <option value="deepseek" disabled>DeepSeek Harness（暂不支持）</option> : null}
                   </select>
                 </label>

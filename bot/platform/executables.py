@@ -7,6 +7,15 @@ from typing import Optional
 
 
 _WINDOWS_DSH_CLI_RELATIVE = os.path.join("resources", "runtime", "cli", "bin", "dsh.cmd")
+_WINDOWS_OPENCODE_CLI_RELATIVE = os.path.join("resources", "opencode-cli.exe")
+_BARE_OPENCODE_NAMES = frozenset({
+    "opencode",
+    "opencode.exe",
+    "opencode.cmd",
+    "opencode.bat",
+    "opencode-cli",
+    "opencode-cli.exe",
+})
 
 
 def resolve_cli_executable(cli_path: str, working_dir: Optional[str] = None) -> Optional[str]:
@@ -34,19 +43,35 @@ def resolve_cli_executable(cli_path: str, working_dir: Optional[str] = None) -> 
             if found:
                 return found
 
-    found = shutil.which(path)
+    is_bare_opencode = not any(sep in path for sep in ("/", "\\")) and path.lower() in _BARE_OPENCODE_NAMES
+
+    def _accept(candidate: Optional[str]) -> Optional[str]:
+        if not candidate:
+            return None
+        if is_bare_opencode:
+            from bot.opencode_cli import is_usable_opencode_v2_candidate
+
+            return candidate if is_usable_opencode_v2_candidate(candidate) else None
+        return candidate
+
+    found = _accept(shutil.which(path))
     if found:
         return found
 
     if os.name != "nt" and not any(sep in path for sep in ("/", "\\")):
         for bin_dir in _iter_posix_user_bin_dirs():
-            found = _existing_file(os.path.join(bin_dir, path))
+            found = _accept(_existing_file(os.path.join(bin_dir, path)))
             if found:
                 return found
+        if is_bare_opencode:
+            for candidate in _iter_posix_opencode_candidates():
+                found = _accept(_existing_file(candidate))
+                if found:
+                    return found
 
     if os.name == "nt" and not os.path.splitext(path)[1]:
         for ext in (".cmd", ".bat", ".exe", ".com"):
-            found = shutil.which(path + ext)
+            found = _accept(shutil.which(path + ext))
             if found:
                 return found
 
@@ -69,7 +94,7 @@ def resolve_cli_executable(cli_path: str, working_dir: Optional[str] = None) -> 
 
         for npm_dir in npm_dirs:
             for name in names:
-                found = _existing_file(os.path.join(npm_dir, name))
+                found = _accept(_existing_file(os.path.join(npm_dir, name)))
                 if found:
                     return found
 
@@ -83,6 +108,12 @@ def resolve_cli_executable(cli_path: str, working_dir: Optional[str] = None) -> 
         if path.lower() == "dsh":
             for candidate in _iter_windows_dsh_candidates():
                 found = _existing_file(candidate)
+                if found:
+                    return found
+
+        if is_bare_opencode:
+            for candidate in _iter_windows_opencode_candidates():
+                found = _accept(_existing_file(candidate))
                 if found:
                     return found
 
@@ -191,6 +222,86 @@ def _iter_windows_dsh_candidates() -> list[str]:
                     continue
 
     candidates = [os.path.join(root, _WINDOWS_DSH_CLI_RELATIVE) for root in roots if root]
+    seen: set[str] = set()
+    return [item for item in candidates if not (item.casefold() in seen or seen.add(item.casefold()))]
+
+
+def _iter_posix_opencode_candidates() -> list[str]:
+    candidates: list[str] = []
+    home = os.path.expanduser("~")
+    if home and home != "~":
+        candidates.extend([
+            os.path.join(home, ".opencode", "bin", "opencode"),
+            os.path.join(home, ".cache", "opencode", "bin", "opencode"),
+        ])
+    candidates.extend([
+        "/Applications/OpenCode.app/Contents/Resources/opencode-cli",
+        "/Applications/OpenCode.app/Contents/MacOS/opencode-cli",
+    ])
+    return candidates
+
+
+def _iter_windows_opencode_candidates() -> list[str]:
+    """Return user/Desktop-installed OpenCode V2 executables on Windows."""
+    candidates: list[str] = []
+    userprofile = os.environ.get("USERPROFILE", "").strip()
+    if userprofile:
+        candidates.extend([
+            os.path.join(userprofile, ".opencode", "bin", "opencode.exe"),
+            os.path.join(userprofile, ".cache", "opencode", "bin", "opencode.exe"),
+            os.path.join(userprofile, ".bun", "bin", "opencode.exe"),
+        ])
+
+    roots: list[str] = []
+    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app_data:
+        for folder in ("ai.opencode.desktop", "OpenCode"):
+            roots.append(os.path.join(local_app_data, "Programs", folder))
+            roots.append(os.path.join(local_app_data, folder))
+    program_files = os.environ.get("ProgramFiles", "").strip()
+    if program_files:
+        for folder in ("ai.opencode.desktop", "OpenCode"):
+            roots.append(os.path.join(program_files, folder))
+
+    try:
+        import winreg
+    except ImportError:
+        winreg = None
+
+    if winreg is not None:
+        registry_paths = (
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+            r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        )
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            for registry_path in registry_paths:
+                try:
+                    with winreg.OpenKey(hive, registry_path) as uninstall_key:
+                        index = 0
+                        while True:
+                            try:
+                                subkey_name = winreg.EnumKey(uninstall_key, index)
+                            except OSError:
+                                break
+                            index += 1
+                            try:
+                                with winreg.OpenKey(uninstall_key, subkey_name) as entry:
+                                    display_name = str(winreg.QueryValueEx(entry, "DisplayName")[0] or "")
+                                    install_location = str(
+                                        winreg.QueryValueEx(entry, "InstallLocation")[0] or ""
+                                    ).strip().strip('"')
+                            except OSError:
+                                continue
+                            if install_location and "opencode" in display_name.lower():
+                                roots.append(install_location)
+                except OSError:
+                    continue
+
+    for root in roots:
+        if root:
+            candidates.append(os.path.join(root, _WINDOWS_OPENCODE_CLI_RELATIVE))
+            candidates.append(os.path.join(root, "opencode.exe"))
+
     seen: set[str] = set()
     return [item for item in candidates if not (item.casefold() in seen or seen.add(item.casefold()))]
 

@@ -1888,7 +1888,7 @@ function serializePromptPresets(presets: PromptPreset[]) {
 }
 
 function mapCliType(value: unknown): CliType {
-  return value === "claude" || value === "codex_server" || value === "antigravity" || value === "deepseek" ? value : "codex";
+  return value === "claude" || value === "codex_server" || value === "antigravity" || value === "deepseek" || value === "opencode" ? value : "codex";
 }
 
 function sessionCliType(raw: unknown): CliType {
@@ -2077,6 +2077,10 @@ function mapBotSummary(raw: RawBotSummary, isProcessing = false): BotSummary {
     summary.cliPath ||= "dsh";
     summary.executionMode = "cli";
     summary.voice = { enabled: false, reason: "unsupported_cli" };
+  } else if (summary.cliType === "opencode") {
+    summary.cliPath ||= "opencode";
+    summary.executionMode = "cli";
+    summary.voice = { enabled: false, reason: "unsupported_cli" };
   }
   return summary;
 }
@@ -2242,6 +2246,7 @@ function mapClusterStatus(raw: unknown): ClusterStatus {
       codexServer: mcp.codex_server || targets.codex_server ? targetFor("codex_server", mcp.codex_server) : undefined,
       claude: targetFor("claude", mcp.claude),
       deepseek: mcp.deepseek || targets.deepseek ? targetFor("deepseek", mcp.deepseek) : undefined,
+      opencode: mcp.opencode || targets.opencode ? targetFor("opencode", mcp.opencode) : undefined,
       antigravity: mcp.antigravity || targets.antigravity ? targetFor("antigravity", mcp.antigravity) : undefined,
       ...(Object.keys(targets).length ? { targets, byCliType: targets } : {}),
     },
@@ -2367,6 +2372,7 @@ function mapClusterSetupTarget(raw: unknown, cliType?: string): ClusterSetupTarg
   return {
     cliType: String(value.cli_type ?? value.cliType ?? cliType ?? "") || undefined,
     deepseekPatchPath: String(value.deepseek_patch_path || value.deepseekPatchPath || "") || undefined,
+    opencodeMcpPath: String(value.opencode_mcp_path || value.opencodeMcpPath || "") || undefined,
     installCommand: list("install_command", "installCommand"),
     verifyCommand: list("verify_command", "verifyCommand"),
     removeCommand: list("remove_command", "removeCommand"),
@@ -2411,6 +2417,7 @@ function mapClusterSetupPrepare(raw: unknown): ClusterSetupPrepareResult {
     configPath: String(value.config_path || value.configPath || ""),
     tokenPath: String(value.token_path || value.tokenPath || ""),
     deepseekPatchPath: String(value.deepseek_patch_path || value.deepseekPatchPath || "") || undefined,
+    opencodeMcpPath: String(value.opencode_mcp_path || value.opencodeMcpPath || "") || undefined,
     installCommand: list("install_command", "installCommand"),
     verifyCommand: list("verify_command", "verifyCommand"),
     removeCommand: list("remove_command", "removeCommand"),
@@ -3900,6 +3907,7 @@ function defaultCliPathForType(cliType: CliType) {
   if (cliType === "claude") return "claude";
   if (cliType === "antigravity") return "agy";
   if (cliType === "deepseek") return "dsh";
+  if (cliType === "opencode") return "opencode";
   return "codex";
 }
 
@@ -6257,8 +6265,8 @@ export class RealWebBotClient implements WebBotClient {
     const overview: BotOverview = {
       ...summary,
       voice: {
-        enabled: !this.namedChat && summary.cliType !== "deepseek" && (data.voice ?? data.bot.voice)?.enabled === true,
-        reason: this.namedChat || summary.cliType === "deepseek" ? "unsupported_cli" : (data.voice ?? data.bot.voice)?.reason || "disabled",
+        enabled: !this.namedChat && summary.cliType !== "deepseek" && summary.cliType !== "opencode" && (data.voice ?? data.bot.voice)?.enabled === true,
+        reason: this.namedChat || summary.cliType === "deepseek" || summary.cliType === "opencode" ? "unsupported_cli" : (data.voice ?? data.bot.voice)?.reason || "disabled",
       },
       workingDir: data.session.working_dir || summary.workingDir,
       messageCount: data.session.message_count,
@@ -8731,7 +8739,11 @@ export class RealWebBotClient implements WebBotClient {
       body: JSON.stringify({
         alias: input.alias,
         cli_type: input.cliType,
-        cli_path: input.cliType === "deepseek" ? input.cliPath.trim() || "dsh" : input.cliPath,
+        cli_path: input.cliType === "deepseek"
+          ? input.cliPath.trim() || "dsh"
+          : input.cliType === "opencode"
+            ? input.cliPath.trim() || "opencode"
+            : input.cliPath,
         ...(input.remoteWorkspace ? {
           remote_workspace: { connection_id: input.remoteWorkspace.connectionId, root: input.remoteWorkspace.root },
         } : { working_dir: input.workingDir }),
@@ -8831,13 +8843,14 @@ export class RealWebBotClient implements WebBotClient {
   }
 
   async updateDeepSeekSelection(botAlias: string, selection: DeepSeekSelectionRequest): Promise<DeepSeekSelectionResponse> {
+    const cliType = selection.cliType === "opencode" ? "opencode" : "deepseek";
     const data = await this.requestJson<RawCliParamsPayload>(`${this.chatBasePath(botAlias)}/cli-params`, {
       method: "PATCH",
       headers: {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        cli_type: "deepseek",
+        cli_type: cliType,
         selection: {
           provider: selection.provider,
           model: selection.model,

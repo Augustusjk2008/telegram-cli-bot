@@ -1,0 +1,358 @@
+from __future__ import annotations
+
+import json
+import os
+import stat
+import uuid
+from pathlib import Path
+
+import pytest
+
+from bot.cli import (
+    OpenCodeJsonStreamParser,
+    build_cli_command,
+    parse_opencode_json_output,
+)
+from bot.cli_params import CliParamsConfig, clamp_unsafe_cli_params, coerce_param_value
+from bot.cluster.config import normalize_bot_cluster_config, resolve_cluster_execution
+from bot.manager import MultiBotManager
+from bot.models import BotProfile
+from bot.opencode_cli import (
+    ORBIT_OPENCODE_ARCHIVED_FLAG,
+    clear_opencode_caches_for_tests,
+    estimate_opencode_catalog_cost,
+    format_opencode_model_spec,
+    get_opencode_model_context_window,
+    parse_opencode_model_catalog_json,
+    parse_opencode_models_list_text,
+)
+from bot.platform import executables
+from bot.remote_workspace.chat import prepare_remote_chat
+from bot.web import api_service
+from bot.web.cli_prompt import parse_cli_prompt_output
+from bot.web.native_history_adapter import consume_stream_trace_chunk, create_stream_trace_state
+
+
+def _write_fake_cli(path: Path, version_output: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        script = path.with_suffix(".cmd")
+        script.write_text(f"@echo off\r\necho {version_output}\r\n", encoding="utf-8")
+        return script
+    script = path
+    script.write_text(f"#!/bin/sh\necho '{version_output}'\n", encoding="utf-8")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return script
+
+
+def test_executable_discovery_skips_opencode_v1_and_selects_v2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clear_opencode_caches_for_tests()
+    v1_bin = _write_fake_cli(tmp_path / "v1" / "opencode", "1.15.13")
+    v2_bin = _write_fake_cli(tmp_path / "v2" / "opencode-cli", "opencode v2.5.1")
+
+    monkeypatch.setattr(executables.shutil, "which", lambda name: str(v1_bin) if "opencode" in name.lower() else None)
+    if os.name == "nt":
+        monkeypatch.setenv("APPDATA", str(tmp_path / "empty_appdata"))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path / "empty_profile"))
+        monkeypatch.setattr(executables, "_iter_windows_opencode_candidates", lambda: [str(v2_bin)])
+    else:
+        monkeypatch.setattr(executables, "_iter_posix_user_bin_dirs", lambda: [])
+        monkeypatch.setattr(executables, "_iter_posix_opencode_candidates", lambda: [str(v2_bin)])
+
+    resolved = executables.resolve_cli_executable("opencode")
+    assert resolved == str(v2_bin.resolve())
+
+    # Explicit V1 path is rejected before launch by build_cli_command.
+    with pytest.raises(ValueError, match="仅支持 OpenCode v2"):
+        build_cli_command(
+            cli_type="opencode",
+            resolved_cli=str(v1_bin),
+            user_text="hello",
+            env={},
+            params_config=CliParamsConfig(),
+        )
+
+
+def test_catalog_parser_whitelists_fields_strips_secrets_and_caches_limits_and_pricing() -> None:
+    clear_opencode_caches_for_tests()
+    raw_api_payload = json.dumps({
+        "location": {"directory": "/workspace"},
+        "data": [
+            {
+                "id": "gpt-6.2-sol",
+                "modelID": "gpt-6.2-sol",
+                "providerID": "openai",
+                "type": "chat",
+                "name": "GPT-6.2 Sol",
+                "settings": {"apiKey": "sk-SUPER-SECRET-KEY", "baseURL": "https://secret.internal/v1"},
+                "headers": {"Authorization": "Bearer TOP-SECRET"},
+                "variants": [
+                    {"id": "none", "settings": {"reasoningEffort": "none"}},
+                    {"id": "low", "settings": {"reasoningEffort": "low"}},
+                    {"id": "high", "settings": {"reasoningEffort": "high"}},
+                ],
+                "cost": [
+                    {"input": 2, "output": 10, "cache": {"read": 0.1, "write": 2.5}},
+                    {"tier": {"type": "context", "size": 272000}, "input": 4, "output": 15, "cache": {"read": 0.2, "write": 5}},
+                ],
+                "enabled": True,
+                "limit": {"context": 1050000, "output": 128000},
+            },
+            {
+                "id": "gpt-image-2",
+                "providerID": "openai",
+                "type": "image",
+                "enabled": True,
+            },
+            {
+                "id": "disabled-chat",
+                "providerID": "openai",
+                "type": "chat",
+                "enabled": False,
+            },
+        ],
+    })
+
+    catalog = parse_opencode_model_catalog_json(raw_api_payload)
+    serialized = json.dumps(catalog)
+    assert "sk-SUPER-SECRET-KEY" not in serialized
+    assert "TOP-SECRET" not in serialized
+    assert "secret.internal" not in serialized
+
+    assert catalog["catalog_status"] == "ready"
+    assert [p["id"] for p in catalog["providers"]] == ["openai"]
+    models = catalog["model_options_by_provider"]["openai"]
+    assert len(models) == 1
+    assert models[0]["id"] == "gpt-6.2-sol"
+    assert models[0]["reasoning_efforts"] == ["low", "high"]
+
+    assert get_opencode_model_context_window("gpt-6.2-sol", "openai") == 1050000
+    priced = estimate_opencode_catalog_cost(
+        {"input_tokens": 100_000, "output_tokens": 10_000, "cache_read_input_tokens": 50_000, "cache_creation_input_tokens": 0},
+        model="openai/gpt-6.2-sol",
+    )
+    assert priced is not None
+    assert priced["currency"] == "USD"
+    assert priced["total"] == pytest.approx(0.305)
+
+    fallback_list = parse_opencode_models_list_text(
+        "openai/gpt-6.2-sol\nanthropic/claude-sonnet-4-6\nanthropic/claude-opus-4-6\n",
+        params={"provider": "anthropic", "model": "claude-opus-4-6"},
+    )
+    assert fallback_list["catalog_status"] == "ready"
+    assert [p["id"] for p in fallback_list["providers"]] == ["openai", "anthropic"]
+    assert fallback_list["selected_provider"] == "anthropic"
+    assert fallback_list["selected_model"] == "claude-opus-4-6"
+
+
+def test_command_builder_permissions_and_unsafe_clamping(tmp_path: Path) -> None:
+    clear_opencode_caches_for_tests()
+    v2_bin = _write_fake_cli(tmp_path / "opencode-cli", "opencode v2.5.1")
+
+    assert format_opencode_model_spec({"provider": "openai", "model": "gpt-6.2-sol", "reasoning_effort": "xhigh"}) == "openai/gpt-6.2-sol#xhigh"
+    assert format_opencode_model_spec({"provider": "openai", "model": "openai/gpt-6.2-sol#high", "reasoning_effort": None}) == "openai/gpt-6.2-sol#high"
+
+    with pytest.raises(ValueError, match="--orbit-"):
+        coerce_param_value("opencode", "extra_args", ["--orbit-opencode-archived"])
+
+    unsafe_cfg = CliParamsConfig.from_dict({
+        "opencode": {
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "reasoning_effort": "high",
+            "yolo": True,
+            "extra_args": ["--auto", "--server=http://evil:1234", "--agent", "build"],
+        }
+    })
+    clamped = clamp_unsafe_cli_params(unsafe_cfg, allow_unsafe_cli=False)
+    assert clamped.opencode["yolo"] is False
+    assert clamped.opencode["extra_args"] == ["--agent", "build"]
+
+    safe_env: dict[str, str] = {}
+    safe_cmd, use_stdin = build_cli_command(
+        cli_type="opencode",
+        resolved_cli=str(v2_bin),
+        user_text="explain repo",
+        env=safe_env,
+        params_config=clamped,
+        session_id="ses_existing123",
+    )
+    assert use_stdin is True
+    assert "--standalone" in safe_cmd
+    assert "--auto" not in safe_cmd
+    assert ["--model", "anthropic/claude-sonnet-4-6#high"] == safe_cmd[safe_cmd.index("--model") : safe_cmd.index("--model") + 2]
+    assert ["--session", "ses_existing123"] == safe_cmd[safe_cmd.index("--session") : safe_cmd.index("--session") + 2]
+
+    safe_doc = json.loads(safe_env["OPENCODE_CONFIG_CONTENT"])
+    perm_tuples = [(r["action"], r["resource"], r["effect"]) for r in safe_doc["permissions"]]
+    assert ("edit", "*", "deny") in perm_tuples
+    assert ("shell", "*", "deny") in perm_tuples
+    assert ("question", "*", "deny") in perm_tuples
+    assert ("tcb-cluster_*", "*", "allow") in perm_tuples
+    assert ("tcb-remote_*", "*", "allow") in perm_tuples
+
+    yolo_env: dict[str, str] = {}
+    yolo_cfg = CliParamsConfig.from_dict({"opencode": {"yolo": True}})
+    yolo_cmd, _ = build_cli_command(
+        cli_type="opencode",
+        resolved_cli=str(v2_bin),
+        user_text="fix bug",
+        env=yolo_env,
+        params_config=yolo_cfg,
+    )
+    assert "--auto" in yolo_cmd
+    yolo_doc = json.loads(yolo_env["OPENCODE_CONFIG_CONTENT"])
+    yolo_perms = [(r["action"], r["effect"]) for r in yolo_doc["permissions"]]
+    assert ("question", "deny") in yolo_perms
+    assert ("edit", "deny") not in yolo_perms
+
+
+def test_stream_parser_and_live_trace_adapter_handle_multistep_reasoning_and_tools() -> None:
+    lines = [
+        json.dumps({"type": "step_start", "sessionID": "ses_oc_1", "part": {"id": "prt_s1", "type": "step-start"}}),
+        # Encrypted empty reasoning must not emit an empty trace card or retain encrypted blobs.
+        json.dumps({
+            "type": "reasoning",
+            "sessionID": "ses_oc_1",
+            "part": {"id": "prt_r_enc", "type": "reasoning", "text": "", "metadata": {"reasoningEncryptedContent": "SECRET_BLOB"}},
+        }),
+        json.dumps({
+            "type": "reasoning",
+            "sessionID": "ses_oc_1",
+            "part": {"id": "prt_r_vis", "type": "reasoning", "text": "先读取配置文件确认端口。", "metadata": {"reasoningEncryptedContent": "SECRET_BLOB"}},
+        }),
+        json.dumps({"type": "text", "sessionID": "ses_oc_1", "part": {"id": "prt_t1", "type": "text", "text": "我来检查一下配置。"}}),
+        json.dumps({
+            "type": "tool_use",
+            "sessionID": "ses_oc_1",
+            "part": {
+                "partID": "prt_tool1",
+                "id": "call_read_1",
+                "tool": "read",
+                "type": "tool",
+                "state": {"status": "completed", "title": "Read config.py", "input": {"path": "bot/config.py"}, "output": "WEB_PORT = 8765"},
+            },
+        }),
+        json.dumps({
+            "type": "step_finish",
+            "sessionID": "ses_oc_1",
+            "part": {
+                "id": "prt_f1",
+                "type": "step-finish",
+                "reason": "tool-calls",
+                "cost": 0.012,
+                "tokens": {"input": 18000, "output": 80, "reasoning": 25, "cache": {"read": 2000, "write": 0}},
+            },
+        }),
+        json.dumps({"type": "step_start", "sessionID": "ses_oc_1", "part": {"id": "prt_s2", "type": "step-start"}}),
+        json.dumps({"type": "text", "sessionID": "ses_oc_1", "part": {"id": "prt_t2", "type": "text", "text": "默认端口为 8765。"}}),
+        json.dumps({
+            "type": "step_finish",
+            "sessionID": "ses_oc_1",
+            "part": {
+                "id": "prt_f2",
+                "type": "step-finish",
+                "reason": "stop",
+                "cost": 0.008,
+                "tokens": {"input": 150, "output": 20, "reasoning": 5, "cache": {"read": 0, "write": 0}},
+            },
+        }),
+    ]
+    raw_stream = "\n".join(lines) + "\n"
+
+    parser = OpenCodeJsonStreamParser(raw_tail_max_bytes=65536, final_text_max_bytes=65536)
+    for ln in lines:
+        parser.consume_line(ln)
+    res = parser.result()
+
+    assert res.session_id == "ses_oc_1"
+    assert res.terminal_status == "completed"
+    assert res.terminal_error is None
+    # Final reply is step 2's answer without repeating step 1's commentary.
+    assert res.final_text == "默认端口为 8765。"
+    assert res.reported_cost == {"models": [], "total": 0.02, "currency": "USD"}
+    assert res.terminal_usage is not None
+    assert res.terminal_usage["input_tokens"] == 18150
+    assert res.terminal_usage["output_tokens"] == 100
+    assert res.terminal_usage["context_occupancy_tokens"] == 20080
+    assert parse_cli_prompt_output(raw_stream, "opencode") == "默认端口为 8765。"
+    assert parse_opencode_json_output(raw_stream).final_text == "默认端口为 8765。"
+
+    trace_state = create_stream_trace_state("opencode")
+    trace_events = consume_stream_trace_chunk("opencode", raw_stream, trace_state)
+    assert "SECRET_BLOB" not in json.dumps(trace_events)
+    kinds = [(ev["kind"], ev["summary"]) for ev in trace_events]
+    assert kinds == [
+        ("reasoning", "先读取配置文件确认端口。"),
+        ("commentary", "我来检查一下配置。"),
+        ("tool_call", "bot/config.py"),
+        ("tool_result", "WEB_PORT = 8765"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_cluster_and_remote_mcp_injection_and_git_commit_support(tmp_path: Path) -> None:
+    clear_opencode_caches_for_tests()
+    workspace = tmp_path / f"ws-{uuid.uuid4().hex}"
+    workspace.mkdir(parents=True, exist_ok=True)
+    v2_bin = _write_fake_cli(tmp_path / "opencode-cli", "opencode v2.5.1")
+
+    profile = BotProfile(
+        alias="main",
+        cli_type="opencode",
+        cli_path=str(v2_bin),
+        working_dir=str(workspace),
+        remote_workspace={"connection_id": "conn_1", "host": "10.0.0.2", "port": 22, "username": "dev", "root": "/srv/app"},
+        cluster=normalize_bot_cluster_config({
+            "enabled": True,
+            "tier_configs": {
+                "low": {"cli_type": "opencode", "provider": "openai", "model": "gpt-6.2-sol", "reasoning_effort": "low"},
+            },
+        }),
+    )
+
+    remote_cfg = prepare_remote_chat(profile, base_url="http://127.0.0.1:8765")
+    injected_params = api_service._cluster_mcp_injected_params(profile, profile.cli_params)
+    values = injected_params.to_dict()
+    values["opencode"]["extra_args"] = [*values["opencode"]["extra_args"], *remote_cfg.cli_args("opencode")]
+    combined_params = CliParamsConfig.from_dict(values)
+
+    env: dict[str, str] = {}
+    cmd, _ = build_cli_command(
+        cli_type="opencode",
+        resolved_cli=str(v2_bin),
+        user_text="delegate work",
+        env=env,
+        params_config=combined_params,
+    )
+    assert "--orbit-opencode-mcp" not in cmd
+    assert "--archived" not in cmd  # Main conversation stays visible in OpenCode Desktop.
+
+    doc = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+    assert doc["snapshots"] is False
+    servers = doc["mcp"]["servers"]
+    assert set(servers) == {"tcb-cluster", "tcb-remote"}
+    assert servers["tcb-cluster"]["codemode"] is False
+    assert servers["tcb-cluster"]["protocol"] == "legacy"
+    assert servers["tcb-remote"]["codemode"] is False
+    assert servers["tcb-remote"]["protocol"] == "legacy"
+
+    # Cluster child execution automatically adds --archived so child worker sessions do not flood Desktop.
+    child_exec = resolve_cluster_execution(profile, "low")
+    child_profile = api_service._cluster_execution_profile(profile, child_exec)
+    assert ORBIT_OPENCODE_ARCHIVED_FLAG in child_profile.cli_params.opencode["extra_args"]
+    child_cmd, _ = build_cli_command(
+        cli_type="opencode",
+        resolved_cli=str(v2_bin),
+        user_text="child task",
+        env={},
+        params_config=child_profile.cli_params,
+    )
+    assert "--archived" in child_cmd
+    assert ["--model", "openai/gpt-6.2-sol#low"] == child_cmd[child_cmd.index("--model") : child_cmd.index("--model") + 2]
+
+    # Git commit message CLI accepts OpenCode (unlike DeepSeek/Antigravity).
+    local_profile = BotProfile(alias="main", cli_type="opencode", cli_path=str(v2_bin), working_dir=str(workspace))
+    manager = MultiBotManager(local_profile, str(tmp_path / "bots.json"))
+    git_cfg = await manager.set_git_commit_cli_config("main", method="cli", cli_type="opencode", cli_path=str(v2_bin))
+    assert git_cfg.cli_type == "opencode"

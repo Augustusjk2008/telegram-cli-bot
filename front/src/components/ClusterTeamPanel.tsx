@@ -38,6 +38,7 @@ function cliLabel(cliType: string) {
     claude: "Claude",
     antigravity: "Antigravity",
     deepseek: "DeepSeek",
+    opencode: "OpenCode",
   }[cliType] || cliType;
 }
 

@@ -41,7 +41,7 @@ async def cluster(tmp_path, monkeypatch):
     monkeypatch.setattr(api, "resolve_cli_executable", lambda path, cwd: path)
     monkeypatch.setattr(api, "CLI_MODEL_OPTIONS", {
         "codex": ["base", "fast"], "codex_server": ["server"], "claude": ["balanced", "strong"],
-        "antigravity": ["gemini-high", "gemini"], "deepseek": ["ds"],
+        "antigravity": ["gemini-high", "gemini"], "deepseek": ["ds"], "opencode": ["oc"],
     })
     conversation, team = await api._ensure_cluster_main_conversation(manager, profile, "main", 1, "cli")
     run = api._start_cluster_run_if_requested(

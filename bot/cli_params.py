@@ -14,6 +14,14 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from bot.platform.executables import build_executable_invocation
 from bot.deepseek_cli import build_deepseek_invocation
+from bot.opencode_cli import (
+    OPENCODE_DEFAULT_EFFORT_OPTIONS,
+    extract_opencode_extra_args,
+    format_opencode_model_spec,
+    normalize_opencode_params,
+    normalize_opencode_selection,
+    normalize_opencode_value,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +36,7 @@ CLI_MODEL_OPTION_TYPES = (
     "codex_server",
     "antigravity",
     "deepseek",
+    "opencode",
 )
 
 
@@ -136,6 +145,14 @@ DEFAULT_DEEPSEEK_PARAMS = {
 DEEPSEEK_MODEL_OPTIONS = ["none", "deepseek-flash", "deepseek-v4-pro"]
 DEEPSEEK_REASONING_EFFORT_OPTIONS = ["none", "off", "low", "high", "max"]
 
+DEFAULT_OPENCODE_PARAMS = {
+    "provider": None,
+    "model": None,
+    "reasoning_effort": None,
+    "yolo": False,                   # --auto when True, otherwise read-only permissions via OPENCODE_CONFIG_CONTENT
+    "extra_args": [],
+}
+
 ANTIGRAVITY_EFFORT_OPTIONS = ["low", "medium", "high", "xhigh", "max"]
 
 # CLI 类型到默认参数的映射
@@ -145,12 +162,33 @@ DEFAULT_PARAMS_MAP = {
     "codex_server": DEFAULT_CODEX_PARAMS,
     "antigravity": DEFAULT_ANTIGRAVITY_PARAMS,
     "deepseek": DEFAULT_DEEPSEEK_PARAMS,
+    "opencode": DEFAULT_OPENCODE_PARAMS,
 }
 
 # 支持的 CLI 类型
 SUPPORTED_CLI_TYPES = set(DEFAULT_PARAMS_MAP.keys())
 
 PARAM_SCHEMA_MAP = {
+    "opencode": {
+        "provider": {
+            "type": "string",
+            "description": "Provider 选择，留空使用 OpenCode 默认配置",
+            "nullable": True,
+        },
+        "model": {"type": "string", "description": "模型选择，留空使用 OpenCode 默认模型", "nullable": True},
+        "reasoning_effort": {
+            "type": "string",
+            "description": "思考深度（#variant），留空使用模型默认",
+            "nullable": True,
+            "allow_custom": True,
+            "enum": OPENCODE_DEFAULT_EFFORT_OPTIONS,
+        },
+        "yolo": {"type": "boolean", "description": "跳过权限确认"},
+        "extra_args": {
+            "type": "string_list",
+            "description": "额外运行参数（如 --agent build）",
+        },
+    },
     "deepseek": {
         "provider": {
             "type": "string",
@@ -230,6 +268,7 @@ class CliParamsConfig:
     codex_server: Dict[str, Any] = field(default_factory=lambda: get_default_params("codex_server"))
     antigravity: Dict[str, Any] = field(default_factory=lambda: get_default_params("antigravity"))
     deepseek: Dict[str, Any] = field(default_factory=lambda: get_default_params("deepseek"))
+    opencode: Dict[str, Any] = field(default_factory=lambda: get_default_params("opencode"))
     
     def to_dict(self) -> Dict[str, Dict[str, Any]]:
         """转换为字典格式用于序列化"""
@@ -239,6 +278,7 @@ class CliParamsConfig:
             "codex_server": copy.deepcopy(self.codex_server),
             "antigravity": copy.deepcopy(self.antigravity),
             "deepseek": copy.deepcopy(self.deepseek),
+            "opencode": copy.deepcopy(self.opencode),
         }
     
     @classmethod
@@ -258,6 +298,8 @@ class CliParamsConfig:
                 default.update(cli_data)
                 if cli_type == "deepseek":
                     default.update(normalize_deepseek_params(default))
+                elif cli_type == "opencode":
+                    default.update(normalize_opencode_params(default))
                 setattr(config, cli_type, default)
         
         return config
@@ -288,6 +330,7 @@ class CliParamsConfig:
             self.codex_server = get_default_params("codex_server")
             self.antigravity = get_default_params("antigravity")
             self.deepseek = get_default_params("deepseek")
+            self.opencode = get_default_params("opencode")
         else:
             cli_type = cli_type.lower().strip()
             if cli_type not in SUPPORTED_CLI_TYPES:
@@ -319,7 +362,7 @@ def get_default_params(cli_type: str) -> Dict[str, Any]:
     if cli_type not in SUPPORTED_CLI_TYPES:
         raise ValueError(f"不支持的 CLI 类型: {cli_type}")
     params = copy.deepcopy(DEFAULT_PARAMS_MAP[cli_type])
-    if cli_type in {"antigravity", "deepseek"}:
+    if cli_type in {"antigravity", "deepseek", "opencode"}:
         return params
     model_options = get_cli_model_options(CLI_MODEL_OPTIONS, cli_type) or normalize_cli_model_options([])
     model = model_options[0]
@@ -450,10 +493,12 @@ def _filter_unsafe_extra_args(cli_type: str, extra_args: Any) -> list[str]:
         "claude": {"--dangerously-skip-permissions"},
         "codex": {"--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto"},
         "antigravity": {"--dangerously-skip-permissions"},
+        "opencode": {"--auto", "--dangerously-skip-permissions"},
     }.get(cli_type, set())
     deny_value_flags = {
         "claude": {"--permission-mode"},
         "antigravity": {"--mode"},
+        "opencode": {"--server"},
         "codex": {
             "-a", "--ask-for-approval", "--approval-policy", "-s", "--sandbox", "--add-dir",
             "-c", "--config",  # All config overrides require permission, regardless of key.
@@ -515,6 +560,11 @@ def coerce_param_value(cli_type: str, key: str, value: Any) -> Any:
 
     if cli_type == "deepseek" and key in {"provider", "model", "reasoning_effort"}:
         return normalize_deepseek_value(value)
+    if cli_type == "opencode" and key in {"provider", "model", "reasoning_effort"}:
+        coerced_val = normalize_opencode_value(value)
+        if key == "reasoning_effort" and coerced_val is not None and not _CUSTOM_EFFORT_PATTERN.fullmatch(coerced_val):
+            raise ValueError(f"参数 {key} 只能包含字母、数字、点、下划线和连字符")
+        return coerced_val
 
     if nullable and (value is None or (isinstance(value, str) and not value.strip())):
         return None
@@ -565,6 +615,10 @@ def coerce_param_value(cli_type: str, key: str, value: Any) -> Any:
                     coerced = [item.strip() for item in stripped.split(",") if item.strip()]
         else:
             raise ValueError(f"参数 {key} 需要字符串列表")
+        if any(str(item).strip().startswith("--orbit-") for item in coerced):
+            raise ValueError("额外参数不能使用宿主保留前缀 --orbit-")
+        if cli_type == "opencode":
+            extract_opencode_extra_args(coerced)
     else:
         coerced = str(value).strip()
         if nullable and not coerced:
@@ -622,7 +676,40 @@ def build_cli_args_from_config(
     if cli_type == "deepseek":
         return _build_deepseek_args(resolved_cli, params, session_id)
 
+    if cli_type == "opencode":
+        return _build_opencode_args(resolved_cli, params, session_id)
+
     raise ValueError(f"不支持的 CLI 类型: {cli_type}")
+
+
+def _build_opencode_args(
+    resolved_cli: str,
+    params: Dict[str, Any],
+    session_id: Optional[str],
+) -> Tuple[List[str], bool]:
+    """Build OpenCode V2 headless standalone JSON run command; user text travels via stdin."""
+    user_extra_args, _mcp_files, archived, _disable_snapshots = extract_opencode_extra_args(
+        params.get("extra_args") or []
+    )
+    cmd = [
+        *build_executable_invocation(resolved_cli),
+        "run",
+        "--standalone",
+        "--format",
+        "json",
+        "--thinking",
+    ]
+    if params.get("yolo"):
+        cmd.append("--auto")
+    if archived:
+        cmd.append("--archived")
+    model_spec = format_opencode_model_spec(params)
+    if model_spec:
+        cmd.extend(["--model", model_spec])
+    if session_id:
+        cmd.extend(["--session", session_id])
+    cmd.extend(user_extra_args)
+    return cmd, True
 
 
 def _build_deepseek_args(
@@ -893,6 +980,7 @@ def get_params_help(cli_type: str) -> str:
     """获取指定 CLI 类型的参数说明"""
 
     help_texts = {
+        "opencode": "OpenCode V2 支持 Provider、模型与思考深度（#variant）二级联动选择；yolo（跳过权限确认）开启时传 --auto，关闭时注入只读权限规则并放行 tcb-cluster/tcb-remote MCP 工具。",
         "deepseek": "DeepSeek Harness 支持模型和思考深度选择；yolo（跳过权限确认）开启时以 danger-full-access 运行，关闭时为 read-only：本地只读，tcb-remote 等 MCP 工具仍可调用。extra_args 仅支持 --patch <文件路径>。",
         "claude": """
 <b>Claude CLI 可配置参数:</b>

@@ -26,10 +26,12 @@ from bot.cli import (
     parse_claude_stream_json_output,
     parse_codex_json_output,
     parse_codex_json_output_result,
+    parse_opencode_json_output,
     resolve_cli_executable,
 )
 from bot import config
 from bot.cli_params import CliParamsConfig, coerce_param_value, with_global_extra_args
+from bot.opencode_cli import ORBIT_OPENCODE_ARCHIVED_FLAG, ORBIT_OPENCODE_NO_SNAPSHOTS_FLAG
 from bot.codex_usage import (
     record_codex_rate_limit_capture,
     start_codex_rate_limit_capture,
@@ -2017,6 +2019,14 @@ async def _generate_git_commit_message_from_context(
     timeout_seconds = float(cli_config.timeout_seconds)
     env = _build_git_commit_cli_env()
     params_config = with_global_extra_args(cli_config.cli_params, config.CLI_GLOBAL_EXTRA_ARGS)
+    if cli_type == "opencode":
+        oc_params = params_config.to_dict()
+        oc_extra = list(oc_params.setdefault("opencode", {}).get("extra_args") or [])
+        for internal_flag in (ORBIT_OPENCODE_ARCHIVED_FLAG, ORBIT_OPENCODE_NO_SNAPSHOTS_FLAG):
+            if internal_flag not in oc_extra:
+                oc_extra.append(internal_flag)
+        oc_params["opencode"]["extra_args"] = oc_extra
+        params_config = CliParamsConfig.from_dict(oc_params)
     if cli_type == "codex_server":
         from bot.web.git_commit_message import run_codex_server_commit_message
         quota_capture = await start_codex_rate_limit_capture(
@@ -2090,6 +2100,9 @@ async def _generate_git_commit_message_from_context(
         response_text, _ = parse_codex_json_output(raw_output)
     elif cli_type == "claude":
         response_text, _ = parse_claude_stream_json_output(raw_output)
+    elif cli_type == "opencode":
+        parsed_oc = parse_opencode_json_output(raw_output)
+        response_text = parsed_oc.final_text if not parsed_oc.terminal_error else (parsed_oc.terminal_error or raw_output.strip())
     else:
         response_text = raw_output.strip()
 

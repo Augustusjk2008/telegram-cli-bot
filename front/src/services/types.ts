@@ -9,7 +9,7 @@ export type {
   ThemeIllustrationAssetImport,
 } from "../theme/types";
 
-export const CLI_TYPES = ["codex", "codex_server", "claude", "antigravity", "deepseek"] as const;
+export const CLI_TYPES = ["codex", "codex_server", "claude", "antigravity", "deepseek", "opencode"] as const;
 export type CliType = typeof CLI_TYPES[number];
 export type ChatExecutionMode = "cli";
 export type BotStatus = "running" | "busy" | "unread" | "offline";
@@ -879,6 +879,7 @@ export type ClusterStatus = {
     codexServer?: ClusterMcpTargetStatus;
     claude: ClusterMcpTargetStatus;
     deepseek?: ClusterMcpTargetStatus;
+    opencode?: ClusterMcpTargetStatus;
     antigravity?: ClusterMcpTargetStatus;
     targets?: Record<string, ClusterMcpTargetStatus>;
     byCliType?: Record<string, ClusterMcpTargetStatus>;
@@ -985,6 +986,7 @@ export type ClusterSetupPrepareResult = {
   configPath: string;
   tokenPath: string;
   deepseekPatchPath?: string;
+  opencodeMcpPath?: string;
   installCommand: string[];
   verifyCommand: string[];
   removeCommand: string[];
@@ -1008,6 +1010,7 @@ export type ClusterSetupPrepareResult = {
 export type ClusterSetupTarget = {
   cliType?: CliType | string;
   deepseekPatchPath?: string;
+  opencodeMcpPath?: string;
   installCommand?: string[];
   verifyCommand?: string[];
   removeCommand?: string[];
@@ -3160,6 +3163,7 @@ export type DeepSeekProviderOption = {
 };
 
 export type DeepSeekSelectionRequest = {
+  cliType?: "deepseek" | "opencode";
   provider: string | null;
   model: string | null;
   reasoningEffort: string | null;

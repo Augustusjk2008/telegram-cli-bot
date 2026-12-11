@@ -16,9 +16,11 @@ from bot.cli import (
     parse_antigravity_json_output,
     parse_claude_stream_json_output,
     parse_codex_json_output,
+    parse_opencode_json_output,
     resolve_cli_executable,
 )
 from bot.cli_params import CliParamsConfig, with_global_extra_args
+from bot.opencode_cli import ORBIT_OPENCODE_ARCHIVED_FLAG, ORBIT_OPENCODE_NO_SNAPSHOTS_FLAG
 from bot.codex_server.runtime import CodexServerRegistry, CodexServerRuntimeRequest
 from bot.platform.processes import build_hidden_process_kwargs, terminate_process_tree_sync
 from bot.platform.subprocess_streams import close_process_streams
@@ -134,6 +136,8 @@ def parse_cli_prompt_output(raw_output: str, cli_type: str) -> str:
         for line in str(raw_output or "").splitlines(keepends=True):
             parser.consume_line(line)
         return parser.result().final_text
+    if normalized == "opencode":
+        return parse_opencode_json_output(raw_output).final_text
     return str(raw_output or "").strip()
 
 
@@ -155,6 +159,14 @@ async def run_cli_prompt(
         CliParamsConfig.from_dict(cli_params),
         config.CLI_GLOBAL_EXTRA_ARGS,
     )
+    if normalized_type == "opencode":
+        oc_params = params_config.to_dict()
+        oc_extra = list(oc_params.setdefault("opencode", {}).get("extra_args") or [])
+        for internal_flag in (ORBIT_OPENCODE_ARCHIVED_FLAG, ORBIT_OPENCODE_NO_SNAPSHOTS_FLAG):
+            if internal_flag not in oc_extra:
+                oc_extra.append(internal_flag)
+        oc_params["opencode"]["extra_args"] = oc_extra
+        params_config = CliParamsConfig.from_dict(oc_params)
     env = _build_env()
     if normalized_type == "codex_server":
         raw_output, returncode = await asyncio.wait_for(

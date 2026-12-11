@@ -438,6 +438,7 @@ export function SettingsScreen({
                     <option value="claude">claude</option>
                     <option value="antigravity">Antigravity CLI</option>
                     <option value="deepseek">DeepSeek Harness</option>
+                    <option value="opencode">OpenCode</option>
                   </select>
                 </SettingsField>
                 <SettingsField label="CLI 路径" className="@md:col-span-2">

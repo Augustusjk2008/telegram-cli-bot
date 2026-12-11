@@ -477,6 +477,7 @@ function EditPanel({
             <option value="claude">claude</option>
             <option value="antigravity">Antigravity CLI</option>
             <option value="deepseek">DeepSeek Harness</option>
+            <option value="opencode">OpenCode</option>
           </select>
           </label>
         <label className="space-y-1 text-sm">

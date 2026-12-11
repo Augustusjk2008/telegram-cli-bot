@@ -21,6 +21,7 @@ from bot.runtime_paths import get_tcb_home_root
 
 CLUSTER_MCP_SERVER_NAME = "tcb-cluster"
 DEEPSEEK_MCP_PATCH_FILENAME = "dsh-cluster-mcp.patch.json"
+OPENCODE_MCP_CONFIG_FILENAME = "opencode-cluster-mcp.json"
 CLUSTER_MCP_TOOL_NAMES = (
     "configure_team",
     "cluster_status",
@@ -365,6 +366,34 @@ def write_deepseek_mcp_patch(
     return patch_path
 
 
+def get_opencode_mcp_config_path(*, home_dir: Path | None = None) -> Path:
+    return get_cluster_mcp_config_path(home_dir=home_dir).with_name(OPENCODE_MCP_CONFIG_FILENAME)
+
+
+def write_opencode_mcp_config(
+    *,
+    working_dir: Path | str | None = None,
+    home_dir: Path | None = None,
+    repo_root: Path | None = None,
+    python_executable: Path | None = None,
+) -> Path:
+    config_path = get_cluster_mcp_config_path(home_dir=home_dir)
+    mcp_path = get_opencode_mcp_config_path(home_dir=home_dir)
+    root = repo_root or Path(__file__).resolve().parents[2]
+    executable = python_executable or Path(sys.executable)
+    entry: dict[str, Any] = {
+        "type": "local",
+        "command": [str(executable), str(root / "bot" / "cluster" / "mcp_stdio.py"), "--config", str(config_path)],
+        "codemode": False,
+        "protocol": "legacy",
+        "disabled": False,
+    }
+    if working_dir is not None:
+        entry["cwd"] = str(Path(working_dir).expanduser().resolve())
+    _write_json_atomic(mcp_path, {CLUSTER_MCP_SERVER_NAME: entry})
+    return mcp_path
+
+
 @dataclass(frozen=True)
 class ClusterMcpLauncher:
     server_name: str
@@ -442,17 +471,19 @@ def prepare_cluster_mcp_launcher(
     return ClusterMcpLauncher(CLUSTER_MCP_SERVER_NAME, launcher_path, config_path, token_path)
 
 
-def normalize_cli_kind(cli_type: str) -> Literal["codex", "codex_server", "claude", "antigravity", "deepseek"]:
+def normalize_cli_kind(
+    cli_type: str,
+) -> Literal["codex", "codex_server", "claude", "antigravity", "deepseek", "opencode"]:
     kind = str(cli_type or "").strip().lower()
-    if kind not in {"codex", "codex_server", "claude", "antigravity", "deepseek"}:
-        raise ValueError("cluster MCP 仅支持 codex / codex server / claude / antigravity / deepseek")
+    if kind not in {"codex", "codex_server", "claude", "antigravity", "deepseek", "opencode"}:
+        raise ValueError("cluster MCP 仅支持 codex / codex server / claude / antigravity / deepseek / opencode")
     return kind  # type: ignore[return-value]
 
 
 def build_cli_install_command(*, cli_type: str, cli_path: str, launcher_path: Path) -> list[str]:
     kind = normalize_cli_kind(cli_type)
     executable = str(cli_path or ("codex" if kind == "codex_server" else kind))
-    if kind in {"antigravity", "deepseek"}:
+    if kind in {"antigravity", "deepseek", "opencode"}:
         return []
     if kind in {"codex", "codex_server"}:
         return [executable, "mcp", "add", CLUSTER_MCP_SERVER_NAME, "--", str(launcher_path)]
@@ -461,7 +492,7 @@ def build_cli_install_command(*, cli_type: str, cli_path: str, launcher_path: Pa
 
 def build_cli_verify_command(cli_type: str, cli_path: str) -> list[str]:
     kind = normalize_cli_kind(cli_type)
-    if kind == "deepseek":
+    if kind in {"deepseek", "opencode"}:
         return []
     if kind == "antigravity":
         return [str(cli_path or kind), "mcp", "list"]
@@ -470,6 +501,6 @@ def build_cli_verify_command(cli_type: str, cli_path: str) -> list[str]:
 
 def build_cli_remove_command(cli_type: str, cli_path: str) -> list[str]:
     kind = normalize_cli_kind(cli_type)
-    if kind in {"antigravity", "deepseek"}:
+    if kind in {"antigravity", "deepseek", "opencode"}:
         return []
     return [str(cli_path or ("codex" if kind == "codex_server" else kind)), "mcp", "remove", CLUSTER_MCP_SERVER_NAME]

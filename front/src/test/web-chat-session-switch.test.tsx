@@ -143,7 +143,7 @@ test("preselects the Bot default even when unavailable, retains a failed choice,
   expect(tool).toHaveFocus();
   expect(tool).toHaveValue("codex_server");
   expect(tool).toHaveAccessibleDescription(/不可用/);
-  expect(within(tool).getAllByRole("option")).toHaveLength(5);
+  expect(within(tool).getAllByRole("option")).toHaveLength(6);
   expect(within(tool).getByRole("option", { name: /codex server.*不可用/ })).toBeDisabled();
   const submit = dialog.getByRole("button", { name: "创建" });
   expect(submit).toBeDisabled();

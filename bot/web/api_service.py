@@ -45,6 +45,8 @@ from bot.cli_params import (
     get_params_schema,
     normalize_deepseek_selection,
     normalize_deepseek_value,
+    normalize_opencode_selection,
+    normalize_opencode_value,
     normalize_cli_model_options,
     with_global_extra_args,
 )
@@ -79,11 +81,13 @@ from bot.cluster.setup import (
     ensure_antigravity_mcp_config,
     get_antigravity_mcp_config_path,
     get_deepseek_mcp_patch_path,
+    get_opencode_mcp_config_path,
     inspect_antigravity_mcp_config,
     prepare_cluster_mcp_launcher,
     remove_antigravity_mcp_config,
     write_claude_cluster_mcp_config,
     write_deepseek_mcp_patch,
+    write_opencode_mcp_config,
 )
 from bot.git_runtime import apply_git_fsmonitor_disabled_env
 from bot.prompts import render_prompt
@@ -93,11 +97,21 @@ try:
     from bot.deepseek_cli import discover_deepseek_catalog
 except ImportError:
     discover_deepseek_catalog = None
+from bot.opencode_cli import (
+    OPENCODE_DEFAULT_EFFORT_OPTIONS,
+    ORBIT_OPENCODE_ARCHIVED_FLAG,
+    ORBIT_OPENCODE_MCP_FLAG,
+    discover_opencode_catalog,
+    estimate_opencode_catalog_cost,
+    format_opencode_model_spec,
+    get_opencode_model_context_window,
+)
 from bot.cli import (
     AntigravityJsonStreamParser,
     ClaudeJsonStreamParser,
     CodexJsonStreamParser,
     DeepSeekJsonStreamParser,
+    OpenCodeJsonStreamParser,
     build_cli_command,
     cli_data_provider,
     normalize_cli_type,
@@ -474,12 +488,14 @@ def _clear_all_native_sessions_locked(session: UserSession) -> bool:
         or session.claude_session_id
         or session.antigravity_conversation_id
         or session.deepseek_session_id
+        or session.opencode_session_id
         or session.claude_session_initialized
     )
     session.codex_session_id = None
     session.claude_session_id = None
     session.antigravity_conversation_id = None
     session.deepseek_session_id = None
+    session.opencode_session_id = None
     session.claude_session_initialized = False
     session._cluster_prompt_state = None
     return changed
@@ -1021,6 +1037,13 @@ def _cluster_mcp_target_status(profile: BotProfile, cli_type: str, *, active_cli
             "scope": "cluster turn",
             "allowed_tools": list(CLUSTER_MCP_TOOL_NAMES),
         }
+    if cli_type == "opencode":
+        return {
+            **_cluster_runtime_mcp_status(),
+            "config_path": str(get_opencode_mcp_config_path()),
+            "scope": "cluster turn",
+            "allowed_tools": list(CLUSTER_MCP_TOOL_NAMES),
+        }
     if cli_data_provider(cli_type) == "antigravity":
         launcher_path = _cluster_launcher_path()
         inspected = inspect_antigravity_mcp_config(profile.working_dir, launcher_path)
@@ -1080,7 +1103,7 @@ def get_cluster_status(manager: MultiBotManager, alias: str) -> dict[str, Any]:
             if cli_type in target_cli_types
             else _cluster_inactive_target_status()
         )
-        for cli_type in ("codex", "codex_server", "claude", "deepseek", "antigravity")
+        for cli_type in ("codex", "codex_server", "claude", "deepseek", "opencode", "antigravity")
     }
     return {
         "enabled": bool(profile.cluster.enabled),
@@ -1155,6 +1178,20 @@ def prepare_cluster_setup(manager: MultiBotManager, alias: str) -> dict[str, Any
                 "mcp_setup_state": "runtime",
                 "mcp_setup_snippet": "DeepSeek Harness 集群轮次会自动注入 tcb-cluster MCP，无需修改 Harness 全局配置。",
                 "message": "DeepSeek Harness 集群 MCP 已准备，下一次集群轮次会自动加载。",
+            })
+        elif cli_type == "opencode":
+            mcp_path = write_opencode_mcp_config(
+                working_dir=profile.working_dir,
+                repo_root=_REPO_ROOT,
+            )
+            entry.update({
+                "install_command": [],
+                "verify_command": [],
+                "remove_command": [],
+                "opencode_mcp_path": str(mcp_path),
+                "mcp_setup_state": "runtime",
+                "mcp_setup_snippet": "OpenCode V2 集群轮次会通过 OPENCODE_CONFIG_CONTENT 自动注入 tcb-cluster MCP，无需修改用户配置。",
+                "message": "OpenCode 集群 MCP 已准备，下一次集群轮次会自动加载。",
             })
         else:
             entry.update({
@@ -1456,7 +1493,7 @@ def _cluster_tier_options(
             options["catalog_status"] = catalog["catalog_status"]
             if catalog["catalog_status"] == _DEEPSEEK_CATALOG_AVAILABLE:
                 if provider and provider not in catalog["_catalog_provider_ids"]:
-                    options.update(availability="unsupported", reason="The configured DeepSeek provider is unavailable.")
+                    options.update(availability="unsupported", reason=f"The configured {cli_type} provider is unavailable.")
                 models = catalog["model_options_by_provider"].get(provider, [])
                 provider_efforts = catalog["reasoning_efforts_by_provider"].get(provider) or efforts
                 options["reasoning_efforts_by_model"] = {
@@ -2074,6 +2111,32 @@ def _normalize_deepseek_catalog(
     }
 
 
+def _get_opencode_catalog(profile: BotProfile, params: Mapping[str, Any]) -> dict[str, Any]:
+    selection = normalize_opencode_selection(
+        provider=params.get("provider"),
+        model=params.get("model"),
+        reasoning_effort=params.get("reasoning_effort"),
+    )
+    resolved_cli = resolve_cli_executable(str(profile.cli_path or "opencode"), profile.working_dir)
+    raw = discover_opencode_catalog(str(resolved_cli or ""), str(profile.working_dir or ""), dict(params))
+    diagnostic = str(raw.get("catalog_diagnostic") or "") if isinstance(raw, Mapping) else ""
+    normalized = _normalize_deepseek_catalog(
+        raw,
+        current_provider=selection["provider"],
+        current_model=selection["model"],
+        diagnostic=diagnostic,
+    )
+    raw_models_by_provider = raw.get("model_options_by_provider") if isinstance(raw, Mapping) else None
+    if isinstance(raw_models_by_provider, Mapping):
+        rich_models: dict[str, list[dict[str, Any]]] = {}
+        for pid, items in raw_models_by_provider.items():
+            if isinstance(pid, str) and isinstance(items, list):
+                rich_models[pid] = [dict(item) for item in items if isinstance(item, Mapping) and item.get("id")]
+        if rich_models:
+            normalized["_rich_model_options_by_provider"] = rich_models
+    return normalized
+
+
 def _get_deepseek_catalog(profile: BotProfile, params: Mapping[str, Any]) -> dict[str, Any]:
     selection = normalize_deepseek_selection(
         provider=params.get("provider"),
@@ -2197,6 +2260,20 @@ def _cli_selection_schema(
             schema,
             [*configured_options, str(params.get("model") or "")],
         )
+    elif cli_type == "opencode":
+        table_options = (
+            get_cli_model_options(CLI_MODEL_OPTIONS, cli_type)
+            if isinstance(CLI_MODEL_OPTIONS, Mapping)
+            else None
+        )
+        deepseek_catalog = deepseek_catalog or _get_opencode_catalog(profile, params)
+        selected_provider = deepseek_catalog.get("selected_provider")
+        catalog_options = deepseek_catalog.get("model_options_by_provider", {}).get(selected_provider or "")
+        configured_options = catalog_options or (table_options or [])
+        schema = _apply_cli_model_options(
+            schema,
+            [*configured_options, str(params.get("model") or "")],
+        )
     else:
         configured_options = get_cli_model_options(CLI_MODEL_OPTIONS, cli_type) or []
         schema = _apply_cli_model_options(schema, configured_options)
@@ -2237,13 +2314,16 @@ def get_cli_params_payload(
         "defaults": defaults,
         "availability": "available" if resolve_cli_executable(target_profile.cli_path, target_profile.working_dir) else "missing",
     }
-    if resolved_cli_type == "deepseek":
+    if resolved_cli_type in {"deepseek", "opencode"}:
+        exported_models = (
+            deepseek_catalog.get("_rich_model_options_by_provider")
+            if resolved_cli_type == "opencode" and deepseek_catalog.get("_rich_model_options_by_provider")
+            else deepseek_catalog.get("model_options_by_provider", {})
+        )
         payload.update(
             {
                 "provider_options": copy.deepcopy(deepseek_catalog.get("provider_options", [])),
-                "model_options_by_provider": copy.deepcopy(
-                    deepseek_catalog.get("model_options_by_provider", {})
-                ),
+                "model_options_by_provider": copy.deepcopy(exported_models),
                 "reasoning_efforts_by_provider": copy.deepcopy(
                     deepseek_catalog.get("reasoning_efforts_by_provider", {})
                 ),
@@ -2276,7 +2356,7 @@ async def update_cli_params(
     resolved_cli_type = _settings_cli_type(profile, cli_type, target)
     if not key or not key.strip():
         _raise(400, "missing_param_key", "缺少参数名")
-    if target and (key.strip() not in _CHAT_CLI_PARAMS or resolved_cli_type == "deepseek"):
+    if target and (key.strip() not in _CHAT_CLI_PARAMS or resolved_cli_type in {"deepseek", "opencode"}):
         _raise(400, "invalid_chat_cli_param", "请使用该聊天工具的模型和思考深度设置")
 
     try:
@@ -2285,6 +2365,46 @@ async def update_cli_params(
         _raise(400, "invalid_param_value", str(exc))
 
     return await asyncio.to_thread(get_cli_params_payload, manager, alias, resolved_cli_type, target=target)
+
+
+@with_chat_target
+async def update_opencode_selection(
+    manager: MultiBotManager,
+    alias: str,
+    user_id: int,
+    *,
+    provider: Any = None,
+    model: Any = None,
+    reasoning_effort: Any = None,
+    agent_id: str = "main",
+    target: ChatTarget | None = None,
+) -> dict[str, Any]:
+    """Validate and persist an OpenCode V2 provider/model/effort selection atomically."""
+    del user_id, agent_id
+    profile = target.profile if target else get_profile_or_raise(manager, alias)
+    _settings_cli_type(profile, "opencode", target)
+    if profile.cli_type != "opencode":
+        _raise(400, "invalid_cli_type", "当前聊天未使用 OpenCode")
+
+    catalog = await asyncio.to_thread(
+        _get_opencode_catalog,
+        profile,
+        profile.cli_params.get_params("opencode"),
+    )
+    try:
+        await manager.update_opencode_selection(
+            alias,
+            provider,
+            model,
+            reasoning_effort,
+            default_models_by_provider=catalog.get("_default_models_by_provider"),
+        )
+    except ValueError as exc:
+        _raise(400, "invalid_opencode_selection", str(exc))
+
+    payload = await asyncio.to_thread(get_cli_params_payload, manager, alias, "opencode", target=target)
+    payload.update({"provider_changed": False, "session_reset": False})
+    return payload
 
 
 @with_chat_target
@@ -3139,6 +3259,9 @@ def _delete_conversation_locked(
             if native_provider == "deepseek":
                 native_cleared = bool(session.deepseek_session_id)
                 session.deepseek_session_id = None
+            elif native_provider == "opencode":
+                native_cleared = bool(session.opencode_session_id)
+                session.opencode_session_id = None
         if delete_native_session and native_session_id:
             if native_provider == "codex" and session.codex_session_id == native_session_id:
                 session.codex_session_id = None
@@ -3152,6 +3275,9 @@ def _delete_conversation_locked(
                 native_cleared = True
             elif native_provider == "deepseek" and session.deepseek_session_id == native_session_id:
                 session.deepseek_session_id = None
+                native_cleared = True
+            elif native_provider == "opencode" and session.opencode_session_id == native_session_id:
+                session.opencode_session_id = None
                 native_cleared = True
     session.persist()
 
@@ -3484,6 +3610,9 @@ def delete_all_conversations(
             if resolved_execution_mode == EXECUTION_MODE_CLI and session.deepseek_session_id:
                 session.deepseek_session_id = None
                 native_cleared = True
+            if resolved_execution_mode == EXECUTION_MODE_CLI and session.opencode_session_id:
+                session.opencode_session_id = None
+                native_cleared = True
         if delete_native_session:
             if session.codex_session_id is not None:
                 session.codex_session_id = None
@@ -3497,6 +3626,9 @@ def delete_all_conversations(
                 native_cleared = True
             if session.deepseek_session_id is not None:
                 session.deepseek_session_id = None
+                native_cleared = True
+            if session.opencode_session_id is not None:
+                session.opencode_session_id = None
                 native_cleared = True
     session.persist()
 
@@ -4020,6 +4152,11 @@ def _cluster_execution_profile(
     result.cli_type = execution.cli_type
     result.cli_path = execution.cli_path
     result.cli_params = copy.deepcopy(execution.params_config)
+    if execution.cli_type == "opencode":
+        oc_extra = list(result.cli_params.opencode.get("extra_args") or [])
+        if ORBIT_OPENCODE_ARCHIVED_FLAG not in oc_extra:
+            oc_extra.append(ORBIT_OPENCODE_ARCHIVED_FLAG)
+        result.cli_params.opencode["extra_args"] = oc_extra
     return result
 
 
@@ -4150,6 +4287,21 @@ def _cluster_mcp_injected_params(profile: BotProfile, params_config: CliParamsCo
         cli_params["extra_args"] = _append_missing_cli_arg_pairs(
             extra_args,
             [("--patch", str(patch_path))],
+        )
+        injection = []
+    elif cli_type == "opencode":
+        prepare_cluster_mcp_launcher(
+            home_dir=Path.home(),
+            repo_root=_REPO_ROOT,
+            bridge_url=_cluster_bridge_url(),
+        )
+        mcp_path = write_opencode_mcp_config(
+            working_dir=profile.working_dir,
+            repo_root=_REPO_ROOT,
+        )
+        cli_params["extra_args"] = _append_missing_cli_arg_pairs(
+            extra_args,
+            [(ORBIT_OPENCODE_MCP_FLAG, str(mcp_path))],
         )
         injection = []
     else:
@@ -4962,6 +5114,8 @@ def _current_native_session_id(session: UserSession, cli_type: str) -> str:
         return str(session.antigravity_conversation_id or "").strip()
     if normalized == "deepseek":
         return str(session.deepseek_session_id or "").strip()
+    if normalized == "opencode":
+        return str(session.opencode_session_id or "").strip()
     return ""
 
 
@@ -5111,6 +5265,8 @@ def _status_context_session_id(
             return str(session.antigravity_conversation_id or "").strip()
     if normalized == "deepseek":
         return str(attempt.cli_session_id or session.deepseek_session_id or "").strip()
+    if normalized == "opencode":
+        return str(attempt.cli_session_id or session.opencode_session_id or "").strip()
     return ""
 
 
@@ -5160,6 +5316,58 @@ def _build_deepseek_context_usage(
         "status_text": base.get("status_text") or ("上下文占用" if has_context else "本轮用量"),
         **values,
     }
+
+
+def _build_opencode_context_usage(
+    usage: dict[str, Any] | None,
+    *,
+    session_id: str,
+    model: str | None = None,
+    provider: str | None = None,
+) -> dict[str, Any] | None:
+    if not isinstance(usage, dict) or not usage:
+        return None
+    names = {
+        "input_tokens": "input_tokens",
+        "output_tokens": "output_tokens",
+        "cache_read_input_tokens": "cache_read_tokens",
+        "cache_creation_input_tokens": "cache_write_tokens",
+        "total_tokens": "total_tokens",
+    }
+    values = {
+        target: usage[source]
+        for source, target in names.items()
+        if type(usage.get(source)) is int and usage[source] >= 0
+    }
+    if not values:
+        return None
+    occupancy = usage.get("context_occupancy_tokens")
+    used_tokens = int(occupancy) if isinstance(occupancy, int) and occupancy > 0 else int(values.get("total_tokens", 0) or 0)
+    window = get_opencode_model_context_window(model, provider)
+    base: dict[str, Any] = {
+        "provider": str(provider or "opencode").strip() or "opencode",
+        "source": "opencode_headless",
+        "session_id": session_id,
+        **values,
+    }
+    if window and window > 0 and used_tokens > 0:
+        used_pct = round(min(100.0, used_tokens * 100.0 / window), 1)
+        left_pct = round(max(0.0, 100.0 - (used_tokens * 100.0 / window)), 1)
+        base.update({
+            "used_tokens": used_tokens,
+            "context_used": used_tokens,
+            "context_window": window,
+            "context_used_percent": used_pct,
+            "context_left_percent": left_pct,
+            "usage_scope": "conversation",
+            "status_text": "上下文占用",
+        })
+    else:
+        base.update({
+            "usage_scope": "turn",
+            "status_text": "本轮用量",
+        })
+    return base
 
 
 # A compaction is inferred only when the remaining context jumps from below the
@@ -5416,6 +5624,11 @@ def _prepare_cli_attempt_state(session: UserSession, cli_type: str) -> CliAttemp
                 cli_session_id=session.deepseek_session_id,
                 resume_session=bool(session.deepseek_session_id),
             )
+        if cli_type == "opencode":
+            return CliAttemptState(
+                cli_session_id=session.opencode_session_id,
+                resume_session=bool(session.opencode_session_id),
+            )
     return CliAttemptState(cli_session_id=None, resume_session=False)
 
 
@@ -5439,6 +5652,10 @@ def _clear_invalid_cli_session(session: UserSession, cli_type: str) -> bool:
         if cli_type == "deepseek":
             changed = session.deepseek_session_id is not None
             session.deepseek_session_id = None
+            return changed
+        if cli_type == "opencode":
+            changed = session.opencode_session_id is not None
+            session.opencode_session_id = None
             return changed
     return False
 
@@ -5583,9 +5800,11 @@ class _StreamPreviewState:
         self.terminal_failed = False
         self.diagnostic_event = False
         self.saw_diagnostic = False
-        # DeepSeek's parser already keeps diagnostics separate from its message body.
+        # DeepSeek's and OpenCode's parsers already keep diagnostics separate from the message body.
         self._assistant_output = (
-            _BoundedOutputBuffer(_CLI_OUTPUT_LIMITS.final_text_max_bytes) if named_chat and cli_type != "deepseek" else None
+            _BoundedOutputBuffer(_CLI_OUTPUT_LIMITS.final_text_max_bytes)
+            if named_chat and cli_type not in {"deepseek", "opencode"}
+            else None
         )
         self.plain_stdout = named_chat and plain_stdout
         parser_type = (
@@ -5595,6 +5814,8 @@ class _StreamPreviewState:
             if cli_type == "antigravity"
             else DeepSeekJsonStreamParser
             if cli_type == "deepseek"
+            else OpenCodeJsonStreamParser
+            if cli_type == "opencode"
             else ClaudeJsonStreamParser
         )
         self._parser = parser_type(
@@ -6028,7 +6249,7 @@ async def _reconcile_native_trace_before_completion(
 ) -> None:
     started_at = time.perf_counter()
     provider = normalize_cli_type(getattr(profile, "cli_type", ""))
-    if provider == "deepseek":
+    if provider in {"deepseek", "opencode"}:
         return
     if completion_state != "completed":
         return
@@ -6734,7 +6955,7 @@ async def _stream_cli_chat(
         )
     public_cli = cli_type if session.web_session_id else profile.cli_path
     named_failure = f"{cli_type} 执行失败，请检查该工具的配置和运行状态"
-    separate_stderr = bool(session.web_session_id) or cli_type in {"antigravity", "deepseek"}
+    separate_stderr = bool(session.web_session_id) or cli_type in {"antigravity", "deepseek", "opencode"}
     if session.selected_cli_type is not None:
         resolved_cli = require_chat_cli_executable(profile.cli_path, cli_type, session.working_dir)
     else:
@@ -6816,6 +7037,14 @@ async def _stream_cli_chat(
                 **stored_deepseek_meta,
                 "deepseek_provider": normalize_deepseek_value(profile.cli_params.get_param("deepseek", "provider")),
             }
+        elif cli_type == "opencode":
+            conversation = service.store.get_conversation(turn_handle.conversation_id)
+            with session._lock:
+                previous_binding = session.opencode_session_id
+                restore_conversation_binding(profile, session, conversation)
+                deepseek_attempt = _prepare_cli_attempt_state(session, cli_type)
+            if session.opencode_session_id != previous_binding:
+                session.persist()
         persist_input = not bool(getattr(turn_handle, "reused", False))
         pending_translation = input_translation_pending(text, input_translation_config) if persist_input else None
         if pending_translation is not None:
@@ -6911,6 +7140,9 @@ async def _stream_cli_chat(
             turn_model = str(params_for_attempt.get_param(cli_type, "model") or "").strip()
             if cli_type == "deepseek" and turn_model == "none":
                 turn_model = ""
+            elif cli_type == "opencode":
+                spec = format_opencode_model_spec(params_for_attempt.get_params("opencode"))
+                turn_model = spec.partition("#")[0] if spec else ""
             output_queue: queue.Queue[Any] = queue.Queue(maxsize=_CLI_OUTPUT_LIMITS.queue_max_chunks)
             server_reader = None
             server_runtime = None
@@ -7146,12 +7378,13 @@ async def _stream_cli_chat(
                     except Exception:
                         logger.debug("读取 Codex 本轮费用失败", exc_info=True)
                 if parsed.reported_cost is not None:
-                    # Claude Code 自报的本次调用费用：含后台任务续跑、子代理和所有模型。
+                    # Claude Code / OpenCode 自报的本次调用费用。
+                    reported_models = parsed.reported_cost.get("models") or []
                     estimated_cost = {
-                        "model": ", ".join(parsed.reported_cost["models"]) or cost_model,
+                        "model": ", ".join(reported_models) or cost_model,
                         "currency": "USD",
                         "scope": "turn",
-                        "source": "claude_reported",
+                        "source": "opencode_reported" if cli_type == "opencode" else "claude_reported",
                         "total": parsed.reported_cost["total"],
                     }
                     if cleanup_abort or not usage_complete:
@@ -7165,13 +7398,21 @@ async def _stream_cli_chat(
                     ):
                         estimated_cost["is_partial"] = True
                 elif (
+                    cli_type == "opencode" and cost_model
+                    and parsed.terminal_usage is not None and parsed.terminal_usage_complete
+                ):
+                    estimated_cost = (
+                        estimate_opencode_catalog_cost(parsed.terminal_usage, model=cost_model)
+                        or estimate_usage_cost(cost_model, parsed.terminal_usage, protocol="opencode", scope="turn")
+                    )
+                elif (
                     cli_type != "antigravity" and cost_model
                     and parsed.terminal_usage is not None and parsed.terminal_usage_complete
                 ):
                     estimated_cost = estimate_usage_cost(
                         cost_model, parsed.terminal_usage, protocol=cli_data_provider(cli_type), scope="turn",
                     )
-                elif cli_type not in {"antigravity", "deepseek", "codex"} and parsed.terminal_usage is None:
+                elif cli_type not in {"antigravity", "deepseek", "opencode", "codex"} and parsed.terminal_usage is None:
                     try:
                         estimated_cost = await asyncio.wait_for(
                             asyncio.to_thread(turn_cost.estimate_partial, cost_session_id),
@@ -7183,7 +7424,7 @@ async def _stream_cli_chat(
                     return context_usage
                 if server_reader is not None and (cleanup_abort or server_reader.returncode != 0):
                     estimated_cost = {**estimated_cost, "is_partial": True}
-                if cli_type == "deepseek" and (
+                if cli_type in {"deepseek", "opencode"} and (
                     not usage_complete or cleanup_abort or parsed.terminal_status != "completed" or process.returncode != 0
                 ):
                     estimated_cost = {**estimated_cost, "is_partial": True}
@@ -7303,6 +7544,17 @@ async def _stream_cli_chat(
                                 stored_deepseek_meta = deepseek_meta
                                 with session._lock:
                                     session.deepseek_session_id = received_session_id
+                                session.persist()
+                            if received_session_id:
+                                attempt.cli_session_id = received_session_id
+                        elif cli_type == "opencode":
+                            received_session_id = preview_state.result().session_id
+                            if received_session_id and received_session_id != session.opencode_session_id:
+                                service.store.set_conversation_native_session(
+                                    turn_handle.conversation_id, received_session_id,
+                                )
+                                with session._lock:
+                                    session.opencode_session_id = received_session_id
                                 session.persist()
                             if received_session_id:
                                 attempt.cli_session_id = received_session_id
@@ -7457,6 +7709,13 @@ async def _stream_cli_chat(
                             context_usage=status_context_usage,
                             provider=preview_state.result().provider,
                         )
+                    elif cli_type == "opencode":
+                        status_context_usage = _build_opencode_context_usage(
+                            preview_state.result().terminal_usage,
+                            session_id=status_session_id,
+                            model=turn_model,
+                            provider=params_for_attempt.get_param("opencode", "provider"),
+                        )
                     if status_context_usage:
                         status_context_usage = _with_turn_model(status_context_usage, preview_state.result().model or turn_model)
                         if cli_type != "deepseek":
@@ -7599,7 +7858,8 @@ async def _stream_cli_chat(
                         if part
                     ).strip()
                     response = error_detail or response
-            elif cli_type == "deepseek":
+            elif cli_type in {"deepseek", "opencode"}:
+                cli_display_name = "OpenCode" if cli_type == "opencode" else "DeepSeek Harness"
                 response = parsed_result.final_text.strip()
                 with session._lock:
                     stopped = bool(session.stop_requested)
@@ -7608,7 +7868,7 @@ async def _stream_cli_chat(
                         str(parsed_result.terminal_error or "").strip(), str(stderr_output or "").strip(),
                     ) if part)
                     if not error_detail:
-                        error_detail = f"DeepSeek Harness 执行失败，退出码 {returncode}"
+                        error_detail = f"{cli_display_name} 执行失败，退出码 {returncode}"
                     response = "\n\n".join(part for part in (
                         error_detail, response if response != "(无输出)" else "",
                     ) if part)
@@ -7631,7 +7891,7 @@ async def _stream_cli_chat(
                 )
             )
             deepseek_failed = bool(
-                cli_type == "deepseek" and (parsed_result.terminal_error or returncode != 0)
+                cli_type in {"deepseek", "opencode"} and (parsed_result.terminal_error or returncode != 0)
             )
             terminal_failed = antigravity_failed or deepseek_failed or (bool(session.web_session_id) and preview_state.terminal_failed)
 
@@ -7677,6 +7937,11 @@ async def _stream_cli_chat(
                     if parsed_result.session_id and session.deepseek_session_id != parsed_result.session_id:
                         session.deepseek_session_id = parsed_result.session_id
                         session_id_changed = True
+            elif cli_type == "opencode":
+                with session._lock:
+                    if parsed_result.session_id and session.opencode_session_id != parsed_result.session_id:
+                        session.opencode_session_id = parsed_result.session_id
+                        session_id_changed = True
             if cli_data_provider(cli_type) == "codex":
                 response, should_force_error_output = _decorate_codex_resume_error(
                     response,
@@ -7703,7 +7968,7 @@ async def _stream_cli_chat(
                 response_text=response,
                 force_error=terminal_failed,
             )
-            if cli_type == "deepseek" and session.stop_requested and parsed_result.terminal_status != "completed":
+            if cli_type in {"deepseek", "opencode"} and session.stop_requested and parsed_result.terminal_status != "completed":
                 completion_state = "cancelled"
             if session.web_session_id and completion_state == "error":
                 error_detail = named_failure
@@ -7776,6 +8041,13 @@ async def _stream_cli_chat(
                     session_id=native_session_id,
                     context_usage=context_usage,
                     provider=parsed_result.provider,
+                )
+            elif cli_type == "opencode":
+                context_usage = _build_opencode_context_usage(
+                    parsed_result.terminal_usage,
+                    session_id=native_session_id,
+                    model=turn_model,
+                    provider=params_for_attempt.get_param("opencode", "provider"),
                 )
             context_usage = _with_turn_model(context_usage, parsed_result.model or turn_model)
             if cli_type != "deepseek":
@@ -7876,7 +8148,7 @@ async def _stream_cli_chat(
                    "output": "", "message": done_message, "returncode": -1, "elapsed_seconds": 0,
                    "session": build_session_snapshot(profile, session)}
     except Exception as exc:
-        if (not session.web_session_id and cli_type not in {"codex_server", "deepseek"}
+        if (not session.web_session_id and cli_type not in {"codex_server", "deepseek", "opencode"}
                 or turn_handle is None or turn_completed or completion_started):
             raise
         if active_server_reader is not None:
@@ -7892,7 +8164,7 @@ async def _stream_cli_chat(
         failure_output = failure_detail
         failure_usage = None
         failure_session_id = deepseek_attempt.cli_session_id if deepseek_attempt else _current_native_session_id(session, cli_type)
-        if cli_type == "deepseek":
+        if cli_type in {"deepseek", "opencode"}:
             if active_lifecycle is not None:
                 await _cleanup_cli_process_lifecycle(active_lifecycle, abort=True)
                 if active_lifecycle.stderr_reader is not None:
@@ -7905,10 +8177,17 @@ async def _stream_cli_chat(
             partial_text = preview_state.assistant_text if preview_state is not None else ""
             failure_output = "\n\n".join(part for part in (failure_detail, partial_text) if part)
             if preview_state is not None:
-                failure_usage = _build_deepseek_context_usage(
-                    preview_state.result().terminal_usage,
-                    session_id=failure_session_id,
-                    provider=preview_state.result().provider,
+                failure_usage = (
+                    _build_opencode_context_usage(
+                        preview_state.result().terminal_usage,
+                        session_id=failure_session_id,
+                    )
+                    if cli_type == "opencode"
+                    else _build_deepseek_context_usage(
+                        preview_state.result().terminal_usage,
+                        session_id=failure_session_id,
+                        provider=preview_state.result().provider,
+                    )
                 )
                 if failure_usage is not None:
                     failure_usage = await with_estimated_cost(failure_usage, usage_complete=False)

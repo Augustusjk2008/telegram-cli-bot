@@ -49,7 +49,7 @@ type Draft = {
   cliParams: Partial<Record<CliType, ParamDrafts>>;
 };
 
-const CLI_TYPES: CliType[] = ["codex", "codex_server", "claude", "antigravity", "deepseek"];
+const CLI_TYPES: CliType[] = ["codex", "codex_server", "claude", "antigravity", "deepseek", "opencode"];
 const METHODS: Array<{ value: Method; label: string; icon: typeof Cloud; description: string }> = [
   { value: "llm", label: "LLM API", icon: Cloud, description: "直接请求 OpenAI 兼容的 Chat Completions 接口。" },
   { value: "cli", label: "本地 CLI", icon: SquareTerminal, description: "运行本机 CLI 完成翻译，与各 Bot 自己的 CLI 配置相互独立。" },
