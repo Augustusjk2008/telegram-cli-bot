@@ -1779,7 +1779,7 @@ _antigravity_model_cache_lock = threading.Lock()
 
 _DEEPSEEK_CATALOG_AVAILABLE = "ready"
 _DEEPSEEK_CATALOG_FALLBACK = "fallback"
-_DEEPSEEK_CATALOG_FALLBACK_MESSAGE = "DeepSeek Provider catalog 不可用，已使用静态模型选项"
+_DEEPSEEK_CATALOG_FALLBACK_MESSAGE = "Provider catalog 不可用，已使用静态模型选项"
 _DEEPSEEK_CATALOG_SECRET_RE = re.compile(
     r"(?i)\b(api[_ -]?key|token|secret|password|credentials?)\b\s*[:=]\s*[^\s,;]+"
 )

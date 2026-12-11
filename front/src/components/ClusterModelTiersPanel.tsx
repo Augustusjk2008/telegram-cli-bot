@@ -204,7 +204,7 @@ export function ClusterModelTiersPanel({
               </label>
               {providerOptions.length > 0 ? (
                 <label className="grid min-w-0 gap-1 text-xs @lg:col-start-2">
-                  <span className="text-[11px] text-[var(--muted)]">DeepSeek Provider</span>
+                  <span className="text-[11px] text-[var(--muted)]">Provider</span>
                   <select
                     aria-label={`${tier.label}Provider`}
                     value={config.provider}
