@@ -7777,7 +7777,7 @@ async def _stream_cli_chat(
                 else:
                     waited_returncode = await loop.run_in_executor(None, _wait_for_process_exit_sync, process, 1.0)
                     returncode = _resolve_process_returncode(process, waited_returncode)
-                    if done_terminate_started_at is not None and cli_type not in {"antigravity", "deepseek"}:
+                    if done_terminate_started_at is not None and cli_type not in {"antigravity", "deepseek", "opencode"}:
                         returncode = 0
             except asyncio.CancelledError:
                 cleanup_abort = True

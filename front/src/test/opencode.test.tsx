@@ -4,6 +4,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatScreen } from "../screens/ChatScreen";
 import { MockWebBotClient } from "../services/mockWebBotClient";
 import { RealWebBotClient } from "../services/realWebBotClient";
+import { resolveAppearance } from "../theme/resolveAppearance";
+import type { ThemeLibrary } from "../theme/types";
+import { getBotIdentityTextStyle } from "../utils/botVisual";
+import presetCatalog from "../../../bot/web/theme_presets.json";
 
 afterEach(() => {
   cleanup();
@@ -114,5 +118,34 @@ describe("OpenCode V2 frontend integration", () => {
         model: "claude-opus-4-6",
       }));
     });
+  });
+
+  it("renders OpenCode identity as black on light themes and white on dark themes", () => {
+    expect(getBotIdentityTextStyle("opencode")).toEqual({
+      color: "var(--identity-opencode, var(--text))",
+    });
+
+    const library = presetCatalog as unknown as ThemeLibrary;
+    for (const theme of library.themes) {
+      const resolved = resolveAppearance(theme);
+      expect(resolved.cssVariables["--identity-opencode"], theme.name).toBe(
+        theme.appearance.colors.scheme === "dark" ? "#FFFFFFFF" : "#111111FF",
+      );
+    }
+
+    const withoutOverride = {
+      ...library.themes[0],
+      appearance: {
+        ...library.themes[0].appearance,
+        colors: {
+          ...library.themes[0].appearance.colors,
+          overrides: Object.fromEntries(
+            Object.entries(library.themes[0].appearance.colors.overrides).filter(([key]) => key !== "identity.opencode"),
+          ),
+        },
+      },
+    };
+    const fallbackResolved = resolveAppearance(withoutOverride);
+    expect(fallbackResolved.cssVariables["--identity-opencode"]).toBe(fallbackResolved.cssVariables["--text"]);
   });
 });

@@ -28,7 +28,7 @@ The theme library is read through `/api/public/ui/themes` and `/api/ui/themes`. 
 | File | Purpose | When to modify |
 | --- | --- | --- |
 | `bot/web/theme_presets.json` | The released theme manifest and the complete appearance of each theme | Adding or editing a release preset |
-| `bot/web/theme_catalog.json` | The color token catalog with `schemaVersion: 1`; currently 307 tokens (`light.glow` is the theme light color, derived from `accent` by default) | Adding/removing tokens, CSS variables or token semantics |
+| `bot/web/theme_catalog.json` | The color token catalog with `schemaVersion: 1`; currently 308 tokens (`light.glow` is the theme light color, derived from `accent` by default) | Adding/removing tokens, CSS variables or token semantics |
 | `bot/web/theme_illustrations.json` | The built-in illustration sets with `schemaVersion: 3`, the three surface types, layer metadata and asset paths | Adding/replacing built-in illustration assets |
 | `front/public/assets/theme-illustrations/` | The static assets matching the illustration catalog paths | Adding/replacing built-in illustration files |
 | `front/src/theme/resolveAppearance.ts` | Frontend appearance normalization, derived color resolution, illustration resolution and contrast calculation | Only when the theme contract or resolution behavior changes |

@@ -3516,6 +3516,20 @@
       "minContrast": 4.5
     },
     {
+      "key": "identity.opencode",
+      "label": "OpenCode 身份色",
+      "group": "状态与身份",
+      "description": "OpenCode 身份色，用于状态与身份中的对应界面元素",
+      "cssVariable": "--identity-opencode",
+      "default": "#111111FF",
+      "derive": {
+        "from": "text.primary"
+      },
+      "allowAlpha": false,
+      "contrastAgainst": "surface.base",
+      "minContrast": 4.5
+    },
+    {
       "key": "themeManager.overlay",
       "label": "调色台确认遮罩",
       "group": "装饰",

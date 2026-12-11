@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 import uuid
 from pathlib import Path
 
@@ -356,3 +357,109 @@ async def test_cluster_and_remote_mcp_injection_and_git_commit_support(tmp_path:
     manager = MultiBotManager(local_profile, str(tmp_path / "bots.json"))
     git_cfg = await manager.set_git_commit_cli_config("main", method="cli", cli_type="opencode", cli_path=str(v2_bin))
     assert git_cfg.cli_type == "opencode"
+
+
+@pytest.mark.asyncio
+async def test_opencode_large_tool_trace_and_multi_turn_resume(tmp_path: Path) -> None:
+    """Regression: large (>8KB) tool_use/error payloads must stay dicts and never crash on turn 2."""
+    clear_opencode_caches_for_tests()
+    huge_output = "A" * 12_000
+    huge_input = {"path": "big.txt", "blob": "B" * 10_000}
+
+    trace_state = create_stream_trace_state("opencode")
+    raw_large_lines = "\n".join([
+        json.dumps({"type": "step_start", "sessionID": "ses_oc_big", "part": {"id": "prt_s1", "type": "step-start"}}),
+        json.dumps({
+            "type": "tool_use",
+            "sessionID": "ses_oc_big",
+            "part": {
+                "id": "prt_t1",
+                "type": "tool",
+                "tool": "read",
+                "state": {"status": "completed", "title": "big.txt", "input": huge_input, "output": huge_output},
+            },
+        }),
+        json.dumps({
+            "type": "error",
+            "sessionID": "ses_oc_big",
+            "error": {"message": "E" * 9_000},
+        }),
+    ]) + "\n"
+    large_events = consume_stream_trace_chunk("opencode", raw_large_lines, trace_state)
+    assert [ev["kind"] for ev in large_events] == ["tool_call", "tool_result", "error"]
+    assert isinstance(large_events[0]["payload"], dict)
+    assert large_events[0]["payload"]["step"] == 1
+    assert large_events[0]["payload"]["part_id"] == "prt_t1"
+    assert isinstance(large_events[1]["payload"], dict)
+    assert large_events[1]["payload"]["output"] == huge_output
+    assert isinstance(large_events[2]["payload"], dict)
+
+    # Full 2-turn stream_chat test verifying session resume (--session) and large tool output on turn 2.
+    workspace = tmp_path / f"ws-resume-{uuid.uuid4().hex}"
+    workspace.mkdir(parents=True, exist_ok=True)
+    args_log = tmp_path / "opencode_invocations.jsonl"
+    py_script = tmp_path / "fake_opencode_cli.py"
+    py_script.write_text(
+        "\n".join([
+            "import json, sys",
+            f"LOG = {str(args_log)!r}",
+            "argv = sys.argv[1:]",
+            "if '--version' in argv:",
+            "    print('opencode v2.5.1')",
+            "    sys.exit(0)",
+            "prompt = sys.stdin.read().strip()",
+            "with open(LOG, 'a', encoding='utf-8') as f:",
+            "    f.write(json.dumps({'argv': argv, 'prompt': prompt}) + '\\n')",
+            "if '--session' not in argv:",
+            "    sid = 'ses_oc_resume_1'",
+            "    events = [",
+            "        {'type': 'step_start', 'sessionID': sid, 'part': {'id': 'p1', 'type': 'step-start'}},",
+            "        {'type': 'text', 'sessionID': sid, 'part': {'id': 'p2', 'type': 'text', 'text': '第一轮回复'}},",
+            "        {'type': 'step_finish', 'sessionID': sid, 'part': {'id': 'p3', 'type': 'step-finish', 'reason': 'stop', 'tokens': {'input': 100, 'output': 20, 'reasoning': 0, 'cache': {'read': 0, 'write': 0}}}},",
+            "    ]",
+            "else:",
+            "    sid = argv[argv.index('--session') + 1]",
+            "    events = [",
+            "        {'type': 'step_start', 'sessionID': sid, 'part': {'id': 'p10', 'type': 'step-start'}},",
+            "        {'type': 'tool_use', 'sessionID': sid, 'part': {'id': 'p11', 'type': 'tool', 'tool': 'read', 'state': {'status': 'completed', 'title': 'huge.log', 'input': {'path': 'huge.log'}, 'output': 'X' * 15000}}},",
+            "        {'type': 'step_finish', 'sessionID': sid, 'part': {'id': 'p12', 'type': 'step-finish', 'reason': 'tool-calls', 'tokens': {'input': 500, 'output': 40, 'reasoning': 0, 'cache': {'read': 100, 'write': 0}}}},",
+            "        {'type': 'step_start', 'sessionID': sid, 'part': {'id': 'p13', 'type': 'step-start'}},",
+            "        {'type': 'text', 'sessionID': sid, 'part': {'id': 'p14', 'type': 'text', 'text': '第二轮回复完成'}},",
+            "        {'type': 'step_finish', 'sessionID': sid, 'part': {'id': 'p15', 'type': 'step-finish', 'reason': 'stop', 'tokens': {'input': 600, 'output': 30, 'reasoning': 0, 'cache': {'read': 200, 'write': 0}}}},",
+            "    ]",
+            "for ev in events:",
+            "    print(json.dumps(ev, ensure_ascii=False), flush=True)",
+        ]) + "\n",
+        encoding="utf-8",
+    )
+    if os.name == "nt":
+        cli_wrapper = tmp_path / "fake-opencode.cmd"
+        cli_wrapper.write_text(f'@echo off\n"{sys.executable}" "{py_script}" %*\n', encoding="utf-8")
+    else:
+        cli_wrapper = tmp_path / "fake-opencode"
+        cli_wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{py_script}" "$@"\n', encoding="utf-8")
+        cli_wrapper.chmod(0o755)
+
+    profile = BotProfile(alias="main", cli_type="opencode", cli_path=str(cli_wrapper), working_dir=str(workspace))
+    manager = MultiBotManager(profile, str(tmp_path / "bots-resume.json"))
+
+    turn1_events = [
+        ev async for ev in api_service.stream_chat(manager, "main", 1, "第一句")
+    ]
+    done1 = [ev for ev in turn1_events if ev.get("type") == "done"][-1]
+    assert done1["message"]["state"] == "done"
+    assert done1["message"]["meta"]["completion_state"] == "completed"
+    assert done1["output"] == "第一轮回复"
+
+    turn2_events = [
+        ev async for ev in api_service.stream_chat(manager, "main", 1, "第二句")
+    ]
+    done2 = [ev for ev in turn2_events if ev.get("type") == "done"][-1]
+    assert done2["message"]["state"] == "done"
+    assert done2["message"]["meta"]["completion_state"] == "completed"
+    assert done2["output"] == "第二轮回复完成"
+
+    logged = [json.loads(line) for line in args_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(logged) == 2
+    assert "--session" not in logged[0]["argv"]
+    assert ["--session", "ses_oc_resume_1"] == logged[1]["argv"][logged[1]["argv"].index("--session") : logged[1]["argv"].index("--session") + 2]

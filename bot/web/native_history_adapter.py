@@ -1211,6 +1211,8 @@ def _consume_live_opencode_line(item: dict[str, Any], state: dict[str, Any]) -> 
 
     if event_type == "tool_use":
         flushed = _flush_opencode_pending_text(state)
+        step_num = int(state.get("opencode_step") or 0)
+        part_id = _stringify_value(part.get("id") or part.get("partID"))
         tool_name = _stringify_value(part.get("tool") or part.get("name")) or "tool"
         call_id = _stringify_value(part.get("id") or part.get("callID") or part.get("partID"))
         tool_state = part.get("state") if isinstance(part.get("state"), dict) else {}
@@ -1226,13 +1228,15 @@ def _consume_live_opencode_line(item: dict[str, Any], state: dict[str, Any]) -> 
                 tool_name=tool_name,
                 call_id=call_id,
                 summary=_summarize_tool_payload(tool_name, tool_input),
-                payload=_bounded_antigravity_payload({
+                payload={
+                    "step": step_num,
+                    "part_id": part_id,
                     "tool": tool_name,
                     "title": title,
                     "call_id": call_id,
                     "input": tool_input,
                     "status": status,
-                }),
+                },
             )
         ]
         if status in {"completed", "error", "failed"} or "output" in tool_state or "error" in tool_state:
@@ -1243,13 +1247,15 @@ def _consume_live_opencode_line(item: dict[str, Any], state: dict[str, Any]) -> 
                     raw_type="opencode_tool_result",
                     call_id=call_id,
                     summary=_stringify_value(raw_out)[:8_000] or title or "工具调用已返回",
-                    payload=_bounded_antigravity_payload({
+                    payload={
+                        "step": step_num,
+                        "part_id": part_id,
                         "tool": tool_name,
                         "title": title,
                         "status": status,
                         "output": tool_state.get("output"),
                         "error": tool_state.get("error"),
-                    }),
+                    },
                 )
             )
         return events
@@ -1265,6 +1271,8 @@ def _consume_live_opencode_line(item: dict[str, Any], state: dict[str, Any]) -> 
 
     if event_type == "error":
         flushed = _flush_opencode_pending_text(state)
+        step_num = int(state.get("opencode_step") or 0)
+        part_id = _stringify_value(part.get("id") or part.get("partID"))
         err_obj = item.get("error")
         err_msg = ""
         if isinstance(err_obj, dict):
@@ -1278,7 +1286,13 @@ def _consume_live_opencode_line(item: dict[str, Any], state: dict[str, Any]) -> 
                 "error",
                 raw_type="opencode_error",
                 summary=err_msg,
-                payload=_bounded_antigravity_payload(item),
+                payload={
+                    "step": step_num,
+                    "part_id": part_id,
+                    "error": err_obj,
+                    "message": item.get("message"),
+                    "session_id": item.get("sessionID") or item.get("session_id"),
+                },
             )
         ]
 
@@ -1438,11 +1452,13 @@ def consume_stream_trace_event(
     for event in candidate_events:
         event_key = _stream_event_key(event)
         if provider == "deepseek":
-            payload = event.get("payload") or {}
-            event_key += (str(payload.get("turn", "")), str(payload.get("step", "")))
+            payload = event.get("payload")
+            if isinstance(payload, dict):
+                event_key += (str(payload.get("turn", "")), str(payload.get("step", "")))
         elif provider == "opencode":
-            payload = event.get("payload") or {}
-            event_key += (str(payload.get("step", "")), str(payload.get("part_id", "")))
+            payload = event.get("payload")
+            if isinstance(payload, dict):
+                event_key += (str(payload.get("step", "")), str(payload.get("part_id", "")))
         if event_key in state["seen"]:
             continue
         state["seen"].add(event_key)

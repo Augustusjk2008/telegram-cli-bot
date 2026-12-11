@@ -157,6 +157,7 @@
             "identity.codex": "#7CB5F7FF",
             "identity.codexServer": "#C699F6FF",
             "identity.deepseek": "#88B1FCFF",
+            "identity.opencode": "#FFFFFFFF",
             "lan.online": "#3DDC97",
             "lan.unread": "#FF5C7A",
             "light.glow": "#4FD8FF",
@@ -346,8 +347,8 @@
         }
       },
       "readonly": true,
-      "updatedAt": "2026-11-23T05:21:55Z",
-      "version": 3
+      "updatedAt": "2026-12-11T05:30:00Z",
+      "version": 4
     },
     {
       "schemaVersion": 1,
@@ -502,6 +503,7 @@
             "identity.codex": "#3D74B2FF",
             "identity.codexServer": "#895DB5FF",
             "identity.deepseek": "#3A6DD6FF",
+            "identity.opencode": "#111111FF",
             "lan.online": "#1F7A52",
             "lan.unread": "#C8382F",
             "light.glow": "#FF6B3D",
@@ -692,8 +694,8 @@
         }
       },
       "readonly": true,
-      "updatedAt": "2026-11-23T05:21:55Z",
-      "version": 4
+      "updatedAt": "2026-12-11T05:30:00Z",
+      "version": 5
     },
     {
       "schemaVersion": 1,
@@ -850,6 +852,7 @@
             "identity.codex": "#4077B5",
             "identity.codexServer": "#8C60B8",
             "identity.deepseek": "#3B6FD8",
+            "identity.opencode": "#111111FF",
             "lan.online": "#1D7A45",
             "lan.unread": "#C7372F",
             "light.glow": "#F2C230",
@@ -1041,8 +1044,8 @@
         }
       },
       "readonly": true,
-      "updatedAt": "2026-11-23T05:21:55Z",
-      "version": 5
+      "updatedAt": "2026-12-11T05:30:00Z",
+      "version": 6
     },
     {
       "schemaVersion": 1,
@@ -1199,6 +1202,7 @@
             "identity.codex": "#4077B5",
             "identity.codexServer": "#8C60B8",
             "identity.deepseek": "#3B6FD8",
+            "identity.opencode": "#111111FF",
             "lan.online": "#2E8A5A",
             "lan.unread": "#C93545",
             "light.glow": "#FF8FB0",
@@ -1390,8 +1394,8 @@
         }
       },
       "readonly": true,
-      "updatedAt": "2026-11-23T05:21:55Z",
-      "version": 3
+      "updatedAt": "2026-12-11T05:30:00Z",
+      "version": 4
     },
     {
       "schemaVersion": 1,
@@ -1546,6 +1550,7 @@
             "identity.codex": "#7CB5F7FF",
             "identity.codexServer": "#C699F6FF",
             "identity.deepseek": "#88B1FCFF",
+            "identity.opencode": "#FFFFFFFF",
             "lan.online": "#38E8A8",
             "lan.unread": "#FF4D5E",
             "light.glow": "#FF3D8B",
@@ -1735,8 +1740,8 @@
         }
       },
       "readonly": true,
-      "updatedAt": "2026-11-23T05:21:55Z",
-      "version": 3
+      "updatedAt": "2026-12-11T05:30:00Z",
+      "version": 4
     },
     {
       "schemaVersion": 1,
@@ -1891,6 +1896,7 @@
             "identity.codex": "#7CB5F7FF",
             "identity.codexServer": "#C699F6FF",
             "identity.deepseek": "#88B1FCFF",
+            "identity.opencode": "#FFFFFFFF",
             "lan.online": "#34D399",
             "lan.unread": "#FF6B81",
             "light.glow": "#36E2C8",
@@ -2080,8 +2086,8 @@
         }
       },
       "readonly": true,
-      "updatedAt": "2026-11-23T05:21:55Z",
-      "version": 5
+      "updatedAt": "2026-12-11T05:30:00Z",
+      "version": 6
     },
     {
       "schemaVersion": 1,
@@ -2236,6 +2242,7 @@
             "identity.codex": "#3D74B2FF",
             "identity.codexServer": "#895DB5FF",
             "identity.deepseek": "#3A6DD6FF",
+            "identity.opencode": "#111111FF",
             "lan.online": "#3B7A50",
             "lan.unread": "#B53A2E",
             "light.glow": "#2F6F67",
@@ -2426,8 +2433,8 @@
         }
       },
       "readonly": true,
-      "updatedAt": "2026-11-23T05:21:55Z",
-      "version": 3
+      "updatedAt": "2026-12-11T05:30:00Z",
+      "version": 4
     },
     {
       "schemaVersion": 1,
@@ -2582,6 +2589,7 @@
             "identity.codex": "#7CB5F7FF",
             "identity.codexServer": "#C699F6FF",
             "identity.deepseek": "#88B1FCFF",
+            "identity.opencode": "#FFFFFFFF",
             "lan.online": "#7CC08F",
             "lan.unread": "#E0635A",
             "light.glow": "#B9B4F0",
@@ -2771,8 +2779,8 @@
         }
       },
       "readonly": true,
-      "updatedAt": "2026-11-23T05:21:55Z",
-      "version": 3
+      "updatedAt": "2026-12-11T05:30:00Z",
+      "version": 4
     }
   ]
 }

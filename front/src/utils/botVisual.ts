@@ -17,7 +17,7 @@ const BOT_IDENTITY_COLORS = {
   claude: "var(--identity-claude)",
   antigravity: "var(--identity-antigravity)",
   deepseek: "var(--identity-deepseek)",
-  opencode: "var(--identity-opencode, var(--identity-codex))",
+  opencode: "var(--identity-opencode, var(--text))",
 } as const;
 
 function hashAlias(alias: string) {
