@@ -4962,32 +4962,36 @@ async def _run_cluster_agent_task(
                     translate_chat=False,
                     cost_stats_user=getattr(live_task, "cost_user", ""),
                 )
-                async for event in event_stream:
-                    if _cluster_task_is_cancelled(run_id, task_id, control):
-                        return
-                    event_type = str(event.get("type") or "")
-                    if event_type == "status":
-                        progress_text = str(event.get("preview_text") or "").strip()
-                        if progress_text:
-                            _CLUSTER_RUNTIME.append_agent_task_message(
-                                run_id,
-                                task_id,
-                                kind="progress",
-                                content=progress_text,
-                            )
-                            await _CLUSTER_RUNTIME.notify_agent_task_message(run_id)
-                        continue
-                    if event_type in {"trace", "meta"}:
-                        continue
-                    if event_type == "done":
-                        final_output = str(event.get("output") or "")
-                        raw_returncode = event.get("returncode")
-                        returncode = raw_returncode if isinstance(raw_returncode, int) else 0
-                        break
-                    if event_type == "error":
-                        final_output = str(event.get("message") or "")
-                        returncode = 1
-                        break
+                # Close the stream before the agent lock is released: its cleanup clears the
+                # session's execution ID and running flags, and the next queued task for this
+                # agent must not inherit them (a late cleanup would mark that run idle).
+                async with aclosing(event_stream):
+                    async for event in event_stream:
+                        if _cluster_task_is_cancelled(run_id, task_id, control):
+                            return
+                        event_type = str(event.get("type") or "")
+                        if event_type == "status":
+                            progress_text = str(event.get("preview_text") or "").strip()
+                            if progress_text:
+                                _CLUSTER_RUNTIME.append_agent_task_message(
+                                    run_id,
+                                    task_id,
+                                    kind="progress",
+                                    content=progress_text,
+                                )
+                                await _CLUSTER_RUNTIME.notify_agent_task_message(run_id)
+                            continue
+                        if event_type in {"trace", "meta"}:
+                            continue
+                        if event_type == "done":
+                            final_output = str(event.get("output") or "")
+                            raw_returncode = event.get("returncode")
+                            returncode = raw_returncode if isinstance(raw_returncode, int) else 0
+                            break
+                        if event_type == "error":
+                            final_output = str(event.get("message") or "")
+                            returncode = 1
+                            break
 
                 if _cluster_task_is_cancelled(run_id, task_id, control):
                     return

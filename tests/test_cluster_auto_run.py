@@ -1069,6 +1069,64 @@ async def test_cluster_task_lazily_prepares_child_and_injects_dynamic_role(monke
 
 
 @pytest.mark.asyncio
+async def test_queued_child_task_starts_after_previous_stream_cleanup(monkeypatch) -> None:
+    import bot.web.api_service as api_service
+
+    profile = BotProfile(
+        alias="main",
+        working_dir=".",
+        agents=[AgentProfile(id="one", name="Worker")],
+        cluster=BotClusterConfig(enabled=True, max_parallel_agents=2),
+    )
+    runtime = ClusterRuntime()
+    run = runtime.start_run(
+        ClusterRunRequest(
+            bot_alias="main",
+            user_id=1,
+            profile=profile,
+            main_conversation_id="conv_main",
+            team_revision=1,
+            team={
+                "version": 1,
+                "assignments": [
+                    {"agent_id": "one", "name": "Worker", "responsibility": "work", "assignment_revision": 1}
+                ],
+            },
+        )
+    )
+    first = runtime.create_agent_task(run.run_id, runtime.validate_ask_agent(run.run_id, {"agent_id": "one", "message": "first"}))
+    second = runtime.create_agent_task(run.run_id, runtime.validate_ask_agent(run.run_id, {"agent_id": "one", "message": "second"}))
+    events: list[str] = []
+
+    async def fake_stream(*args, **_kwargs):
+        name = "first" if "first" in args[3] else "second"
+        events.append(f"start:{name}")
+        try:
+            yield {"type": "done", "output": name, "returncode": 0}
+            await asyncio.Event().wait()
+        finally:
+            # _stream_cli_chat releases the session's execution ID and running flags here.
+            events.append(f"cleanup:{name}")
+
+    monkeypatch.setattr(api_service, "_CLUSTER_RUNTIME", runtime)
+    monkeypatch.setattr(api_service, "_ensure_cluster_child_conversation", lambda *_args, **_kwargs: "conv_child")
+    monkeypatch.setattr(api_service, "_stream_cli_chat", fake_stream)
+    monkeypatch.setattr(api_service, "_schedule_cluster_parent_wakeup", lambda *_args: None)
+    api_service._CLUSTER_RUN_CONTROLS.clear()
+    try:
+        await asyncio.gather(
+            api_service._run_cluster_agent_task(object(), run.run_id, first.task_id),
+            api_service._run_cluster_agent_task(object(), run.run_id, second.task_id),
+        )
+    finally:
+        api_service._CLUSTER_RUN_CONTROLS.clear()
+
+    assert events == ["start:first", "cleanup:first", "start:second", "cleanup:second"]
+    assert run.tasks[first.task_id].status == "completed"
+    assert run.tasks[second.task_id].status == "completed"
+
+
+@pytest.mark.asyncio
 async def test_ask_agent_rejects_stale_persisted_team_revision(monkeypatch) -> None:
     import bot.web.api_service as api_service
 
