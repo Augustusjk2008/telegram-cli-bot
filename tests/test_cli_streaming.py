@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, Mock, call
 import pytest
 
 from bot.manager import MultiBotManager
-from bot.models import BotProfile
+from bot.models import AgentProfile, BotProfile
 from bot.web import api_service, chat_translation
 from bot.web.translation_config import TranslationConfig
 from bot.web.translation_service import source_digest
@@ -1492,6 +1492,49 @@ async def test_deepseek_stream_persists_trace_and_restores_conversation_binding(
     assert "--session-id" not in observed["commands"][2]
     assert all(kwargs["stderr"] == subprocess.PIPE for kwargs in observed["kwargs"])
     assert len(observed["completions"]) == len(set(observed["completions"])) == 3
+
+
+@pytest.mark.asyncio
+async def test_cluster_child_turn_sends_only_the_task_and_cannot_delegate(usage_manager, monkeypatch, tmp_path):
+    child_patch = tmp_path / "dsh-cluster-child.patch.json"
+    monkeypatch.setattr(api_service, "write_deepseek_child_patch", lambda: child_patch)
+    monkeypatch.setattr(api_service, "write_deepseek_mcp_patch", Mock(side_effect=AssertionError("main agent only")))
+    process = _DeepSeekProcess(_deepseek_events())
+    observed = _patch_deepseek_runtime(usage_manager, monkeypatch, [process])
+    usage_manager.main_profile.agents = [AgentProfile(id="one", name="Worker")]
+
+    events = await _collect_stream_events(api_service._stream_cli_chat(
+        usage_manager, "main", 1001, "check runtime.py",
+        agent_id="one", cluster_run_id="cluster", suppress_agent_prompt=True,
+    ))
+
+    assert events[-1]["output"] == "最终回复"
+    assert process.stdin.text == "check runtime.py\n"
+    assert str(child_patch) in observed["commands"][0]
+    assert observed["kwargs"][0]["env"]["TCB_CLUSTER_CHILD"] == "1"
+
+
+@pytest.mark.parametrize("cli_type", ["codex", "codex_server", "claude", "antigravity", "deepseek", "opencode"])
+def test_cluster_child_params_add_no_cluster_server_and_block_delegation(monkeypatch, tmp_path, cli_type):
+    for name in ("prepare_cluster_mcp_launcher", "ensure_antigravity_mcp_config",
+                 "write_deepseek_mcp_patch", "write_opencode_mcp_config", "write_claude_cluster_mcp_config"):
+        monkeypatch.setattr(api_service, name, Mock(side_effect=AssertionError("main agent only")))
+    monkeypatch.setattr(api_service, "write_deepseek_child_patch", lambda: tmp_path / "child.patch.json")
+    profile = BotProfile(alias="main", working_dir=str(tmp_path), cli_type=cli_type)
+
+    params = api_service._effective_cli_params(profile, profile.cli_params, "cluster", cluster_child=True)
+    args = params.get_params(cli_type).get("extra_args") or []
+
+    expected = {
+        "codex": ["agents.enabled=false", "mcp_servers.tcb-cluster.enabled=false"],
+        "codex_server": ["agents.enabled=false", "mcp_servers.tcb-cluster.enabled=false"],
+        "claude": ["--strict-mcp-config", "--disallowedTools=Agent,Task,Workflow,RemoteTrigger,mcp__tcb-cluster"],
+        "antigravity": [],
+        "deepseek": ["--patch", str(tmp_path / "child.patch.json")],
+        "opencode": ["--orbit-opencode-no-subagents"],
+    }[cli_type]
+    assert all(item in args for item in expected)
+    assert "--mcp-config" not in args
 
 
 def test_deepseek_model_schema_keeps_own_options_and_saved_custom_model(usage_manager, monkeypatch):

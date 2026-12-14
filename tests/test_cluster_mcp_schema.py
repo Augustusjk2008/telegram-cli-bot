@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from bot.cluster import mcp_stdio
 from bot.cluster.setup import CLUSTER_MCP_TOOL_NAMES
 
@@ -118,3 +120,19 @@ def test_python_mcp_rejects_missing_run_id_before_loading_bridge_config(monkeypa
     assert error["error"] == "run_id is required"
     assert error["error_type"] == "ValueError"
     assert config_loaded is False
+
+
+def test_python_mcp_gives_a_child_agent_no_tools(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("TCB_CLUSTER_CHILD", "1")
+    monkeypatch.setattr(mcp_stdio, "post_mcp_tool", lambda *_args, **_kwargs: pytest.fail("child call reached the host"))
+
+    listed = mcp_stdio.handle_request(tmp_path / "bridge.json", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    called = mcp_stdio.handle_request(
+        tmp_path / "bridge.json",
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+         "params": {"name": "ask_agent", "arguments": {"run_id": "run-1"}}},
+    )
+
+    assert listed is not None and called is not None
+    assert listed["result"]["tools"] == []
+    assert called["result"]["isError"] is True

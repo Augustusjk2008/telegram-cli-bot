@@ -9,6 +9,8 @@ MODEL_TIER_KEYS = ("low", "medium", "high", "professional")
 CLUSTER_CLI_TYPES = frozenset({"codex", "codex_server", "claude", "antigravity", "deepseek", "opencode"})
 TIER_EDITOR_ENV = "TCB_CLUSTER_TIER_EDITOR"
 TIER_EDITOR_HEADER = "X-TCB-Cluster-Tier-Editor"
+# Set on a child agent's CLI process; the cluster MCP server then offers no tools.
+CLUSTER_CHILD_ENV = "TCB_CLUSTER_CHILD"
 
 
 def _as_bool(value: Any, default: bool = False) -> bool:

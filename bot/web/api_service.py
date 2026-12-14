@@ -51,6 +51,7 @@ from bot.cli_params import (
     with_global_extra_args,
 )
 from bot.cluster.config import (
+    CLUSTER_CHILD_ENV,
     CLUSTER_CLI_TYPES,
     MODEL_TIER_KEYS,
     TIER_EDITOR_ENV,
@@ -86,6 +87,7 @@ from bot.cluster.setup import (
     prepare_cluster_mcp_launcher,
     remove_antigravity_mcp_config,
     write_claude_cluster_mcp_config,
+    write_deepseek_child_patch,
     write_deepseek_mcp_patch,
     write_opencode_mcp_config,
 )
@@ -101,6 +103,7 @@ from bot.opencode_cli import (
     OPENCODE_DEFAULT_EFFORT_OPTIONS,
     ORBIT_OPENCODE_ARCHIVED_FLAG,
     ORBIT_OPENCODE_MCP_FLAG,
+    ORBIT_OPENCODE_NO_SUBAGENTS_FLAG,
     discover_opencode_catalog,
     estimate_opencode_catalog_cost,
     format_opencode_model_spec,
@@ -4132,6 +4135,7 @@ async def retry_user_input_translation(
 def _build_cli_env(cli_type: str) -> dict[str, str]:
     env = config.build_cli_environment()
     env.pop(TIER_EDITOR_ENV, None)
+    env.pop(CLUSTER_CHILD_ENV, None)
     env["PYTHONUNBUFFERED"] = "1"
     if sys.platform == "win32":
         env["PYTHONIOENCODING"] = "utf-8"
@@ -4312,19 +4316,55 @@ def _cluster_mcp_injected_params(profile: BotProfile, params_config: CliParamsCo
     return CliParamsConfig.from_dict(params)
 
 
+def _cluster_child_params(params_config: CliParamsConfig, cli_type: str) -> CliParamsConfig:
+    """Keep a child task from creating agents, through cluster MCP or the CLI's own tools.
+
+    Antigravity has no per-run switch for its own subagents; CLUSTER_CHILD_ENV still hides
+    the cluster tools it finds in the workspace config.
+    """
+    params = params_config.to_dict()
+    cli_params = params.setdefault(cli_type, {})
+    extra_args = [str(item) for item in cli_params.get("extra_args", []) if str(item).strip()]
+    if cli_data_provider(cli_type) == "codex":
+        for override in (
+            "agents.enabled=false",
+            "features.multi_agent=false",
+            "features.multi_agent_v2=false",
+            # A user-installed entry needs a transport to stay valid while disabled.
+            f"mcp_servers.{CLUSTER_MCP_SERVER_NAME}.command={_quote_toml_string('disabled')}",
+            f"mcp_servers.{CLUSTER_MCP_SERVER_NAME}.enabled=false",
+        ):
+            extra_args.extend(["-c", override])
+    elif cli_type == "claude":
+        extra_args = [
+            *_filter_claude_host_cluster_extra_args(extra_args),
+            "--strict-mcp-config",
+            f"--disallowedTools=Agent,Task,Workflow,RemoteTrigger,mcp__{CLUSTER_MCP_SERVER_NAME}",
+        ]
+    elif cli_type == "deepseek":
+        extra_args.extend(["--patch", str(write_deepseek_child_patch())])
+    elif cli_type == "opencode":
+        extra_args.append(ORBIT_OPENCODE_NO_SUBAGENTS_FLAG)
+    cli_params["extra_args"] = extra_args
+    return CliParamsConfig.from_dict(params)
+
+
 def _effective_cli_params(
     profile: BotProfile,
     params_config: CliParamsConfig,
     cluster_run_id: str,
     *,
     allow_unsafe_cli: bool = False,
+    cluster_child: bool = False,
 ) -> CliParamsConfig:
     cli_type = normalize_cli_type(profile.cli_type)
     if cluster_run_id and getattr(profile, "remote_workspace", None) and cli_type == "antigravity":
         _raise(409, "remote_workspace_cluster_unsupported", "远程 Antigravity 暂不支持 Cluster 编排")
     params = with_global_extra_args(params_config, config.CLI_GLOBAL_EXTRA_ARGS)
     params = clamp_unsafe_cli_params(params, allow_unsafe_cli=allow_unsafe_cli)
-    if cluster_run_id:
+    if cluster_child:
+        params = _cluster_child_params(params, cli_type)
+    elif cluster_run_id:
         params = _cluster_mcp_injected_params(profile, params)
     if getattr(profile, "remote_workspace", None):
         remote = _prepare_remote_chat_for_api(profile)
@@ -4838,19 +4878,6 @@ def _cluster_agent_result_error(result: dict[str, Any]) -> str:
     return ""
 
 
-def _build_cluster_delegated_prompt(task: Any) -> str:
-    return (
-        "<tcb_team_role>\n"
-        f"Name: {str(task.role_name or '').strip()}\n"
-        f"Responsibility: {str(task.responsibility or '').strip()}\n"
-        "Boundaries: Complete only the delegated task. Do not expand your responsibilities or create sub-agents.\n"
-        "</tcb_team_role>\n\n"
-        "<tcb_delegated_task>\n"
-        f"{str(task.message or '').strip()}\n"
-        "</tcb_delegated_task>"
-    )
-
-
 def _ensure_cluster_child_conversation(
     manager: MultiBotManager,
     run: Any,
@@ -4938,18 +4965,13 @@ async def _run_cluster_agent_task(
                     _ensure_cluster_child_conversation(manager, live_run, live_task)
                 execution = getattr(live_task, "execution_snapshot", None) or getattr(live_task, "execution", None)
                 task_profile = _cluster_execution_profile(live_task.profile, execution)
-                delegated_prompt = (
-                    _build_cluster_delegated_prompt(live_task)
-                    if dynamic_cluster_task
-                    else live_task.message
-                )
                 final_output = ""
                 returncode = 0
                 event_stream = _stream_cli_chat(
                     manager,
                     live_run.bot_alias,
                     live_run.user_id,
-                    delegated_prompt,
+                    live_task.message,
                     agent_id=live_task.agent_id,
                     profile_override=task_profile,
                     cli_params_override=(
@@ -6918,18 +6940,22 @@ async def _stream_cli_chat(
         _raise(400, "empty_message", "消息不能为空")
     is_plan_mode = _is_plan_request(request)
     stage_durations = _new_stage_durations()
+    cluster_child = bool(cluster_run_id) and agent.id != "main"
 
     def prepare_prompt(*, force_full_cluster_prompt: bool = False):
-        prepared = _apply_cluster_prompt(
-            profile,
-            base_prompt_text,
-            session=session,
-            context_kind=f"cli:{cli_type}",
-            context_id=_cluster_prompt_context_id(session, cli_type),
-            cluster_run_id=cluster_run_id,
-            cluster_mentions=cluster_mentions,
-            force_full=force_full_cluster_prompt,
-        )
+        prepared = base_prompt_text
+        # Cluster instructions address the main agent; a child task receives only its message.
+        if not cluster_child:
+            prepared = _apply_cluster_prompt(
+                profile,
+                prepared,
+                session=session,
+                context_kind=f"cli:{cli_type}",
+                context_id=_cluster_prompt_context_id(session, cli_type),
+                cluster_run_id=cluster_run_id,
+                cluster_mentions=cluster_mentions,
+                force_full=force_full_cluster_prompt,
+            )
         if agent.id != "main" and not suppress_agent_prompt:
             prepared = _apply_agent_prompt_if_needed(prepared, agent, session, cli_type)
         if getattr(profile, "remote_workspace", None):
@@ -6951,6 +6977,8 @@ async def _stream_cli_chat(
             path = path.with_name(f"{path.stem}-{session.web_session_id}{path.suffix}")
             telemetry_path = str(path)
         env["TCB_ANTIGRAVITY_STATUSLINE_PATH"] = str(path)
+    if cluster_child:
+        env[CLUSTER_CHILD_ENV] = "1"
     if cluster_run_id:
         env["TCB_CLUSTER_ACTIVE"] = "1"
         env["TCB_CLUSTER_BOT_ALIAS"] = alias
@@ -7141,6 +7169,7 @@ async def _stream_cli_chat(
                 profile.cli_params,
                 cluster_run_id,
                 allow_unsafe_cli=allow_unsafe_cli,
+                cluster_child=cluster_child,
             )
             turn_model = str(params_for_attempt.get_param(cli_type, "model") or "").strip()
             if cli_type == "deepseek" and turn_model == "none":

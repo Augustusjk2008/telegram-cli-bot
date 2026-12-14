@@ -271,6 +271,7 @@ HTML 文件上限为 1 MiB，其他单个资源上限为 16 MiB；只提供允�
 - 普通聊天可按显式 `agent_id` 进入隔离的 Agent 会话；集群模板用于准备 Bot 级并行槽位和模型档位。
 - 集群工具覆盖动态编组、状态查询、子 Agent 新会话、异步任务创建、按 `task_id` 精确取消、轮询和消息等待；主 Agent 取消一个子任务时不会停止同一 run 中的其他子任务。
 - 所有 CLI 共用 1–20 个并发槽位和低、中、高、专业四个子 Agent 档位。每档可分别设置 CLI 类型、模型和思考深度，留空时继承所选后端的配置。只有用户明确要求使用专业档时，主 Agent 才会用它委派任务。
+- 子 Agent 只收到任务正文，不能再创建子 Agent：宿主不给它挂载集群工具，并关闭各 CLI 自带的子代理工具。Antigravity 没有按单次运行关闭自带子代理的开关。
 - 在聊天里可以让主 Agent “列出各档使用的 CLI、模型和思考深度”，或“把低档改为 Claude，思考深度设为 low”。主 Agent 通过 `get_agent_tiers` 查询当前配置和可选值，通过 `update_agent_tier` 保存用户要求的 Bot 级档位修改。宿主检查实际可执行程序、模型、可用思考深度和配置版本。新入队的任务使用新配置，已排队和运行中的任务沿用原配置。
 - 启用 Bot 级集群后，主 Agent 通过统一的 `tcb-cluster` 工具面委派子任务。Codex（exec / app-server）和 Claude 自动注入 stdio MCP；Antigravity 自动配置工作区 MCP；DeepSeek Harness 在集群轮次通过 `--patch` 加载 MCP。
 - 上述入口均支持本地集群。远程 Antigravity 暂不支持集群；远程 DeepSeek Harness 在同一轮同时加载 `tcb-cluster` 和 `tcb-remote`。Antigravity 工作区已有用户管理的同名 `tcb-cluster` 配置时会提示冲突，需要先处理该配置。

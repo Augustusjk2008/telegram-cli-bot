@@ -22,6 +22,15 @@ from bot.runtime_paths import get_tcb_home_root
 CLUSTER_MCP_SERVER_NAME = "tcb-cluster"
 DEEPSEEK_MCP_PATCH_FILENAME = "dsh-cluster-mcp.patch.json"
 OPENCODE_MCP_CONFIG_FILENAME = "opencode-cluster-mcp.json"
+DEEPSEEK_CHILD_PATCH_FILENAME = "dsh-cluster-child.patch.json"
+# Harness tool rows that start other agents.
+DEEPSEEK_DELEGATION_ROWS = (
+    "tool-subagent",
+    "tool-subagent-fork",
+    "tool-subagent-control",
+    "tool-agent-team",
+    "tool-workflow",
+)
 CLUSTER_MCP_TOOL_NAMES = (
     "configure_team",
     "cluster_status",
@@ -363,6 +372,12 @@ def write_deepseek_mcp_patch(
     if working_dir is not None:
         mcp_config["cwd"] = str(Path(working_dir).expanduser().resolve())
     _write_json_atomic(patch_path, build_deepseek_mcp_patch("orbit-tcb-cluster-mcp", mcp_config))
+    return patch_path
+
+
+def write_deepseek_child_patch(*, home_dir: Path | None = None) -> Path:
+    patch_path = get_cluster_mcp_config_path(home_dir=home_dir).with_name(DEEPSEEK_CHILD_PATCH_FILENAME)
+    _write_json_atomic(patch_path, [{"id": row, "disabled": True} for row in DEEPSEEK_DELEGATION_ROWS])
     return patch_path
 
 

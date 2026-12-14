@@ -19,6 +19,7 @@ from bot.platform.processes import build_hidden_process_kwargs
 ORBIT_OPENCODE_MCP_FLAG = "--orbit-opencode-mcp"
 ORBIT_OPENCODE_ARCHIVED_FLAG = "--orbit-opencode-archived"
 ORBIT_OPENCODE_NO_SNAPSHOTS_FLAG = "--orbit-opencode-no-snapshots"
+ORBIT_OPENCODE_NO_SUBAGENTS_FLAG = "--orbit-opencode-no-subagents"
 
 OPENCODE_DEFAULT_EFFORT_OPTIONS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
@@ -245,6 +246,10 @@ def extract_opencode_extra_args(
             disable_snapshots = True
             index += 1
             continue
+        if arg == ORBIT_OPENCODE_NO_SUBAGENTS_FLAG:
+            # Applied to the permission rules by apply_opencode_runtime_env.
+            index += 1
+            continue
 
         flag_name = arg.partition("=")[0].strip()
         if flag_name in _DISALLOWED_USER_FLAGS:
@@ -326,6 +331,12 @@ def apply_opencode_runtime_env(
         ])
     # Headless turns cannot answer interactive question forms.
     permissions.append({"action": "question", "resource": "*", "effect": "deny"})
+    if ORBIT_OPENCODE_NO_SUBAGENTS_FLAG in (params.get("extra_args") or []):
+        # Later rules win, so these override the tcb-cluster allowance above.
+        permissions.extend([
+            {"action": "subagent", "resource": "*", "effect": "deny"},
+            {"action": "tcb-cluster_*", "resource": "*", "effect": "deny"},
+        ])
     config_doc["permissions"] = permissions
 
     env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config_doc, ensure_ascii=False)

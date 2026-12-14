@@ -1062,9 +1062,7 @@ async def test_cluster_task_lazily_prepares_child_and_injects_dynamic_role(monke
     await api_service._run_cluster_agent_task(object(), run.run_id, task.task_id)
 
     assert prepared == [("conv_main", 1)]
-    for expected in ("后端分析", "检查并发边界", "检查 runtime.py"):
-        assert expected in captured["message"]  # type: ignore[operator]
-    assert "legacy prompt" not in captured["message"]  # type: ignore[operator]
+    assert captured["message"] == "检查 runtime.py"
     assert captured["kwargs"]["suppress_agent_prompt"] is True  # type: ignore[index]
 
 

@@ -207,6 +207,21 @@ def test_command_builder_permissions_and_unsafe_clamping(tmp_path: Path) -> None
     assert ("question", "deny") in yolo_perms
     assert ("edit", "deny") not in yolo_perms
 
+    # A cluster child keeps both denials, even with yolo; the last matching rule wins.
+    child_env: dict[str, str] = {}
+    child_cfg = CliParamsConfig.from_dict({"opencode": {"extra_args": ["--orbit-opencode-no-subagents"]}})
+    child_cmd, _ = build_cli_command(
+        cli_type="opencode",
+        resolved_cli=str(v2_bin),
+        user_text="fix bug",
+        env=child_env,
+        params_config=child_cfg,
+    )
+    assert "--orbit-opencode-no-subagents" not in child_cmd
+    child_perms = [(r["action"], r["effect"]) for r in json.loads(child_env["OPENCODE_CONFIG_CONTENT"])["permissions"]]
+    assert ("subagent", "deny") in child_perms
+    assert [effect for action, effect in child_perms if action == "tcb-cluster_*"][-1] == "deny"
+
 
 def test_stream_parser_and_live_trace_adapter_handle_multistep_reasoning_and_tools() -> None:
     lines = [

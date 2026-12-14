@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -10,7 +11,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from bot.cluster.config import CLUSTER_CLI_TYPES, MODEL_TIER_KEYS
+from bot.cluster.config import CLUSTER_CHILD_ENV, CLUSTER_CLI_TYPES, MODEL_TIER_KEYS
 from bot.cluster.mcp_client import load_mcp_bridge_config, post_mcp_tool
 
 
@@ -199,6 +200,7 @@ def _tool_error(message: str) -> dict[str, Any]:
 def handle_request(config_path: Path, request: dict[str, Any]) -> dict[str, Any] | None:
     method = str(request.get("method") or "")
     request_id = request.get("id")
+    child = bool(os.environ.get(CLUSTER_CHILD_ENV))
     if method == "initialize":
         return {
             "jsonrpc": "2.0",
@@ -210,12 +212,14 @@ def handle_request(config_path: Path, request: dict[str, Any]) -> dict[str, Any]
             },
         }
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": _tools_for_environment()}}
+        return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": [] if child else _tools_for_environment()}}
     if method == "tools/call":
         params = request.get("params") if isinstance(request.get("params"), dict) else {}
         name = str(params.get("name") or "")
         arguments = dict(params.get("arguments")) if isinstance(params.get("arguments"), dict) else {}
         try:
+            if child:
+                raise PermissionError("Sub-agents cannot use cluster tools or create sub-agents.")
             run_id = str(arguments.pop("run_id", "") or "").strip()
             if not run_id:
                 raise ValueError("run_id is required")
