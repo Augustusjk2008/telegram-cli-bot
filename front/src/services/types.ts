@@ -743,6 +743,8 @@ export type BotSummary = {
   remoteWorkspaceStatus?: RemoteWorkspaceConnectionStatus;
   remoteWorkspaceMcp?: RemoteWorkspaceMcpStatus;
   alias: string;
+  /** Optional free-form name in any language; empty means the UI shows the alias. */
+  displayName?: string;
   cliType: CliType;
   status: BotStatus;
   workingDir: string;
@@ -1283,6 +1285,8 @@ export type BotOverview = {
   remoteWorkspace?: RemoteWorkspace;
   remoteWorkspaceMcp?: RemoteWorkspaceMcpStatus;
   alias: string;
+  /** Optional free-form name in any language; empty means the UI shows the alias. */
+  displayName?: string;
   cliType: CliType;
   status: BotStatus;
   workingDir: string;
@@ -1733,6 +1737,8 @@ export type ChatCompletedNotificationEvent = {
   id: string;
   dedupeKey: string;
   botAlias: string;
+  /** Bot display name, sent only when one is set. */
+  botName?: string;
   agentId?: string;
   conversationId?: string;
   status: "success" | "error" | string;
@@ -3193,6 +3199,7 @@ export type DeepSeekSelectionResponse = CliParamsPayload & {
 
 export type CreateBotInput = {
   alias: string;
+  displayName?: string;
   cliType: CliType;
   cliPath: string;
   workingDir?: string;

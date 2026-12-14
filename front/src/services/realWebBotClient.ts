@@ -416,6 +416,7 @@ type RawBotSummary = {
   remote_workspace_mcp?: unknown;
   remoteWorkspaceMcp?: unknown;
   alias: string;
+  display_name?: string;
   cli_type: CliType;
   cli_path?: string;
   status: string;
@@ -2003,6 +2004,7 @@ function mapBotSummary(raw: RawBotSummary, isProcessing = false): BotSummary {
   const remoteWorkspaceMcp = mapRemoteWorkspaceMcpStatus(raw.remote_workspace_mcp ?? raw.remoteWorkspaceMcp);
   const summary: BotSummary = {
     alias: raw.alias,
+    ...(typeof raw.display_name === "string" && raw.display_name.trim() ? { displayName: raw.display_name.trim() } : {}),
     cliType: mapCliType(raw.cli_type),
     status,
     serviceStatus,
@@ -8716,6 +8718,17 @@ export class RealWebBotClient implements WebBotClient {
     return mapBotSummary(data.bot, Boolean(data.bot.is_processing));
   }
 
+  async updateBotDisplayName(botAlias: string, displayName: string): Promise<BotSummary> {
+    const data = await this.requestJson<{ bot: RawBotSummary }>(`/api/admin/bots/${encodeURIComponent(botAlias)}/display-name`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ display_name: displayName }),
+    });
+    return mapBotSummary(data.bot, Boolean(data.bot.is_processing));
+  }
+
   async updateGlobalPromptPresets(presets: PromptPreset[]): Promise<PromptPreset[]> {
     const data = await this.requestJson<{ global_prompt_presets: RawPromptPreset[] }>(
       "/api/admin/prompt-presets/global",
@@ -8738,6 +8751,7 @@ export class RealWebBotClient implements WebBotClient {
       },
       body: JSON.stringify({
         alias: input.alias,
+        ...(input.displayName?.trim() ? { display_name: input.displayName.trim() } : {}),
         cli_type: input.cliType,
         cli_path: input.cliType === "deepseek"
           ? input.cliPath.trim() || "dsh"

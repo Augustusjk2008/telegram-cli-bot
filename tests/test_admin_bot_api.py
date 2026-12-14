@@ -359,3 +359,59 @@ async def test_invalid_status_preserves_record_and_reserves_alias(tmp_path, capl
     await manager.start_bot("working")
     restored = MultiBotManager(manager.main_profile, str(storage))
     assert getattr(restored.get_profile("broken"), field) is False
+
+
+@pytest.mark.asyncio
+async def test_bot_display_name_accepts_any_language_and_persists_without_touching_alias(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    manager = _build_manager(tmp_path)
+    server = _build_server(manager, monkeypatch, tmp_path)
+
+    async def allowed(_request, capability: str) -> AuthContext:
+        assert capability == CAP_MANAGE_BOTS
+        return _auth_context(CAP_MANAGE_BOTS)
+
+    monkeypatch.setattr(server, "_with_capability", allowed)
+    monkeypatch.setattr("bot.manager.resolve_cli_executable", lambda cli_path, _cwd=None: str(cli_path))
+
+    app = server._build_app()
+    async with TestServer(app) as test_server:
+        async with TestClient(test_server) as client:
+            created = await client.post(
+                "/api/admin/bots",
+                json={"alias": "team3", "display_name": "  前端\t助手  ", "cli_type": "codex",
+                      "cli_path": "codex", "working_dir": str(tmp_path)},
+            )
+            created_payload = await created.json()
+            plain = await client.post(
+                "/api/admin/bots",
+                json={"alias": "plain", "cli_type": "codex", "cli_path": "codex", "working_dir": str(tmp_path)},
+            )
+            plain_payload = await plain.json()
+            renamed_main = await client.patch("/api/admin/bots/main/display-name", json={"display_name": "メイン 🤖"})
+            renamed_main_payload = await renamed_main.json()
+            too_long = await client.patch("/api/admin/bots/team3/display-name", json={"display_name": "名" * 65})
+            too_long_payload = await too_long.json()
+            cleared = await client.patch("/api/admin/bots/plain/display-name", json={"display_name": ""})
+            cleared_payload = await cleared.json()
+
+    assert created.status == 200
+    assert created_payload["data"]["bot"]["alias"] == "team3"
+    assert created_payload["data"]["bot"]["display_name"] == "前端 助手"
+    assert plain_payload["data"]["bot"]["display_name"] == ""
+    assert renamed_main.status == 200
+    assert renamed_main_payload["data"]["bot"]["alias"] == "main"
+    assert renamed_main_payload["data"]["bot"]["display_name"] == "メイン 🤖"
+    assert too_long.status == 400
+    assert too_long_payload["error"]["code"] == "invalid_bot_display_name"
+    assert cleared.status == 200
+    assert cleared_payload["data"]["bot"]["display_name"] == ""
+
+    stored = json.loads(manager.storage_file.read_text(encoding="utf-8"))["bots"]
+    assert {item["alias"]: item.get("display_name") for item in stored} == {"plain": None, "team3": "前端 助手"}
+    restored = MultiBotManager(BotProfile(alias="main"), str(manager.storage_file))
+    assert restored.managed_profiles["team3"].display_name == "前端 助手"
+    assert restored.managed_profiles["plain"].display_name == ""
+    assert restored.main_profile.display_name == "メイン 🤖"

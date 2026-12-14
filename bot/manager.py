@@ -34,6 +34,7 @@ from bot.models import (
     AgentProfile,
     BotProfile,
     GitCommitMessageCliConfig,
+    normalize_bot_display_name,
     normalize_execution_mode,
     normalize_execution_mode_config,
     normalize_execution_modes,
@@ -415,9 +416,11 @@ class MultiBotManager:
         default_execution_mode: Any = None,
         bypass_approval_and_sandbox: bool = False,
         remote_workspace: Any = None,
+        display_name: Any = None,
     ) -> BotProfile:
         normalized_alias = str(alias or "").strip().lower()
         self._validate_alias(normalized_alias)
+        normalized_display_name = normalize_bot_display_name(display_name, strict=True)
 
         resolved_cli_type = validate_cli_type(cli_type or CLI_TYPE)
         resolved_cli_path = str(cli_path or "").strip() or self._default_cli_path_for_type(resolved_cli_type)
@@ -462,6 +465,7 @@ class MultiBotManager:
                 supported_execution_modes=resolved_supported_execution_modes,
                 default_execution_mode=resolved_default_execution_mode,
                 remote_workspace=remote_config,
+                display_name=normalized_display_name,
             )
             if bypass_approval_and_sandbox:
                 profile.cli_params.set_param(
@@ -504,6 +508,22 @@ class MultiBotManager:
             except Exception:
                 profile.chat_translation_enabled = previous
                 raise
+
+    async def set_bot_display_name(self, alias: str, display_name: Any) -> str:
+        normalized = normalize_bot_display_name(display_name, strict=True)
+        async with self._lock:
+            profile = self._get_profile_for_update(alias)
+            previous = profile.display_name
+            profile.display_name = normalized
+            try:
+                if profile is self.main_profile:
+                    self._persist_main_profile()
+                else:
+                    self._save_profiles()
+            except Exception:
+                profile.display_name = previous
+                raise
+            return normalized
 
     async def set_bot_prompt_presets(self, alias: str, presets: Any) -> list[dict[str, str]]:
         normalized_alias = str(alias or "").strip().lower()

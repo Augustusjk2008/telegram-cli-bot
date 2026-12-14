@@ -16,6 +16,7 @@ export type BulkAction = "start" | "stop" | "delete";
 
 export type EditDraft = {
   alias: string;
+  displayName: string;
   cliType: CliType;
   cliPath: string;
   workingDir: string;
@@ -136,6 +137,7 @@ export function countBotManagerStats(items: BotSummary[]) {
 export function draftFromBot(bot: BotSummary): EditDraft {
   return {
     alias: bot.alias,
+    displayName: bot.displayName || "",
     cliType: bot.cliType,
     cliPath: bot.cliPath || defaultCliPathForType(bot.cliType),
     workingDir: bot.workingDir,

@@ -88,7 +88,7 @@ export function NotificationCenter({
       setToast({
         id: event.id,
         title: event.title || "聊天已完成",
-        body: event.preview || `${event.botAlias} 已完成回复`,
+        body: event.preview || `${event.botName || event.botAlias} 已完成回复`,
       });
       return;
     }

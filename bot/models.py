@@ -6,6 +6,7 @@ import re
 import subprocess
 import threading
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -205,6 +206,25 @@ def normalize_execution_mode_config(
     return [EXECUTION_MODE_CLI], EXECUTION_MODE_CLI
 
 
+BOT_DISPLAY_NAME_MAX_LENGTH = 64
+
+
+def normalize_bot_display_name(value: Any, *, strict: bool = False) -> str:
+    """规范化 Bot 展示名称：允许任意语言，折叠空白并去除控制字符。"""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        if strict:
+            raise ValueError("名称必须是字符串")
+        return ""
+    text = " ".join("".join(" " if unicodedata.category(ch)[0] == "C" else ch for ch in value).split())
+    if len(text) > BOT_DISPLAY_NAME_MAX_LENGTH:
+        if strict:
+            raise ValueError(f"名称最长 {BOT_DISPLAY_NAME_MAX_LENGTH} 个字符")
+        text = text[:BOT_DISPLAY_NAME_MAX_LENGTH].rstrip()
+    return text
+
+
 def normalize_prompt_presets(value: Any, *, strict: bool = False) -> list[dict[str, str]]:
     """规范化聊天预设提示词。"""
     if value is None:
@@ -369,6 +389,11 @@ class BotProfile:
     archived: bool = False
     chat_translation_enabled: bool = True
     remote_workspace: Dict[str, Any] = field(default_factory=dict)
+    display_name: str = ""
+
+    @property
+    def label(self) -> str:
+        return self.display_name or self.alias
 
     # Private managed-profile metadata. The profile store alone serializes it.
     pending_rename_to: str = field(default="", kw_only=True, repr=False, compare=False)
@@ -406,6 +431,7 @@ class BotProfile:
         )
         result = {
             "alias": self.alias,
+            **({"display_name": self.display_name} if self.display_name else {}),
             "cli_type": self.cli_type,
             "cli_path": self.cli_path,
             "working_dir": self.working_dir,
@@ -484,6 +510,7 @@ class BotProfile:
             prompt_presets=normalize_prompt_presets(data.get("prompt_presets", data.get("promptPresets"))),
             supported_execution_modes=supported_execution_modes,
             default_execution_mode=default_execution_mode,
+            display_name=normalize_bot_display_name(data.get("display_name")),
         )
         if data.get("remote_workspace"):
             from bot.remote_workspace.transport import normalize_remote_workspace

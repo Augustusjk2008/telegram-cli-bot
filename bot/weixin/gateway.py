@@ -284,6 +284,10 @@ class WeixinGateway:
         profiles = [self.manager.main_profile, *self.manager.managed_profiles.values()]
         return sorted(profile.alias for profile in profiles if profile.enabled and not profile.archived)
 
+    def _alias_names(self) -> dict[str, str]:
+        profiles = [self.manager.main_profile, *self.manager.managed_profiles.values()]
+        return {profile.alias: profile.display_name for profile in profiles if profile.display_name}
+
     def _require_target(self, alias: str) -> None:
         if alias not in self._aliases():
             raise WebApiError(404, "weixin_target_unavailable", f"智能体 {alias} 不可用，请发送 /help 刷新列表。")
@@ -337,7 +341,7 @@ class WeixinGateway:
             message_id,
             peer_id,
             [
-                help_text(self._aliases()),
+                help_text(self._aliases(), self._alias_names()),
                 "微信宿主控制：发送 /host 查看状态；发送 /host restart 后，再发送 /host restart confirm 确认重启。",
             ],
         )

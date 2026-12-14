@@ -58,8 +58,13 @@ def parse_config_text(text: str) -> tuple[str | None, str | None, str | None] | 
     return alias, setting, value
 
 
-def help_text(aliases: list[str]) -> str:
-    targets = "\n".join(f"• {alias}" for alias in aliases) or "暂无已启用的智能体"
+def target_label(alias: str, display_name: str = "") -> str:
+    return f"{display_name}（{alias}）" if display_name and display_name != alias else alias
+
+
+def help_text(aliases: list[str], names: dict[str, str] | None = None) -> str:
+    names = names or {}
+    targets = "\n".join(f"• {target_label(alias, names.get(alias, ''))}" for alias in aliases) or "暂无已启用的智能体"
     return (
         f"可用智能体：\n{targets}\n\n"
         "发送：to <智能体别名> <正文>\n"

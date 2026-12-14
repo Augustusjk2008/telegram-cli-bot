@@ -832,6 +832,7 @@ def build_bot_summary(
     named_chat = bool(getattr(session, "web_session_id", ""))
     return {
         "alias": profile.alias,
+        "display_name": profile.display_name,
         "enabled": profile.enabled,
         "cli_type": profile.cli_type,
         **({} if named_chat else {"cli_path": profile.cli_path}),
@@ -9344,6 +9345,7 @@ async def add_managed_bot(
     working_dir: Optional[str],
     bypass_approval_and_sandbox: bool = False,
     remote_workspace: Any = None,
+    display_name: Any = None,
 ) -> dict[str, Any]:
     try:
         profile = await manager.add_bot(
@@ -9353,6 +9355,7 @@ async def add_managed_bot(
             working_dir=working_dir,
             bypass_approval_and_sandbox=bypass_approval_and_sandbox,
             remote_workspace=remote_workspace,
+            display_name=display_name,
         )
     except ValueError as exc:
         _raise(400, "invalid_bot_config", str(exc))
@@ -9585,6 +9588,20 @@ async def _update_bot_workdir(
     else:
         await manager.set_bot_workdir(alias, resolved_working_dir, update_sessions=False)
     return {"bot": build_bot_summary(manager, alias, user_id, profile=profile, session=session)}
+
+
+async def update_bot_display_name(
+    manager: MultiBotManager,
+    alias: str,
+    display_name: Any,
+    user_id: Optional[int] = None,
+) -> dict[str, Any]:
+    get_profile_or_raise(manager, alias)
+    try:
+        await manager.set_bot_display_name(alias, display_name)
+    except ValueError as exc:
+        _raise(400, "invalid_bot_display_name", str(exc))
+    return {"bot": build_bot_summary(manager, alias, user_id)}
 
 
 async def update_bot_prompt_presets(

@@ -32,6 +32,7 @@ from .ui import (
     format_plain_text,
     format_result,
     help_text,
+    target_label,
     host_status_text,
     parse_config_text,
     parse_target_text,
@@ -226,6 +227,10 @@ class TelegramGateway:
         profiles = [self.manager.main_profile, *self.manager.managed_profiles.values()]
         return sorted(profile.alias for profile in profiles if profile.enabled and not profile.archived)
 
+    def _alias_names(self) -> dict[str, str]:
+        profiles = [self.manager.main_profile, *self.manager.managed_profiles.values()]
+        return {profile.alias: profile.display_name for profile in profiles if profile.display_name}
+
     async def _deliver(
         self, update_id: int, chat_id: int, parts: list[str],
         reply_markup: dict[str, Any] | None = None,
@@ -349,7 +354,9 @@ class TelegramGateway:
         ], [self._web_button(user_id, chat_id, alias, conversation_id)]]}
 
     async def _targets(self, update_id: int, user_id: int, chat_id: int) -> None:
-        buttons = [[self._button(alias, "select", user_id, chat_id, alias, None)] for alias in self._aliases()]
+        names = self._alias_names()
+        buttons = [[self._button(target_label(alias, names.get(alias, "")), "select", user_id, chat_id, alias, None)]
+                   for alias in self._aliases()]
         await self._deliver(update_id, chat_id, ["请选择操作的智能体：" if buttons else "暂无已启用的智能体。"],
                             {"inline_keyboard": buttons} if buttons else reply_keyboard())
 
@@ -545,7 +552,7 @@ class TelegramGateway:
         await self._apply_configuration(update_id, user_id, chat_id, alias, setting, value)
 
     async def _help(self, update_id: int, user_id: int, chat_id: int) -> None:
-        await self._deliver(update_id, chat_id, split_text(help_text(self._aliases())), reply_keyboard())
+        await self._deliver(update_id, chat_id, split_text(help_text(self._aliases(), self._alias_names())), reply_keyboard())
         alias = self.state.selected_target(user_id, chat_id)
         if alias in self._aliases():
             await self._panel(update_id, user_id, chat_id, alias)
@@ -881,7 +888,7 @@ class TelegramGateway:
             alias, body = route
             if alias not in self._aliases():
                 self.state.update(update_id, alias=alias, status="rejected")
-                await self._deliver(update_id, chat_id, split_text(f"智能体 {alias} 不可用。\n\n{help_text(self._aliases())}"))
+                await self._deliver(update_id, chat_id, split_text(f"智能体 {alias} 不可用。\n\n{help_text(self._aliases(), self._alias_names())}"))
                 return
             config_command = parse_config_text(body)
             if config_command is not None:

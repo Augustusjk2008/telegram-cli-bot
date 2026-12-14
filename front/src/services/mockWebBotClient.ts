@@ -8898,6 +8898,18 @@ export class MockWebBotClient implements WebBotClient {
     return this.getBotSummary(botAlias);
   }
 
+  async updateBotDisplayName(botAlias: string, displayName: string): Promise<BotSummary> {
+    const current = this.getBotSummary(botAlias);
+    const name = displayName.trim().replace(/\s+/g, " ");
+    if (name.length > 64) {
+      throw new WebApiClientError("名称最长 64 个字符", { status: 400, code: "invalid_bot_display_name" });
+    }
+    const rest = { ...current };
+    delete rest.displayName;
+    this.bots.set(botAlias, name ? { ...rest, displayName: name } : rest);
+    return this.getBotSummary(botAlias);
+  }
+
   async updateGlobalPromptPresets(presets: PromptPreset[]): Promise<PromptPreset[]> {
     if (!this.hasAdminOps()) {
       throw new WebApiClientError("无权保存提示词预设", { status: 403, code: "forbidden" });
@@ -8924,6 +8936,7 @@ export class MockWebBotClient implements WebBotClient {
     }
     const bot: BotSummary = {
       alias,
+      ...(input.displayName?.trim() ? { displayName: input.displayName.trim() } : {}),
       cliType: input.cliType,
       cliPath: input.cliPath.trim() || defaultCliPathForType(input.cliType),
       status: "running",

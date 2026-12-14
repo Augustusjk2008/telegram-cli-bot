@@ -69,6 +69,7 @@ import "../styles/tokens.css";
 import "../styles/global.css";
 import "../styles/orbit.css";
 
+import { botDisplayName } from "../utils/botDisplayName";
 const SESSION_TOKEN_STORAGE_KEY = "web-session-token";
 const LEGACY_TOKEN_STORAGE_KEY = "web-api-token";
 const MAX_CACHED_CHAT_SCREENS = 3;
@@ -307,6 +308,7 @@ function AppContent() {
     }
     return botSummaryByAlias.get(currentBot) || bots.find((bot) => bot.alias === currentBot) || null;
   }, [botSummaryByAlias, bots, currentBot]);
+  const currentBotName = botDisplayName(currentBotSummary, currentBot || "");
   const remoteWorkspace = currentBotSummary?.remoteWorkspace;
   const canOperateCurrentBot = currentBotSummary?.canOperate !== false;
   const canUseSettings = canUseHostSettings || Boolean(currentBotSummary && canOperateCurrentBot);
@@ -547,11 +549,11 @@ function AppContent() {
       return;
     }
     if (currentBot) {
-      document.title = `${currentBot} - ${APP_NAME}`;
+      document.title = `${currentBotName} - ${APP_NAME}`;
       return;
     }
     document.title = APP_NAME;
-  }, [currentBot, currentTab, isLoggedIn, showAdminCenter, showBotManager]);
+  }, [currentBot, currentBotName, currentTab, isLoggedIn, showAdminCenter, showBotManager]);
 
   useEffect(() => {
     if (canOpenAdminCenter || !showAdminCenter) {
@@ -1059,6 +1061,7 @@ function AppContent() {
           key={`files-${currentBot}`}
           onRequestMobilePreview={open}
           botAlias={currentBot}
+          botName={currentBotName}
           client={client}
           remoteWorkspace={remoteWorkspace}
           reconnectRevision={remoteReconnectRevision}
@@ -1108,6 +1111,7 @@ function AppContent() {
         <GitScreen
           key={`git-${currentBot}`}
           botAlias={currentBot}
+          botName={currentBotName}
           client={client}
           remote={Boolean(remoteWorkspace)}
           workspaceIdentity={gitWorkspaceIdentity}
@@ -1189,6 +1193,7 @@ function AppContent() {
               authToken={session?.token || ""}
               accountId={accountKey}
               botAlias={currentBot}
+              botName={currentBotName}
               remoteWorkspace={remoteWorkspace}
               client={client}
               structureOnly={structureOnly}
@@ -1250,6 +1255,7 @@ function AppContent() {
         <MobileShell
           session={session}
           currentBot={currentBot}
+          currentBotName={currentBotName}
           currentTab={currentTab}
           allowedTabs={allowedTabs}
           hideOuterChrome={hideOuterChrome}

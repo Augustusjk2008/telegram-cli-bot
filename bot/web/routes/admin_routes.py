@@ -18,6 +18,7 @@ def register(app: web.Application, server) -> None:
     app.router.add_patch("/api/admin/bots/{alias}/cli", server.admin_update_cli)
     app.router.add_patch("/api/admin/bots/{alias}/execution", server.admin_update_execution)
     app.router.add_patch("/api/admin/bots/{alias}/alias", server.admin_rename_bot)
+    app.router.add_patch("/api/admin/bots/{alias}/display-name", server.admin_update_display_name)
     app.router.add_patch("/api/admin/bots/{alias}/workdir", server.admin_update_workdir)
     app.router.add_patch("/api/admin/bots/{alias}/prompt-presets", server.admin_update_prompt_presets)
     app.router.add_patch("/api/admin/prompt-presets/global", server.admin_update_global_prompt_presets)

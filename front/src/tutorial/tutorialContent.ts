@@ -206,17 +206,18 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         id: "create",
         title: "新增智能体",
         body: [
-          "点击「新增智能体」，填写别名，选择 CLI 类型和工作目录，然后点击「创建智能体」。",
+          "点击「新增智能体」，填写别名和可选的名称，选择 CLI 类型和工作目录，然后点击「创建智能体」。",
           "CLI 类型有 codex、codex server、claude、Antigravity CLI 和 DeepSeek Harness。",
         ],
         points: [
           "别名以字母或数字开头，由字母、数字、`_` 或 `-` 组成，2–32 位，保存时转为小写。",
+          "名称可选，可用中文等任意语言，最长 64 个字符；填写后界面显示名称，留空时显示别名。别名仍用于链接和 Telegram/微信指令。",
           "工作目录需为已存在的目录；留空使用服务的默认工作目录。",
         ],
         shot: "create",
         hotspot: "form",
         zoom: 1.2,
-        alt: "新增智能体表单：别名 team3、CLI 类型、CLI 路径、位置和工作目录",
+        alt: "新增智能体表单：别名 team3、名称 文档助手、CLI 类型和 CLI 路径",
       },
       {
         id: "chat-tool",

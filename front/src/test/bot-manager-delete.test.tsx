@@ -40,6 +40,30 @@ test("bot list archives and restores a non-main bot", async () => {
   await waitFor(() => expect(unarchiveBot).toHaveBeenCalledWith("team2"));
 });
 
+test("bot list shows a display name in any language and falls back to the alias when cleared", async () => {
+  const user = userEvent.setup();
+  const client = new MockWebBotClient();
+  const updateBotDisplayName = vi.spyOn(client, "updateBotDisplayName");
+
+  render(<BotListScreen client={client} onSelect={vi.fn()} />);
+  expect(await screen.findByRole("heading", { name: "team2" })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "设置 team2 名称" }));
+  await user.type(screen.getByLabelText("team2 名称"), "前端助手");
+  await user.click(screen.getByRole("button", { name: "保存名称 team2" }));
+
+  await waitFor(() => expect(updateBotDisplayName).toHaveBeenCalledWith("team2", "前端助手"));
+  expect(await screen.findByRole("heading", { name: "前端助手" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "删除 team2" })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "设置 team2 名称" }));
+  await user.clear(screen.getByLabelText("team2 名称"));
+  await user.click(screen.getByRole("button", { name: "保存名称 team2" }));
+
+  expect(await screen.findByRole("heading", { name: "team2" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "前端助手" })).not.toBeInTheDocument();
+});
+
 test("cluster model tiers select a CLI and expose its parameter namespace", async () => {
   const user = userEvent.setup();
   const onTierConfigChange = vi.fn();

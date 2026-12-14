@@ -67,6 +67,7 @@ export function AgentCreateForm({
   const ids = useId();
   const titleId = `${ids}-title`;
   const aliasId = `${ids}-alias`;
+  const displayNameId = `${ids}-display-name`;
   const cliPathId = `${ids}-cli-path`;
   const workdirId = `${ids}-workdir`;
   const baseDraft = useMemo(() => buildCreateDraft("codex", bots), [bots]);
@@ -101,6 +102,7 @@ export function AgentCreateForm({
   }, [canRunUnsafeCli, draft.bypassApprovalAndSandbox]);
 
   const alias = draft.alias.trim();
+  const avatarLabel = draft.displayName?.trim() || alias;
   const missing = [
     !alias && "别名",
     remoteCreate && !draft.remoteWorkspace && "远程工作目录",
@@ -142,7 +144,7 @@ export function AgentCreateForm({
           data-empty={alias ? undefined : "true"}
           style={alias ? ({ "--am-identity": getBotAccentColor(alias) } as CSSProperties) : undefined}
         >
-          {alias ? Array.from(alias)[0] : <Plus className="h-5 w-5" />}
+          {avatarLabel ? Array.from(avatarLabel)[0] : <Plus className="h-5 w-5" />}
         </span>
         <div className="am-create-head-copy">
           <h2 id={titleId} className="am-create-title">新增智能体</h2>
@@ -177,6 +179,21 @@ export function AgentCreateForm({
               spellCheck={false}
             />
             <p className="am-create-hint">字母、数字、_ 或 -，2–32 位，保存时转为小写</p>
+          </div>
+
+          <div className="am-create-row">
+            <label htmlFor={displayNameId} className="am-create-label">名称</label>
+            <input
+              id={displayNameId}
+              aria-label="新智能体名称"
+              value={draft.displayName ?? ""}
+              onChange={(event) => setDraft((prev) => ({ ...prev, displayName: event.target.value }))}
+              className="orbit-field am-create-input"
+              placeholder="可选，例如 前端助手"
+              maxLength={64}
+              autoComplete="off"
+            />
+            <p className="am-create-hint">可用任意语言，最长 64 个字符；留空时显示别名</p>
           </div>
 
           <section aria-labelledby={`${ids}-runtime`} className="am-create-group">

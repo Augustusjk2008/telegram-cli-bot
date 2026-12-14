@@ -295,6 +295,7 @@ export interface WebBotClient {
   prepareClusterSetup(botAlias: string): Promise<ClusterSetupPrepareResult>;
   updateClusterConfig(botAlias: string, input: ClusterConfigUpdateInput): Promise<ClusterConfigUpdateResult>;
   updateBotPromptPresets(botAlias: string, presets: PromptPreset[]): Promise<BotSummary>;
+  updateBotDisplayName(botAlias: string, displayName: string): Promise<BotSummary>;
   updateGlobalPromptPresets(presets: PromptPreset[]): Promise<PromptPreset[]>;
   listChatSessions?(botAlias: string): Promise<ChatSessionList>;
   createChatSession?(botAlias: string, title: string, cliType?: CliType): Promise<ChatSessionSummary>;

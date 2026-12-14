@@ -14,6 +14,7 @@ import { useBotManager } from "./useBotManager";
 import { countBotManagerStats, isBotArchived, isBotOffline, isMainBot } from "./botManagerModel";
 import { ThemeIllustrationLayer } from "../theme/ThemeIllustrationLayer";
 
+import { botDisplayName, botDisplayNameFor } from "../utils/botDisplayName";
 const DELETE_WORKSPACE_CONFIRM_TEXT = "永久删除";
 
 type Props = {
@@ -137,6 +138,8 @@ export function BotListScreen({
 }: Props) {
   const [renamingAlias, setRenamingAlias] = useState("");
   const [renameDrafts, setRenameDrafts] = useState<Record<string, string>>({});
+  const [namingAlias, setNamingAlias] = useState("");
+  const [nameDraft, setNameDraft] = useState("");
   const [pendingDeleteAlias, setPendingDeleteAlias] = useState("");
   const [deleteHistory, setDeleteHistory] = useState(false);
   const [deleteWorkspace, setDeleteWorkspace] = useState(false);
@@ -156,6 +159,7 @@ export function BotListScreen({
     archiveBot,
     unarchiveBot,
     renameBot,
+    updateBotDisplayName,
     deleteBot,
   } = useBotManager({ client: suppliedClient, onBotsChange, includeArchived: canManage });
 
@@ -173,6 +177,12 @@ export function BotListScreen({
         delete next[bot.alias];
         return next;
       });
+    }
+  }
+
+  async function saveDisplayName(bot: BotSummary) {
+    if (await updateBotDisplayName(bot, nameDraft)) {
+      setNamingAlias("");
     }
   }
 
@@ -261,6 +271,7 @@ export function BotListScreen({
           {bots.map((bot) => {
             const isMain = isMainBot(bot);
             const isRenaming = renamingAlias === bot.alias;
+            const isNaming = namingAlias === bot.alias;
             const isArchived = isBotArchived(bot);
             const isOffline = isBotOffline(bot);
             const servicePillStatus = isOffline ? "offline" : "online";
@@ -280,10 +291,11 @@ export function BotListScreen({
                       className="am-check shrink-0"
                     />
                   ) : null}
-                  <FleetAvatar alias={bot.alias} />
+                  <FleetAvatar alias={bot.alias} label={botDisplayName(bot)} />
                   <div className="am-card-meta flex-1">
                     <div className="am-name-line">
-                      <h3 className="am-card-title">{bot.alias}</h3>
+                      <h3 className="am-card-title">{botDisplayName(bot)}</h3>
+                      {bot.displayName ? <span className="am-alias">{bot.alias}</span> : null}
                       {isMain ? <span className="am-tag">主</span> : null}
                       {bot.remoteWorkspace ? <span className="am-tag">远程</span> : null}
                       {isArchived ? <span className="am-tag" data-tone="warning">已归档</span> : null}
@@ -331,6 +343,20 @@ export function BotListScreen({
                       className="orbit-btn orbit-btn--secondary orbit-btn--sm"
                     >
                       打开设置
+                    </button>
+                  ) : null}
+                  {canManage ? (
+                    <button
+                      type="button"
+                      aria-label={`设置 ${bot.alias} 名称`}
+                      onClick={() => {
+                        setNamingAlias((prev) => prev === bot.alias ? "" : bot.alias);
+                        setNameDraft(bot.displayName || "");
+                      }}
+                      disabled={savingAction !== "" || isArchived}
+                      className="orbit-btn orbit-btn--ghost orbit-btn--sm"
+                    >
+                      名称
                     </button>
                   ) : null}
                   {canManage && !isMain ? (
@@ -387,6 +413,29 @@ export function BotListScreen({
                   ) : null}
                 </div>
 
+                {isNaming ? (
+                  <div className="am-rename">
+                    <input
+                      aria-label={`${bot.alias} 名称`}
+                      type="text"
+                      value={nameDraft}
+                      maxLength={64}
+                      placeholder={`留空时显示 ${bot.alias}`}
+                      onChange={(event) => setNameDraft(event.target.value)}
+                      className="orbit-field"
+                    />
+                    <button
+                      type="button"
+                      aria-label={`保存名称 ${bot.alias}`}
+                      onClick={() => void saveDisplayName(bot)}
+                      disabled={savingAction !== ""}
+                      className="orbit-btn orbit-btn--primary"
+                    >
+                      {savingAction === `${bot.alias}:display-name` ? "保存中..." : "保存名称"}
+                    </button>
+                  </div>
+                ) : null}
+
                 {isRenaming ? (
                   <div className="am-rename">
                     <input
@@ -432,7 +481,7 @@ export function BotListScreen({
       </div>
       {pendingDeleteAlias ? (
         <DeleteBotDialog
-          botAlias={pendingDeleteAlias}
+          botAlias={botDisplayNameFor(bots, pendingDeleteAlias)}
           remote={Boolean(bots.find((item) => item.alias === pendingDeleteAlias)?.remoteWorkspace)}
           workspacePath={bots.find((item) => item.alias === pendingDeleteAlias)?.workingDir || ""}
           deleteHistory={deleteHistory}

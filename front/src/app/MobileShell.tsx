@@ -31,6 +31,7 @@ const VIEW_MODE_OPTIONS: Array<{ value: ViewMode; label: string }> = [
 type Props = {
   session: SessionState | null;
   currentBot: string;
+  currentBotName?: string;
   currentTab: AppTab;
   allowedTabs?: AppTab[];
   hideOuterChrome: boolean;
@@ -51,6 +52,7 @@ type Props = {
 export function MobileShell({
   session,
   currentBot,
+  currentBotName,
   currentTab,
   allowedTabs,
   hideOuterChrome,
@@ -139,7 +141,7 @@ export function MobileShell({
             <span className="mobile-shell-bot-badge" aria-hidden="true">
               <AppLogo size={18} decorative />
             </span>
-            <span className="mobile-shell-bot-name">{currentBot}</span>
+            <span className="mobile-shell-bot-name">{currentBotName || currentBot}</span>
             <ChevronDown className="mobile-shell-bot-chevron" aria-hidden="true" />
           </button>
           <div ref={viewModeRootRef} className="mobile-shell-actions">

@@ -29,14 +29,14 @@ function initialOf(alias: string) {
 }
 
 /** The bot's identity color as a small initial badge. */
-export function FleetAvatar({ alias, large = false }: { alias: string; large?: boolean }) {
+export function FleetAvatar({ alias, label, large = false }: { alias: string; label?: string; large?: boolean }) {
   return (
     <span
       aria-hidden="true"
       className={clsx("am-avatar", large && "am-avatar--lg")}
       style={{ "--am-identity": getBotAccentColor(alias) } as CSSProperties}
     >
-      {initialOf(alias)}
+      {initialOf(label || alias)}
     </span>
   );
 }

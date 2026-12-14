@@ -18,6 +18,7 @@ from bot.cluster.config import (
     normalize_bot_cluster_config,
 )
 from bot.models import (
+    normalize_bot_display_name,
     normalize_execution_mode_config,
     normalize_prompt_presets,
 )
@@ -92,6 +93,10 @@ def _normalize_main_bot_profile(value: Any) -> dict[str, Any]:
     cli_type = str(value.get("cli_type") or "").strip().lower()
     if cli_type in {"claude", "codex", "codex_server", "antigravity", "deepseek", "opencode"}:
         normalized["cli_type"] = cli_type
+
+    display_name = normalize_bot_display_name(value.get("display_name"))
+    if display_name:
+        normalized["display_name"] = display_name
 
     for key in ("cli_path", "working_dir"):
         text = str(value.get(key) or "").strip()

@@ -311,6 +311,7 @@ from .api_service import (
     update_bot_cli,
     update_bot_execution_config,
     update_global_prompt_presets,
+    update_bot_display_name,
     update_bot_prompt_presets,
     update_plugin,
     upsert_favorite_answer,
@@ -2473,9 +2474,14 @@ class WebApiServer:
             )
             if payload.get("status") == "cancelled":
                 return
+            try:
+                bot_name = self.manager.get_profile(alias).display_name
+            except (KeyError, ValueError):
+                bot_name = ""
             await self._notification_service.notify_chat_completed(
                 account_id=auth.account_id,
                 user_id=auth.user_id,
+                bot_name=bot_name,
                 **payload,
             )
         except Exception as exc:
@@ -5271,6 +5277,7 @@ class WebApiServer:
             working_dir=body.get("working_dir"),
             bypass_approval_and_sandbox=bypass_approval_and_sandbox,
             remote_workspace=remote_workspace,
+            display_name=body.get("display_name"),
         )
         alias = data["bot"]["alias"]
         if not self._is_local_admin(auth):
@@ -5371,6 +5378,15 @@ class WebApiServer:
             force_reset=bool(body.get("force_reset")),
             remote_workspace=remote_workspace,
         )
+        return _json({"ok": True, "data": {**data, "bot": self._decorate_bot_for_auth(auth, data["bot"])}})
+
+    async def admin_update_display_name(self, request: web.Request) -> web.Response:
+        auth = await self._with_capability(request, CAP_MANAGE_BOTS)
+        alias = self._manager_alias(request)
+        body = await self._parse_json(request)
+        if "display_name" not in body:
+            raise WebApiError(400, "invalid_bot_display_name", "缺少 display_name")
+        data = await update_bot_display_name(self.manager, alias, body["display_name"], auth.user_id)
         return _json({"ok": True, "data": {**data, "bot": self._decorate_bot_for_auth(auth, data["bot"])}})
 
     async def admin_update_prompt_presets(self, request: web.Request) -> web.Response:

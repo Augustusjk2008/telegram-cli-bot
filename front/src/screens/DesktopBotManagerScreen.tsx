@@ -64,6 +64,7 @@ import {
 } from "./botManagerModel";
 import { defaultCliPathForType, useBotManager } from "./useBotManager";
 
+import { botDisplayName } from "../utils/botDisplayName";
 type Props = {
   client?: WebBotClient;
   currentAlias: string | null;
@@ -111,6 +112,7 @@ function managerPillStatus(bot: BotSummary) {
 function normalizeEditDraft(draft: EditDraft): EditDraft {
   return {
     alias: draft.alias.trim(),
+    displayName: draft.displayName.trim(),
     cliType: draft.cliType,
     cliPath: draft.cliPath.trim(),
     workingDir: draft.workingDir.trim(),
@@ -436,7 +438,7 @@ function EditPanel({
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-base font-semibold">编辑 {bot.alias}</h2>
+        <h2 className="text-base font-semibold">编辑 {botDisplayName(bot)}</h2>
       </div>
       {pendingWorkdirConflict ? (
         <WorkdirConflictNotice
@@ -453,6 +455,18 @@ function EditPanel({
             value={draft.alias}
             disabled={!canManage || isMainBot(bot)}
             onChange={(event) => setDraft((prev) => ({ ...prev, alias: event.target.value }))}
+            className="h-9 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 text-sm disabled:opacity-60"
+          />
+        </label>
+        <label className="space-y-1 text-sm">
+          <span className="text-[var(--muted)]">名称</span>
+          <input
+            aria-label="智能体名称"
+            value={draft.displayName}
+            disabled={!canManage}
+            maxLength={64}
+            placeholder={`留空时显示 ${bot.alias}`}
+            onChange={(event) => setDraft((prev) => ({ ...prev, displayName: event.target.value }))}
             className="h-9 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 text-sm disabled:opacity-60"
           />
         </label>
@@ -1359,10 +1373,11 @@ export function DesktopBotManagerScreen({
                               }}
                               className="am-identity-btn"
                             >
-                              <FleetAvatar alias={bot.alias} />
+                              <FleetAvatar alias={bot.alias} label={botDisplayName(bot)} />
                               <span className="min-w-0 flex-1">
                                 <span className="am-name-line">
-                                  <span className="am-name">{bot.alias}</span>
+                                  <span className="am-name">{botDisplayName(bot)}</span>
+                                  {bot.displayName ? <span className="am-alias">{bot.alias}</span> : null}
                                   {renderBotTags(bot, { remote: true })}
                                 </span>
                                 {isBotBusy(bot) && <BotActivitySummary bot={bot} className="mt-1" />}

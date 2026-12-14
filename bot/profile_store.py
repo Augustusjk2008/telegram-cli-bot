@@ -16,6 +16,7 @@ from bot.models import (
     AgentProfile,
     BotProfile,
     bot_profile_flags,
+    normalize_bot_display_name,
     normalize_execution_mode_config,
     normalize_prompt_presets,
 )
@@ -104,6 +105,7 @@ def load_managed_profiles(storage_file: Path, *, archived: bool = False) -> dict
             "enabled": item["enabled"],
             "archived": archived,
             "chat_translation_enabled": item.get("chat_translation_enabled", True),
+            "display_name": item.get("display_name"),
         }
         if "cli_params" in item:
             profile_data["cli_params"] = item["cli_params"]
@@ -182,6 +184,7 @@ def apply_persisted_main_profile(main_profile: BotProfile, app_settings_file: Pa
         return
 
     main_profile.chat_translation_enabled = profile_data.get("chat_translation_enabled", True) is not False
+    main_profile.display_name = normalize_bot_display_name(profile_data.get("display_name"))
 
     raw_cli_type = str(profile_data.get("cli_type") or "").strip()
     if raw_cli_type:

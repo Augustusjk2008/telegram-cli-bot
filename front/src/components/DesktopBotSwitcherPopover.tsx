@@ -13,6 +13,7 @@ import { StatusPill } from "./StatusPill";
 import { getBotRuntimeLabel } from "./botRuntimeLabel";
 import { getBotIdentityTextStyle } from "../utils/botVisual";
 
+import { botDisplayName } from "../utils/botDisplayName";
 type StatusFilter = "all" | BotStatus;
 
 type Props = {
@@ -279,7 +280,7 @@ export function DesktopBotSwitcherPopover({
                 >
                   <span className="min-w-0">
                     <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <span className="min-w-0 max-w-full truncate text-sm font-semibold text-[var(--text)]">{bot.alias}</span>
+                      <span className="min-w-0 max-w-full truncate text-sm font-semibold text-[var(--text)]" title={bot.displayName ? bot.alias : undefined}>{botDisplayName(bot)}</span>
                       {bot.isMain || bot.alias === "main" ? (
                         <span className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] leading-none text-[var(--muted)]">主</span>
                       ) : null}

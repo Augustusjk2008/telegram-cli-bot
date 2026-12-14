@@ -28,6 +28,7 @@ const VIEW_MODE_OPTIONS: Array<{ value: ViewMode; label: string; shortLabel: str
 
 type Props = {
   currentBot: string;
+  currentBotName?: string;
   workspaceName: string;
   viewMode: ViewMode;
   branchName?: string;
@@ -54,6 +55,7 @@ type Props = {
 
 export function WorkbenchHeader({
   currentBot,
+  currentBotName,
   workspaceName,
   viewMode,
   branchName = "",
@@ -125,7 +127,7 @@ export function WorkbenchHeader({
         <TutorialLauncher />
         <button
           type="button"
-          aria-label={`切换 Bot: ${currentBot}`}
+          aria-label={`切换 Bot: ${currentBotName || currentBot}`}
           onClick={(event) => onOpenBotSwitcher(event.currentTarget.getBoundingClientRect())}
           className="workbench-bot-switch relative inline-flex h-7 max-w-[15rem] items-center gap-1.5 text-xs font-semibold text-[var(--text)] transition-[border-color,box-shadow,background-color]"
         >
@@ -146,7 +148,7 @@ export function WorkbenchHeader({
               className="inline-block min-w-0 truncate text-[13px]"
               {...botLabelMotion}
             >
-              {currentBot}
+              {currentBotName || currentBot}
             </motion.span>
           </AnimatePresence>
           <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" aria-hidden="true" />

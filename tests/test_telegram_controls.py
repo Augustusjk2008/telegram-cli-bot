@@ -289,3 +289,13 @@ async def test_client_sends_markup_and_acknowledges_callbacks():
     assert requests[1].args[1]["reply_markup"] == markup
     assert requests[1].args[1]["parse_mode"] == "HTML"
     assert requests[2].args == ("answerCallbackQuery", {"callback_query_id": "callback-1", "text": ""})
+
+
+def test_help_lists_display_names_next_to_command_aliases():
+    from bot.telegram.ui import help_text, target_label
+
+    text = help_text(["dev", "main"], {"dev": "前端助手"})
+
+    assert "• 前端助手（dev）" in text
+    assert "• main\n" in text
+    assert target_label("main", "main") == "main"

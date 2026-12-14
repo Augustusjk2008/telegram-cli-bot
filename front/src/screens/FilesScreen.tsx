@@ -33,6 +33,8 @@ import { useLanguageServerStatus } from "../workbench/useLanguageServerStatus";
 
 type Props = {
   botAlias: string;
+  /** Shown instead of the alias when the Bot has a display name. */
+  botName?: string;
   client?: WebBotClient;
   structureOnly?: boolean;
   canWriteFiles?: boolean;
@@ -276,6 +278,7 @@ function TransferProgressPanel({
 
 export function FilesScreen({
   botAlias,
+  botName,
   client = new MockWebBotClient(),
   structureOnly = false,
   canWriteFiles = true,
@@ -1152,7 +1155,7 @@ export function FilesScreen({
             </ToolbarButton>
           ) : null}
           <div className="min-w-0">
-            <h1 className="truncate text-base leading-5 font-semibold">{botAlias}</h1>
+            <h1 className="truncate text-base leading-5 font-semibold">{botName || botAlias}</h1>
             <p className="truncate text-xs text-[var(--muted)]">{currentPath || "加载中..."}</p>
           </div>
         </div>

@@ -191,6 +191,7 @@ class ChatNotificationService:
         url: str,
         dedupe_key: str,
         terminal_at: str,
+        bot_name: str = "",
     ) -> dict[str, Any]:
         normalized_status = "error" if str(status or "").lower() == "error" else "success"
         title = "聊天失败" if normalized_status == "error" else "聊天已完成"
@@ -215,20 +216,22 @@ class ChatNotificationService:
                 pass
         if str(terminal_at or "").strip():
             event["terminalAt"] = str(terminal_at).strip()
+        if str(bot_name or "").strip():
+            event["botName"] = str(bot_name).strip()
         return event
 
     def _build_push_title(self, event: dict[str, Any]) -> str:
-        bot_alias = str(event.get("botAlias") or "main").strip() or "main"
+        bot_label = str(event.get("botName") or event.get("botAlias") or "main").strip() or "main"
         status = str(event.get("status") or "success").strip().lower()
         suffix = "聊天失败" if status == "error" else "聊天已完成"
-        return f"{bot_alias} 的{suffix}"
+        return f"{bot_label} 的{suffix}"
 
     def _build_push_content(self, event: dict[str, Any]) -> str:
         title = self._build_push_title(event)
         lines = [
             f"### {title}",
             "",
-            f"- Bot: {event.get('botAlias') or ''}",
+            f"- Bot: {event.get('botName') or event.get('botAlias') or ''}",
             f"- Agent: {event.get('agentId') or 'main'}",
             f"- 状态: {event.get('status') or 'success'}",
         ]
@@ -277,6 +280,7 @@ class ChatNotificationService:
         url: str = "",
         dedupe_key: str = "",
         terminal_at: str = "",
+        bot_name: str = "",
     ) -> dict[str, Any] | None:
         if not self.enabled:
             return None
@@ -305,6 +309,7 @@ class ChatNotificationService:
             url=url,
             dedupe_key=key,
             terminal_at=terminal_at,
+            bot_name=bot_name,
         )
         delivered = 0
         failed: list[NotificationConnection] = []

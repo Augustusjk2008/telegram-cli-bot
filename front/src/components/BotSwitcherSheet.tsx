@@ -9,6 +9,7 @@ import { StatusPill } from "./StatusPill";
 import { getBotRuntimeLabel } from "./botRuntimeLabel";
 import { getBotIdentityTextStyle } from "../utils/botVisual";
 
+import { botDisplayName } from "../utils/botDisplayName";
 type Props = {
   bots: BotSummary[];
   allBots: BotSummary[];
@@ -130,7 +131,7 @@ export function BotSwitcherSheet({
                 <div className="flex min-w-0 items-center justify-between gap-2">
                   <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
                     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 overflow-hidden">
-                      <span className="min-w-0 truncate text-sm font-semibold text-[var(--text)]">{bot.alias}</span>
+                      <span className="min-w-0 truncate text-sm font-semibold text-[var(--text)]" title={bot.displayName ? bot.alias : undefined}>{botDisplayName(bot)}</span>
                       {bot.isMain || bot.alias === "main" ? (
                         <span className="shrink-0 rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] leading-none text-[var(--muted)]">
                           主

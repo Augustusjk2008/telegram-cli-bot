@@ -123,6 +123,8 @@ type Props = {
   authToken?: string;
   accountId?: string;
   botAlias: string;
+  /** Shown instead of the alias when the Bot has a display name. */
+  botName?: string;
   remoteWorkspace?: RemoteWorkspace;
   gitWorkspaceIdentity?: GitWorkspaceIdentity;
   reconnectRevision?: number;
@@ -172,6 +174,7 @@ export function DesktopWorkbench({
   accountId,
   client: suppliedClient,
   botAlias,
+  botName,
   remoteWorkspace,
   gitWorkspaceIdentity,
   reconnectRevision = 0,
@@ -1601,6 +1604,7 @@ export function DesktopWorkbench({
 
       <WorkbenchHeader
         currentBot={botAlias}
+        currentBotName={botName}
         workspaceName={workspaceName}
         branchName={gitBranchName}
         viewMode={viewMode}

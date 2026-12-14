@@ -29,6 +29,7 @@ export type { EditDraft } from "./botManagerModel";
 
 export const EMPTY_CREATE_DRAFT: CreateDraft = {
   alias: "",
+  displayName: "",
   cliType: "codex",
   cliPath: "",
   workingDir: "",
@@ -125,6 +126,7 @@ export function useBotManager({
       const created = await client.addBot({
         ...draft,
         alias: draft.alias.trim(),
+        displayName: draft.displayName?.trim() || undefined,
         cliPath: normalizePathInput(draft.cliPath),
         workingDir: draft.remoteWorkspace ? undefined : normalizePathInput(draft.workingDir),
         bypassApprovalAndSandbox: Boolean(draft.bypassApprovalAndSandbox),
@@ -260,6 +262,28 @@ export function useBotManager({
     }
   }
 
+  async function updateBotDisplayName(bot: BotSummary, nextName: string) {
+    const normalizedName = nextName.trim();
+    if (normalizedName === (bot.displayName || "")) {
+      return bot;
+    }
+
+    setSavingAction(`${bot.alias}:display-name`);
+    setError("");
+    setNotice("");
+    try {
+      const updated = await client.updateBotDisplayName(bot.alias, normalizedName);
+      setNotice(normalizedName ? `名称已更新为 ${normalizedName}` : "名称已清空，将显示别名");
+      await loadBots();
+      return updated;
+    } catch (err) {
+      setError(getErrorMessage(err, "更新智能体名称失败"));
+      return null;
+    } finally {
+      setSavingAction("");
+    }
+  }
+
   async function deleteBot(bot: BotSummary, options: RemoveBotOptions = {}) {
     if (isMainBot(bot)) {
       return false;
@@ -375,6 +399,14 @@ export function useBotManager({
       nextBot = renamed;
     }
 
+    if (draft.displayName.trim() !== (nextBot.displayName || "")) {
+      const named = await updateBotDisplayName(nextBot, draft.displayName);
+      if (!named) {
+        return { ok: false };
+      }
+      nextBot = named;
+    }
+
       const cliUpdated = await updateBotCli(nextBot, draft.cliType, draft.cliPath);
       if (!cliUpdated) {
         return { ok: false };
@@ -413,6 +445,7 @@ export function useBotManager({
     archiveBot,
     unarchiveBot,
     renameBot,
+    updateBotDisplayName,
     deleteBot,
     updateBotCli,
     updateBotWorkdir,

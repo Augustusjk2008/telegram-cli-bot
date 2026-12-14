@@ -87,6 +87,8 @@ import {
 
 type Props = {
   botAlias: string;
+  /** Shown instead of the alias when the Bot has a display name. */
+  botName?: string;
   client?: WebBotClient;
   embedded?: boolean;
   remote?: boolean;
@@ -575,6 +577,7 @@ function GitCommitGraphLite({ nodes, selectedHash, disabled, onSelect }: GitComm
 
 export function GitScreen({
   botAlias,
+  botName,
   client = new MockWebBotClient(),
   embedded = false,
   remote = false,
@@ -1738,7 +1741,7 @@ export function GitScreen({
                 </span>
               </div>
             ) : (
-              <p className="truncate text-[11px] leading-4 text-[var(--muted)]">{botAlias}</p>
+              <p className="truncate text-[11px] leading-4 text-[var(--muted)]">{botName || botAlias}</p>
             )}
           </div>
           {overview?.repoFound && !loading ? (

@@ -490,6 +490,8 @@ python -m scripts.archive_pytest_history report --batch-dir $batch
 
 托管 Bot 的 `enabled` 和 `archived` 使用 JSON 布尔值，省略时分别为 `true` 和 `false`。加载时也接受旧的顶层数组、字符串 `"true"` 和 `"false"`，以及数字或字符串形式的 `0` 和 `1`。状态值无效时，日志会指出 Bot 别名和字段，其他 Bot 照常加载和保存。修正原记录后，下次启动时会重新加载该 Bot。
 
+可选的 `display_name` 是 Bot 的展示名称，可使用中文等任意语言，最长 64 个字符；Web 界面、浏览器通知和 Telegram/微信目标列表优先显示它，为空时显示别名。别名仍是 Bot 的标识，用于链接、存储和 `to <alias>` 指令。可在智能体管理中设置名称，或调用 `PATCH /api/admin/bots/{alias}/display-name`。
+
 </details>
 
 ## 高级配置

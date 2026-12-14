@@ -51,6 +51,7 @@ import { ThemeIllustrationLayer } from "../theme/ThemeIllustrationLayer";
 import "../styles/admin-center.css";
 import type { UsagePanelProvider } from "../components/admin/UsagePanel";
 
+import { botDisplayName } from "../utils/botDisplayName";
 const CostPanel = lazy(() => import("../components/admin/CostPanel").then((module) => ({
   default: module.CostPanel,
 })));
@@ -1388,7 +1389,7 @@ export function AdminCenterScreen({
                               checked={user.allowedBots.includes(bot.alias)}
                               onChange={(event) => void updateUserBotGrant(user, bot.alias, event.target.checked)}
                             />
-                            <span className="admin-permission-toggle-label" title={bot.alias}>{bot.alias}</span>
+                            <span className="admin-permission-toggle-label" title={bot.alias}>{botDisplayName(bot)}</span>
                             {user.ownedBots.includes(bot.alias) ? (
                               <span className="orbit-chip" data-tone="accent">创建者</span>
                             ) : null}

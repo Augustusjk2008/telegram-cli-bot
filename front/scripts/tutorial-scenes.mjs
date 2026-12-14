@@ -491,6 +491,10 @@ export const SCENES = [
       await exact(page, "新增智能体").click();
       await page.getByLabel("新智能体别名", { exact: true }).fill("team3");
       await page.getByLabel("新智能体工作目录", { exact: true }).fill("/Users/demo/orbit-safe-claw/docs");
+      await page.getByLabel("新智能体名称", { exact: true }).fill("文档助手");
+      // Filling scrolls the form; bring its head back so the alias and name stay in the frame.
+      await page.getByLabel("新智能体别名", { exact: true }).evaluate((input) => input.scrollIntoView({ block: "center" }));
+      await page.getByLabel("新智能体别名", { exact: true }).blur();
     },
     hotspots: {
       form: (page) => [exact(page, "取消新增智能体"), exact(page, "创建智能体"), page.getByLabel("新智能体别名", { exact: true })],

@@ -138,7 +138,7 @@ export function reserveChatNotificationDedupe(
 
 export function formatChatNotificationBody(event: ChatCompletedNotificationEvent) {
   const parts = [
-    event.botAlias ? `Bot: ${event.botAlias}` : "",
+    event.botName || event.botAlias ? `Bot: ${event.botName || event.botAlias}` : "",
     event.agentId ? `Agent: ${event.agentId}` : "",
     event.preview || "",
   ].filter(Boolean);
