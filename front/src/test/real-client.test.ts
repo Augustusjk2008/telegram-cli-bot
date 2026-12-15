@@ -229,13 +229,46 @@ describe("RealWebBotClient", () => {
 
     const proxyFailure = client.uploadFile("main", file);
     FakeUploadXhr.instances[1].respond(502, "<html>Bad Gateway</html>", "text/html");
-    await expect(proxyFailure).rejects.toThrow("上传失败（HTTP 502）");
+    const proxyError = await proxyFailure.catch((error: unknown) => error);
+    expect(proxyError).toMatchObject({ code: "gateway_error", status: undefined });
+    expect((proxyError as Error).message).toMatch(/^上传失败：网关或转发服务返回了错误（HTTP 502）/);
 
     const controller = new AbortController();
     const cancelled = client.uploadFile("main", file, undefined, controller.signal);
     controller.abort();
     expect(isAbortError(await cancelled.catch((error: unknown) => error))).toBe(true);
     expect(FakeUploadXhr.instances[2].aborted).toBe(true);
+  });
+
+  test("non-JSON API responses name the gateway or a version mismatch only when that answered", async () => {
+    const client = new RealWebBotClient();
+    const reply = (status: number, body: string, contentType: string) => (
+      new Response(body, { status, headers: { "Content-Type": contentType } })
+    );
+    const failure = (request: Promise<unknown>) => request.then(
+      () => { throw new Error("expected the request to fail"); },
+      (error: unknown) => error as Error & { status?: number; code?: string },
+    );
+
+    // frps serves this page while its tunnel reconnects; a 404 here must not read as a missing resource.
+    fetchMock.mockResolvedValueOnce(reply(404, "<html><title>Not Found</title>powered by frp</html>", "text/html"));
+    const gateway = await failure(client.readFile("main", "notes.md"));
+    expect(gateway).toMatchObject({ code: "gateway_error", status: undefined });
+    expect(gateway.message).toContain("网关或转发服务返回了错误（HTTP 404）");
+
+    // An older running host rejects new POST routes with aiohttp's plain-text 405.
+    fetchMock.mockResolvedValueOnce(reply(405, "405: Method Not Allowed", "text/plain; charset=utf-8"));
+    expect((await failure(client.deleteChatAttachment("main", "a.png"))).message).toContain("前后端版本已同步更新");
+
+    // ...and answers unknown GET routes with its own page.
+    const appShell = "<!doctype html><html><head><title>Orbit Safe Claw</title></head><body><div id=\"root\"></div></body></html>";
+    fetchMock.mockResolvedValueOnce(reply(200, appShell, "text/html; charset=utf-8"));
+    expect((await failure(client.readFile("main", "notes.md"))).message).toContain("前后端版本已同步更新");
+
+    fetchMock.mockResolvedValueOnce(reply(200, "<html><title>Wi-Fi login</title></html>", "text/html"));
+    const intercepted = await failure(client.readFile("main", "notes.md"));
+    expect(intercepted.message).toContain("收到了其他网页而不是 JSON");
+    expect(intercepted.message).not.toContain("版本");
   });
 
   test("chat images this client uploaded are shown from its copy until deleted or logged out", async () => {

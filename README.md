@@ -549,7 +549,10 @@ TCB_HUB_FRPC_AUTOSTART=true
 bindPort = 7000
 vhostHTTPPort = 18765
 auth.token = "<frps-token>"
+transport.tcpMuxKeepaliveInterval = 3600
 ```
+
+frp 的多路复用保活探测必须在 10 秒内得到回复，否则整条隧道会断开；慢速链路上的大文件上传可能排在回复之前，导致上传中途失败。因此 frps 与 Orbit 生成的 frpc 配置都把该探测降到每小时一次，frpc 另行开启 frp 自身的心跳（90 秒超时）检测断线。修改 `frps.toml` 后需重启 frps 才会生效。除非连接该 frps 的所有 frpc 都开启了心跳，否则不要在 frps 上设置 `transport.heartbeatTimeout`。
 
 Nginx 必须保留节点路径并支持 WebSocket：
 

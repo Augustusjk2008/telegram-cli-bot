@@ -517,7 +517,10 @@ TCB_HUB_FRPC_AUTOSTART=true
 bindPort = 7000
 vhostHTTPPort = 18765
 auth.token = "<frps-token>"
+transport.tcpMuxKeepaliveInterval = 3600
 ```
+
+frp's multiplexing keepalive probe must be answered within 10 seconds or the whole tunnel is torn down, and on a slow link a large upload can be queued ahead of the reply, so the upload fails midway. Both frps and the frpc configuration Orbit generates therefore send that probe only once an hour, and frpc enables frp's own heartbeat (90-second timeout) to detect dead connections. Restart frps after editing `frps.toml`. Do not set `transport.heartbeatTimeout` on frps unless every frpc connected to it sends heartbeats.
 
 Nginx must preserve the node path and support WebSocket:
 

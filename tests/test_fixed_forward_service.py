@@ -187,6 +187,21 @@ def test_validate_config_allows_outer_reverse_proxy_prefix(tmp_path: Path) -> No
     assert service._validate_config() == ""
 
 
+def test_frpc_config_tolerates_uploads_queued_ahead_of_keepalive(tmp_path: Path) -> None:
+    tomllib = pytest.importorskip("tomllib")
+    service = _service(tmp_path)
+
+    config = tomllib.loads(service.write_frpc_config().read_text(encoding="utf-8"))
+
+    # The yamux ping has a fixed 10 s deadline, so it must run rarely; frp's own
+    # heartbeat (enabled explicitly, since tcpMux turns it off) detects dead links.
+    assert config["transport"]["tcpMuxKeepaliveInterval"] >= 3600
+    assert config["transport"]["heartbeatInterval"] > 0
+    assert config["transport"]["heartbeatTimeout"] >= 90
+    assert config["transport"]["tls"] == {"enable": True}
+    assert config["proxies"][0]["locations"] == ["/node/node-a"]
+
+
 @pytest.mark.asyncio
 async def test_try_reconnect_retries_until_frpc_recovers(
     monkeypatch: pytest.MonkeyPatch,

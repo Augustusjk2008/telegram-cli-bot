@@ -30,6 +30,10 @@ _DEFAULT_HEARTBEAT_TIMEOUT = 5.0
 _DEFAULT_RECONNECT_ATTEMPTS = 3
 _DEFAULT_RECONNECT_RETRY_DELAY = 5.0
 _DEFAULT_RECONNECT_INTERVAL = 10 * 60.0
+# Seconds; written into the generated frpc.toml (see _build_frpc_config_text).
+_FRPC_TCP_MUX_KEEPALIVE_INTERVAL = 3600
+_FRPC_HEARTBEAT_INTERVAL = 30
+_FRPC_HEARTBEAT_TIMEOUT = 90
 _ACTIVE_STATUSES = {"starting", "running"}
 
 
@@ -569,6 +573,13 @@ class FixedForwardService:
                 'auth.method = "token"',
                 f"auth.token = {_toml_string(self._frps_token)}",
                 "transport.tls.enable = true",
+                # frp multiplexes every request over one connection, and each yamux keepalive
+                # ping must be answered within a fixed 10 s or the whole tunnel is torn down.
+                # A large upload queued ahead of the reply on a slow link trips that limit, so
+                # the ping runs rarely and frp's application heartbeat detects dead links instead.
+                f"transport.tcpMuxKeepaliveInterval = {_FRPC_TCP_MUX_KEEPALIVE_INTERVAL}",
+                f"transport.heartbeatInterval = {_FRPC_HEARTBEAT_INTERVAL}",
+                f"transport.heartbeatTimeout = {_FRPC_HEARTBEAT_TIMEOUT}",
                 "",
                 "[[proxies]]",
                 f"name = {_toml_string(self._node_id)}",

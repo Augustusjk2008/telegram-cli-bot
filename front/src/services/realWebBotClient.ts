@@ -4602,6 +4602,43 @@ function emitFileUploadProgress(
   });
 }
 
+function isOrbitAppShell(contentType: string, body: string) {
+  return contentType.split(";")[0].trim().toLowerCase() === "text/html"
+    && /<title>\s*Orbit Safe Claw\s*<\/title>/i.test(body)
+    && /<div\s+id=["']root["']/i.test(body);
+}
+
+/**
+ * Orbit answers every API request with JSON, so another body says who answered instead.
+ * The running host lacks the route when it serves its own page for a GET or rejects the
+ * method (405) on another request. Other error statuses come from a gateway or forwarding
+ * hop, such as frps serving its HTML "not found" page while its tunnel reconnects.
+ */
+function nonJsonResponseError(
+  response: { ok: boolean; status?: number; contentType: string; body: string },
+  failureMessage = "",
+): Error {
+  const prefix = failureMessage ? `${failureMessage}：` : "";
+  const httpStatus = response.status ? `HTTP ${response.status}` : "HTTP 错误";
+  if (!response.ok && response.status === 405) {
+    return new Error(`${prefix}服务不支持此接口（${httpStatus}），请确认前后端版本已同步更新`);
+  }
+  if (!response.ok) {
+    // Without `status`: callers read 404 as a missing resource, which a gateway page is not.
+    return new WebApiClientError(
+      `${prefix}网关或转发服务返回了错误（${httpStatus}），连接可能暂时中断，请稍后重试`,
+      { code: "gateway_error" },
+    );
+  }
+  if (isOrbitAppShell(response.contentType, response.body)) {
+    return new Error(`${prefix}服务返回了页面内容而不是 JSON，请确认 Web API 已启动，并且前后端版本已同步更新`);
+  }
+  const looksLikeHtml = response.contentType.includes("text/html") || /^\s*</.test(response.body);
+  return new Error(looksLikeHtml
+    ? `${prefix}收到了其他网页而不是 JSON，请求可能被代理或网络登录页拦截，请刷新页面后重试`
+    : `${prefix}服务返回了无法解析的数据，请刷新页面后重试`);
+}
+
 function parseUploadResponse<T>(
   response: { status: number; body: string; contentType: string },
   fallbackMessage: string,
@@ -4615,15 +4652,7 @@ function parseUploadResponse<T>(
     payload = null;
   }
   if (!payload) {
-    if (!succeeded) {
-      throw new WebApiClientError(`${fallbackMessage}（HTTP ${response.status}）`, { status: response.status });
-    }
-    const looksLikeHtml = response.contentType.includes("text/html") || /^\s*</.test(response.body);
-    throw new Error(
-      looksLikeHtml
-        ? "服务返回了页面内容而不是 JSON，请确认 Web API 已启动，并且前后端版本已同步更新"
-        : "服务返回了无法解析的数据，请刷新页面后重试",
-    );
+    throw nonJsonResponseError({ ok: succeeded, ...response }, fallbackMessage);
   }
   if (!succeeded || !payload.ok) {
     throw new WebApiClientError(payload.error?.message || fallbackMessage, {
@@ -5118,18 +5147,10 @@ export class RealWebBotClient implements WebBotClient {
       } catch {
         previewText = "";
       }
-      if (onAppShell && response.status === 200 && !response.redirected
-        && contentType.split(";")[0].trim().toLowerCase() === "text/html"
-        && /<title>\s*Orbit Safe Claw\s*<\/title>/i.test(previewText)
-        && /<div\s+id=["']root["']/i.test(previewText)) {
+      if (onAppShell && response.status === 200 && !response.redirected && isOrbitAppShell(contentType, previewText)) {
         return onAppShell();
       }
-      const looksLikeHtml = contentType.includes("text/html") || /^\s*</.test(previewText);
-      throw new Error(
-        looksLikeHtml
-          ? "服务返回了页面内容而不是 JSON，请确认 Web API 已启动，并且前后端版本已同步更新"
-          : "服务返回了无法解析的数据，请刷新页面后重试",
-      );
+      throw nonJsonResponseError({ ok: response.ok, status: response.status, contentType, body: previewText });
     }
     if (!response.ok || !payload.ok) {
       throw new WebApiClientError(payload.error?.message || "请求失败", {
