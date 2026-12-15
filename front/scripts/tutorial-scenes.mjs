@@ -467,7 +467,7 @@ export const SCENES = [
       await page.clock.pauseAt(new Date(FIXED_TIME.getTime() + 1000));
       await chatPane(page).getByRole("button", { name: "发送", exact: true }).click();
       await openBotSwitcher(page);
-      await page.getByTestId("desktop-bot-switcher-detail").getByText("Agent「代码审查」（claude）", { exact: true }).waitFor();
+      await page.getByTestId("desktop-bot-switcher-detail").getByRole("list", { name: "运行中的 Agent" }).getByText("代码审查", { exact: true }).waitFor();
     },
     hotspots: {
       panel: (page) => [page.getByPlaceholder("搜索智能体、目录、agent"), exact(page, "关闭智能体切换"), exact(page, "管理中心")],

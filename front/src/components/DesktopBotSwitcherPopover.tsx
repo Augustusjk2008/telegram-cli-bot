@@ -301,7 +301,7 @@ export function DesktopBotSwitcherPopover({
                       <span className="shrink-0 font-medium" style={getBotIdentityTextStyle(bot.cliType)}>{getBotRuntimeLabel(bot)}</span>
                       <span className="min-w-0 truncate" title={workspaceLabel(bot)}>{workspaceLabel(bot)}</span>
                     </span>
-                    <BotActivitySummary bot={bot} className="mt-1" showLatestAnswerTime />
+                    <BotActivitySummary bot={bot} className="mt-1" showLatestAnswerTime busyLabel={status !== "busy"} />
                   </span>
                   <span className="flex shrink-0 flex-col items-end gap-1">
                     {status === "unread" ? <StatusPill status="unread" /> : null}
@@ -351,7 +351,7 @@ export function DesktopBotSwitcherPopover({
 
                     <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] p-2">
                       <div className="text-xs font-medium text-[var(--muted)]">状态</div>
-                      <BotActivitySummary bot={focusedBot} className="mt-1" showLatestAnswerTime />
+                      <BotActivitySummary bot={focusedBot} className="mt-1.5" showLatestAnswerTime variant="detail" busyLabel={effectiveStatus(focusedBot) !== "busy"} />
                     </div>
 
                     {isOffline(focusedBot) ? (

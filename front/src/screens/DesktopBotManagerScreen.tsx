@@ -1380,7 +1380,7 @@ export function DesktopBotManagerScreen({
                                   {bot.displayName ? <span className="am-alias">{bot.alias}</span> : null}
                                   {renderBotTags(bot, { remote: true })}
                                 </span>
-                                {isBotBusy(bot) && <BotActivitySummary bot={bot} className="mt-1" />}
+                                {isBotBusy(bot) && <BotActivitySummary bot={bot} className="mt-1" busyLabel={managerPillStatus(bot) !== "busy"} />}
                                 {issues.length > 0 ? (
                                   <span className="am-issues">
                                     {issues.slice(0, 2).map((issue) => (
@@ -1553,7 +1553,7 @@ export function DesktopBotManagerScreen({
                       <div className="am-def">
                         <dt>状态</dt>
                         <dd>
-                          <BotActivitySummary bot={focusedBot} />
+                          <BotActivitySummary bot={focusedBot} variant="detail" busyLabel={managerPillStatus(focusedBot) !== "busy"} />
                           {focusedBotIssues.length > 0 ? (
                             <div className="am-issues mt-2">
                               {focusedBotIssues.map((issue) => (

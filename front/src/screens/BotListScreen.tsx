@@ -315,7 +315,7 @@ export function BotListScreen({
                   {workspaceLabel(bot) || "未设置"}
                 </div>
                 {bot.remoteWorkspace && <RemoteReconnectButton client={client} botAlias={bot.alias} remote={bot.remoteWorkspace} disabled={bot.canOperate === false} />}
-                <BotActivitySummary bot={bot} />
+                <BotActivitySummary bot={bot} variant="detail" />
 
                 <div
                   data-testid={`bot-actions-${bot.alias}`}

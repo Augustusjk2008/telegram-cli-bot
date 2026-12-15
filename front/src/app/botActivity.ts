@@ -22,21 +22,61 @@ export function isBotBusy(bot: BotSummary) {
   );
 }
 
-export function getBusyActivityNames(bot: BotSummary): string[] {
-  if (bot.canOperate === false) return [];
+/** A running top-level chat: the default chat (`main`) or a named Web chat. */
+export type BusyChatActivity = {
+  id: string;
+  /** "主 Agent" for the default chat, otherwise the chat title (with an ID suffix when titles repeat). */
+  name: string;
+  cliType: string;
+  /** Display label of the effective CLI, empty when the host does not report it. */
+  tool: string;
+};
+
+/** A running cluster child agent, named by its team role when known. */
+export type BusySubAgentActivity = { id: string; name: string };
+
+export type BotBusyActivity = { chats: BusyChatActivity[]; subAgents: BusySubAgentActivity[] };
+
+const NO_BUSY_ACTIVITY: BotBusyActivity = { chats: [], subAgents: [] };
+
+/** What is running on a Bot, split into top-level chats and cluster child agents. */
+export function getBusyActivity(bot: BotSummary): BotBusyActivity {
+  if (bot.canOperate === false) return NO_BUSY_ACTIVITY;
+  const ids = bot.busyAgentIds || [];
   const names = bot.busyAgentNames || [];
-  const chats = bot.busyChatSessions;
-  if (!chats) return names.filter(Boolean);
-  const labels = chats.map((chat) => {
-    const repeated = chats.some((other) => other.id !== chat.id && other.title === chat.title);
-    const name = chat.id === "main" ? "主 Agent" : `Agent「${chat.title}」${repeated ? ` · ${chat.id.slice(-8)}` : ""}`;
-    const tool = chat.effectiveCliType === "unknown" ? "未知工具" : cliTypeLabel(chat.effectiveCliType || "");
-    return tool ? `${name}（${tool}）` : name;
+  const subAgents: BusySubAgentActivity[] = [];
+  ids.forEach((id, index) => {
+    if (id !== "main") subAgents.push({ id, name: String(names[index] || id).trim() || id });
   });
-  for (const [index, id] of (bot.busyAgentIds || []).entries()) {
-    if (id !== "main") labels.push(`子 Agent「${names[index] || id}」`);
+  const sessions = bot.busyChatSessions;
+  if (!sessions) {
+    // Older hosts only report agent IDs: the physical main agent stands for the default chat.
+    const chats = ids.includes("main") ? [{ id: "main", name: "主 Agent", cliType: "", tool: "" }] : [];
+    return { chats, subAgents };
   }
-  return labels;
+  const chats = sessions.map((chat) => {
+    const repeated = sessions.some((other) => other.id !== chat.id && other.title === chat.title);
+    const name = chat.id === "main" ? "主 Agent" : `${chat.title}${repeated ? ` · ${chat.id.slice(-8)}` : ""}`;
+    const cliType = chat.effectiveCliType || "";
+    const tool = cliType === "unknown" ? "未知工具" : cliTypeLabel(cliType);
+    return { id: chat.id, name, cliType, tool };
+  });
+  return { chats, subAgents };
+}
+
+/** Full text labels of the running chats and child agents, for search and assistive text. */
+export function busyActivityLabels(activity: BotBusyActivity): string[] {
+  return [
+    ...activity.chats.map((chat) => {
+      const name = chat.id === "main" ? chat.name : `Agent「${chat.name}」`;
+      return chat.tool ? `${name}（${chat.tool}）` : name;
+    }),
+    ...activity.subAgents.map((agent) => `子 Agent「${agent.name}」`),
+  ];
+}
+
+export function getBusyActivityNames(bot: BotSummary): string[] {
+  return busyActivityLabels(getBusyActivity(bot));
 }
 
 function isOffline(bot: BotSummary) {

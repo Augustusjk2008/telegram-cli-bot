@@ -155,11 +155,12 @@ for (const width of [1440, 390]) {
     await dialog.getByRole("button", { name: "智能体管理", exact: true }).click();
     const managerRow = desktop ? page.getByRole("row").filter({ has: page.getByRole("button", { name: "聚焦 main" }) })
       : page.locator(".am-card").filter({ has: page.getByRole("heading", { name: "main", exact: true }) });
-    await expect(managerRow).toContainText("Agent「Implementation」（codex）");
+    // The desktop table row summarises the running chats in one line; the portrait card lists each one.
+    await expect(managerRow).toContainText(desktop ? "Agent「Implementation」（codex）" : "Implementationcodex");
     // Simulate a missed hint. The visible manager must still converge without reopening it.
     setRunning(["ses_b"], false);
-    await expect(managerRow).toContainText("Agent「Review」（claude）", { timeout: 19_000 });
-    await expect(managerRow).not.toContainText("主 Agent（codex）");
+    await expect(managerRow).toContainText(desktop ? "Agent「Review」（claude）" : "Reviewclaude", { timeout: 19_000 });
+    await expect(managerRow).not.toContainText("主 Agent");
   });
 
   test(`creates, switches and reopens pinned chats at ${width}px`, async ({ page }) => {
