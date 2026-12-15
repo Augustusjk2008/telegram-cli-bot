@@ -963,6 +963,7 @@ function AppContent() {
 
   function renderDesktopChatStack(options: {
     requestPreview?: (path: string) => void;
+    requestOpenFile?: (path: string) => void;
     onDraftTargetChange?: (target: ChatComposerHandle | null) => void;
     onInitialLoadSettled?: () => void;
     currentVisible: boolean;
@@ -987,6 +988,7 @@ function AppContent() {
                 onOpenBotSettings={() => openBotSettings(alias)}
                 onOpenGlobalPromptSettings={openAdminCenter}
                 onRequestDesktopPreview={options.requestPreview}
+                onRequestDesktopOpenFile={options.requestOpenFile}
                 onDraftTargetChange={instanceKey === chatInstanceKey ? options.onDraftTargetChange : undefined}
                 onInitialLoadSettled={instanceKey === chatInstanceKey ? options.onInitialLoadSettled : undefined}
                 onUnreadResult={recordBotCompletion}

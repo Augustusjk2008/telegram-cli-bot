@@ -477,6 +477,34 @@ test.each([
   expect(await screen.findByText("已删除")).toBeInTheDocument();
 });
 
+test("opens a local chat attachment the way the file tree does", async () => {
+  const user = userEvent.setup();
+  const savedPath = "C:\\Users\\tester\\.tcb\\chat-attachments\\main\\1\\notes.txt";
+  const client = createClient({
+    listMessages: async () => ({
+      items: [{
+        id: "user-attachment", role: "user", text: `看看\n\nAttachment path: ${savedPath}`,
+        createdAt: "2026-12-15T00:00:00Z", state: "done",
+      }],
+    }),
+  });
+  const desktopPreview = vi.fn();
+  const desktopOpenFile = vi.fn();
+  render(
+    <ChatScreen
+      botAlias="main"
+      client={client}
+      embedded
+      onRequestDesktopPreview={desktopPreview}
+      onRequestDesktopOpenFile={desktopOpenFile}
+    />,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "打开附件 notes.txt" }));
+  expect(desktopOpenFile).toHaveBeenCalledWith(savedPath.replace(/\\/g, "/"));
+  expect(desktopPreview).not.toHaveBeenCalled();
+});
+
 test.each([true, false])("executes the edited plan and leaves plan mode (structured title: %s)", async (hasTitle) => {
   const user = userEvent.setup();
   const executionGate = deferred<void>();

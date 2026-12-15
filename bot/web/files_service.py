@@ -618,10 +618,22 @@ def is_remote_chat_attachment_path(profile: BotProfile, filename: str) -> bool:
     return candidate.is_relative_to(attachment_root)
 
 
+def _is_local_chat_attachment_path(alias: str, user_id: int, filename: str) -> bool:
+    """Recognize this Bot and user's own uploads, which live outside the workspace."""
+    candidate = Path(str(filename or "").strip())
+    if not candidate.is_absolute():
+        return False
+    attachment_dir = get_chat_attachments_dir(alias, user_id).expanduser().resolve()
+    return candidate.expanduser().resolve(strict=False).is_relative_to(attachment_dir)
+
+
 def resolve_readable_file_path(manager, alias, user_id, browser_dir, filename, *, allow_external_paths=False) -> str:
     profile = get_profile_or_raise(manager, alias)
     if profile.remote_workspace and is_remote_chat_attachment_path(profile, filename):
         return str(resolve_chat_attachment_path(alias, user_id, filename, profile=profile))
+    if not profile.remote_workspace and _is_local_chat_attachment_path(alias, user_id, filename):
+        # Chat bubbles open uploads with the file preview; reading them needs no external-path right.
+        return str(resolve_chat_attachment_path(alias, user_id, filename, profile=profile, action="read"))
     return resolve_safe_path(browser_dir, filename, allow_external_paths=allow_external_paths)
 
 

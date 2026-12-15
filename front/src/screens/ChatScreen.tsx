@@ -150,6 +150,8 @@ type Props = {
   onWorkbenchStatusChange?: (status: ChatWorkbenchStatus) => void;
   onInitialLoadSettled?: () => void;
   onRequestDesktopPreview?: (path: string) => void;
+  /** Opens a file the way the workbench file tree does; chat attachments use it. */
+  onRequestDesktopOpenFile?: (path: string) => void;
   mobilePreviewOpen?: boolean;
   onRequestMobilePreview?: (request: MobileFilePreviewRequest) => void;
   onDraftTargetChange?: (target: ChatComposerHandle | null) => void;
@@ -1272,6 +1274,7 @@ type ChatMessageRowProps = {
   deletingAttachmentKeys: Record<string, boolean>;
   onDeleteAttachment: (messageId: string, savedPath: string) => void;
   onFileLinkClick: (href: string) => void;
+  onOpenAttachment: (savedPath: string) => void;
   onTranslationViewChange: (id: string, view: "original" | "translated") => void;
   onRetryAnswerTranslation: (id: string) => Promise<void>;
   onSkipInputTranslation?: (id: string) => Promise<void>;
@@ -1305,6 +1308,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   deletingAttachmentKeys,
   onDeleteAttachment,
   onFileLinkClick,
+  onOpenAttachment,
   onCopyFinalAnswer,
   onTranslationViewChange,
   onRetryAnswerTranslation,
@@ -1509,8 +1513,22 @@ const ChatMessageRow = memo(function ChatMessageRow({
                             ? "inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--accent-foreground)]/20 bg-[var(--accent-foreground)]/10 px-3 py-1 text-xs text-[var(--accent-foreground)]/70"
                             : "inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--accent-foreground)]/25 bg-[var(--accent-foreground)]/10 px-3 py-1 text-xs text-[var(--accent-foreground)]"}
                         >
-                          <Paperclip className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">{attachment.filename}</span>
+                          {isDeleted ? (
+                            <>
+                              <Paperclip className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{attachment.filename}</span>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`打开附件 ${attachment.filename}`}
+                              onClick={() => onOpenAttachment(attachment.savedPath)}
+                              className="inline-flex min-w-0 items-center gap-1.5 hover:underline focus-visible:underline focus-visible:outline-none"
+                            >
+                              <Paperclip className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{attachment.filename}</span>
+                            </button>
+                          )}
                           {isDeleted ? (
                             <span className="rounded-full bg-[var(--accent-foreground)]/10 px-1.5 py-0.5 text-[10px] text-[var(--accent-foreground)]/80">已删除</span>
                           ) : (
@@ -1645,6 +1663,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
   handleLoadFullMessageTrace: (messageId: string) => Promise<ChatTraceEvent[] | null>;
   handleDeleteAttachment: (messageId: string, savedPath: string) => void;
   handleFileLinkClick: (href: string) => void;
+  handleOpenAttachment: (savedPath: string) => void;
   handleTranslationViewChange: (id: string, view: "original" | "translated") => void;
   handleRetryAnswerTranslation: (id: string) => Promise<void>;
   handleSkipInputTranslation?: (id: string) => Promise<void>;
@@ -1673,6 +1692,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
   handleLoadFullMessageTrace,
   handleDeleteAttachment,
   handleFileLinkClick,
+  handleOpenAttachment,
   handleCopyFinalAnswer,
   handleTranslationViewChange,
   handleRetryAnswerTranslation,
@@ -1713,6 +1733,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
         deletingAttachmentKeys={row.deletingAttachmentKeys}
         onDeleteAttachment={handleDeleteAttachment}
         onFileLinkClick={handleFileLinkClick}
+        onOpenAttachment={handleOpenAttachment}
         onCopyFinalAnswer={handleCopyFinalAnswer}
         onTranslationViewChange={handleTranslationViewChange}
         onRetryAnswerTranslation={handleRetryAnswerTranslation}
@@ -1759,6 +1780,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
     handleDeleteAttachment,
     handleExecutePlan,
     handleFileLinkClick,
+    handleOpenAttachment,
     handleLoadFullMessageTrace,
     handleLoadMessageTrace,
     handleLoadMessageTraceEvent,
@@ -1880,6 +1902,7 @@ function ChatScreenView({
   onWorkbenchStatusChange,
   onInitialLoadSettled,
   onRequestDesktopPreview,
+  onRequestDesktopOpenFile,
   onRequestMobilePreview,
   mobilePreviewOpen = false,
   onDraftTargetChange,
@@ -3465,13 +3488,17 @@ function ChatScreenView({
   // second while a turn runs). Read them through refs so this handler, and with it every memoized
   // message body, stays stable and does not rebuild its DOM under an active text selection.
   const requestDesktopPreviewRef = useRef(onRequestDesktopPreview);
+  const requestDesktopOpenFileRef = useRef(onRequestDesktopOpenFile);
   const requestMobilePreviewRef = useRef(onRequestMobilePreview);
   useLayoutEffect(() => {
     requestDesktopPreviewRef.current = onRequestDesktopPreview;
+    requestDesktopOpenFileRef.current = onRequestDesktopOpenFile;
     requestMobilePreviewRef.current = onRequestMobilePreview;
-  }, [onRequestDesktopPreview, onRequestMobilePreview]);
-  const handleFileLinkClick = useCallback((href: string) => {
-    const onRequestDesktopPreview = requestDesktopPreviewRef.current;
+  }, [onRequestDesktopOpenFile, onRequestDesktopPreview, onRequestMobilePreview]);
+  const openChatFile = useCallback((href: string, source: "link" | "attachment") => {
+    const onRequestDesktopPreview = source === "attachment"
+      ? requestDesktopOpenFileRef.current ?? requestDesktopPreviewRef.current
+      : requestDesktopPreviewRef.current;
     const onRequestMobilePreview = requestMobilePreviewRef.current;
     const overview = botOverviewRef.current;
     const remote = overview?.remoteWorkspace;
@@ -3504,6 +3531,8 @@ function ChatScreenView({
     }
     void loadPreview(nextPath, "preview");
   }, [botAlias, client, embedded, loadPreview, sessionId]);
+  const handleFileLinkClick = useCallback((href: string) => openChatFile(href, "link"), [openChatFile]);
+  const handleOpenAttachment = useCallback((savedPath: string) => openChatFile(savedPath, "attachment"), [openChatFile]);
 
   const handleTranslationViewChange = useCallback((id: string, view: "original" | "translated") => {
     setItems((current) => updateMessageById(current, id, (item) => ({ ...item, translationView: view })));
@@ -6062,6 +6091,7 @@ function ChatScreenView({
       handleLoadFullMessageTrace={loadFullMessageTrace}
       handleDeleteAttachment={handleDeleteAttachment}
       handleFileLinkClick={handleFileLinkClick}
+      handleOpenAttachment={handleOpenAttachment}
       handleCopyFinalAnswer={handleCopyFinalAnswer}
       handleTranslationViewChange={handleTranslationViewChange}
       handleRetryAnswerTranslation={handleRetryAnswerTranslation}

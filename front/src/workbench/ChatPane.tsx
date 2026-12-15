@@ -18,6 +18,7 @@ type Props = {
   onWorkbenchStatusChange?: (status: ChatWorkbenchStatus) => void;
   onInitialLoadSettled?: () => void;
   onRequestDesktopPreview?: (path: string) => void;
+  onRequestDesktopOpenFile?: (path: string) => void;
   onDraftTargetChange?: (target: ChatComposerHandle | null) => void;
 };
 
@@ -36,6 +37,7 @@ export function ChatPane({
   onWorkbenchStatusChange,
   onInitialLoadSettled,
   onRequestDesktopPreview,
+  onRequestDesktopOpenFile,
   onDraftTargetChange,
 }: Props) {
   return (
@@ -55,6 +57,7 @@ export function ChatPane({
       onWorkbenchStatusChange={onWorkbenchStatusChange}
       onInitialLoadSettled={onInitialLoadSettled}
       onRequestDesktopPreview={onRequestDesktopPreview}
+      onRequestDesktopOpenFile={onRequestDesktopOpenFile}
       onDraftTargetChange={onDraftTargetChange}
     />
   );

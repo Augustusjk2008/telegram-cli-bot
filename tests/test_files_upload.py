@@ -165,6 +165,27 @@ async def test_concurrent_chat_attachments_keep_each_payload(workspace, monkeypa
     assert Path(second["saved_path"]).read_bytes() == b"second"
 
 
+def test_file_preview_reads_own_local_chat_attachments_without_external_paths(workspace, tmp_path, monkeypatch):
+    manager, _root = workspace
+    attachments = tmp_path / "home" / "chat-attachments" / "main"
+    monkeypatch.setattr(files_service, "get_chat_attachments_dir", lambda alias, user_id: attachments / str(user_id))
+    own = attachments / "42" / "notes.txt"
+    own.parent.mkdir(parents=True)
+    own.write_text("hello", encoding="utf-8")
+    other = attachments / "7" / "notes.txt"
+    other.parent.mkdir(parents=True)
+    other.write_text("other", encoding="utf-8")
+    escape = attachments / "42" / "escape.txt"
+    escape.symlink_to(tmp_path / "secret.txt")
+    (tmp_path / "secret.txt").write_text("secret", encoding="utf-8")
+
+    assert files_service.read_file_content(manager, "main", 42, str(own))["content"] == "hello"
+    assert files_service.get_file_metadata(manager, "main", 42, str(own))["path"] == str(own.resolve())
+    for blocked in (other, escape):
+        with pytest.raises(WebApiError):
+            files_service.read_file_content(manager, "main", 42, str(blocked))
+
+
 def test_chat_attachment_image_reads_only_own_raster_images(workspace, monkeypatch):
     manager, root = workspace
     folder = root / "attachments" / "42"

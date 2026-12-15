@@ -153,6 +153,7 @@ type Props = {
   announcementAction?: ReactNode;
   chatPaneContent?: ReactNode | ((actions: {
     requestPreview: (path: string) => void;
+    requestOpenFile: (path: string) => void;
     onDraftTargetChange: (target: ChatComposerHandle | null) => void;
     currentVisible: boolean;
     onInitialLoadSettled?: () => void;
@@ -903,10 +904,16 @@ export function DesktopWorkbench({
   const handleRequestPreview = (path: string) => {
     void loadPreview(path, "preview");
   };
+  // Same as opening the file from the file tree.
+  const handleRequestOpenFile = (path: string) => {
+    if (canPreviewFiles) showEditor();
+    void openWorkspaceFile(path);
+  };
 
   const resolvedChatPaneContent = typeof chatPaneContent === "function"
     ? chatPaneContent({
         requestPreview: handleRequestPreview,
+        requestOpenFile: handleRequestOpenFile,
         onDraftTargetChange: setDraftTarget,
         currentVisible: showChatPane,
         onInitialLoadSettled,
@@ -1911,6 +1918,7 @@ export function DesktopWorkbench({
                   onWorkbenchStatusChange={setLocalChatStatus}
                   onInitialLoadSettled={onInitialLoadSettled}
                   onRequestDesktopPreview={handleRequestPreview}
+                  onRequestDesktopOpenFile={handleRequestOpenFile}
                   onDraftTargetChange={setDraftTarget}
                 />
               )}
