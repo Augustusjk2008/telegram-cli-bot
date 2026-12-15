@@ -10,6 +10,7 @@ import { clsx } from "clsx";
 import type { MobileFilePreviewRequest } from "../hooks/useMobileFilePreview";
 import { MobileShell, type AppTab } from "./MobileShell";
 import { NotificationCenter } from "./NotificationCenter";
+import { useChatReadSync } from "./useChatReadSync";
 import { watchChatActivity } from "../services/watchChatActivity";
 import {
   chatUnreadStoragePrefix,
@@ -327,6 +328,16 @@ function AppContent() {
       ? ""
       : "你无权限使用此智能体终端";
   const accountKey = sessionAccountKey(session);
+  // Registered before the unread effect below, so its reset for a new account runs first.
+  const chatReadSync = useChatReadSync({
+    client,
+    accountKey,
+    enabled: isLoggedIn,
+    serverSupported: !isGuest(session),
+    onState: (state) => updateUnreadBotsState(setUnreadBots, state),
+  });
+  const chatReadSyncMode = chatReadSync.mode;
+  const flushChatReads = chatReadSync.flush;
   const gitWorkspaceIdentity = useMemo<GitWorkspaceIdentity | undefined>(() => currentBot
     ? {
       accountId: accountKey,
@@ -737,7 +748,8 @@ function AppContent() {
   }, [accountKey, currentBot]);
 
   useEffect(() => {
-    if (!isLoggedIn || !accountKey) {
+    // Until the host's read state arrives, a new browser cannot tell which Bots were read.
+    if (!isLoggedIn || !accountKey || chatReadSyncMode === "pending") {
       return;
     }
     const syncUnreadState = (acknowledgeVisibleBot = false) => {
@@ -751,8 +763,10 @@ function AppContent() {
           accountKey,
           bots,
           readableAlias,
+          { initialize: chatReadSyncMode !== "offline" },
         ),
       );
+      void flushChatReads().catch(() => undefined);
     };
     syncUnreadState();
     const storagePrefix = chatUnreadStoragePrefix(accountKey);
@@ -772,7 +786,7 @@ function AppContent() {
       window.removeEventListener("storage", handleStorage);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [accountKey, bots, isLoggedIn]);
+  }, [accountKey, bots, chatReadSyncMode, flushChatReads, isLoggedIn]);
 
   function markBotUnread(alias: string, completedAt = "") {
     if (!accountKey) {
@@ -794,6 +808,7 @@ function AppContent() {
       ? recordStoredChatCompletion(accountKey, alias, completedAt, false)
       : markStoredChatRead(accountKey, alias);
     updateUnreadBotsState(setUnreadBots, state);
+    void flushChatReads().catch(() => undefined);
   }
 
   function recordBotCompletion(alias: string, completedAt = "", unread = true) {
@@ -807,6 +822,7 @@ function AppContent() {
   async function clearAllUnread() {
     updateUnreadBotsState(setUnreadBots, markAllStoredChatsRead(accountKey));
     const results = await Promise.allSettled([
+      flushChatReads(),
       announcementState.hasUnseen && announcementState.latestId
         ? client.markAnnouncementsSeen(announcementState.latestId).then(setAnnouncementState)
         : Promise.resolve(),
@@ -873,6 +889,7 @@ function AppContent() {
       visibleChatBotAlias={visibleChatBotAlias}
       onUnreadBot={markBotUnread}
       onReadBot={markBotRead}
+      onChatRead={chatReadSync.applyRemoteReads}
     />
   );
 

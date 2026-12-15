@@ -425,6 +425,27 @@ class ChatNotificationService:
                 self.unregister(connection)
         return sum(1 for usable in results if usable)
 
+    def queue_chat_read(self, account_id: str, reads: dict[str, str]) -> None:
+        """Tell the account's open pages that these Bots were read up to ``reads``. Call on the event loop."""
+        if not reads or not self._connections.get(str(account_id or "")):
+            return
+        event = {"type": "chat_read", "reads": dict(reads)}
+        task = asyncio.get_running_loop().create_task(self._deliver_chat_read(str(account_id or ""), event))
+        self._chat_sync_tasks.add(task)
+        task.add_done_callback(self._chat_sync_tasks.discard)
+
+    async def _deliver_chat_read(self, account_id: str, event: dict[str, Any]) -> int:
+        connections = list(self._connections.get(account_id, set()))
+        closed = [connection for connection in connections if bool(getattr(connection.ws, "closed", False))]
+        targets = [connection for connection in connections if connection not in closed]
+        results = await asyncio.gather(*(self._send_chat_sync(connection, event) for connection in targets))
+        for connection in closed:
+            self.unregister(connection)
+        for connection, usable in zip(targets, results):
+            if not usable:
+                self.unregister(connection)
+        return sum(1 for usable in results if usable)
+
     async def drain_chat_sync(self) -> None:
         """Wait for hints that are already being delivered (used by tests)."""
         if self._chat_sync_tasks:

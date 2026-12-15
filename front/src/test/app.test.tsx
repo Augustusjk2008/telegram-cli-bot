@@ -249,6 +249,75 @@ test("synchronizes unread and read watermarks written by another browser tab", a
   await waitFor(() => expect(screen.queryByTestId("bot-switcher-unread-indicator")).not.toBeInTheDocument());
 });
 
+function withBotTerminals(terminals: Record<string, string>) {
+  const originalListBots = MockWebBotClient.prototype.listBots;
+  vi.spyOn(MockWebBotClient.prototype, "listBots").mockImplementation(async function (this: MockWebBotClient, options) {
+    const bots = await originalListBots.call(this, options);
+    return bots.map((bot) => terminals[bot.alias] ? { ...bot, lastAnswerTerminalAt: terminals[bot.alias] } : bot);
+  });
+}
+
+async function loginAsMember(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(screen.getByLabelText("访问口令"), "member");
+  await user.type(screen.getByLabelText("密码"), "password");
+  await user.click(screen.getByRole("button", { name: "登录" }));
+}
+
+test("a new browser takes the account's unread state from the host instead of marking everything read", async () => {
+  const user = userEvent.setup();
+  let emitNotification: ((event: WebNotificationEvent) => void) | null = null;
+  (MockWebBotClient.prototype as MockNotificationClientPrototype).subscribeNotifications = function (
+    onEvent: (event: WebNotificationEvent) => void,
+    options?: NotificationSubscriptionOptions,
+  ): NotificationSubscription {
+    emitNotification = onEvent;
+    options?.onStatus?.("open");
+    return { close: vi.fn(), sendPresenceUpdate: vi.fn() };
+  };
+  withBotTerminals({ main: "2026-08-27T01:00:00Z", team2: "2026-08-27T01:10:00Z" });
+  // Another device read main but not the newer team2 answer.
+  vi.spyOn(MockWebBotClient.prototype, "getChatReadState").mockResolvedValue({
+    initialized: true,
+    reads: { main: "2026-08-27T01:00:00Z", team2: "2026-08-27T01:00:00Z" },
+  });
+  const markChatRead = vi.spyOn(MockWebBotClient.prototype, "markChatRead");
+  render(<App />);
+  await loginAsMember(user);
+
+  expect(await screen.findByTestId("bot-switcher-unread-indicator")).toBeInTheDocument();
+  expect(markChatRead).not.toHaveBeenCalled();
+
+  // Reading team2 on the other device reaches this page through the notifications socket.
+  await waitFor(() => expect(emitNotification).toBeTruthy());
+  act(() => emitNotification?.({ type: "chat_read", reads: { team2: "2026-08-27T01:10:00Z" } }));
+  await waitFor(() => expect(screen.queryByTestId("bot-switcher-unread-indicator")).not.toBeInTheDocument());
+});
+
+test("reads in this browser are stored on the host, which never takes an older watermark", async () => {
+  const user = userEvent.setup();
+  // This browser last saw main at 01:00; the host already knows it was read through 01:05.
+  reconcileStoredChatUnread("member", [{ alias: "main", lastAnswerTerminalAt: "2026-08-27T01:00:00Z" }]);
+  withBotTerminals({ main: "2026-08-27T01:10:00Z" });
+  vi.spyOn(MockWebBotClient.prototype, "getChatReadState").mockResolvedValue({
+    initialized: true,
+    reads: { main: "2026-08-27T01:05:00Z" },
+  });
+  const markChatRead = vi.spyOn(MockWebBotClient.prototype, "markChatRead");
+  render(<App />);
+  await loginAsMember(user);
+
+  expect(await screen.findByTestId("bot-switcher-unread-indicator")).toBeInTheDocument();
+  expect(markChatRead).not.toHaveBeenCalled();
+  const closeAnnouncement = screen.queryByRole("button", { name: "关闭公告" });
+  if (closeAnnouncement) {
+    await user.click(closeAnnouncement);
+  }
+  await user.click(screen.getByRole("button", { name: "清除全部未读" }));
+
+  await waitFor(() => expect(markChatRead).toHaveBeenCalledWith({ main: "2026-08-27T01:10:00Z" }));
+  await waitFor(() => expect(screen.queryByTestId("bot-switcher-unread-indicator")).not.toBeInTheDocument());
+});
+
 test("opening the desktop chat pane acknowledges that bot unread", async () => {
   localStorage.setItem("web-view-mode", "desktop");
   const user = userEvent.setup();

@@ -30,6 +30,7 @@ import type {
   CreateAnnouncementInput,
   AnnouncementItem,
   AnnouncementListResult,
+  ChatReadState,
   ScheduledTask,
   ScheduledTaskInput,
   ScheduledTaskListResult,
@@ -3093,6 +3094,7 @@ export class MockWebBotClient implements WebBotClient {
   private scheduledTaskSeq = 0;
   private announcements: AnnouncementItem[] = [];
   private announcementLastSeenId = "";
+  private chatReadState: ChatReadState = { initialized: false, reads: {} };
   private adminUsers = new Map<string, Omit<AdminUser, "ownedBots" | "ownedBotCount">>([
     ["demo", {
       accountId: "demo",
@@ -4135,6 +4137,30 @@ export class MockWebBotClient implements WebBotClient {
       this.findUiTheme(library, id);
       library.selectedThemeId = id;
     });
+  }
+
+  private assertChatReadStateAvailable() {
+    if (this.session.role === "guest" || this.currentAccountId() === "guest") {
+      throw new WebApiClientError("访客的未读状态只保存在当前浏览器", { status: 403, code: "chat_read_state_unavailable" });
+    }
+  }
+
+  async getChatReadState(): Promise<ChatReadState> {
+    this.assertChatReadStateAvailable();
+    return { initialized: this.chatReadState.initialized, reads: { ...this.chatReadState.reads } };
+  }
+
+  async markChatRead(reads: Record<string, string>): Promise<ChatReadState> {
+    this.assertChatReadStateAvailable();
+    const next = { ...this.chatReadState.reads };
+    for (const [alias, value] of Object.entries(reads)) {
+      const previous = next[alias] || "";
+      if (value && (!previous || Date.parse(value) > Date.parse(previous))) {
+        next[alias] = value;
+      }
+    }
+    this.chatReadState = { initialized: true, reads: next };
+    return { initialized: true, reads: { ...next } };
   }
 
   async listAnnouncements(): Promise<AnnouncementListResult> {

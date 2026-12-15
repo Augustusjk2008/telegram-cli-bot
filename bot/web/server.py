@@ -109,6 +109,7 @@ from bot.updater import list_offline_update_packages
 from bot.update_service import get_update_service, UpdateServiceError, ACTIVE_PHASES
 from bot.update_state import UpdateConflict
 from .announcement_store import AnnouncementStore
+from .chat_read_store import ChatReadStore
 from .theme_store import ThemeStore
 from .trace_compaction import compact_trace_event
 from .async_chat_store import ChatStoreOverloadedError, chat_store_executor_diagnostics, run_chat_store_io
@@ -203,6 +204,7 @@ from .routes import (
     announcement_routes,
     auth_routes,
     bot_settings_routes,
+    chat_read_routes,
     chat_routes,
     cluster_routes,
     codex_usage_routes,
@@ -1153,6 +1155,7 @@ class WebApiServer:
             preview_chars=PUSHPLUS_PREVIEW_CHARS,
         )
         self.announcement_store = _ANNOUNCEMENT_STORE
+        self.chat_read_store = ChatReadStore()
         self.theme_store = ThemeStore()
         self.lan_chat_service = LanChatService(
             repo_root=_REPO_ROOT,
@@ -5961,6 +5964,7 @@ class WebApiServer:
             codex_usage_routes,
             cost_stats_routes,
             chat_routes,
+            chat_read_routes,
             terminal_routes,
             remote_routes,
             debug_routes,

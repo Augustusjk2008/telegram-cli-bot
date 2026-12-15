@@ -5,6 +5,7 @@ from . import (
     announcement_routes,
     auth_routes,
     bot_settings_routes,
+    chat_read_routes,
     chat_routes,
     cluster_routes,
     codex_usage_routes,

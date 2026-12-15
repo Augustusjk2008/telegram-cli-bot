@@ -32,6 +32,7 @@ import type {
   CreateAnnouncementInput,
   AnnouncementItem,
   AnnouncementListResult,
+  ChatReadState,
   AnnouncementSeverity,
   ScheduledTask,
   ScheduledTaskInput,
@@ -3522,6 +3523,18 @@ function mapAnnouncementItem(raw: RawAnnouncementItem): AnnouncementItem {
   };
 }
 
+function mapChatReadState(raw: { initialized?: unknown; reads?: unknown }): ChatReadState {
+  const reads: Record<string, string> = {};
+  if (raw.reads && typeof raw.reads === "object" && !Array.isArray(raw.reads)) {
+    for (const [alias, value] of Object.entries(raw.reads as Record<string, unknown>)) {
+      if (alias && typeof value === "string" && value.trim()) {
+        reads[alias] = value.trim();
+      }
+    }
+  }
+  return { initialized: Boolean(raw.initialized), reads };
+}
+
 function mapAnnouncementList(raw: RawAnnouncementListResult): AnnouncementListResult {
   return {
     items: Array.isArray(raw.items) ? raw.items.map((item) => mapAnnouncementItem(item)) : [],
@@ -5637,6 +5650,23 @@ export class RealWebBotClient implements WebBotClient {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ themeId: id, expectedRevision }),
     });
+  }
+
+  async getChatReadState(): Promise<ChatReadState> {
+    return mapChatReadState(await this.requestJson<Record<string, unknown>>("/api/chat/read-state", {}, async () => {
+      // An older host serves its page here; the browser then keeps the read state itself.
+      throw new WebApiClientError("当前主机不支持跨设备同步未读状态", { status: 404, code: "chat_read_state_unsupported" });
+    }));
+  }
+
+  async markChatRead(reads: Record<string, string>): Promise<ChatReadState> {
+    return mapChatReadState(await this.requestJson<Record<string, unknown>>("/api/chat/read-state", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ reads }),
+    }));
   }
 
   async listAnnouncements(): Promise<AnnouncementListResult> {

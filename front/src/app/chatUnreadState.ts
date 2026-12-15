@@ -231,31 +231,93 @@ function markAliasRead(accountKey: string, alias: string) {
   compactMarkers(accountKey, alias);
 }
 
+/**
+ * Records the Bots' latest terminal answers and returns the unread Bots. A browser that
+ * has never tracked this account treats the current answers as read, unless `initialize`
+ * is false: its read state is then still unknown and no Bot is reported unread.
+ */
 export function reconcileStoredChatUnread(
   accountKey: string,
   bots: BotCompletion[],
   readBotAlias?: string | null,
+  { initialize = true }: { initialize?: boolean } = {},
 ): ChatUnreadState {
   const initialized = isInitialized(accountKey);
+  const initializing = !initialized && initialize;
   for (const bot of bots) {
     const alias = String(bot.alias || "").trim();
     const terminalAt = normalizeTimestamp(bot.lastAnswerTerminalAt || bot.lastAnswerCompletedAt);
     if (!alias || !terminalAt) {
       continue;
     }
-    if (!initialized) {
+    if (initializing) {
       storeMarker(accountKey, "read", alias, terminalAt);
     }
     storeMarker(accountKey, "terminal", alias, terminalAt);
     compactMarkers(accountKey, alias);
   }
-  if (!initialized && bots.length > 0) {
+  if (initializing && bots.length > 0) {
     markInitialized(accountKey);
+  }
+  if (!initialized && !initialize) {
+    return { latestTerminalAt: readWatermarks(accountKey).latestTerminalAt, unreadBots: [] };
   }
 
   const normalizedReadAlias = String(readBotAlias || "").trim();
   if (normalizedReadAlias) {
     markAliasRead(accountKey, normalizedReadAlias);
+  }
+  return toPublicState(readWatermarks(accountKey));
+}
+
+export function isStoredChatUnreadInitialized(accountKey: string) {
+  return isInitialized(accountKey);
+}
+
+/** Merges two `alias -> read through` maps, keeping the later watermark of each Bot. */
+export function mergeChatReads(base: Record<string, string>, update: Record<string, string>) {
+  const merged = { ...base };
+  for (const [alias, value] of Object.entries(update)) {
+    const normalized = normalizeTimestamp(value);
+    if (alias && normalized) {
+      setLatest(merged, alias, normalized);
+    }
+  }
+  return merged;
+}
+
+/** The read watermarks this browser holds that are later than `known` (the host's copy). */
+export function storedChatReadsAheadOf(accountKey: string, known: Record<string, string>) {
+  const ahead: Record<string, string> = {};
+  for (const [alias, value] of Object.entries(readWatermarks(accountKey).readThroughAt)) {
+    if (isLaterTimestamp(value, known[alias] || "")) {
+      ahead[alias] = value;
+    }
+  }
+  return ahead;
+}
+
+/**
+ * Applies read watermarks from the host. They only move forward. `clearPending` also
+ * drops unread markers without a timestamp, for reads that happened elsewhere just now.
+ */
+export function applyServerChatReads(
+  accountKey: string,
+  reads: Record<string, string>,
+  { clearPending = false }: { clearPending?: boolean } = {},
+): ChatUnreadState {
+  markInitialized(accountKey);
+  for (const [alias, value] of Object.entries(reads)) {
+    const normalizedAlias = alias.trim();
+    const normalizedValue = normalizeTimestamp(value);
+    if (!normalizedAlias || !normalizedValue) {
+      continue;
+    }
+    storeMarker(accountKey, "read", normalizedAlias, normalizedValue);
+    if (clearPending) {
+      clearPendingMarkers(accountKey, normalizedAlias);
+    }
+    compactMarkers(accountKey, normalizedAlias);
   }
   return toPublicState(readWatermarks(accountKey));
 }

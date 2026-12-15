@@ -1,6 +1,7 @@
 import type {
   BrowserNotificationPermission,
   ChatCompletedNotificationEvent,
+  ChatReadNotificationEvent,
   WebNotificationEvent,
 } from "../services/types";
 
@@ -97,6 +98,10 @@ export function isChatCompletedNotificationEvent(event: WebNotificationEvent): e
     && typeof event.dedupeKey === "string"
     && typeof event.botAlias === "string"
   );
+}
+
+export function isChatReadNotificationEvent(event: WebNotificationEvent): event is ChatReadNotificationEvent {
+  return event.type === "chat_read" && Boolean(event.reads) && typeof event.reads === "object" && !Array.isArray(event.reads);
 }
 
 export function reserveChatNotificationDedupe(

@@ -1750,8 +1750,25 @@ export type ChatCompletedNotificationEvent = {
   url?: string;
 };
 
+/** Bots the signed-in account read on another page or device, as `alias -> read through`. */
+export type ChatReadNotificationEvent = {
+  type: "chat_read";
+  reads: Record<string, string>;
+};
+
+/**
+ * Per-account Bot read watermarks kept by the host. `initialized` is false until a
+ * client of this account first uploads its view; a Bot without a watermark is unread
+ * once it has a terminal answer.
+ */
+export type ChatReadState = {
+  initialized: boolean;
+  reads: Record<string, string>;
+};
+
 export type WebNotificationEvent =
   | ChatCompletedNotificationEvent
+  | ChatReadNotificationEvent
   | {
       type: string;
       id?: string;

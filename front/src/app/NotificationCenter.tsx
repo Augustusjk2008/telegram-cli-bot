@@ -6,6 +6,7 @@ import {
   formatChatNotificationBody,
   getBrowserNotificationPermission,
   isChatCompletedNotificationEvent,
+  isChatReadNotificationEvent,
   readChatCompletionWebNotificationEnabled,
   reserveChatNotificationDedupe,
 } from "../utils/chatNotificationEvents";
@@ -17,6 +18,8 @@ type Props = {
   visibleChatBotAlias?: string | null;
   onUnreadBot?: (alias: string, completedAt: string) => void;
   onReadBot?: (alias: string, completedAt: string) => void;
+  /** Bots this account read on another page or device, as `alias -> read through`. */
+  onChatRead?: (reads: Record<string, string>) => void;
 };
 
 type ToastState = {
@@ -61,11 +64,19 @@ export function NotificationCenter({
   visibleChatBotAlias,
   onUnreadBot,
   onReadBot,
+  onChatRead,
 }: Props) {
   const [toast, setToast] = useState<ToastState | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
 
   const handleEvent = useCallback((event: WebNotificationEvent) => {
+    if (isChatReadNotificationEvent(event)) {
+      const reads = Object.fromEntries(
+        Object.entries(event.reads).filter((entry): entry is [string, string] => typeof entry[1] === "string" && Boolean(entry[0])),
+      );
+      onChatRead?.(reads);
+      return;
+    }
     if (!isChatCompletedNotificationEvent(event)) {
       return;
     }
@@ -97,7 +108,7 @@ export function NotificationCenter({
     if (browserNotificationsEnabled(permission)) {
       showBrowserNotification(event);
     }
-  }, [onReadBot, onUnreadBot, visibleChatBotAlias]);
+  }, [onChatRead, onReadBot, onUnreadBot, visibleChatBotAlias]);
 
   useNotificationPresence({
     client,
