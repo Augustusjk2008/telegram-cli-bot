@@ -139,7 +139,7 @@ export function WorkbenchStatusBar({
   return (
     <footer
       data-testid="desktop-workbench-statusbar"
-      className="desktop-workbench-statusbar flex items-center justify-between gap-1.5 border-t border-[var(--workbench-hairline)] bg-[var(--workbench-statusbar-bg)] px-2 py-0.5 text-xs text-[var(--text)]"
+      className="desktop-workbench-statusbar flex select-none items-center justify-between gap-1.5 border-t border-[var(--workbench-hairline)] bg-[var(--workbench-statusbar-bg)] px-2 py-0.5 text-xs text-[var(--text)]"
     >
       <div className="flex min-w-0 items-center gap-1.5">
         <span className="truncate font-mono">{activeFilePath || "未打开文件"}</span>

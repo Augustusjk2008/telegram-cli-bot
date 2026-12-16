@@ -18,7 +18,7 @@ export function StatusPill({ status, className }: Props) {
   const config = statusMap[status];
 
   return (
-    <span className={twMerge(clsx("rounded-full border px-1.5 py-0.5 text-xs", config.color), className)}>
+    <span className={twMerge(clsx("select-none rounded-full border px-1.5 py-0.5 text-xs", config.color), className)}>
       {config.label}
     </span>
   );

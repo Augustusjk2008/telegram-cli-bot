@@ -1,1 +1,37 @@
 @import "tailwindcss";
+
+/*
+ * Control chrome (buttons, tabs, menu items, labels, disclosure toggles) is not
+ * selectable, so drag-selecting or long-pressing it does not pick up UI text.
+ * Kept in the base layer at zero specificity so Tailwind's `select-text`
+ * utility re-enables selection where a control carries copyable content.
+ */
+@layer base {
+  :where(
+    button,
+    [role="button"],
+    [role="tab"],
+    [role="menuitem"],
+    [role="menuitemradio"],
+    [role="menuitemcheckbox"],
+    [role="option"],
+    [role="switch"],
+    [role="radio"],
+    [role="checkbox"],
+    label,
+    summary,
+    select,
+    .orbit-btn
+  ) {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  /* Editable fields stay selectable inside labels; iOS Safari otherwise blocks typing. */
+  :where(input, textarea, [contenteditable]:not([contenteditable="false"])) {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+}

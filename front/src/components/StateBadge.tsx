@@ -19,7 +19,7 @@ const toneClass: Record<Tone, string> = {
 
 export function StateBadge({ tone = "neutral", className, children }: Props) {
   return (
-    <span className={clsx("inline-flex items-center rounded-full border px-1.5 py-0.5 text-xs font-medium", toneClass[tone], className)}>
+    <span className={clsx("inline-flex select-none items-center rounded-full border px-1.5 py-0.5 text-xs font-medium", toneClass[tone], className)}>
       {children}
     </span>
   );

@@ -121,7 +121,7 @@ export function WorkbenchHeader({
   return (
     <header
       data-testid="desktop-workbench-titlebar"
-      className="workbench-topbar relative z-20 flex min-h-9 items-center justify-between gap-2 px-2 py-1"
+      className="workbench-topbar relative z-20 flex min-h-9 select-none items-center justify-between gap-2 px-2 py-1"
     >
       <div className="workbench-topbar-context flex min-w-0 flex-1 items-center gap-2">
         <TutorialLauncher />
