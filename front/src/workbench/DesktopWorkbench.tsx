@@ -904,10 +904,11 @@ export function DesktopWorkbench({
   const handleRequestPreview = (path: string) => {
     void loadPreview(path, "preview");
   };
-  // Same as opening the file from the file tree.
+  // Opens the file like the file tree does, but leaves the tree's expansion and selection alone:
+  // a chat attachment is not a navigation inside the workspace.
   const handleRequestOpenFile = (path: string) => {
     if (canPreviewFiles) showEditor();
-    void openWorkspaceFile(path);
+    void openWorkspaceFile(path, undefined, 1, { revealInTree: false });
   };
 
   const resolvedChatPaneContent = typeof chatPaneContent === "function"
@@ -934,12 +935,13 @@ export function DesktopWorkbench({
     column = 1,
     {
       requestId, isCurrent, expectedScopeIdentity = previewScopeIdentityRef.current,
-      groupId = tabs.groups.activeGroupId, openSource = false,
+      groupId = tabs.groups.activeGroupId, openSource = false, revealInTree = true,
     }: {
       requestId?: string; isCurrent?: () => boolean; expectedScopeIdentity?: string;
-      groupId?: EditorGroupId; openSource?: boolean;
+      groupId?: EditorGroupId; openSource?: boolean; revealInTree?: boolean;
     } = {},
   ) {
+    const revealTreePath = () => (revealInTree ? fileTree.revealPath(path) : Promise.resolve());
     const isCurrentRequest = () => (
       (isCurrent?.() ?? true)
       && previewScopeIdentityRef.current === expectedScopeIdentity
@@ -952,7 +954,7 @@ export function DesktopWorkbench({
       return false;
     }
     if (!canPreviewFiles) {
-      await fileTree.revealPath(path);
+      await revealTreePath();
       if (!isCurrentRequest()) return false;
       setEditorReveal(null);
       return false;
@@ -960,7 +962,7 @@ export function DesktopWorkbench({
     if (target.kind === "plugin_view") {
       await Promise.allSettled([
         tabs.openPluginView(target, { groupId }),
-        fileTree.revealPath(path),
+        revealTreePath(),
       ]);
       if (!isCurrentRequest()) return false;
       setEditorReveal(null);
@@ -969,7 +971,7 @@ export function DesktopWorkbench({
     if (isRasterImagePath(path) || (!openSource && isHtmlPreviewPath(path))) {
       await Promise.allSettled([
         loadPreview(path, "preview", { groupId }),
-        fileTree.revealPath(path),
+        revealTreePath(),
       ]);
       if (!isCurrentRequest()) return false;
       setEditorReveal(null);
@@ -979,7 +981,7 @@ export function DesktopWorkbench({
     if (!openSource && !canWriteFiles) {
       await Promise.allSettled([
         loadPreview(path, "preview", { groupId }),
-        fileTree.revealPath(path),
+        revealTreePath(),
       ]);
       if (!isCurrentRequest()) return false;
       setEditorReveal(null);
@@ -988,7 +990,7 @@ export function DesktopWorkbench({
 
     await Promise.allSettled([
       tabs.openFile(path, target.pluginTargets, groupId),
-      fileTree.revealPath(path),
+      revealTreePath(),
     ]);
     if (!isCurrentRequest()) {
       return false;

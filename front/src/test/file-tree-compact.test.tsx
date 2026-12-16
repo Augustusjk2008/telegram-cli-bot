@@ -89,3 +89,31 @@ test("the path jump bar opens from the menu and closes after a jump", async () =
   await waitFor(() => expect(list).toHaveBeenCalledWith("main", "/srv/data", expect.anything()));
   await waitFor(() => expect(screen.queryByLabelText("跳转到绝对目录")).not.toBeInTheDocument());
 });
+
+test("opening a chat attachment opens the file without moving the file tree", async () => {
+  const client = new MockWebBotClient();
+  vi.spyOn(client, "listFiles").mockImplementation(async (_alias, path) => ({
+    workingDir: path || "/workspace",
+    entries: [{ name: "README.md", isDir: false }],
+  }));
+  const reveal = vi.spyOn(client, "revealFileTreePath");
+  const resolveTarget = vi.spyOn(client, "resolveFileOpenTarget");
+  render(
+    <PersistentTerminalProvider client={client}>
+      <DesktopWorkbench
+        botAlias="main"
+        client={client}
+        chatPaneContent={({ requestOpenFile }) => (
+          <button type="button" onClick={() => requestOpenFile("/workspace/.tcb/uploads/notes.txt")}>附件</button>
+        )}
+      />
+    </PersistentTerminalProvider>,
+  );
+
+  await screen.findByRole("button", { name: "打开 README.md" });
+  fireEvent.click(screen.getByRole("button", { name: "附件" }));
+
+  await waitFor(() => expect(resolveTarget).toHaveBeenCalledWith("main", "/workspace/.tcb/uploads/notes.txt"));
+  expect(await screen.findAllByText("notes.txt")).not.toHaveLength(0);
+  expect(reveal).not.toHaveBeenCalled();
+});
