@@ -144,7 +144,7 @@ export function reserveChatNotificationDedupe(
 export function formatChatNotificationBody(event: ChatCompletedNotificationEvent) {
   const parts = [
     event.botName || event.botAlias ? `Bot: ${event.botName || event.botAlias}` : "",
-    event.agentId ? `Agent: ${event.agentId}` : "",
+    event.sessionTitle || event.agentId ? `Agent: ${event.sessionTitle || event.agentId}` : "",
     event.preview || "",
   ].filter(Boolean);
   return parts.join("\n");

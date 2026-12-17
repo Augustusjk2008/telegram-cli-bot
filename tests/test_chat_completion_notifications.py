@@ -145,6 +145,52 @@ def test_server_builds_endless_dedupe_key_from_terminal_identity():
 
 
 @pytest.mark.asyncio
+async def test_named_chat_completion_names_its_chat_and_keeps_the_terminal_time():
+    server = SimpleNamespace(_chat_notification_url=lambda alias, conversation_id: "")
+    named = SimpleNamespace(web_session_id="ses_review", web_session_title="Review")
+    payload = WebApiServer._extract_chat_notification_payload(
+        server,
+        alias="dev",
+        agent_id="main",
+        account_id="account-1",
+        data={"message": {
+            "id": "assistant-1", "conversation_id": "conversation-1", "updated_at": "2026-12-18T01:00:00+00:00",
+        }},
+        chat_session=named,
+    )
+    service = ChatNotificationService()
+    try:
+        event = await service.notify_chat_completed(account_id="account-1", user_id=42, **payload)
+    finally:
+        await service.close()
+
+    # The Web client counts main-agent completions toward the Bot's unread marker.
+    assert (event["agentId"], event["sessionId"], event["sessionTitle"]) == ("main", "ses_review", "Review")
+    assert event["terminalAt"] == "2026-12-18T01:00:00+00:00"
+    default = WebApiServer._extract_chat_notification_payload(
+        server, alias="dev", agent_id="main", data={"message": {"id": "assistant-2"}},
+        chat_session=SimpleNamespace(web_session_id="", web_session_title=""),
+    )
+    assert "session_id" not in default
+
+
+def test_queued_messages_notify_the_chat_that_ran_them():
+    scheduled = []
+    server = SimpleNamespace(
+        _decorate_chat_authors=lambda event, auth: event,
+        _schedule_chat_terminal_event=lambda **kwargs: scheduled.append(kwargs),
+    )
+    named = SimpleNamespace(bot_alias="dev", web_session_id="ses_review")
+    default = SimpleNamespace(bot_alias="dev", web_session_id="")
+    for session, event_type in ((named, "status"), (named, "done"), (default, "error")):
+        WebApiServer._observe_queued_chat_event(server, session, auth=None, event={"type": event_type})
+
+    assert [(item["chat_session"], item["fallback_status"]) for item in scheduled] == [
+        (named, "success"), (default, "error"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_web_notification_service_allows_new_endless_generation_and_dedupes_retry():
     service = ChatNotificationService()
     try:

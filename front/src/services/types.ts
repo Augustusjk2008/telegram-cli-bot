@@ -1740,6 +1740,9 @@ export type ChatCompletedNotificationEvent = {
   /** Bot display name, sent only when one is set. */
   botName?: string;
   agentId?: string;
+  /** Set when a named chat finished; it runs as the `main` agent. */
+  sessionId?: string;
+  sessionTitle?: string;
   conversationId?: string;
   status: "success" | "error" | string;
   title: string;

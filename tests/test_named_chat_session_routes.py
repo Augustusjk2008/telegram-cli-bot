@@ -349,7 +349,7 @@ async def test_conflicting_selectors_preserve_conversations_on_default_and_named
 
 
 @pytest.mark.asyncio
-async def test_named_send_uses_configured_cli_and_never_notifies_default_chat(api, monkeypatch):
+async def test_named_send_uses_configured_cli_and_notifies_as_its_own_chat(api, monkeypatch):
     item = await data(api, "POST", SESSIONS, body={"title": "Named"})
     base = f"{SESSIONS}/{item['id']}"
     resolver = Mock(wraps=chat_targets.resolve_named_chat_target)
@@ -369,9 +369,12 @@ async def test_named_send_uses_configured_cli_and_never_notifies_default_chat(ap
     assert target.session.web_session_id == item["id"]
     assert target.session.working_dir == api.server.manager.main_profile.working_dir
     assert target.profile.cli_type == api.server.manager.main_profile.cli_type
+    notice = notify.call_args.kwargs
+    assert (notice["agent_id"], notice["chat_session"].web_session_id) == ("main", item["id"])
     run.side_effect = api_common.WebApiError(409, "session_busy", "busy")
     assert (await dispatch(api, "POST", base + "/chat", body={"message": "again"})).status == 409
-    notify.assert_not_called()
+    notice = notify.call_args.kwargs
+    assert (notice["fallback_status"], notice["chat_session"].web_session_id) == ("error", item["id"])
 
     run.side_effect = None
     # A stale client must not send the selected session's prompt into the default chat.
@@ -381,11 +384,12 @@ async def test_named_send_uses_configured_cli_and_never_notifies_default_chat(ap
     assert run.await_count == before
     await data(api, "POST", BOT + "/chat", body={"message": "default"})
     assert "target" not in run.await_args.kwargs
-    notify.assert_called_once()
+    assert notify.call_count == 3
+    assert notify.call_args.kwargs["chat_session"] is None
 
 
 @pytest.mark.asyncio
-async def test_named_stream_resolves_before_sse_headers_and_skips_terminal_notifications(api, monkeypatch):
+async def test_named_stream_resolves_before_sse_headers_and_notifies_its_result(api, monkeypatch):
     item = await data(api, "POST", SESSIONS, body={"title": "Stream"})
     resolver = Mock(wraps=chat_targets.resolve_named_chat_target)
     monkeypatch.setattr(chat_targets, "resolve_named_chat_target", resolver)
@@ -406,7 +410,9 @@ async def test_named_stream_resolves_before_sse_headers_and_skips_terminal_notif
     assert response.status == 200 and response.content_type == "text/event-stream"
     resolver.assert_called_once()
     assert stream.call_args.kwargs["target"].session.web_session_id == item["id"]
-    notify.assert_not_called()
+    await asyncio.wait_for(asyncio.gather(*api.server._chat_stream_tasks), 2)
+    notify.assert_called_once()
+    assert notify.call_args.kwargs["chat_session"].web_session_id == item["id"]
 
 
 @pytest.mark.asyncio
@@ -468,8 +474,10 @@ async def test_named_turn_outlives_sse_disconnect_before_first_event(api, monkey
         await asyncio.wait_for(asyncio.gather(*api.server._chat_stream_tasks), 2)
     cli.assert_called_once()
     assert completions == [(item["id"], disconnect == "cancel_waiting")]
+    # Gateways deliver only the default chat; the Web account still learns this chat finished.
     gateway_notification.assert_not_awaited()
-    terminal_notification.assert_not_called()
+    terminal_notification.assert_called_once()
+    assert terminal_notification.call_args.kwargs["chat_session"].web_session_id == item["id"]
 
 
 @pytest.mark.asyncio

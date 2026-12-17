@@ -369,26 +369,38 @@ def test_latest_notifiable_turn_at_includes_errors_but_ignores_cancelled_turns(t
     assert store.get_latest_notifiable_turn_at(bot_id=1, user_id=2) == failed_latest
 
 
-def test_latest_answer_times_ignore_child_agent_turns(tmp_path: Path) -> None:
+def test_latest_answer_times_cover_named_chats_but_not_child_agents(tmp_path: Path) -> None:
     store = ChatStore(tmp_path)
     main = _begin(store, text="main")
     store.complete_turn(main, content="main answer", completion_state="completed")
     main_times = store.get_latest_answer_times(bot_id=1, user_id=2)
 
-    child = _begin(store, text="child", agent_id="cluster-slot-1")
-    store.complete_turn(child, content="child answer", completion_state="completed")
-    conn = store._connect(create=False)
-    assert conn is not None
-    try:
-        with conn:
-            conn.execute(
-                "UPDATE turns SET completed_at = ? WHERE id = ?",
-                ("2099-01-01T00:00:00+00:00", child.turn_id),
-            )
-    finally:
-        conn.close()
+    def finish(agent_id: str, completed_at: str, endless_group_id: str = "") -> None:
+        handle = _begin(store, text=agent_id, agent_id=agent_id)
+        store.complete_turn(handle, content="answer", completion_state="completed")
+        conn = store._connect(create=False)
+        assert conn is not None
+        try:
+            with conn:
+                conn.execute(
+                    "UPDATE turns SET completed_at = ?, endless_group_id = ? WHERE id = ?",
+                    (completed_at, endless_group_id or None, handle.turn_id),
+                )
+        finally:
+            conn.close()
 
+    finish("cluster-slot-1", "2099-01-01T00:00:00+00:00")
     assert store.get_latest_answer_times(bot_id=1, user_id=2) == main_times
+
+    named_at = "2098-01-01T00:00:00+00:00"
+    finish("@ses_review", named_at)
+    assert store.get_latest_answer_times(bot_id=1, user_id=2) == (named_at, named_at)
+
+    # A named chat's running endless run is not an answer yet.
+    finish("@ses_review", "2098-06-01T00:00:00+00:00", endless_group_id="endless-running")
+    assert store.get_latest_answer_times(
+        bot_id=1, user_id=2, exclude_endless_group_ids=["endless-running", ""],
+    ) == (named_at, named_at)
 
 
 def test_history_delta_keeps_legacy_after_id_and_uses_revision_only_when_requested(monkeypatch) -> None:

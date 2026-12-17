@@ -192,6 +192,8 @@ class ChatNotificationService:
         dedupe_key: str,
         terminal_at: str,
         bot_name: str = "",
+        session_id: str = "",
+        session_title: str = "",
     ) -> dict[str, Any]:
         normalized_status = "error" if str(status or "").lower() == "error" else "success"
         title = "聊天失败" if normalized_status == "error" else "聊天已完成"
@@ -218,6 +220,11 @@ class ChatNotificationService:
             event["terminalAt"] = str(terminal_at).strip()
         if str(bot_name or "").strip():
             event["botName"] = str(bot_name).strip()
+        # A named chat runs as the main agent; these identify which of the Bot's chats finished.
+        if str(session_id or "").strip():
+            event["sessionId"] = str(session_id).strip()
+            if str(session_title or "").strip():
+                event["sessionTitle"] = str(session_title).strip()
         return event
 
     def _build_push_title(self, event: dict[str, Any]) -> str:
@@ -232,7 +239,7 @@ class ChatNotificationService:
             f"### {title}",
             "",
             f"- Bot: {event.get('botName') or event.get('botAlias') or ''}",
-            f"- Agent: {event.get('agentId') or 'main'}",
+            f"- Agent: {event.get('sessionTitle') or event.get('agentId') or 'main'}",
             f"- 状态: {event.get('status') or 'success'}",
         ]
         if "elapsedSeconds" in event:
@@ -281,6 +288,8 @@ class ChatNotificationService:
         dedupe_key: str = "",
         terminal_at: str = "",
         bot_name: str = "",
+        session_id: str = "",
+        session_title: str = "",
     ) -> dict[str, Any] | None:
         if not self.enabled:
             return None
@@ -310,6 +319,8 @@ class ChatNotificationService:
             dedupe_key=key,
             terminal_at=terminal_at,
             bot_name=bot_name,
+            session_id=session_id,
+            session_title=session_title,
         )
         delivered = 0
         failed: list[NotificationConnection] = []

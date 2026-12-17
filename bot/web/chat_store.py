@@ -7,7 +7,7 @@ import re
 import sqlite3
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -2488,16 +2488,18 @@ class ChatStore:
         ]
 
     def get_latest_answer_times(
-        self, *, bot_id: int, user_id: int | None = None, exclude_endless_group_id: str = "",
+        self, *, bot_id: int, user_id: int | None = None, exclude_endless_group_ids: Iterable[str] = (),
     ) -> tuple[str, str]:
-        """Return the main agent's latest successful and non-cancelled terminal answer times."""
+        """Return the latest successful and non-cancelled terminal answer times of the
+        Bot's user-facing chats: the default chat and every named chat (`@<session_id>`),
+        never cluster child agents."""
         conn = self._connect(create=False)
         if conn is None:
             return "", ""
 
         clauses = [
             "conversations.bot_id = ?",
-            "conversations.agent_id = 'main'",
+            "(conversations.agent_id = 'main' OR conversations.agent_id LIKE '@%')",
             "turns.completed_at IS NOT NULL",
         ]
         params: list[Any] = [bot_id]
@@ -2505,9 +2507,13 @@ class ChatStore:
             clauses.append("conversations.user_id = ?")
             params.append(user_id)
 
-        if exclude_endless_group_id:
-            clauses.append("COALESCE(turns.endless_group_id, '') != ?")
-            params.append(exclude_endless_group_id)
+        # A running endless run is not an answer yet, in whichever chat it runs.
+        endless_group_ids = sorted({str(value).strip() for value in exclude_endless_group_ids if str(value).strip()})
+        if endless_group_ids:
+            clauses.append(
+                f"COALESCE(turns.endless_group_id, '') NOT IN ({','.join('?' for _ in endless_group_ids)})"
+            )
+            params.extend(endless_group_ids)
 
         with closing(conn):
             row = conn.execute(

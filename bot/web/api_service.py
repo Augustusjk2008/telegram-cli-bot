@@ -829,7 +829,11 @@ def build_bot_summary(
         latest_answer_completed_at, latest_answer_terminal_at = latest_answer_store.get_latest_answer_times(
             bot_id=bot_id,
             user_id=latest_answer_user_id,
-            exclude_endless_group_id=str(runtime_map.get("main", {}).get("endless_group_id") or ""),
+            exclude_endless_group_ids=[
+                str(item.get("endless_group_id") or "")
+                for scope, item in runtime_map.items()
+                if scope == "main" or str(scope).startswith("@")
+            ],
         )
 
     named_chat = bool(getattr(session, "web_session_id", ""))

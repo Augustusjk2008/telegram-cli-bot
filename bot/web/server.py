@@ -2303,6 +2303,12 @@ class WebApiServer:
         return {"agent_id": "main", "target": target}
 
     @staticmethod
+    def _scope_chat_session(scope: dict[str, Any]) -> Any:
+        """The named chat a request addresses, or None for the default chat and legacy agents."""
+        target = scope.get("target")
+        return target.session if target is not None else None
+
+    @staticmethod
     def _chat_store_write_key(alias: str, user_id: int, scope: dict[str, Any]) -> str:
         storage_scope = scope["target"].session.storage_scope if "target" in scope else scope["agent_id"]
         return f"{alias}:{user_id}:{storage_scope}"
@@ -2381,6 +2387,7 @@ class WebApiServer:
         data: dict[str, Any],
         account_id: str = "",
         fallback_status: str = "success",
+        chat_session: Any = None,
     ) -> dict[str, Any]:
         message = data.get("message") if isinstance(data.get("message"), dict) else {}
         session = data.get("session") if isinstance(data.get("session"), dict) else {}
@@ -2442,6 +2449,9 @@ class WebApiServer:
             "url": self._chat_notification_url(alias, conversation_id),
             "terminal_at": terminal_at,
         }
+        if chat_session is not None and getattr(chat_session, "web_session_id", ""):
+            payload["session_id"] = str(chat_session.web_session_id)
+            payload["session_title"] = str(getattr(chat_session, "web_session_title", "") or "")
         if endless_group_id:
             completion_identity = terminal_at or endless_completion_token
             if completion_identity:
@@ -2466,6 +2476,7 @@ class WebApiServer:
         agent_id: str,
         data: dict[str, Any],
         fallback_status: str = "success",
+        chat_session: Any = None,
     ) -> None:
         try:
             payload = self._extract_chat_notification_payload(
@@ -2474,6 +2485,7 @@ class WebApiServer:
                 data=data,
                 account_id=auth.account_id,
                 fallback_status=fallback_status,
+                chat_session=chat_session,
             )
             if payload.get("status") == "cancelled":
                 return
@@ -2498,6 +2510,7 @@ class WebApiServer:
         agent_id: str,
         data: dict[str, Any],
         fallback_status: str = "success",
+        chat_session: Any = None,
     ) -> None:
         task = asyncio.create_task(
             self._safe_notify_chat_terminal_event(
@@ -2506,6 +2519,7 @@ class WebApiServer:
                 agent_id=agent_id,
                 data=data,
                 fallback_status=fallback_status,
+                chat_session=chat_session,
             )
         )
         self._notification_tasks.add(task)
@@ -2627,17 +2641,19 @@ class WebApiServer:
                     allow_cluster_tier_edit=self._can_configure_bot(auth),
                 )
         except Exception as exc:
-            if "target" not in scope:
-                self._schedule_chat_terminal_event(
-                    auth=auth,
-                    alias=alias,
-                    agent_id=scope["agent_id"],
-                    data={"output": str(exc), "elapsed_seconds": 0},
-                    fallback_status="error",
-                )
+            self._schedule_chat_terminal_event(
+                auth=auth,
+                alias=alias,
+                agent_id=scope["agent_id"],
+                data={"output": str(exc), "elapsed_seconds": 0},
+                fallback_status="error",
+                chat_session=self._scope_chat_session(scope),
+            )
             raise
-        if "target" not in scope:
-            self._schedule_chat_terminal_event(auth=auth, alias=alias, agent_id=scope["agent_id"], data=data)
+        self._schedule_chat_terminal_event(
+            auth=auth, alias=alias, agent_id=scope["agent_id"], data=data,
+            chat_session=self._scope_chat_session(scope),
+        )
         return _json({"ok": True, "data": self._decorate_chat_authors(data, auth)})
 
     async def post_chat_steer(self, request: web.Request) -> web.Response:
@@ -2758,7 +2774,7 @@ class WebApiServer:
             try:
                 async for event in event_stream:
                     event_type = event.get("type")
-                    notify_terminal = "target" not in scope and event_type in {"done", "error"}
+                    notify_terminal = event_type in {"done", "error"}
                     if not connected and (endless_mode or not notify_terminal):
                         continue
                     event = self._decorate_chat_authors(event, auth)
@@ -2767,6 +2783,7 @@ class WebApiServer:
                             auth=auth, alias=alias, agent_id=scope["agent_id"],
                             data=event,
                             fallback_status="error" if event_type == "error" else "success",
+                            chat_session=self._scope_chat_session(scope),
                         )
                     if connected:
                         # At most one event waits for delivery. Disconnect releases
@@ -2882,13 +2899,14 @@ class WebApiServer:
 
     def _observe_queued_chat_event(self, session: Any, auth: AuthContext, event: dict[str, Any]) -> None:
         event_type = event.get("type")
-        # Like a streamed send: named chats never notify, the default chat notifies its result.
-        if session.web_session_id or event_type not in {"done", "error"}:
+        # Like a streamed send, the default chat and every named chat notify their result.
+        if event_type not in {"done", "error"}:
             return
         self._schedule_chat_terminal_event(
             auth=auth, alias=session.bot_alias, agent_id="main",
             data=self._decorate_chat_authors(event, auth),
             fallback_status="error" if event_type == "error" else "success",
+            chat_session=session,
         )
 
     async def _chat_queue_session(
