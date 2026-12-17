@@ -256,9 +256,13 @@ def resolve_named_chat_target(
             raise WebApiError(409, "session_workdir_changed", "Agent 工作目录已变化，请在 Bot 管理中确认工作区")
         # Named sessions run ordinary text turns, including on a Bot with a cluster in its default chat.
         cli_type, cli_path = _session_cli(profile, session)
+        params = dict(profile.cli_params.get_params(cli_type))
+        # The default chat's approval bypass decides every named chat; each turn still
+        # clamps it to the requester's unsafe-CLI permission.
+        params["yolo"] = bool(profile.cli_params.get_param(profile.cli_type, "yolo"))
         profile = deepcopy(replace(
             profile, cli_type=cli_type, cli_path=cli_path,
-            cli_params=CliParamsConfig(**{cli_type: profile.cli_params.get_params(cli_type)}),
+            cli_params=CliParamsConfig(**{cli_type: params}),
             cluster=replace(profile.cluster, enabled=False), agents=[],
         ))
         return ChatTarget(profile, profile.get_agent("main"), session)

@@ -306,13 +306,23 @@ async def test_managed_bot_rename_waits_for_default_admission_and_keeps_named_fa
 @pytest.mark.asyncio
 async def test_pinned_claude_reads_current_model_and_requester_permissions(chat_bot, tmp_path, monkeypatch):
     manager = chat_bot
-    manager.main_profile.cli_params.claude.update(yolo=True, model="first-model")
+    # The approval bypass comes from the default chat's CLI, not the pinned CLI's own block.
+    manager.main_profile.cli_params.codex["yolo"] = True
+    manager.main_profile.cli_params.claude.update(model="first-model")
     chat = _create(manager, "Review", "claude")
     cost = AsyncMock()
     monkeypatch.setattr(api, "_record_turn_cost", cost)
-    for prompt, allowed, model in (("privileged", True, "first-model"), ("restricted", False, "next-model")):
+    cases = (
+        ("privileged", True, "first-model", True),
+        ("restricted", False, "next-model", True),
+        ("default-safe", True, "next-model", False),
+    )
+    for prompt, allowed, model, main_bypass in cases:
         if not allowed:
             await manager.set_bot_cli_param("main", "claude", "model", model)
+        if not main_bypass:
+            await manager.set_bot_cli_param("main", "codex", "yolo", False)
+            await manager.set_bot_cli_param("main", "claude", "yolo", True)
         user_id = 1 if allowed else 2
         target = resolve_named_chat_target(manager, "main", user_id, chat.session.web_session_id)
         actor = {"username": prompt}
@@ -320,7 +330,7 @@ async def test_pinned_claude_reads_current_model_and_requester_permissions(chat_
         assert done["output"] == prompt
         args = _launch(tmp_path, prompt)["args"]
         assert args[args.index("--model") + 1] == model
-        assert ("--dangerously-skip-permissions" in args) == allowed
+        assert ("--dangerously-skip-permissions" in args) == (allowed and main_bypass)
         row = cost.await_args.kwargs
         assert (row["provider"], row["user"], row["native_session_id"]) == ("claude", prompt, chat.session.claude_session_id)
 
@@ -376,7 +386,8 @@ async def test_pinned_app_server_steer_permissions_follow_the_running_turn(chat_
     registry = runtime.CodexServerRegistry()
     monkeypatch.setattr(runtime, "CodexServerClient", ManualClient)
     monkeypatch.setattr(runtime, "get_codex_server_registry", lambda: registry)
-    chat_bot.main_profile.cli_params.codex_server["yolo"] = unsafe_turn
+    # A named app-server chat inherits the default chat's (Codex) approval bypass.
+    chat_bot.main_profile.cli_params.codex["yolo"] = unsafe_turn
     chat = _create(chat_bot, "Server", "codex_server")
     owner = (chat.session.bot_id, chat.session.user_id, chat.session.storage_scope)
 
@@ -386,7 +397,7 @@ async def test_pinned_app_server_steer_permissions_follow_the_running_turn(chat_
             if event.get("preview_text") and not steered:
                 await chat_bot.set_bot_cli("main", "claude", "claude")
                 # The next turn's settings must not change who can steer this one.
-                await chat_bot.set_bot_cli_param("main", "codex_server", "yolo", not unsafe_turn)
+                await chat_bot.set_bot_cli_param("main", "claude", "yolo", not unsafe_turn)
                 member = resolve_named_chat_target(chat_bot, "main", 2, chat.session.web_session_id)
                 calls = ManualClient.instances[0].calls
                 thread = next(params for method, params in calls if method == "thread/start")
