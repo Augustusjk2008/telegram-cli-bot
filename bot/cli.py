@@ -1660,6 +1660,9 @@ def parse_claude_stream_json_line(
         return result
 
     if event_type == "system":
+        # A refused tool call is advisory: the tool_result that follows reports it and the turn goes on.
+        if str(event.get("subtype") or "").strip() == "permission_denied":
+            return result
         error_text = _extract_claude_error_text(event)
         if error_text:
             result["error_text"] = error_text

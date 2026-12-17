@@ -336,6 +336,18 @@ async def test_pinned_claude_reads_current_model_and_requester_permissions(chat_
 
 
 @pytest.mark.asyncio
+async def test_pinned_claude_permission_denial_is_a_tool_result_not_a_cli_failure(chat_bot):
+    chat = _create(chat_bot, "Review", "claude")
+    events = await _send(chat_bot, chat, "denied-listing")
+    traces = [event["event"] for event in events if event.get("type") == "trace"]
+    assert [trace["kind"] for trace in traces] == ["tool_call", "tool_result"]
+    assert "was blocked" in traces[1]["summary"]
+    done = events[-1]
+    assert done["output"] == "denied-listing"
+    assert done["message"]["meta"]["completion_state"] == "completed"
+
+
+@pytest.mark.asyncio
 async def test_missing_pinned_executable_preserves_history_without_fallback(chat_bot, tmp_path):
     manager = chat_bot
     manager.main_profile.cli_params.codex["extra_args"] = ["-c", 'private_fixture_setting="123"']

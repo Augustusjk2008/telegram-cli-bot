@@ -40,6 +40,17 @@ def main():
         flag = "-r" if "-r" in args else "--session-id"
         thread = args[args.index(flag) + 1]
         emit(type="system", subtype="init", session_id=thread)
+        if prompt.startswith("denied-"):
+            # Claude Code announces a refused tool call before the tool result that reports it.
+            denial = "ls in '/etc' was blocked."
+            emit(type="assistant", session_id=thread, message={"role": "assistant", "content": [
+                {"type": "tool_use", "id": "toolu_denied", "name": "Bash", "input": {"command": "ls /etc"}},
+            ]})
+            emit(type="system", subtype="permission_denied", tool_name="Bash", tool_use_id="toolu_denied",
+                 message=denial, session_id=thread)
+            emit(type="user", session_id=thread, message={"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_denied", "content": denial, "is_error": True},
+            ]})
         emit(type="result", subtype="success", result=prompt, session_id=thread,
              model_usage_since_last_result={"test-claude": {"costUSD": 0.25}})
     elif cli == "antigravity":
