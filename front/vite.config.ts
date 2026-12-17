@@ -345,6 +345,10 @@ export default defineConfig(({mode}) => {
     },
     build: {
       outDir: process.env.TCB_FRONT_DIST_DIR || 'dist',
+      // Vite's default 'modules' target includes es2020/firefox78, so esbuild lowers `||=`.
+      // Lowering plus minify turns xterm's `let r; f(r ||= {})` into `f(void 0||(n={}))`,
+      // an undeclared write that throws in requestMode and freezes the terminal on DECRQM.
+      target: ['es2021', 'edge88', 'firefox79', 'chrome87', 'safari14'],
       manifest: true,
       chunkSizeWarningLimit: 650,
       modulePreload: {
