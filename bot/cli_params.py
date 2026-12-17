@@ -540,11 +540,21 @@ def normalize_codex_project_path(working_dir: Optional[str]) -> Optional[str]:
     return normalized
 
 
-def build_codex_project_trust_config_arg(working_dir: Optional[str]) -> Optional[str]:
-    project_path = normalize_codex_project_path(working_dir)
-    if not project_path:
+def build_codex_project_trust_config_arg(
+    working_dir: Optional[str],
+    *additional_working_dirs: str,
+) -> Optional[str]:
+    project_paths = dict.fromkeys(map(normalize_codex_project_path, (working_dir, *additional_working_dirs)))
+    entries = [
+        f'{json.dumps(path, ensure_ascii=False)} = {{ trust_level = "trusted" }}'
+        for path in project_paths
+        if path
+    ]
+    if not entries:
         return None
-    return f"projects.{json.dumps(project_path, ensure_ascii=False)}.trust_level=\"trusted\""
+    # Keep literal project paths on the TOML value side. Codex's CLI key
+    # validation splits on dots even inside quoted path segments.
+    return "projects={" + ", ".join(entries) + "}"
 
 
 def coerce_param_value(cli_type: str, key: str, value: Any) -> Any:

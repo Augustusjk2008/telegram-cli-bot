@@ -46,7 +46,7 @@ def convert_params(command: str, cwd: str, params_config: CliParamsConfig) -> Se
     invocation = build_executable_invocation(executable)
     # Copy the independently stored, already permission-filtered server settings.
     config = CliParamsConfig.from_dict({"codex": copy.deepcopy(params_config.get_params("codex_server"))})
-    args, _ = build_cli_args_from_config("codex", executable, config, "protocol input", working_dir=cwd)
+    args, _ = build_cli_args_from_config("codex", executable, config, "protocol input")
     options = args[len(invocation) + 1:-1]
     result = ServerParams([*invocation, "app-server", "--stdio"], str(Path(cwd).expanduser().resolve()),
                           skip_git_check=bool(config.codex.get("skip_git_check")))
@@ -128,10 +128,12 @@ def convert_params(command: str, cwd: str, params_config: CliParamsConfig) -> Se
         else:
             raise CodexServerError(f"codex server 无法等效转换参数 {raw}；不会回退 codex exec")
     result.add_dirs = add_dirs
-    if result.cwd != str(Path(cwd).expanduser().resolve()):
-        config_args.extend(["-c", build_codex_project_trust_config_arg(result.cwd)])
     result.model = result.model or config_overrides.get("model")
     result.effort = config_overrides.get("model_reasoning_effort")
+    # Codex replaces repeated projects overrides within the CLI layer.
+    trust_config_arg = build_codex_project_trust_config_arg(cwd, result.cwd)
+    if trust_config_arg:
+        result.argv.extend(["-c", trust_config_arg])
     result.argv.extend(config_args)
     return result
 

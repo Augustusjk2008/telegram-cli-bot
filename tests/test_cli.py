@@ -10,6 +10,11 @@ from types import SimpleNamespace
 
 import pytest
 
+try:
+    import tomllib
+except ImportError:  # Python 3.10
+    import tomli as tomllib
+
 from bot import config
 from bot.cli import (
     AntigravityJsonStreamParser,
@@ -30,6 +35,7 @@ from bot.cli_params import (
     get_cli_model_options,
     get_cli_output_limits,
     get_default_params,
+    normalize_codex_project_path,
 )
 from bot.web.native_history_adapter import (
     consume_stream_trace_chunk,
@@ -135,6 +141,8 @@ class TestBuildCliCommand:
     """测试 build_cli_command"""
 
     def test_codex_resume_keeps_mcp_and_builtin_config_in_one_argument_scope(self, tmp_path):
+        workspace = tmp_path / "项目 2.5d"
+        workspace.mkdir()
         params_config = CliParamsConfig()
         params_config.codex.update({
             "reasoning_effort": "high",
@@ -148,9 +156,17 @@ class TestBuildCliCommand:
             ],
         })
         kwargs = dict(cli_type="codex", resolved_cli="codex", user_text="hello", env={},
-                      params_config=params_config, working_dir=str(tmp_path))
+                      params_config=params_config, working_dir=str(workspace))
         fresh, _ = build_cli_command(**kwargs)
         resumed, use_stdin = build_cli_command(**kwargs, session_id="saved-thread", resume_session=True)
+
+        trust_arg, = (
+            value for option, value in zip(fresh, fresh[1:])
+            if option == "-c" and value.startswith("projects=")
+        )
+        assert tomllib.loads(trust_arg) == {
+            "projects": {normalize_codex_project_path(str(workspace)): {"trust_level": "trusted"}},
+        }
 
         # Codex replaces global -c values across subcommand levels instead of
         # merging them. A resumed turn must retain the fresh turn's option scope.

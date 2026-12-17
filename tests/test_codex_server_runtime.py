@@ -6,7 +6,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from bot.cli_params import CliParamsConfig, clamp_unsafe_cli_params, get_cli_output_limits
+try:
+    import tomllib
+except ImportError:  # Python 3.10
+    import tomli as tomllib
+
+from bot.cli_params import (
+    CliParamsConfig,
+    clamp_unsafe_cli_params,
+    get_cli_output_limits,
+    normalize_codex_project_path,
+)
 from bot.codex_server.client import CodexServerError
 from bot.codex_server.runtime import CodexServerRegistry, CodexServerRuntimeRequest
 from bot.codex_server.params import convert_params
@@ -550,6 +560,29 @@ def test_independent_params_and_filtered_permissions(monkeypatch, tmp_path):
     safe = convert_params("codex", str(tmp_path), clamp_unsafe_cli_params(config, allow_unsafe_cli=False))
     assert safe.thread == {}
     assert 'mcp_servers.bridge.command="bridge"' not in safe.argv
+
+
+def test_project_trust_uses_one_override_after_cd(monkeypatch, tmp_path):
+    monkeypatch.setattr("bot.codex_server.params.resolve_cli_executable", lambda *args: "codex.exe")
+    workspace = tmp_path / "Project 2.5d"
+    target = workspace / "Subproject 1.0"
+    target.mkdir(parents=True)
+    config = CliParamsConfig.from_dict({"codex_server": {
+        "extra_args": ["--cd", target.name],
+    }})
+
+    params = convert_params("codex", str(workspace), config)
+
+    assert params.cwd == str(target.resolve())
+    trust_arg, = (
+        value for option, value in zip(params.argv, params.argv[1:])
+        if option == "-c" and value.startswith("projects")
+    )
+    assert trust_arg.startswith("projects=")
+    assert tomllib.loads(trust_arg)["projects"] == {
+        normalize_codex_project_path(str(workspace)): {"trust_level": "trusted"},
+        normalize_codex_project_path(str(target.resolve())): {"trust_level": "trusted"},
+    }
 
 
 def test_unsupported_arguments_are_explicit_errors(monkeypatch, tmp_path):
