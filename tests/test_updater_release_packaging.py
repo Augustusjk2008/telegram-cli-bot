@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -211,6 +212,20 @@ def test_each_platform_packages_its_portable_build_with_an_independent_script() 
         assert all(mode in text for mode in SHARED_SCRIPT_MODES), path.name
         options = [ps_name if path.suffix == ".ps1" else sh_name for ps_name, sh_name in SHARED_SCRIPT_OPTIONS]
         assert all(option in text for option in options), path.name
+
+
+def test_linux_release_script_ships_every_source_package_the_updater_selects() -> None:
+    # Releases are built on Linux only, so its script must ship the Windows installer and macOS packages too.
+    text = Path(".release-local/publish-release.sh").read_text(encoding="utf-8")
+    linux_targets = text.split("\n    Linux)\n", 1)[1].split(";;", 1)[0]
+    declared = re.findall(
+        r'add_release_archive (\S+) (\S+) "\$\{package_base_name\}-(\S+)-\$\{normalized_version\}\.(zip|tar\.gz)"', linux_targets)
+    assets = [{"name": f"orbit-safe-claw-{stem}-1.0.0.{extension}"} for _, _, stem, extension in declared]
+
+    assert sorted(kind for kind, *_ in declared) == ["installer", "linux", "macos"]
+    for (kind, platform_name, _, _), asset in zip(declared, assets):
+        assert updater._select_release_asset(assets, kind) == asset
+        assert updater._expected_distribution_platform(kind) == platform_name
 
 
 @pytest.mark.skipif(sys.platform != "linux" or platform.machine() != "x86_64" or not shutil.which("bash"),

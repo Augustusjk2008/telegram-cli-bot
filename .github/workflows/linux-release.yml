@@ -46,7 +46,7 @@ jobs:
                 && useradd --non-unique -u "$uid" -g "$gid" -m orbitbuild
           USER orbitbuild
           DOCKER
-      - name: Build and verify Linux archives
+      - name: Build and verify release archives
         shell: bash
         run: |
           set -o pipefail
@@ -76,7 +76,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v$(cat VERSION)"
-          files=(.release-local/artifacts/*.tar.gz .release-local/artifacts/*.tgz)
+          # The release script also builds the Windows installer ZIP (absent when rerunning an older tag).
+          shopt -s nullglob
+          files=(.release-local/artifacts/*.zip .release-local/artifacts/*.tar.gz .release-local/artifacts/*.tgz)
           python3 scripts/update_package.py verify --commit "$RELEASE_COMMIT" --version "$tag" --require-clean "${files[@]}"
           git for-each-ref --format='%(contents:body)' "refs/tags/$tag" > "$RUNNER_TEMP/release.md"
           args=()

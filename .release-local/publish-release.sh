@@ -37,6 +37,8 @@ run_checks=0
 allow_dirty_worktree=0
 auto_confirm_dirty_worktree=0
 via_github_actions=0
+release_kinds=()
+release_platforms=()
 release_archives=()
 checksum_archives=()
 
@@ -545,31 +547,67 @@ assert_release_update_payloads() {
     "$python_bin" "$repo_root/scripts/update_package.py" "${arguments[@]}"
 }
 
+new_zip_archive() {
+  local source_dir="$1"
+  local destination_file="$2"
+  run_checked_command "$repo_root" "创建 zip 包失败" "$python_bin" -I -c '
+import os, sys, zipfile
+source, destination = sys.argv[1:3]
+with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED, compresslevel=9, strict_timestamps=False) as archive:
+    for root, dirs, files in os.walk(source):
+        dirs.sort()
+        for name in sorted(files):
+            path = os.path.join(root, name)
+            if os.path.islink(path):
+                sys.exit(f"发布暂存区含链接: {path}")
+            archive.write(path, os.path.relpath(path, source).replace(os.sep, "/"))
+' "$source_dir" "$destination_file.tmp"
+  mv -f "$destination_file.tmp" "$destination_file"
+}
+
+add_release_archive() {
+  release_kinds+=("$1")
+  release_platforms+=("$2")
+  release_archives+=("$artifacts_dir/$3")
+}
+
 set_release_archive_paths() {
+  local normalized_version="$1"
+  release_kinds=()
+  release_platforms=()
+  release_archives=()
   case "$(uname -s)" in
     Linux)
       [[ "$(uname -m)" == x86_64 ]] || fail "Linux 发布包需要 x86-64 构建机。"
-      source_kind="linux"
-      source_platform="linux-x64"
+      # .gitattributes fixes line endings, so every platform's package holds the same tracked
+      # snapshot and only the distribution marker and manifest differ: Linux builds all three.
+      add_release_archive installer windows-x64 "${package_base_name}-windows-x64-installer-${normalized_version}.zip"
+      add_release_archive linux linux-x64 "${package_base_name}-linux-x64-${normalized_version}.tar.gz"
+      add_release_archive macos macos-universal "${package_base_name}-macos-universal-${normalized_version}.tar.gz"
       ;;
     Darwin)
-      source_kind="macos"
-      source_platform="macos-universal"
+      add_release_archive macos macos-universal "${package_base_name}-macos-universal-${normalized_version}.tar.gz"
       ;;
     *) fail "请在 Linux/macOS 使用本脚本，Windows 请使用 publish-release.ps1。" ;;
   esac
-  source_archive="$artifacts_dir/${package_base_name}-${source_platform}-${1}.tar.gz"
-  release_archives=("$source_archive")
 }
 
 new_release_archives() (
-  local normalized_version="$1" stage_dir
+  local normalized_version="$1" stage_dir index archive
   mkdir -p "$artifacts_dir" "$stage_root"
-  stage_dir="$(mktemp -d "$stage_root/${source_platform}-${normalized_version}.XXXXXX")"
+  stage_dir="$(mktemp -d "$stage_root/snapshot-${normalized_version}.XXXXXX")"
   trap 'rm -rf -- "$stage_dir"' EXIT
   copy_tracked_files_to_stage "$stage_dir"
-  write_distribution_marker "$stage_dir" "$source_kind" "$source_platform" "$normalized_version"
-  new_tar_gz_archive "$stage_dir" "$source_archive"
+  for index in "${!release_archives[@]}"; do
+    archive="${release_archives[$index]}"
+    write_step "创建发布包 $(basename "$archive")"
+    write_distribution_marker "$stage_dir" "${release_kinds[$index]}" "${release_platforms[$index]}" "$normalized_version"
+    if [[ "$archive" == *.zip ]]; then
+      new_zip_archive "$stage_dir" "$archive"
+    else
+      new_tar_gz_archive "$stage_dir" "$archive"
+    fi
+  done
 )
 
 get_existing_release_archives() {
@@ -657,7 +695,7 @@ publish_github_release() {
   if [[ "$via_github_actions" == 1 ]]; then
     write_step "提交 Linux 原生发布任务"
     run_checked_command "$repo_root" "提交 GitHub Actions 发布任务失败" git push origin "HEAD:refs/heads/release/linux"
-    write_info "GitHub Actions 将从已校验的标签重新构建并上传 Linux 发布包。"
+    write_info "GitHub Actions 将从已校验的标签重新构建并上传全部发布包。"
     return
   fi
 
