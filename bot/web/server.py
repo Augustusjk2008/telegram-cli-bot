@@ -497,6 +497,12 @@ def _build_default_permission_store() -> BotPermissionStore:
     return BotPermissionStore(get_permissions_root(), legacy_path=_REPO_ROOT / ".web_permissions.json")
 
 
+def _rename_web_bot_permissions(old_alias: str, new_alias: str) -> None:
+    # Both rewrites are idempotent, so a retried rename intent may repeat them.
+    _BOT_PERMISSION_STORE.rename_bot(old_alias, new_alias)
+    _WEB_AUTH_STORE.rename_register_code_bot(old_alias, new_alias)
+
+
 def _build_default_announcement_store() -> AnnouncementStore:
     return AnnouncementStore(get_announcements_content_path(), reads_path=get_announcements_reads_path())
 
@@ -1255,7 +1261,7 @@ class WebApiServer:
     ):
         self.manager = manager
         if isinstance(manager, MultiBotManager):
-            manager.rename_bot_permissions = lambda old, new: _BOT_PERMISSION_STORE.rename_bot(old, new)
+            manager.rename_bot_permissions = _rename_web_bot_permissions
             manager.on_chat_renamed = sync_cluster_bot_alias
         self.html_preview_store = HtmlPreviewStore()
         self._host = str(host or WEB_HOST or "").strip() or "0.0.0.0"
@@ -2032,11 +2038,20 @@ class WebApiServer:
     async def auth_register(self, request: web.Request) -> web.Response:
         _require_auth_cookie_issue_origin(request)
         body = await self._parse_json(request)
+        active_aliases = self._active_bot_aliases()
+
+        def grant_bots(account_id: str, aliases: list[str]) -> None:
+            # Bots removed or archived since the invite was written are skipped.
+            granted = [alias for alias in aliases if alias in active_aliases]
+            if granted:
+                _BOT_PERMISSION_STORE.set_allowed_bots(account_id, granted)
+
         try:
             session = _WEB_AUTH_STORE.register_member(
                 str(body.get("username", "")),
                 str(body.get("password", "")),
                 str(body.get("register_code", "")),
+                grant_bots=grant_bots,
             )
         except AuthStoreError as exc:
             raise _auth_error(exc) from exc
@@ -2068,26 +2083,81 @@ class WebApiServer:
         await self._with_capability(request, CAP_MANAGE_REGISTER_CODES)
         return _json({"ok": True, "data": _WEB_AUTH_STORE.list_register_codes()})
 
+    def _active_bot_aliases(self) -> set[str]:
+        return {
+            self._normalize_bot_alias(alias)
+            for alias in (self.manager.main_profile.alias, *self.manager.managed_profiles)
+        }
+
+    def _assert_delegate_can_grant(
+        self, auth: AuthContext, *, capabilities: Any = (), bots: Any = (), code: str,
+    ) -> None:
+        """A non-admin account manager may only hand out what it holds itself."""
+        if self._is_local_admin(auth):
+            return
+        missing_capabilities = sorted(set(capabilities) - set(auth.capabilities))
+        missing_bots = sorted(set(bots) - set(auth.allowed_bot_aliases))
+        if missing_capabilities or missing_bots:
+            raise WebApiError(
+                403, code, "不能授予自己没有的账号能力或 Bot",
+                {"capabilities": missing_capabilities, "aliases": missing_bots},
+            )
+
+    def _register_code_grant_from_body(self, body: dict[str, Any]) -> dict[str, list[str]] | None:
+        raw = body.get("grant")
+        if raw is None:
+            return None
+        try:
+            grant = _WEB_AUTH_STORE.normalize_register_code_grant(raw)
+        except AuthStoreError as exc:
+            raise _auth_error(exc) from exc
+        unknown = sorted(alias for alias in grant["allowed_bots"] if alias not in self._active_bot_aliases())
+        if unknown:
+            raise WebApiError(400, "unknown_bot_alias", "包含不存在的 Bot", {"aliases": unknown})
+        return grant
+
+    def _assert_delegate_can_issue_grant(self, auth: AuthContext, grant: dict[str, Any] | None) -> None:
+        # A legacy invite (no grant) gives the read-only member set and no Bot.
+        self._assert_delegate_can_grant(
+            auth,
+            capabilities=grant["capabilities"] if grant is not None else MEMBER_CAPABILITIES,
+            bots=grant["allowed_bots"] if grant is not None else (),
+            code="register_code_grant_forbidden",
+        )
+
     async def admin_register_code_create(self, request: web.Request) -> web.Response:
         auth = await self._with_capability(request, CAP_MANAGE_REGISTER_CODES)
         body = await self._parse_json(request)
+        grant = self._register_code_grant_from_body(body)
+        self._assert_delegate_can_issue_grant(auth, grant)
         try:
             data = _WEB_AUTH_STORE.create_register_code(
                 created_by=auth.username,
                 max_uses=int(body.get("max_uses", 1)),
+                grant=grant,
             )
         except AuthStoreError as exc:
             raise _auth_error(exc) from exc
         return _json({"ok": True, "data": data})
 
     async def admin_register_code_patch(self, request: web.Request) -> web.Response:
-        await self._with_capability(request, CAP_MANAGE_REGISTER_CODES)
+        auth = await self._with_capability(request, CAP_MANAGE_REGISTER_CODES)
         body = await self._parse_json(request)
+        code_id = request.match_info["code_id"]
+        max_uses_delta = _parse_optional_int(body.get("max_uses_delta"), field_name="max_uses_delta")
+        disabled = body.get("disabled") if "disabled" in body else None
+        grant = self._register_code_grant_from_body(body)
         try:
+            # Disabling or shrinking an invite is always allowed; anything that lets
+            # more people register with its grant needs the grant to be within reach.
+            if grant is not None or (max_uses_delta or 0) > 0 or disabled is False:
+                effective = grant if grant is not None else _WEB_AUTH_STORE.get_register_code(code_id)["grant"]
+                self._assert_delegate_can_issue_grant(auth, effective)
             data = _WEB_AUTH_STORE.update_register_code(
-                request.match_info["code_id"],
-                max_uses_delta=_parse_optional_int(body.get("max_uses_delta"), field_name="max_uses_delta"),
-                disabled=body.get("disabled") if "disabled" in body else None,
+                code_id,
+                max_uses_delta=max_uses_delta,
+                disabled=disabled,
+                grant=grant,
             )
         except AuthStoreError as exc:
             raise _auth_error(exc) from exc
@@ -2121,14 +2191,41 @@ class WebApiServer:
             )
         return _json({"ok": True, "data": {"items": users}})
 
+    def _delegate_target_member(self, auth: AuthContext, account_id: str) -> dict[str, Any] | None:
+        """Account a non-admin manager edits; admin accounts stay out of its reach."""
+        if self._is_local_admin(auth):
+            return None
+        target = next(
+            (item for item in _WEB_AUTH_STORE.list_members()["items"] if item["account_id"] == account_id),
+            None,
+        )
+        if target is None:
+            raise WebApiError(404, "account_not_found", "账号不存在")
+        if target["role"] == ROLE_ADMIN:
+            raise WebApiError(403, "permission_grant_forbidden", "只有管理员可以修改管理员账号")
+        return target
+
     async def admin_user_patch(self, request: web.Request) -> web.Response:
-        await self._with_capability(request, CAP_MANAGE_REGISTER_CODES)
+        auth = await self._with_capability(request, CAP_MANAGE_REGISTER_CODES)
         body = await self._parse_json(request)
+        account_id = request.match_info["account_id"]
+        capabilities = body.get("capabilities") if isinstance(body.get("capabilities"), list) else None
+        target = self._delegate_target_member(auth, account_id)
+        if target is not None:
+            if "role" in body:
+                raise WebApiError(403, "permission_grant_forbidden", "只有管理员可以修改账号角色")
+            if capabilities is not None:
+                requested = {str(value).strip() for value in capabilities}
+                self._assert_delegate_can_grant(
+                    auth,
+                    capabilities=requested ^ set(target["capabilities"]),
+                    code="permission_grant_forbidden",
+                )
         try:
             user = _WEB_AUTH_STORE.update_member(
-                request.match_info["account_id"],
+                account_id,
                 disabled=body.get("disabled") if "disabled" in body else None,
-                capabilities=body.get("capabilities") if isinstance(body.get("capabilities"), list) else None,
+                capabilities=capabilities,
                 role=body.get("role") if "role" in body else None,
             )
         except AuthStoreError as exc:
@@ -2136,8 +2233,9 @@ class WebApiServer:
         return _json({"ok": True, "data": user})
 
     async def admin_user_permissions_patch(self, request: web.Request) -> web.Response:
-        await self._with_capability(request, CAP_MANAGE_REGISTER_CODES)
+        auth = await self._with_capability(request, CAP_MANAGE_REGISTER_CODES)
         body = await self._parse_json(request)
+        account_id = request.match_info["account_id"]
         allowed_bots = body.get("allowed_bots")
         if not isinstance(allowed_bots, list):
             raise WebApiError(400, "invalid_allowed_bots", "allowed_bots 必须是数组")
@@ -2146,7 +2244,14 @@ class WebApiServer:
         unknown = sorted(alias for alias in normalized if alias and alias not in known_aliases)
         if unknown:
             raise WebApiError(400, "unknown_bot_alias", "包含不存在的 Bot", {"aliases": unknown})
-        data = _BOT_PERMISSION_STORE.set_allowed_bots(request.match_info["account_id"], normalized)
+        if self._delegate_target_member(auth, account_id) is not None:
+            current = _BOT_PERMISSION_STORE.allowed_bots_for_account(account_id)
+            self._assert_delegate_can_grant(
+                auth,
+                bots=(set(normalized) - {""}) ^ (current & known_aliases),
+                code="permission_grant_forbidden",
+            )
+        data = _BOT_PERMISSION_STORE.set_allowed_bots(account_id, normalized)
         return _json({"ok": True, "data": data})
 
     async def _list_bots_for_auth(self, auth: AuthContext, *, include_archived: bool = False) -> list[dict[str, Any]]:
@@ -5541,6 +5646,7 @@ class WebApiServer:
             delete_workspace=delete_workspace,
         )
         _BOT_PERMISSION_STORE.remove_bot_owner(alias)
+        _WEB_AUTH_STORE.remove_register_code_bot(alias)
         return _json({"ok": True, "data": data})
 
     async def admin_start_bot(self, request: web.Request) -> web.Response:
@@ -5560,6 +5666,7 @@ class WebApiServer:
         alias = self._manager_alias(request)
         data = await archive_managed_bot(self.manager, alias)
         _BOT_PERMISSION_STORE.revoke_bot_grants(alias)
+        _WEB_AUTH_STORE.remove_register_code_bot(alias)
         return _json({"ok": True, "data": {**data, "bot": self._decorate_bot_for_auth(auth, data["bot"])}})
 
     async def admin_unarchive_bot(self, request: web.Request) -> web.Response:

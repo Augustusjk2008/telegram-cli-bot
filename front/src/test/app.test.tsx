@@ -507,3 +507,24 @@ test("a failed restore falls back to the login page, which reads host details on
   await waitFor(() => expect(hostInfo).toHaveBeenCalledTimes(1));
   expect(sessionStorage.getItem("web-session-token")).toBeNull();
 });
+
+test("a sign-up link opens registration with its invite code and drops the code after registering", async () => {
+  const user = userEvent.setup();
+  const register = vi.spyOn(MockWebBotClient.prototype, "register");
+  window.history.replaceState(null, "", "/node/demo/?invite=INV-001&lang=zh#top");
+  try {
+    render(<App />);
+
+    expect(await screen.findByRole("tab", { name: "注册" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByLabelText("注册码")).toHaveValue("INV-001");
+    await user.type(screen.getByLabelText("用户名"), "carol");
+    await user.type(screen.getByLabelText("密码"), "secret-pass");
+    await user.click(screen.getByRole("button", { name: "注册并登录" }));
+
+    await waitFor(() => expect(register).toHaveBeenCalledWith(expect.objectContaining({ registerCode: "INV-001" })));
+    await waitFor(() => expect(`${window.location.pathname}${window.location.search}${window.location.hash}`)
+      .toBe("/node/demo/?lang=zh#top"));
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
+});

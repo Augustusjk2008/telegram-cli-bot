@@ -246,6 +246,7 @@ import type {
   PersistentTerminalSnapshot,
   PublicHostInfo,
   RegisterCodeCreateResult,
+  RegisterCodeGrant,
   RegisterCodeItem,
   RunningReply,
   SessionState,
@@ -1102,6 +1103,12 @@ type RawRegisterCodeItem = {
   created_by: string;
   last_used_at: string;
   usage: RawRegisterCodeUsage[];
+  grant?: RawRegisterCodeGrant | null;
+};
+
+type RawRegisterCodeGrant = {
+  capabilities?: Capability[];
+  allowed_bots?: string[];
 };
 
 type RawRegisterCodeCreateResult = RawRegisterCodeItem & {
@@ -3467,6 +3474,21 @@ function mapRegisterCodeItem(raw: RawRegisterCodeItem): RegisterCodeItem {
     createdBy: raw.created_by || "",
     lastUsedAt: raw.last_used_at || "",
     usage: Array.isArray(raw.usage) ? raw.usage.map((item) => mapRegisterCodeUsage(item)) : [],
+    grant: raw.grant ? mapRegisterCodeGrant(raw.grant) : null,
+  };
+}
+
+function mapRegisterCodeGrant(raw: RawRegisterCodeGrant): RegisterCodeGrant {
+  return {
+    capabilities: Array.isArray(raw.capabilities) ? raw.capabilities : [],
+    allowedBots: Array.isArray(raw.allowed_bots) ? raw.allowed_bots : [],
+  };
+}
+
+function toRawRegisterCodeGrant(grant: RegisterCodeGrant): RawRegisterCodeGrant {
+  return {
+    capabilities: [...grant.capabilities],
+    allowed_bots: [...grant.allowedBots],
   };
 }
 
@@ -5762,18 +5784,21 @@ export class RealWebBotClient implements WebBotClient {
     return Array.isArray(data.items) ? data.items.map((item) => mapRegisterCodeItem(item)) : [];
   }
 
-  async createRegisterCode(maxUses = 1): Promise<RegisterCodeCreateResult> {
+  async createRegisterCode(input: { maxUses: number; grant: RegisterCodeGrant }): Promise<RegisterCodeCreateResult> {
     const data = await this.requestJson<RawRegisterCodeCreateResult>("/api/admin/register-codes", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ max_uses: maxUses }),
+      body: JSON.stringify({ max_uses: input.maxUses, grant: toRawRegisterCodeGrant(input.grant) }),
     });
     return mapRegisterCodeCreateResult(data);
   }
 
-  async updateRegisterCode(codeId: string, input: { maxUsesDelta?: number; disabled?: boolean }): Promise<RegisterCodeItem> {
+  async updateRegisterCode(
+    codeId: string,
+    input: { maxUsesDelta?: number; disabled?: boolean; grant?: RegisterCodeGrant },
+  ): Promise<RegisterCodeItem> {
     const data = await this.requestJson<RawRegisterCodeItem>(`/api/admin/register-codes/${encodeURIComponent(codeId)}`, {
       method: "PATCH",
       headers: {
@@ -5782,6 +5807,7 @@ export class RealWebBotClient implements WebBotClient {
       body: JSON.stringify({
         ...(typeof input.maxUsesDelta === "number" ? { max_uses_delta: input.maxUsesDelta } : {}),
         ...(typeof input.disabled === "boolean" ? { disabled: input.disabled } : {}),
+        ...(input.grant ? { grant: toRawRegisterCodeGrant(input.grant) } : {}),
       }),
     });
     return mapRegisterCodeItem(data);

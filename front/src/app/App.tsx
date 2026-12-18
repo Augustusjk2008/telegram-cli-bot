@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { clearInviteCodeFromLocation } from "../utils/inviteLink";
 import { RemoteSshMenu } from "../components/RemoteSshMenu";
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ChatComposerHandle } from "../components/ChatComposer";
@@ -704,6 +705,7 @@ function AppContent() {
     setLoginError("");
     try {
       const nextSession = await nextClient.register(input);
+      clearInviteCodeFromLocation();
       const { bots: visibleBots, alias: restoredAlias } = await resolveVisibleBotSelection(nextClient, nextSession);
       setClient(nextClient);
       setSession(nextSession);
@@ -966,6 +968,8 @@ function AppContent() {
             onBotsChange={setBots}
             canManageRegisterCodes={canManageRegisterCodes}
             canManageEnvConfig={canManageEnvConfig}
+            viewerCapabilities={session?.capabilities}
+            viewerIsAdmin={session?.role === "admin" || Boolean(session?.isLocalAdmin)}
             currentBotAlias={currentBot}
             themeName={themeName}
             onThemeChange={handleThemeChange}

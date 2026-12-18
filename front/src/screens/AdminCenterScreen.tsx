@@ -12,11 +12,22 @@ import { ChatConfirmDialog } from "../components/ChatConfirmDialog";
 import { GlobalPromptPresetsPanel } from "../components/GlobalPromptPresetsPanel";
 import { GlobalUiSettingsPanel } from "../components/GlobalUiSettingsPanel";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowLeft, Bell, Eye, EyeOff, RefreshCw, RotateCcw, Save, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Bell, Copy, Eye, EyeOff, RefreshCw, RotateCcw, Save, Trash2 } from "lucide-react";
 import { AiInlineCompletionSettingsPanel } from "../components/AiInlineCompletionSettingsPanel";
 import { WeixinGatewayPanel } from "../components/admin/WeixinGatewayPanel";
 import { NotificationSettingsForm, NOTIFICATION_ENV_CATEGORY } from "../components/admin/NotificationSettingsForm";
 import { ScheduledTasksPanel } from "../components/admin/ScheduledTasksPanel";
+import {
+  ACCOUNT_CAPABILITY_OPTIONS,
+  RegisterCodeGrantEditor,
+  createRegisterCodeGrantDraft,
+  describeRegisterCodeGrant,
+  draftToGrant,
+  grantToDraft,
+  type RegisterCodeGrantDraft,
+} from "../components/admin/RegisterCodeGrantEditor";
+import { copyText } from "../utils/clipboard";
+import { buildInviteLink, isLoopbackLocation } from "../utils/inviteLink";
 import type {
   AdminUser,
   AnnouncementItem,
@@ -34,6 +45,7 @@ import type {
   LanChatConfig,
   LanChatConfigInput,
   RegisterCodeCreateResult,
+  RegisterCodeGrant,
   RegisterCodeItem,
   NotificationSettingsStatus,
   StorageMigrationPreview,
@@ -65,6 +77,9 @@ type Props = {
   onBotsChange?: (bots: BotSummary[]) => void;
   canManageRegisterCodes?: boolean;
   canManageEnvConfig?: boolean;
+  /** Capabilities of the signed-in viewer; a non-admin delegate cannot grant what it lacks. */
+  viewerCapabilities?: Capability[];
+  viewerIsAdmin?: boolean;
   currentBotAlias?: string | null;
   themeName?: UiThemeName;
   onThemeChange?: (themeName: UiThemeName) => void | Promise<void>;
@@ -141,22 +156,6 @@ const ENV_CATEGORY_ORDER = [
 
 // These .env categories are edited on their own pages (消息网关 / 通知) or written by Weixin QR onboarding.
 const ENV_CATEGORIES_MANAGED_ELSEWHERE = new Set(["telegram", "weixin", NOTIFICATION_ENV_CATEGORY]);
-
-const ACCOUNT_CAPABILITY_OPTIONS: Array<{ id: Capability; label: string }> = [
-  { id: "chat_send", label: "聊天" },
-  { id: "read_file_content", label: "读文件" },
-  { id: "inline_completion", label: "AI 补全" },
-  { id: "write_files", label: "写文件" },
-  { id: "terminal_exec", label: "终端" },
-  { id: "debug_exec", label: "调试" },
-  { id: "git_ops", label: "Git" },
-  { id: "manage_bots", label: "管理智能体" },
-  { id: "create_workdir_directory", label: "新建工作目录" },
-  { id: "run_plugins", label: "运行插件" },
-  { id: "run_unsafe_cli", label: "高风险 CLI" },
-  { id: "admin_ops", label: "管理操作" },
-  { id: "manage_register_codes", label: "邀请码/用户" },
-];
 
 function formatEnvValue(value: EnvConfigValue | undefined, masked = false) {
   if (masked) return "********";
@@ -331,6 +330,8 @@ export function AdminCenterScreen({
   onBotsChange,
   canManageRegisterCodes = true,
   canManageEnvConfig = true,
+  viewerCapabilities,
+  viewerIsAdmin = true,
   currentBotAlias,
   themeName,
   onThemeChange,
@@ -401,6 +402,19 @@ export function AdminCenterScreen({
   const [createdRegisterCode, setCreatedRegisterCode] = useState<RegisterCodeCreateResult | null>(null);
   const [registerCodeCreating, setRegisterCodeCreating] = useState(false);
   const [registerCodeActionId, setRegisterCodeActionId] = useState("");
+  const isCapabilityGrantable = useMemo(
+    () => (viewerIsAdmin || !viewerCapabilities
+      ? undefined
+      : (capability: Capability) => viewerCapabilities.includes(capability)),
+    [viewerCapabilities, viewerIsAdmin],
+  );
+  const [registerCodeDraftGrant, setRegisterCodeDraftGrant] = useState<RegisterCodeGrantDraft>(
+    () => createRegisterCodeGrantDraft(isCapabilityGrantable),
+  );
+  const [grantEditingCodeId, setGrantEditingCodeId] = useState("");
+  const [grantEditDraft, setGrantEditDraft] = useState<RegisterCodeGrantDraft | null>(null);
+  const [inviteLinkCopied, setInviteLinkCopied] = useState(false);
+  const [createdInviteLink, setCreatedInviteLink] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -506,8 +520,14 @@ export function AdminCenterScreen({
       setNotice("");
     }
     try {
-      const codesData = await client.listRegisterCodes();
+      // The grant editor lists Bots; fetch them when the screen opened without any.
+      const botsPromise = bots.length > 0 ? Promise.resolve(null) : client.listBots().catch(() => null);
+      const [codesData, botsData] = await Promise.all([client.listRegisterCodes(), botsPromise]);
       setRegisterCodes(codesData);
+      if (botsData) {
+        setBots(botsData);
+        onBotsChange?.(botsData);
+      }
       setLoadedTabs((prev) => ({ ...prev, invites: true }));
       if (nextNotice) {
         setNotice(nextNotice);
@@ -906,8 +926,10 @@ export function AdminCenterScreen({
     setError("");
     setNotice("");
     try {
-      const created = await client.createRegisterCode(maxUses);
+      const created = await client.createRegisterCode({ maxUses, grant: draftToGrant(registerCodeDraftGrant, bots) });
       setCreatedRegisterCode(created);
+      setInviteLinkCopied(false);
+      setCreatedInviteLink(buildInviteLink(created.code, window.location, await runningPublicUrl()));
       setRegisterCodeDraftUses("1");
       await loadInvites("邀请码已生成", true);
     } catch (nextError) {
@@ -919,7 +941,7 @@ export function AdminCenterScreen({
 
   const mutateRegisterCode = async (
     codeId: string,
-    input: { maxUsesDelta?: number; disabled?: boolean },
+    input: { maxUsesDelta?: number; disabled?: boolean; grant?: RegisterCodeGrant },
     successNotice: string,
   ) => {
     setRegisterCodeActionId(codeId);
@@ -928,10 +950,52 @@ export function AdminCenterScreen({
     try {
       await client.updateRegisterCode(codeId, input);
       await loadInvites(successNotice, true);
+      return true;
     } catch (nextError) {
       setError(getErrorMessage(nextError, "更新邀请码失败"));
+      return false;
     } finally {
       setRegisterCodeActionId("");
+    }
+  };
+
+  const openRegisterCodeGrantEditor = (item: RegisterCodeItem) => {
+    setGrantEditingCodeId(item.codeId);
+    setGrantEditDraft(grantToDraft(item.grant));
+  };
+
+  const closeRegisterCodeGrantEditor = () => {
+    setGrantEditingCodeId("");
+    setGrantEditDraft(null);
+  };
+
+  const saveRegisterCodeGrant = async (codeId: string) => {
+    if (!grantEditDraft) return;
+    const saved = await mutateRegisterCode(
+      codeId,
+      { grant: draftToGrant(grantEditDraft, bots) },
+      "邀请码权限已更新，仅影响之后注册的账号",
+    );
+    if (saved) closeRegisterCodeGrantEditor();
+  };
+
+  // A loopback page links invitees to the running public entry instead; best effort.
+  const runningPublicUrl = async () => {
+    if (!isLoopbackLocation()) return "";
+    try {
+      const tunnel = await client.getTunnelStatus();
+      return tunnel.status === "running" ? tunnel.publicUrl : "";
+    } catch {
+      return "";
+    }
+  };
+
+  const copyInviteLink = async () => {
+    if (!createdInviteLink) return;
+    if (await copyText(createdInviteLink)) {
+      setInviteLinkCopied(true);
+    } else {
+      setError("复制失败，请手动复制注册链接");
     }
   };
 
@@ -1423,16 +1487,42 @@ export function AdminCenterScreen({
                   type="button"
                   onClick={() => void createRegisterCode()}
                   disabled={registerCodeCreating}
-                  className="orbit-btn orbit-btn--primary"
+                  className="orbit-btn orbit-btn--primary text-sm"
                 >
                   <Save className="h-4 w-4" />
                   {registerCodeCreating ? "生成中..." : "生成邀请码"}
                 </button>
               </div>
 
+              <RegisterCodeGrantEditor
+                labelPrefix="新邀请码"
+                draft={registerCodeDraftGrant}
+                onChange={setRegisterCodeDraftGrant}
+                bots={bots}
+                isCapabilityGrantable={isCapabilityGrantable}
+                disabled={registerCodeCreating}
+              />
+
               {createdRegisterCode ? (
-                <div className="admin-tint px-3 py-3 text-sm" data-tone="success">
-                  最新邀请码: <span className="font-semibold">{createdRegisterCode.code}</span>
+                <div className="admin-tint space-y-2 px-3 py-3 text-sm" data-tone="success">
+                  <p>
+                    最新邀请码: <span className="font-semibold">{createdRegisterCode.code}</span>
+                    <span className="ml-2 text-xs text-[var(--muted)]">只显示这一次，请立即保存</span>
+                  </p>
+                  {createdInviteLink ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="shrink-0">注册链接:</span>
+                      <code className="min-w-0 flex-1 break-all text-xs" data-testid="register-code-invite-link">{createdInviteLink}</code>
+                      <button
+                        type="button"
+                        onClick={() => void copyInviteLink()}
+                        className="orbit-btn orbit-btn--secondary orbit-btn--sm text-xs"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        {inviteLinkCopied ? "已复制" : "复制链接"}
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </section>
@@ -1456,10 +1546,22 @@ export function AdminCenterScreen({
                         ) : null}
                       </div>
                       <p>已用 {item.usedCount} / {item.maxUses}，剩余 {item.remainingUses}</p>
+                      <p data-testid={`register-code-grant-${item.codeId}`}>
+                        {describeRegisterCodeGrant(item.grant, bots)}
+                      </p>
                       <p>创建: {item.createdAt || "未知"} · 创建人: {item.createdBy || "未知"}</p>
                       <p>最近使用: {item.lastUsedAt || "未使用"}</p>
                     </div>
                     <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => (grantEditingCodeId === item.codeId ? closeRegisterCodeGrantEditor() : openRegisterCodeGrantEditor(item))}
+                        disabled={registerCodeActionId === item.codeId}
+                        aria-expanded={grantEditingCodeId === item.codeId}
+                        className="orbit-btn orbit-btn--secondary text-sm"
+                      >
+                        编辑权限
+                      </button>
                       <button
                         type="button"
                         onClick={() => void mutateRegisterCode(item.codeId, { maxUsesDelta: 1 }, "邀请码次数已增加")}
@@ -1494,6 +1596,38 @@ export function AdminCenterScreen({
                       </button>
                     </div>
                   </div>
+
+                  {grantEditingCodeId === item.codeId && grantEditDraft ? (
+                    <div className="admin-well space-y-3 p-3">
+                      <p className="text-xs text-[var(--muted)]">修改只影响之后用此邀请码注册的账号，已注册账号的权限不变。</p>
+                      <RegisterCodeGrantEditor
+                        labelPrefix={`${item.codePreview} `}
+                        draft={grantEditDraft}
+                        onChange={setGrantEditDraft}
+                        bots={bots}
+                        isCapabilityGrantable={isCapabilityGrantable}
+                        disabled={registerCodeActionId === item.codeId}
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void saveRegisterCodeGrant(item.codeId)}
+                          disabled={registerCodeActionId === item.codeId}
+                          className="orbit-btn orbit-btn--primary orbit-btn--sm text-xs"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          保存权限
+                        </button>
+                        <button
+                          type="button"
+                          onClick={closeRegisterCodeGrantEditor}
+                          className="orbit-btn orbit-btn--ghost orbit-btn--sm text-xs"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
 
                   {item.usage.length ? (
                     <div className="admin-well px-3 py-2 text-xs text-[var(--muted)] space-y-1">

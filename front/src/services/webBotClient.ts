@@ -167,6 +167,7 @@ import type {
   PluginRuntimeInstallResult,
   PromptPreset,
   RegisterCodeCreateResult,
+  RegisterCodeGrant,
   RegisterCodeItem,
   SessionState,
   PersistentTerminalSnapshot,
@@ -230,8 +231,11 @@ export interface WebBotClient {
   listScheduledTaskRuns(id: string, limit?: number): Promise<ScheduledTaskRun[]>;
   cancelScheduledTaskRun(id: string, runId: string): Promise<ScheduledTaskRun>;
   listRegisterCodes(): Promise<RegisterCodeItem[]>;
-  createRegisterCode(maxUses?: number): Promise<RegisterCodeCreateResult>;
-  updateRegisterCode(codeId: string, input: { maxUsesDelta?: number; disabled?: boolean }): Promise<RegisterCodeItem>;
+  createRegisterCode(input: { maxUses: number; grant: RegisterCodeGrant }): Promise<RegisterCodeCreateResult>;
+  updateRegisterCode(
+    codeId: string,
+    input: { maxUsesDelta?: number; disabled?: boolean; grant?: RegisterCodeGrant },
+  ): Promise<RegisterCodeItem>;
   deleteRegisterCode(codeId: string): Promise<void>;
   listAdminUsers(): Promise<AdminUser[]>;
   updateUser(accountId: string, input: AdminUserUpdateInput): Promise<AdminUser>;

@@ -44,6 +44,13 @@ export type RegisterCodeUsage = {
   usedBy: string;
 };
 
+/** Permissions an invite code applies to accounts registered with it. */
+export type RegisterCodeGrant = {
+  /** Full capability list of the new account, including the base read-only set. */
+  capabilities: Capability[];
+  allowedBots: string[];
+};
+
 export type RegisterCodeItem = {
   codeId: string;
   codePreview: string;
@@ -55,6 +62,8 @@ export type RegisterCodeItem = {
   createdBy: string;
   lastUsedAt: string;
   usage: RegisterCodeUsage[];
+  /** `null` for legacy codes: registrants get the read-only member set and no Bot. */
+  grant: RegisterCodeGrant | null;
 };
 
 export type RegisterCodeCreateResult = RegisterCodeItem & {

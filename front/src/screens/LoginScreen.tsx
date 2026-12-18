@@ -11,6 +11,7 @@ import {
 import { AppLogo } from "../components/AppLogo";
 import { ThemeDropdown } from "../components/ThemeDropdown";
 import type { PublicHostInfo } from "../services/types";
+import { readInviteCodeFromLocation } from "../utils/inviteLink";
 import { ThemeIllustrationLayer } from "../theme/ThemeIllustrationLayer";
 import "../styles/login.css";
 
@@ -37,7 +38,9 @@ export function LoginScreen({
   themeName = DEFAULT_UI_THEME,
   onThemeChange,
 }: Props) {
-  const [mode, setMode] = useState<LoginMode>("login");
+  // A sign-up link (`?invite=<code>`) opens registration with the code filled in.
+  const [inviteCode] = useState(readInviteCodeFromLocation);
+  const [mode, setMode] = useState<LoginMode>(inviteCode ? "register" : "login");
   const [rememberLogin, setRememberLogin] = useState(false);
   const allowLegacyTokenLogin = import.meta.env.MODE === "test";
   const hostSummary = hostInfo
@@ -187,6 +190,7 @@ export function LoginScreen({
                   type="text"
                   className="orbit-field"
                   placeholder="INVITE-001"
+                  defaultValue={inviteCode}
                 />
               </div>
             ) : null}

@@ -12,7 +12,7 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 ROLE_MEMBER = "member"
 ROLE_GUEST = "guest"
@@ -83,6 +83,9 @@ MEMBER_CAPABILITIES = frozenset(
 
 LOCAL_ADMIN_CAPABILITIES = frozenset({*MEMBER_CAPABILITIES, *_HIGH_RISK_MEMBER_CAPABILITIES, CAP_MANAGE_REGISTER_CODES})
 _KNOWN_CAPABILITIES = frozenset({*LOCAL_ADMIN_CAPABILITIES, *GUEST_CAPABILITIES})
+# An invite must never mint another account manager.
+INVITE_FORBIDDEN_CAPABILITIES = frozenset({CAP_MANAGE_REGISTER_CODES})
+_GRANT_BOT_ALIAS_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$")
 _PASSWORD_MIN_LENGTH = 6
@@ -163,7 +166,19 @@ class WebAuthStore:
     def create_guest_session(self) -> WebAuthSession:
         return self._issue_session(self._guest_account())
 
-    def register_member(self, username: str, password: str, register_code: str) -> WebAuthSession:
+    def register_member(
+        self,
+        username: str,
+        password: str,
+        register_code: str,
+        *,
+        grant_bots: Callable[[str, list[str]], None] | None = None,
+    ) -> WebAuthSession:
+        """Create a member from an invite and apply the invite's grant.
+
+        ``grant_bots(account_id, aliases)`` stores the Bot grants before the
+        account is written, so a failure leaves the invite unused.
+        """
         normalized_username = self._normalize_username(username)
         resolved_username = str(username or "").strip()
         resolved_password = self._validate_password(password)
@@ -191,11 +206,15 @@ class WebAuthStore:
             if used_count >= max_uses:
                 self._raise(409, "register_code_exhausted", "邀请码已用完")
 
+            grant =self._register_code_grant(code_item)
+            capabilities = frozenset(grant["capabilities"]) if grant is not None else MEMBER_CAPABILITIES
             salt = secrets.token_bytes(16)
             hashed_password = self._hash_password(resolved_password, salt, _PBKDF2_ITERATIONS)
             account_id = f"member_{secrets.token_hex(8)}"
             session_user_id = self._generate_session_user_id(user_items, account_id)
             created_at = _utc_now()
+            if grant is not None and grant["allowed_bots"] and grant_bots is not None:
+                grant_bots(account_id, list(grant["allowed_bots"]))
             user_items.append(
                 {
                     "account_id": account_id,
@@ -205,7 +224,7 @@ class WebAuthStore:
                     "disabled": False,
                     "session_user_id": session_user_id,
                     "capabilities_schema_version": CAPABILITIES_SCHEMA_VERSION,
-                    "capabilities": sorted(MEMBER_CAPABILITIES),
+                    "capabilities": sorted(capabilities),
                     "password_salt": salt.hex(),
                     "password_hash": hashed_password,
                     "password_iterations": _PBKDF2_ITERATIONS,
@@ -231,7 +250,8 @@ class WebAuthStore:
                 role=ROLE_MEMBER,
                 disabled=False,
                 session_user_id=session_user_id,
-            )
+            ),
+            capabilities=capabilities,
         )
 
     def create_admin(self, username: str, password: str) -> WebAuthSession:
@@ -341,8 +361,14 @@ class WebAuthStore:
         created_by: str,
         max_uses: int = 1,
         code: str | None = None,
+        grant: Any = None,
     ) -> dict[str, Any]:
+        """Create an invite; ``grant`` holds the capabilities and Bots its registrants receive.
+
+        Without a grant the invite keeps the legacy read-only member set and no Bot.
+        """
         resolved_max_uses = self._validate_register_code_max_uses(max_uses)
+        resolved_grant = self.normalize_register_code_grant(grant) if grant is not None else None
         plaintext = str(code or "").strip() or self._generate_register_code()
         created_at = _utc_now()
         item = {
@@ -356,6 +382,8 @@ class WebAuthStore:
             "created_at": created_at,
             "created_by_enc": self._encrypt_text(str(created_by or "").strip() or "local-admin"),
         }
+        if resolved_grant is not None:
+            item["grant"] = resolved_grant
         with self._lock:
             data = self._read_json(self.register_codes_path)
             items = self._items(data)
@@ -367,6 +395,15 @@ class WebAuthStore:
             **self._serialize_register_code_item(item),
             "code": plaintext,
         }
+
+    def get_register_code(self, code_id: str) -> dict[str, Any]:
+        resolved_id = str(code_id or "").strip()
+        with self._lock:
+            items = self._items(self._read_json(self.register_codes_path))
+            item = self._find_register_code_item_by_id(items, resolved_id)
+            if item is None:
+                self._raise(404, "register_code_not_found", "邀请码不存在")
+            return self._serialize_register_code_item(item)
 
     def list_register_codes(self) -> dict[str, Any]:
         with self._lock:
@@ -464,10 +501,13 @@ class WebAuthStore:
         *,
         max_uses_delta: int | None = None,
         disabled: bool | None = None,
+        grant: Any = None,
     ) -> dict[str, Any]:
+        """Update an invite; a new ``grant`` applies to future registrations only."""
         resolved_id = str(code_id or "").strip()
         if not resolved_id:
             self._raise(400, "invalid_register_code_id", "邀请码 ID 不能为空")
+        resolved_grant = self.normalize_register_code_grant(grant) if grant is not None else None
 
         with self._lock:
             data = self._read_json(self.register_codes_path)
@@ -485,8 +525,91 @@ class WebAuthStore:
                 item["max_uses"] = next_max
             if disabled is not None:
                 item["disabled"] = bool(disabled)
+            if resolved_grant is not None:
+                item["grant"] = resolved_grant
             self._write_json(self.register_codes_path, data)
             return self._serialize_register_code_item(item)
+
+    def rename_register_code_bot(self, old_alias: str, new_alias: str) -> None:
+        """Follow a Bot rename in every invite grant; repeating it is harmless."""
+        old_key = self._normalize_grant_alias(old_alias)
+        new_key = self._normalize_grant_alias(new_alias)
+        if not old_key or not new_key or old_key == new_key:
+            return
+        self._rewrite_register_code_bots(
+            lambda aliases: sorted({new_key if alias == old_key else alias for alias in aliases})
+        )
+
+    def remove_register_code_bot(self, alias: str) -> None:
+        """Drop a removed or archived Bot from every invite grant."""
+        key = self._normalize_grant_alias(alias)
+        if key:
+            self._rewrite_register_code_bots(lambda aliases: [value for value in aliases if value != key])
+
+    def _rewrite_register_code_bots(self, rewrite: Callable[[list[str]], list[str]]) -> None:
+        with self._lock:
+            if not self.register_codes_path.exists():
+                return
+            data = self._read_json(self.register_codes_path)
+            changed = False
+            for item in self._items(data):
+                grant = item.get("grant") if isinstance(item, dict) else None
+                if not isinstance(grant, dict) or not isinstance(grant.get("allowed_bots"), list):
+                    continue
+                current = [str(value) for value in grant["allowed_bots"]]
+                rewritten = rewrite(current)
+                if rewritten != current:
+                    grant["allowed_bots"] = rewritten
+                    changed = True
+            if changed:
+                self._write_json(self.register_codes_path, data)
+
+    def normalize_register_code_grant(self, grant: Any) -> dict[str, list[str]]:
+        """Validate an invite grant into sorted capability and Bot alias lists."""
+        if not isinstance(grant, dict):
+            self._raise(400, "invalid_register_code_grant", "邀请码权限格式无效")
+        raw_capabilities = grant.get("capabilities")
+        raw_bots = grant.get("allowed_bots", [])
+        if not isinstance(raw_capabilities, list) or not isinstance(raw_bots, list):
+            self._raise(400, "invalid_register_code_grant", "邀请码权限格式无效")
+        capabilities = {str(value or "").strip() for value in raw_capabilities} - {""}
+        unknown = sorted(capabilities - _KNOWN_CAPABILITIES)
+        if unknown:
+            self._raise(400, "invalid_register_code_grant", "包含未知的账号能力", {"capabilities": unknown})
+        forbidden = sorted(capabilities & INVITE_FORBIDDEN_CAPABILITIES)
+        if forbidden:
+            self._raise(
+                400, "invalid_register_code_grant", "邀请码不能授予邀请码/用户管理能力", {"capabilities": forbidden},
+            )
+        aliases: set[str] = set()
+        for value in raw_bots:
+            alias = self._normalize_grant_alias(value)
+            if not alias:
+                self._raise(400, "invalid_register_code_grant", "Bot 别名无效", {"aliases": [str(value)]})
+            aliases.add(alias)
+        return {"capabilities": sorted(capabilities), "allowed_bots": sorted(aliases)}
+
+    def _normalize_grant_alias(self, value: Any) -> str:
+        alias = value.strip().lower() if isinstance(value, str) else ""
+        return alias if _GRANT_BOT_ALIAS_RE.match(alias) else ""
+
+    def _register_code_grant(self, item: dict[str, Any]) -> dict[str, list[str]] | None:
+        """Stored grant, re-sanitized so a hand-edited file cannot widen it."""
+        grant = item.get("grant")
+        if not isinstance(grant, dict):
+            return None
+        raw_capabilities = grant.get("capabilities")
+        raw_bots = grant.get("allowed_bots")
+        capabilities = self._sanitize_capabilities(raw_capabilities if isinstance(raw_capabilities, list) else [])
+        aliases = {
+            alias
+            for value in (raw_bots if isinstance(raw_bots, list) else [])
+            if (alias := self._normalize_grant_alias(value))
+        }
+        return {
+            "capabilities": sorted(capabilities - INVITE_FORBIDDEN_CAPABILITIES),
+            "allowed_bots": sorted(aliases),
+        }
 
     def delete_register_code(self, code_id: str) -> None:
         resolved_id = str(code_id or "").strip()
@@ -873,6 +996,7 @@ class WebAuthStore:
             "created_at": str(item.get("created_at") or ""),
             "created_by": self._decrypt_text(str(item.get("created_by_enc") or "")),
             "last_used_at": last_used_at,
+            "grant": self._register_code_grant(item),
             "usage": [
                 {
                     "used_at": str(entry.get("used_at") or ""),
@@ -988,6 +1112,7 @@ __all__ = [
     "CAP_VIEW_PLUGINS",
     "CAP_WRITE_FILES",
     "GUEST_CAPABILITIES",
+    "INVITE_FORBIDDEN_CAPABILITIES",
     "LOCAL_ADMIN_CAPABILITIES",
     "MEMBER_CAPABILITIES",
     "ROLE_GUEST",

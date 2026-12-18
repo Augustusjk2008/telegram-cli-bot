@@ -1057,7 +1057,7 @@ export const SCENES = [
       await exact(page, "生成邀请码").waitFor();
     },
     hotspots: {
-      invites: (page) => [exact(page, "生成邀请码"), page.getByText("邀请码列表", { exact: true }), exact(page, "删除")],
+      invites: (page) => page.locator(".admin-island").filter({ has: exact(page, "生成邀请码") }),
     },
   },
   {

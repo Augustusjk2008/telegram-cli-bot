@@ -934,3 +934,44 @@ test("Cost 页面在 Usage 右侧，切换维度只在本地重算，粒度与�
   await waitFor(() => expect(updateConfig).toHaveBeenCalledWith({ provider: "claude", enabled: false }));
   expect(await screen.findByText("Claude 费用统计已关闭，历史记录仍可查询。")).toBeInTheDocument();
 });
+
+test("邀请码携带权限预设与可操作 Bot，未选 Bot 时提示，生成后给出注册链接", async () => {
+  const user = userEvent.setup();
+  const client = createAdminClient();
+  const bots = await new MockWebBotClient().listBots();
+  const create = vi.spyOn(client, "createRegisterCode");
+  render(<AdminCenterScreen client={client} onClose={() => undefined} initialBots={bots} />);
+
+  await screen.findByText("用户权限");
+  await user.click(screen.getByRole("tab", { name: "邀请" }));
+  expect(await screen.findByTestId("register-code-grant-invite-demo-legacy")).toHaveTextContent("只读（旧邀请码）");
+
+  // Defaults: 协作者 preset and the main Bot.
+  expect(screen.getByRole("button", { name: "协作者" })).toHaveAttribute("aria-pressed", "true");
+  const mainBot = screen.getByRole("checkbox", { name: "新邀请码可操作 Bot main" });
+  expect(mainBot).toBeChecked();
+  expect(screen.queryByRole("checkbox", { name: "新邀请码账号能力 邀请码/用户" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "开发者" }));
+  await user.click(mainBot);
+  expect(screen.getByText("未选择 Bot：注册后看不到任何内容")).toBeInTheDocument();
+  await user.click(screen.getByRole("checkbox", { name: "新邀请码可操作 Bot team2" }));
+  expect(screen.queryByText("未选择 Bot：注册后看不到任何内容")).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "生成邀请码" }));
+  expect(create).toHaveBeenCalledWith({
+    maxUses: 1,
+    grant: {
+      capabilities: [
+        "view_bots", "view_bot_status", "view_file_tree", "mutate_browse_state", "view_chat_history",
+        "view_chat_trace", "read_file_content", "view_plugins",
+        "chat_send", "inline_completion", "write_files", "terminal_exec", "debug_exec", "git_ops",
+        "create_workdir_directory", "run_plugins",
+      ],
+      allowedBots: ["team2"],
+    },
+  });
+  const { code } = await create.mock.results[0].value;
+  // Link composition is covered in invite-link.test.ts.
+  expect(await screen.findByTestId("register-code-invite-link")).toHaveTextContent(`?invite=${code}`);
+});

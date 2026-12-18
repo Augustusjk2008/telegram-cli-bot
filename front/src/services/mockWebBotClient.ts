@@ -203,6 +203,7 @@ import type {
   HistorySnapshotResult,
   PublicHostInfo,
   RegisterCodeCreateResult,
+  RegisterCodeGrant,
   RegisterCodeItem,
   SessionState,
   TerminalAction,
@@ -382,6 +383,16 @@ const MEMBER_CAPABILITIES: Capability[] = [
   "admin_ops",
 ];
 const SUPER_ADMIN_CAPABILITIES: Capability[] = [...MEMBER_CAPABILITIES, "inline_completion", "manage_register_codes"];
+const REGISTER_CODE_BASE_CAPABILITIES: Capability[] = [
+  "view_bots",
+  "view_bot_status",
+  "view_file_tree",
+  "mutate_browse_state",
+  "view_chat_history",
+  "view_chat_trace",
+  "read_file_content",
+  "view_plugins",
+];
 const GUEST_CAPABILITIES: Capability[] = [
   "view_bots",
   "view_bot_status",
@@ -1345,6 +1356,18 @@ function writeMockPersistentTerminalSnapshot(snapshot: PersistentTerminalSnapsho
     return;
   }
   localStorage.setItem(mockTerminalStorageKey(ownerId), JSON.stringify(snapshot));
+}
+
+function cloneRegisterCodeGrant(grant: RegisterCodeGrant): RegisterCodeGrant {
+  return { capabilities: [...grant.capabilities], allowedBots: [...grant.allowedBots] };
+}
+
+function cloneRegisterCodeItem(item: RegisterCodeItem): RegisterCodeItem {
+  return {
+    ...item,
+    usage: [...item.usage],
+    grant: item.grant ? cloneRegisterCodeGrant(item.grant) : null,
+  };
 }
 
 function resolveMemberCapabilities(username: string) {
@@ -3088,8 +3111,30 @@ export class MockWebBotClient implements WebBotClient {
       createdBy: "127.0.0.1",
       lastUsedAt: "2026-04-22T02:00:00Z",
       usage: [{ usedAt: "2026-04-22T02:00:00Z", usedBy: "alice" }],
+      grant: {
+        capabilities: [...REGISTER_CODE_BASE_CAPABILITIES, "chat_send"],
+        allowedBots: ["main"],
+      },
+    },
+    {
+      codeId: "invite-demo-legacy",
+      codePreview: "INV***000",
+      disabled: false,
+      maxUses: 1,
+      usedCount: 0,
+      remainingUses: 1,
+      createdAt: "2026-04-20T01:00:00Z",
+      createdBy: "127.0.0.1",
+      lastUsedAt: "",
+      usage: [],
+      grant: null,
     },
   ];
+  // Plaintext codes stay in the mock only so that register() can find the code's grant.
+  private registerCodePlaintext = new Map<string, string>([
+    ["invite-demo-1", "INV-001"],
+    ["invite-demo-legacy", "INV-000"],
+  ]);
   private scheduledTasks = seedMockScheduledTasks();
   private scheduledTaskSeq = 0;
   private announcements: AnnouncementItem[] = [];
@@ -3929,7 +3974,32 @@ export class MockWebBotClient implements WebBotClient {
       isLocalAdmin: input.username === "127.0.0.1",
     };
     this.ensureAdminUser(this.currentAccountId(), input.username);
+    const grant = this.findRegisterCodeGrant(input.registerCode);
+    const accountId = this.currentAccountId();
+    const user = this.adminUsers.get(accountId);
+    if (grant !== undefined && user) {
+      // Mirrors the host: a legacy code (no grant) yields the read-only base set and no Bot.
+      const capabilities = grant ? [...grant.capabilities] : [...REGISTER_CODE_BASE_CAPABILITIES];
+      this.session = { ...this.session, capabilities };
+      this.adminUsers.set(accountId, {
+        ...user,
+        capabilities: [...capabilities],
+        allowedBots: this.normalizeAllowedBots(grant ? grant.allowedBots : []),
+      });
+    }
     return { ...this.session };
+  }
+
+  /** `undefined` when no stored code matches, `null` for a legacy code without a grant. */
+  private findRegisterCodeGrant(code: string): RegisterCodeGrant | null | undefined {
+    const normalized = code.trim();
+    for (const [codeId, plaintext] of this.registerCodePlaintext) {
+      if (plaintext !== normalized) continue;
+      const item = this.registerCodes.find((entry) => entry.codeId === codeId);
+      if (!item) return undefined;
+      return item.grant ? cloneRegisterCodeGrant(item.grant) : null;
+    }
+    return undefined;
   }
 
   async loginGuest(): Promise<SessionState> {
@@ -4389,13 +4459,16 @@ export class MockWebBotClient implements WebBotClient {
   }
 
   async listRegisterCodes(): Promise<RegisterCodeItem[]> {
-    return this.registerCodes.map((item) => ({ ...item, usage: [...item.usage] }));
+    return this.registerCodes.map((item) => cloneRegisterCodeItem(item));
   }
 
-  async createRegisterCode(maxUses = 1): Promise<RegisterCodeCreateResult> {
+  async createRegisterCode(input: { maxUses: number; grant: RegisterCodeGrant }): Promise<RegisterCodeCreateResult> {
+    const maxUses = input.maxUses;
+    this.assertRegisterCodeGrant(input.grant);
+    const code = `INV-${String(this.registerCodes.length + 1).padStart(3, "0")}`;
     const created: RegisterCodeCreateResult = {
       codeId: `invite-${Date.now()}`,
-      code: `INV-${String(this.registerCodes.length + 1).padStart(3, "0")}`,
+      code,
       codePreview: `INV***${String(this.registerCodes.length + 1).padStart(3, "0")}`,
       disabled: false,
       maxUses,
@@ -4405,12 +4478,27 @@ export class MockWebBotClient implements WebBotClient {
       createdBy: "127.0.0.1",
       lastUsedAt: "",
       usage: [],
+      grant: cloneRegisterCodeGrant(input.grant),
     };
     this.registerCodes = [created, ...this.registerCodes];
-    return { ...created, usage: [] };
+    this.registerCodePlaintext.set(created.codeId, code);
+    return { ...cloneRegisterCodeItem(created), code };
   }
 
-  async updateRegisterCode(codeId: string, input: { maxUsesDelta?: number; disabled?: boolean }): Promise<RegisterCodeItem> {
+  private assertRegisterCodeGrant(grant: RegisterCodeGrant) {
+    if (grant.capabilities.includes("manage_register_codes")) {
+      throw new WebApiClientError("邀请码不能授予邀请码/用户管理能力", { status: 400, code: "invalid_register_code_grant" });
+    }
+    const unknown = grant.allowedBots.filter((alias) => !this.bots.has(alias));
+    if (unknown.length) {
+      throw new WebApiClientError(`未知 Bot: ${unknown.join(", ")}`, { status: 400, code: "unknown_bot_alias" });
+    }
+  }
+
+  async updateRegisterCode(
+    codeId: string,
+    input: { maxUsesDelta?: number; disabled?: boolean; grant?: RegisterCodeGrant },
+  ): Promise<RegisterCodeItem> {
     const index = this.registerCodes.findIndex((item) => item.codeId === codeId);
     if (index < 0) {
       throw new WebApiClientError("邀请码不存在", { status: 404, code: "register_code_not_found" });
@@ -4426,12 +4514,17 @@ export class MockWebBotClient implements WebBotClient {
       remainingUses: nextMaxUses - current.usedCount,
       disabled: typeof input.disabled === "boolean" ? input.disabled : current.disabled,
     };
+    if (input.grant) {
+      this.assertRegisterCodeGrant(input.grant);
+      updated.grant = cloneRegisterCodeGrant(input.grant);
+    }
     this.registerCodes[index] = updated;
-    return { ...updated, usage: [...updated.usage] };
+    return cloneRegisterCodeItem(updated);
   }
 
   async deleteRegisterCode(codeId: string): Promise<void> {
     this.registerCodes = this.registerCodes.filter((item) => item.codeId !== codeId);
+    this.registerCodePlaintext.delete(codeId);
   }
 
   async listAdminUsers(): Promise<AdminUser[]> {

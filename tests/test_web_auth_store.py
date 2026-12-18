@@ -199,3 +199,74 @@ def test_permission_store_tracks_bot_owners_and_quota(tmp_path: Path):
     with pytest.raises(ValueError, match=f"最多只能创建 {BotPermissionStore.MEMBER_BOT_LIMIT} 个 Bot"):
         store.assert_can_create_bot("member_1", is_local_admin=False)
     store.assert_can_create_bot("local-admin", is_local_admin=True)
+
+
+def _store(tmp_path: Path) -> WebAuthStore:
+    return WebAuthStore(
+        users_path=tmp_path / ".web_users.json",
+        register_codes_path=tmp_path / ".web_register_codes.json",
+    )
+
+
+def test_register_applies_invite_grant_and_stores_bots_before_the_account(tmp_path: Path):
+    store = _store(tmp_path)
+    granted_caps = sorted({*MEMBER_CAPABILITIES, CAP_CHAT_SEND})
+    created = store.create_register_code(
+        created_by="root", max_uses=2, grant={"capabilities": granted_caps, "allowed_bots": ["Main", "worker"]},
+    )
+    assert created["grant"] == {"capabilities": granted_caps, "allowed_bots": ["main", "worker"]}
+
+    calls: list[tuple[str, list[str]]] = []
+
+    def failing_grant(account_id: str, aliases: list[str]) -> None:
+        raise OSError("disk full")
+
+    with pytest.raises(OSError, match="disk full"):
+        store.register_member("alice", "pw-123", created["code"], grant_bots=failing_grant)
+    assert store.list_members()["items"] == []
+    assert store.list_register_codes()["items"][0]["used_count"] == 0
+
+    session = store.register_member(
+        "alice", "pw-123", created["code"], grant_bots=lambda account_id, aliases: calls.append((account_id, aliases)),
+    )
+
+    assert calls == [(session.account.account_id, ["main", "worker"])]
+    assert set(session.capabilities) == set(granted_caps)
+    assert store.list_members()["items"][0]["capabilities"] == granted_caps
+    assert set(store.login_member("alice", "pw-123").capabilities) == set(granted_caps)
+
+
+def test_invite_grant_rejects_account_manager_and_unknown_capabilities(tmp_path: Path):
+    store = _store(tmp_path)
+    for capabilities in (["manage_register_codes"], ["no_such_capability"]):
+        with pytest.raises(AuthStoreError) as exc_info:
+            store.create_register_code(created_by="root", grant={"capabilities": capabilities, "allowed_bots": []})
+        assert exc_info.value.code == "invalid_register_code_grant"
+
+    # A hand-edited file cannot widen what an invite grants.
+    created = store.create_register_code(created_by="root", grant={"capabilities": [CAP_CHAT_SEND], "allowed_bots": []})
+    data = json.loads(store.register_codes_path.read_text(encoding="utf-8"))
+    data["items"][0]["grant"]["capabilities"] += ["manage_register_codes", "bogus"]
+    store.register_codes_path.write_text(json.dumps(data), encoding="utf-8")
+    session = store.register_member("bob", "pw-123", created["code"])
+    assert set(session.capabilities) == {CAP_CHAT_SEND}
+
+
+def test_invite_grant_follows_bot_rename_and_removal_and_can_be_edited(tmp_path: Path):
+    store = _store(tmp_path)
+    created = store.create_register_code(
+        created_by="root", grant={"capabilities": [CAP_CHAT_SEND], "allowed_bots": ["main", "worker", "team"]},
+    )
+    legacy = store.create_register_code(created_by="root")
+    assert legacy["grant"] is None
+
+    store.rename_register_code_bot("worker", "builder")
+    store.rename_register_code_bot("worker", "builder")
+    store.remove_register_code_bot("team")
+    assert store.get_register_code(created["code_id"])["grant"]["allowed_bots"] == ["builder", "main"]
+    assert store.get_register_code(legacy["code_id"])["grant"] is None
+
+    updated = store.update_register_code(
+        created["code_id"], grant={"capabilities": [CAP_TERMINAL_EXEC], "allowed_bots": []},
+    )
+    assert updated["grant"] == {"capabilities": [CAP_TERMINAL_EXEC], "allowed_bots": []}

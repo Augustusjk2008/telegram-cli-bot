@@ -80,7 +80,7 @@ flowchart LR
    .\start.bat
    ```
 
-4. Open the web address shown in the console, normally `http://127.0.0.1:8765`. Direct loopback access provides the local administrator identity, which can create registration codes in Admin Center. The login page uses a username and password; registration requires a code, and guest access is read-only.
+4. Open the web address shown in the console, normally `http://127.0.0.1:8765`. Direct loopback access provides the local administrator identity, which can create registration codes in Admin Center. The login page uses a username and password; registration requires a code, and guest access is read-only. Each code carries the capabilities and Bots its registrants receive, applied at registration without a separate grant, and the sign-up link shown after creating a code pre-fills it.
 
 For the conventional installer flow, download `orbit-safe-claw-windows-x64-installer-<version>.zip`, extract it, and run `install.bat`.
 
@@ -313,7 +313,7 @@ Ordinary WeChat groups, images, video, voice, files, cards, and message editing 
 
 ### Administration and Extensions
 
-- Admin Center manages user permissions, invite codes, announcements, updates, and runtime status.
+- Admin Center manages user permissions, invite codes, announcements, updates, and runtime status. Editing a code's permissions affects only later registrations. A code can never grant the invite/user management capability, and a non-admin holding that capability can only grant capabilities and Bots it holds itself and cannot edit the admin account or account roles.
 - Administrators publish notices to their own users from the Announcements tab in Admin Center. New deployments start with an empty list. The active TCB app data directory stores content and read state under `announcements/`. Project release notes are available in the Update Center.
 - The release ships eight preset themes: Steel Core, Apollo Plan, Mint Citrus, K-On, Cyberpunk, Deepseek, Mist Paper, and Ink Brass. Each preset defines its colors, material (corner shape, glass, light and shadow) and illustrations. Every account, including administrators, can only choose and apply these presets; editing, importing, deleting, and uploading theme resources are disabled. Signed-in accounts save their selected theme independently, while the login page keeps its preview choice in the current browser.
 - A theme `appearance` may include an `illustrations` object for workbench, chat, topbar, and management decoration. For example: `{"setId":"forest-grove","opacity":0.12,"surfaces":{"workbench":true,"chat":true,"topbar":true,"management":false}}`. `setId` uses the release package's built-in `none`, `forest-grove`, `tidal-grove`, `desert-dusk`, `alpine-fog`, `moonlit-garden`, `armor-core-hud`, `apollo-plan`, `mint-citrus`, `cyberpunk-2077`, `deepseek-big-fish`, or `k-on-light-music` resources, and opacity is limited to `0` through `0.25`.

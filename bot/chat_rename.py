@@ -18,11 +18,23 @@ class ChatRenamePending(RuntimeError):
 
 
 def rename_default_permissions(old_alias: str, new_alias: str) -> None:
-    from bot.runtime_paths import get_permissions_root
+    from bot.runtime_paths import (
+        get_auth_accounts_dir,
+        get_auth_register_codes_path,
+        get_auth_secret_path,
+        get_permissions_root,
+    )
+    from bot.web.auth_store import WebAuthStore
     from bot.web.permission_store import BotPermissionStore
 
     store = BotPermissionStore(get_permissions_root(), legacy_path=Path(__file__).resolve().parents[1] / ".web_permissions.json")
     store.rename_bot(old_alias, new_alias)
+    # Invite grants name Bots too; they must follow the rename.
+    WebAuthStore(
+        users_path=get_auth_accounts_dir(),
+        register_codes_path=get_auth_register_codes_path(),
+        secret_path=get_auth_secret_path(),
+    ).rename_register_code_bot(old_alias, new_alias)
 
 
 def has_legacy_collision(manager: MultiBotManager, profile: BotProfile, new_alias: str) -> bool:
