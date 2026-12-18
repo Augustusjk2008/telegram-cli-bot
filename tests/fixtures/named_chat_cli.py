@@ -17,6 +17,9 @@ def main():
         prompt = args[args.index("-p") + 1]
     else:
         prompt = sys.stdin.read().split("\n\nHost completion protocol:", 1)[0].strip()
+    # A Codex exec thread's first turn starts with the host's note on unanswerable questions.
+    if prompt.startswith("<tcb_codex_exec>"):
+        prompt = prompt.split("</tcb_codex_exec>", 1)[1].strip()
     # A cluster turn prefixes the host's delegation instructions.
     cluster_prompt = prompt.startswith("<tcb_cluster_mode>")
     if cluster_prompt:

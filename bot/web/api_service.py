@@ -5286,6 +5286,23 @@ def _apply_cluster_prompt(
     return prompt_text
 
 
+def _apply_codex_exec_prompt(session: UserSession, prompt_text: str) -> str:
+    """Tell a Codex exec thread that nobody can answer it during a turn.
+
+    Sent on the thread's first turn and again after a host restart, not on every turn,
+    so the end-of-turn native trace match still finds the user's own text.
+    """
+    if prompt_text.startswith("/") and len(prompt_text.split()) == 1:
+        return prompt_text  # runs a Codex subcommand, not a turn
+    with session._lock:
+        thread_id = str(session.codex_session_id or "").strip()
+        seen = session._codex_exec_prompt_thread
+        session._codex_exec_prompt_thread = thread_id
+    if seen is not None and thread_id and seen in {"", thread_id}:
+        return prompt_text
+    return render_prompt("codex_exec") + prompt_text
+
+
 def _current_native_session_id(session: UserSession, cli_type: str) -> str:
     normalized = normalize_cli_type(cli_type)
     if cli_data_provider(normalized) == "codex":
@@ -7139,6 +7156,8 @@ async def _stream_cli_chat(
             )
         if agent.id != "main" and not suppress_agent_prompt:
             prepared = _apply_agent_prompt_if_needed(prepared, agent, session, cli_type)
+        if cli_type == "codex":
+            prepared = _apply_codex_exec_prompt(session, prepared)
         if getattr(profile, "remote_workspace", None):
             from bot.remote_workspace.chat import remote_chat_prompt
             prepared = remote_chat_prompt(profile) + "\n" + prepared

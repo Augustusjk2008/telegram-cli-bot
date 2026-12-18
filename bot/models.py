@@ -565,6 +565,7 @@ class UserSession:
     message_count: int = 0
     agent_prompt_hash_seen: Optional[str] = None
     _cluster_prompt_state: Optional[tuple[str, str, str]] = field(default=None, repr=False, compare=False)
+    _codex_exec_prompt_thread: Optional[str] = field(default=None, repr=False, compare=False)
     local_history_backend: str = "local_v1"
     session_epoch: int = 0
     active_conversation_id: Optional[str] = None

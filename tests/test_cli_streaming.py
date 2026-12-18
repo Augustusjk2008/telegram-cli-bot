@@ -2086,7 +2086,7 @@ async def test_stream_cli_chat_continue_button_skips_only_input_translation(
         return _UsageCapture()
 
     def build_command(**kwargs):
-        prompts.append(str(kwargs["user_text"]))
+        prompts.append(str(kwargs["user_text"]).split("</tcb_codex_exec>\n")[-1])
         return ["codex"], False
 
     monkeypatch.setattr(
