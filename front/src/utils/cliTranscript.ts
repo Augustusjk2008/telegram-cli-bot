@@ -115,7 +115,7 @@ export function traceEventFingerprint(trace: ChatTraceEvent) {
 }
 
 export function traceEventsEquivalent(left: ChatTraceEvent, right: ChatTraceEvent) {
-  return traceEventFingerprint(left) === traceEventFingerprint(right);
+  return left === right || traceEventFingerprint(left) === traceEventFingerprint(right);
 }
 
 function traceCallKey(trace: ChatTraceEvent) {
@@ -334,6 +334,158 @@ export function mergeChatTraceEvents(
   return merged.length > 0 ? merged : undefined;
 }
 
+type TraceKeyIndex = {
+  stable: Map<string, number>;
+  call: Map<string, number>;
+  fallback: Map<string, number>;
+  toolCallCount: number;
+  processCount: number;
+};
+
+export type TraceSummaryCounts = {
+  traceCount: number;
+  toolCallCount: number;
+  processCount: number;
+};
+
+/**
+ * Lookup maps for a trace array whose events have no key in common, which is the form
+ * `mergeChatTraceEvents` produces. `null` marks a trace with shared keys: callers fall back
+ * to the full merge for it. An index moves to the array that `appendChatTraceEvent` returns.
+ */
+const traceKeyIndexes = new WeakMap<readonly ChatTraceEvent[], TraceKeyIndex | null>();
+
+function traceEventKeys(event: ChatTraceEvent) {
+  return {
+    stable: traceStableKey(event),
+    call: traceCallKey(event),
+    fallback: traceFallbackKey(event),
+  };
+}
+
+function countsAsToolCall(event: ChatTraceEvent) {
+  return event.kind === "tool_call" ? 1 : 0;
+}
+
+function countsAsProcess(event: ChatTraceEvent) {
+  return event.kind !== "tool_call" && event.kind !== "tool_result" ? 1 : 0;
+}
+
+/** Adds the keys of one event; false when another event already holds one of them. */
+function addTraceKeys(index: TraceKeyIndex, event: ChatTraceEvent, position: number) {
+  const keys = traceEventKeys(event);
+  for (const [map, key] of [[index.stable, keys.stable], [index.call, keys.call], [index.fallback, keys.fallback]] as const) {
+    if (!key) {
+      continue;
+    }
+    const existing = map.get(key);
+    if (typeof existing === "number" && existing !== position) {
+      return false;
+    }
+    map.set(key, position);
+  }
+  return true;
+}
+
+function removeTraceKeys(index: TraceKeyIndex, event: ChatTraceEvent, position: number) {
+  const keys = traceEventKeys(event);
+  for (const [map, key] of [[index.stable, keys.stable], [index.call, keys.call], [index.fallback, keys.fallback]] as const) {
+    if (key && map.get(key) === position) {
+      map.delete(key);
+    }
+  }
+}
+
+function buildTraceKeyIndex(trace: readonly ChatTraceEvent[]): TraceKeyIndex | null {
+  const index: TraceKeyIndex = {
+    stable: new Map(),
+    call: new Map(),
+    fallback: new Map(),
+    toolCallCount: 0,
+    processCount: 0,
+  };
+  for (let position = 0; position < trace.length; position += 1) {
+    const event = trace[position];
+    if (!addTraceKeys(index, event, position)) {
+      return null;
+    }
+    index.toolCallCount += countsAsToolCall(event);
+    index.processCount += countsAsProcess(event);
+  }
+  return index;
+}
+
+function traceKeyIndexFor(trace: readonly ChatTraceEvent[]) {
+  let index = traceKeyIndexes.get(trace);
+  if (index === undefined) {
+    index = buildTraceKeyIndex(trace);
+    traceKeyIndexes.set(trace, index);
+  }
+  return index;
+}
+
+/** Counts of a trace already in merged form, read from its index; `null` when it still needs a merge. */
+export function summarizeIndexedTrace(trace: readonly ChatTraceEvent[]): TraceSummaryCounts | null {
+  const index = traceKeyIndexFor(trace);
+  return index
+    ? { traceCount: trace.length, toolCallCount: index.toolCallCount, processCount: index.processCount }
+    : null;
+}
+
+export type AppendedTraceEvent = {
+  trace: ChatTraceEvent[];
+  /** Position of the added or merged event. */
+  index: number;
+  event: ChatTraceEvent;
+  /** False when the event repeated what the trace already held; `trace` is then the input array. */
+  changed: boolean;
+};
+
+/**
+ * Adds one event the way `mergeChatTraceEvents([trace, [event]])` does, without merging the
+ * whole trace again: the key maps of the input array are reused, so the cost does not grow with
+ * the length of the trace. Unchanged events keep their identity. Returns `null` when the trace
+ * holds events with a shared key; the caller then uses the full merge.
+ */
+export function appendChatTraceEvent(
+  trace: readonly ChatTraceEvent[] | undefined,
+  event: ChatTraceEvent,
+): AppendedTraceEvent | null {
+  const base = trace || [];
+  const index = traceKeyIndexFor(base);
+  if (!index) {
+    return null;
+  }
+  const keys = traceEventKeys(event);
+  const existing = (keys.call ? index.call.get(keys.call) : undefined)
+    ?? (keys.stable ? index.stable.get(keys.stable) : undefined)
+    ?? (keys.fallback ? index.fallback.get(keys.fallback) : undefined);
+  if (typeof existing !== "number") {
+    const next = base.slice();
+    next.push(event);
+    traceKeyIndexes.delete(base);
+    addTraceKeys(index, event, next.length - 1);
+    index.toolCallCount += countsAsToolCall(event);
+    index.processCount += countsAsProcess(event);
+    traceKeyIndexes.set(next, index);
+    return { trace: next, index: next.length - 1, event, changed: true };
+  }
+  const current = base[existing];
+  const merged = mergeTraceEvent(current, event);
+  if (traceEventsEquivalent(current, merged)) {
+    return { trace: base as ChatTraceEvent[], index: existing, event: current, changed: false };
+  }
+  const next = base.slice();
+  next[existing] = merged;
+  traceKeyIndexes.delete(base);
+  removeTraceKeys(index, current, existing);
+  index.toolCallCount += countsAsToolCall(merged) - countsAsToolCall(current);
+  index.processCount += countsAsProcess(merged) - countsAsProcess(current);
+  // A merged event whose new key belongs to another event leaves the trace for the full merge.
+  traceKeyIndexes.set(next, addTraceKeys(index, merged, existing) ? index : null);
+  return { trace: next, index: existing, event: merged, changed: true };
+}
+
 /** Body text shown when a collapsible entry (tool call, tool result, or reasoning) is expanded. */
 export function traceEntryBody(trace: ChatTraceEvent) {
   if (trace.kind === "reasoning") {
@@ -423,9 +575,16 @@ function endlessEventToEntry(event: ChatEndlessEvent): CliTranscriptEntry {
   };
 }
 
+const entryTimeCache = new WeakMap<CliTranscriptEntry, number | undefined>();
+
 function transcriptEntryTime(entry: CliTranscriptEntry) {
+  if (entryTimeCache.has(entry)) {
+    return entryTimeCache.get(entry);
+  }
   const value = Date.parse(String(entry.createdAt || ""));
-  return Number.isNaN(value) ? undefined : value;
+  const time = Number.isNaN(value) ? undefined : value;
+  entryTimeCache.set(entry, time);
+  return time;
 }
 
 function sortTranscriptEntries(entries: CliTranscriptEntry[]) {
@@ -437,6 +596,19 @@ function sortTranscriptEntries(entries: CliTranscriptEntry[]) {
   if (!indexed.some((item) => typeof item.time === "number")) {
     return entries;
   }
+  // Streamed events arrive in time order; skip the sort when nothing would move.
+  let sorted = true;
+  for (let index = 1; index < indexed.length; index += 1) {
+    const previous = indexed[index - 1];
+    const current = indexed[index];
+    if ((previous.time ?? previous.entry.seq) > (current.time ?? current.entry.seq)) {
+      sorted = false;
+      break;
+    }
+  }
+  if (sorted) {
+    return entries;
+  }
   return indexed
     .sort((left, right) => {
       const leftOrder = left.time ?? left.entry.seq;
@@ -446,11 +618,44 @@ function sortTranscriptEntries(entries: CliTranscriptEntry[]) {
     .map((item) => item.entry);
 }
 
+// Entries are cached per event object, so an unchanged event keeps the same entry and the
+// memoised transcript rows that receive it do not render again while a turn streams.
+const traceEntryCache = new WeakMap<ChatTraceEvent, { index: number; entry: CliTranscriptEntry }>();
+const endlessEntryCache = new WeakMap<ChatEndlessEvent, CliTranscriptEntry>();
+
+function cachedTraceEntry(event: ChatTraceEvent, index: number) {
+  const cached = traceEntryCache.get(event);
+  if (cached && cached.index === index) {
+    return cached.entry;
+  }
+  const entry = traceToEntry(event, index, index + 1);
+  traceEntryCache.set(event, { index, entry });
+  return entry;
+}
+
+function cachedEndlessEntry(event: ChatEndlessEvent) {
+  let entry = endlessEntryCache.get(event);
+  if (!entry) {
+    entry = endlessEventToEntry(event);
+    endlessEntryCache.set(event, entry);
+  }
+  return entry;
+}
+
 export function buildCliTranscriptEntries(input: {
   trace?: ChatTraceEvent[];
   endlessEvents?: ChatEndlessEvent[];
 }): CliTranscriptEntry[] {
-  const trace = mergeChatTraceEvents([input.trace]) || [];
-  const processEntries = trace.map((event, index) => traceToEntry(event, index, index + 1));
-  return sortTranscriptEntries([...processEntries, ...(input.endlessEvents || []).map(endlessEventToEntry)]);
+  // A trace without duplicate keys is already in merged form; merging it again would only copy it.
+  const trace = input.trace && traceKeyIndexFor(input.trace)
+    ? input.trace
+    : mergeChatTraceEvents([input.trace]) || [];
+  const entries: CliTranscriptEntry[] = [];
+  for (let index = 0; index < trace.length; index += 1) {
+    entries.push(cachedTraceEntry(trace[index], index));
+  }
+  for (const event of input.endlessEvents || []) {
+    entries.push(cachedEndlessEntry(event));
+  }
+  return sortTranscriptEntries(entries);
 }

@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatFinalAnswerActions } from "../components/ChatFinalAnswerActions";
 import { ChatReadAloudButton, ReadAloudContext } from "../components/ChatReadAloudButton";
 import { CliTranscript } from "../components/CliTranscript";
 import { stopReadAloud } from "../services/browserReadAloud";
-import { readAloudText, splitReadAloudText } from "../utils/readAloudText";
+import { loadReadAloudText, splitReadAloudText, type ReadAloudTextExtractor } from "../utils/readAloudText";
 
 class Utterance {
   lang = "";
@@ -17,6 +17,12 @@ class Utterance {
 }
 
 let utterances: Utterance[];
+let readAloudText: ReadAloudTextExtractor;
+
+// Buttons render synchronously once the lazily loaded parser is available.
+beforeAll(async () => {
+  readAloudText = await loadReadAloudText();
+});
 let synth: {
   speak: ReturnType<typeof vi.fn>;
   cancel: ReturnType<typeof vi.fn>;
@@ -249,5 +255,18 @@ describe("browser read-aloud controls", () => {
     rerender(<CliTranscript entries={[]} resultText="输出中" state="streaming" />);
     expect(screen.queryByRole("button", { name: "朗读回答" })).not.toBeInTheDocument();
     expect(synth.cancel).toHaveBeenCalledOnce();
+  });
+});
+
+describe("lazy read-aloud parser", () => {
+  it("shows the button once the parser has loaded and keeps first paint free of it", async () => {
+    vi.resetModules();
+    const fresh = await import("../utils/readAloudText");
+    expect(fresh.loadedReadAloudText()).toBeNull();
+    const { ChatReadAloudButton: FreshButton } = await import("../components/ChatReadAloudButton");
+    render(<FreshButton text="An answer." />);
+    expect(screen.queryByRole("button", { name: "朗读回答" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "朗读回答" })).toBeEnabled();
+    expect(fresh.loadedReadAloudText()).not.toBeNull();
   });
 });

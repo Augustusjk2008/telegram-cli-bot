@@ -87,9 +87,11 @@
   box-shadow: var(--shadow-island), inset 0 1px 0 var(--rim-light), 0 0 calc(var(--glow-strength) * 28px) -6px color-mix(in srgb, var(--glow-color) calc(var(--glow-strength) * 60%), transparent);
 }
 
-/* An empty editor or idle terminal clears its glass and becomes a window onto the theme art. */
-.desktop-workbench-pane:has(.editor-empty-state),
-.desktop-workbench-pane:has([data-terminal-idle="true"]) {
+/* An empty editor or idle terminal clears its glass and becomes a window onto the theme art.
+   Only those two panes carry the class: as a `:has()` subject, the chat pane made the browser
+   re-check its whole subtree on every streamed insertion. */
+.desktop-workbench-pane--clears-when-idle:has(.editor-empty-state),
+.desktop-workbench-pane--clears-when-idle:has([data-terminal-idle="true"]) {
   background: color-mix(in srgb, var(--workbench-panel-bg) 18%, transparent);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { clsx } from "clsx";
 import { LoaderCircle, RotateCcw, Save, Sparkles } from "lucide-react";
-import { MockWebBotClient } from "../services/mockWebBotClient";
 import type {
   CliParamField,
   CliType,
@@ -33,7 +32,7 @@ const textareaClassName = clsx(
 
 type Props = {
   botAlias: string;
-  client?: WebBotClient;
+  client: WebBotClient;
   canManage?: boolean;
   disabledReason?: string;
   className?: string;
@@ -93,7 +92,7 @@ function toRequestValue(field: CliParamField, value: string | boolean) {
 
 export function GitCommitCliConfigPanel({
   botAlias,
-  client = new MockWebBotClient(),
+  client,
   canManage = true,
   disabledReason = "",
   className = "",

@@ -62,13 +62,39 @@ for (const key of entryImports) {
   }
 }
 
+// The Markdown stack (with KaTeX) loads with the first rendered message, never before first paint.
+const isMarkdownVendor = (value) => /markdown(?:-html)?-vendor/i.test(value || '');
+for (const key of entryImports) {
+  const item = manifest[key];
+  if (isMarkdownVendor(key) || isMarkdownVendor(item?.file) || isMarkdownVendor(item?.name)) {
+    failures.push(`Markdown vendor chunk 被首屏静态 preload：${item?.file || key}`);
+  }
+}
+
+// The mock client belongs to tests and mock builds (VITE_USE_MOCK=true) only.
+const MOCK_CLIENT_MARKERS = ['__ORBIT_MOCK_CHAT_SCRIPT__', 'web-mock-ui-themes'];
+if (process.env.VITE_USE_MOCK !== 'true') {
+  for (const key of entryImports) {
+    const file = manifest[key]?.file;
+    if (!file || !/\.m?js$/i.test(file)) continue;
+    const source = fs.readFileSync(path.resolve(dist, file), 'utf8');
+    const marker = MOCK_CLIENT_MARKERS.find((candidate) => source.includes(candidate));
+    if (marker) {
+      failures.push(`首屏 chunk ${file} 含 mock 客户端（${marker}）`);
+    }
+  }
+}
+
 const html = fs.readFileSync(path.resolve(dist, 'index.html'), 'utf8');
 if (/modulepreload[^>]+mermaid/i.test(html)) {
   failures.push('index.html 预加载了 Mermaid chunk');
+}
+if (/modulepreload[^>]+markdown(?:-html)?-vendor/i.test(html)) {
+  failures.push('index.html 预加载了 Markdown vendor chunk');
 }
 
 if (failures.length > 0) {
   throw new Error(`前端构建预算检查失败：\n- ${failures.join('\n- ')}`);
 }
 
-console.log(`构建预算通过：${entryChunks.length} 个 entry，${entries.length} 个 manifest chunk，Mermaid 保持懒加载。`);
+console.log(`构建预算通过：${entryChunks.length} 个 entry，${entries.length} 个 manifest chunk，Mermaid 与 Markdown 保持懒加载，首屏不含 mock 客户端。`);

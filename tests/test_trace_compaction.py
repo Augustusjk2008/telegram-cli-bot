@@ -299,7 +299,7 @@ def test_ready_preview_and_missing_stats_read_no_bodies_and_detail_reads_one(tmp
         assert {k: counts[k] for k in ("trace_count", "tool_call_count", "process_count")} == {
             k: full[k] for k in ("trace_count", "tool_call_count", "process_count")
         }
-        patch.setattr("bot.web.chat_history_service.resolve_native_trace_for_turn",
+        patch.setattr("bot.web.chat_history_service.resolve_native_trace_for_current_turn",
                       lambda *args, **kwargs: {"trace_count": 1, "tool_call_count": 0})
         assert not ChatHistoryService(store).reconcile_turn_trace(
             handle, profile=BotProfile(alias="main", cli_type="claude", working_dir=str(tmp_path)),

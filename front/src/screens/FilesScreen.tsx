@@ -8,7 +8,6 @@ import { FileNameDialog } from "../components/FileNameDialog";
 import { SurfacePanel } from "../components/SurfacePanel";
 import { ToolbarButton } from "../components/ToolbarButton";
 import { TransferProgressBar } from "../components/TransferProgressBar";
-import { MockWebBotClient } from "../services/mockWebBotClient";
 import type {
   CodeLocation,
   CodeNavigationIntent,
@@ -35,7 +34,7 @@ type Props = {
   botAlias: string;
   /** Shown instead of the alias when the Bot has a display name. */
   botName?: string;
-  client?: WebBotClient;
+  client: WebBotClient;
   structureOnly?: boolean;
   canWriteFiles?: boolean;
   canBrowseExternalPaths?: boolean;
@@ -279,7 +278,7 @@ function TransferProgressPanel({
 export function FilesScreen({
   botAlias,
   botName,
-  client = new MockWebBotClient(),
+  client,
   structureOnly = false,
   canWriteFiles = true,
   canBrowseExternalPaths = false,

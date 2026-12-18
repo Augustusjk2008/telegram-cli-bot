@@ -6,7 +6,6 @@ import { clsx } from "clsx";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { ViewMode } from "../app/layoutMode";
-import { MockWebBotClient } from "../services/mockWebBotClient";
 import { RemoteSshMenu } from "../components/RemoteSshMenu";
 import type { ChatComposerHandle } from "../components/ChatComposer";
 import { getExternalSourceErrorMessage } from "../services/types";
@@ -128,7 +127,7 @@ type Props = {
   remoteWorkspace?: RemoteWorkspace;
   gitWorkspaceIdentity?: GitWorkspaceIdentity;
   reconnectRevision?: number;
-  client?: WebBotClient;
+  client: WebBotClient;
   structureOnly?: boolean;
   canWriteFiles?: boolean;
   canBrowseExternalPaths?: boolean;
@@ -173,7 +172,7 @@ type Props = {
 export function DesktopWorkbench({
   authToken = "",
   accountId,
-  client: suppliedClient,
+  client,
   botAlias,
   botName,
   remoteWorkspace,
@@ -213,7 +212,6 @@ export function DesktopWorkbench({
   onChatPaneVisibilityChange,
   onRemoteReconnect,
 }: Props) {
-  const client = useMemo(() => suppliedClient ?? new MockWebBotClient(), [suppliedClient]);
   const {
     paneState,
     toggleSidebar,
@@ -1730,7 +1728,7 @@ export function DesktopWorkbench({
               data-focused={focusedPane === "editor" ? "true" : "false"}
               inert={layoutEditing || undefined}
               className={clsx(
-                "desktop-workbench-pane orbit-island orbit-island--solid min-h-0 overflow-hidden",
+                "desktop-workbench-pane desktop-workbench-pane--clears-when-idle orbit-island orbit-island--solid min-h-0 overflow-hidden",
                 !showEditorPane && "hidden",
               )}
               style={{ gridColumn: editorPlacement.gridColumn, gridRow: editorPlacement.gridRow }}
@@ -1841,7 +1839,7 @@ export function DesktopWorkbench({
               data-focused={focusedPane === "terminal" ? "true" : "false"}
               inert={layoutEditing || undefined}
               className={clsx(
-                "desktop-workbench-pane orbit-island orbit-island--solid min-h-0 overflow-hidden",
+                "desktop-workbench-pane desktop-workbench-pane--clears-when-idle orbit-island orbit-island--solid min-h-0 overflow-hidden",
                 !showTerminalPane && "hidden",
               )}
               style={{ gridColumn: terminalPlacement.gridColumn, gridRow: terminalPlacement.gridRow }}

@@ -474,3 +474,36 @@ test("without unsafe CLI permission, create form disables bypass and submits fal
     bypassApprovalAndSandbox: false,
   })));
 });
+
+test("a stored session shows a splash instead of the login form and never asks for host details", async () => {
+  sessionStorage.setItem("web-session-token", "stored-token");
+  const hostInfo = vi.spyOn(MockWebBotClient.prototype, "getPublicHostInfo");
+  let finishRestore: () => void = () => undefined;
+  const originalRestore = MockWebBotClient.prototype.restoreSession;
+  vi.spyOn(MockWebBotClient.prototype, "restoreSession").mockImplementation(function (this: MockWebBotClient) {
+    return new Promise((resolve) => {
+      finishRestore = () => resolve(originalRestore.call(this));
+    });
+  });
+  render(<App />);
+
+  expect(screen.getByRole("status", { name: "正在恢复登录" })).toBeInTheDocument();
+  expect(screen.queryByLabelText("访问口令")).not.toBeInTheDocument();
+  await act(async () => finishRestore());
+
+  expect(await screen.findByRole("button", { name: "聊天" })).toBeInTheDocument();
+  expect(screen.queryByRole("status", { name: "正在恢复登录" })).not.toBeInTheDocument();
+  expect(hostInfo).not.toHaveBeenCalled();
+});
+
+test("a failed restore falls back to the login page, which reads host details once", async () => {
+  sessionStorage.setItem("web-session-token", "expired-token");
+  const hostInfo = vi.spyOn(MockWebBotClient.prototype, "getPublicHostInfo");
+  vi.spyOn(MockWebBotClient.prototype, "restoreSession").mockRejectedValue(new Error("expired"));
+  render(<App />);
+
+  expect(await screen.findByLabelText("访问口令")).toBeInTheDocument();
+  expect(screen.getByText("本地登录已失效，请重登")).toBeInTheDocument();
+  await waitFor(() => expect(hostInfo).toHaveBeenCalledTimes(1));
+  expect(sessionStorage.getItem("web-session-token")).toBeNull();
+});

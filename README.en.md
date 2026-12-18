@@ -418,6 +418,21 @@ python -m scripts.trace_body_compression check-legacy
 
 </details>
 
+Tool results often embed screenshots as base64 text. Each image (a canonical base64 run of at least 4,096 characters that decodes to PNG, JPEG, GIF or WebP) is stored once per workspace history database as raw bytes, and the record keeps an `orbit-trace-blob:v1:<sha256>` marker in its place; reads return the original text. After an upgrade the host moves the images of older records in background batches, and the freed space is reused by later history.
+
+<details>
+<summary>Inspect chat history databases, return free space to the disk, and write images back before a rollback</summary>
+
+```powershell
+python -m scripts.chat_store_maintenance status
+python -m scripts.chat_store_maintenance compact --vacuum
+python -m scripts.chat_store_maintenance restore-images
+```
+
+`status` lists each workspace database's file size, free pages and stored images. `compact` finishes the migrations the host runs in the background; with `--vacuum` it also rewrites each database file to return free pages to the disk, which needs free space of about twice the file size. `restore-images` writes the images back into the records; run it before switching to a program version without image storage, which otherwise shows the markers instead of the image data in expanded tool results. `--vacuum` and `restore-images` require the host to be stopped; every command accepts `--workspace` to process one workspace.
+
+</details>
+
 <details>
 <summary>Archive chat history from temporary pytest workspaces</summary>
 

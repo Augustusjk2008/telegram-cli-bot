@@ -89,6 +89,11 @@ function ThemeIllustrationLayerView({ surface, appearance, className, region = "
           data-theme-illustration-asset={layer.asset.assetId}
           src={resourceUrl(resource)}
           alt=""
+          // Decorative art must not compete with scripts and API calls, and hidden layers
+          // (narrow screens) never need it: lazy images inside display:none are not fetched.
+          loading="lazy"
+          decoding="async"
+          fetchPriority="low"
           draggable={false}
           style={positionStyle(layer, region)}
         />

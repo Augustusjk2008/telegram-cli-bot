@@ -174,6 +174,7 @@ from bot.sessions import (
 )
 from bot.utils import is_dangerous_command, split_command_argv
 from bot.web.chat_history_service import ChatHistoryService, StreamingPersistenceBuffer, restore_conversation_binding
+from bot.web.native_history_builder import native_transcript_signature
 from bot.web.chat_queue import (
     notify_bot_chat_slot_released,
     notify_chat_queue_read,
@@ -348,6 +349,7 @@ CLI_CONTEXT_USAGE_RESOLVE_TIMEOUT_SECONDS = 0.25
 CLI_STATUS_MIN_INTERVAL_SECONDS = 0.25
 CLI_LIVE_TRACE_MAX_EVENTS = 2000
 _CLI_CONTEXT_USAGE_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cli-context-usage")
+_NATIVE_TRACE_RECONCILE_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="native-trace-reconcile")
 @dataclass
 class CliAttemptState:
     """单次 CLI 尝试的会话状态。"""
@@ -1063,6 +1065,35 @@ def _cluster_mcp_target_status(profile: BotProfile, cli_type: str, *, active_cli
             "scope": "workspace",
         }
     cli_path = _cluster_cli_path(profile, cli_type)
+    return _cached_cluster_cli_probe(cli_type, cli_path)
+
+
+# `<cli> mcp get` takes 1-2 s per CLI and the Bot manager reads cluster status every time
+# it opens, so keep a result briefly. Setup preparation and config saves drop the cache.
+_CLUSTER_CLI_PROBE_TTL_SECONDS = 30.0
+_CLUSTER_CLI_PROBE_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+_CLUSTER_CLI_PROBE_LOCK = threading.Lock()
+
+
+def _invalidate_cluster_cli_probes() -> None:
+    with _CLUSTER_CLI_PROBE_LOCK:
+        _CLUSTER_CLI_PROBE_CACHE.clear()
+
+
+def _cached_cluster_cli_probe(cli_type: str, cli_path: str) -> dict[str, Any]:
+    key = (cli_type, str(cli_path or ""))
+    now = time.monotonic()
+    with _CLUSTER_CLI_PROBE_LOCK:
+        cached = _CLUSTER_CLI_PROBE_CACHE.get(key)
+        if cached is not None and now - cached[0] < _CLUSTER_CLI_PROBE_TTL_SECONDS:
+            return dict(cached[1])
+    result = _probe_cluster_cli_mcp(cli_type, cli_path)
+    with _CLUSTER_CLI_PROBE_LOCK:
+        _CLUSTER_CLI_PROBE_CACHE[key] = (time.monotonic(), dict(result))
+    return result
+
+
+def _probe_cluster_cli_mcp(cli_type: str, cli_path: str) -> dict[str, Any]:
     command = build_cli_verify_command(cli_type, cli_path)
     try:
         completed = subprocess.run(
@@ -1148,6 +1179,7 @@ def get_cluster_status(manager: MultiBotManager, alias: str) -> dict[str, Any]:
 
 
 def prepare_cluster_setup(manager: MultiBotManager, alias: str) -> dict[str, Any]:
+    _invalidate_cluster_cli_probes()
     profile = get_profile_or_raise(manager, alias)
     active_cli_type = _profile_cluster_active_cli_type(profile)
     launcher = prepare_cluster_mcp_launcher(
@@ -1331,7 +1363,9 @@ async def update_cluster_config(manager: MultiBotManager, alias: str, data: dict
                     logger.warning("清理 Antigravity MCP 配置失败 working_dir=%s", profile.working_dir, exc_info=True)
     except ValueError as exc:
         _raise(400, "invalid_cluster_config", str(exc))
-    return {"cluster": cluster, "status": get_cluster_status(manager, alias)}
+    _invalidate_cluster_cli_probes()
+    # The status check runs CLI subprocesses; keep them off the event loop.
+    return {"cluster": cluster, "status": await asyncio.to_thread(get_cluster_status, manager, alias)}
 
 
 def get_cluster_task_status(
@@ -6288,44 +6322,70 @@ async def _reconcile_native_trace_before_completion(
     if not normalized_session_id:
         return
 
-    attempts = max(1, int(poll_attempts))
-    for attempt_index in range(attempts):
-        if service.reconcile_turn_trace(
+    # Reading a native transcript takes seconds for large sessions; on the event loop it
+    # froze every stream and request of the host, so it runs on its own small pool.
+    attempts_used, recovered = await asyncio.get_running_loop().run_in_executor(
+        _NATIVE_TRACE_RECONCILE_EXECUTOR,
+        functools.partial(
+            _reconcile_native_trace_attempts,
+            service,
             turn_handle,
             profile=profile,
             session=session,
             user_text=user_text,
             assistant_text=assistant_text,
+            provider=provider,
             native_session_id=normalized_session_id,
-        ):
-            elapsed_ms = int(round((time.perf_counter() - started_at) * 1000))
-            diag_log_slow(
-                logger,
-                "trace_reconcile_slow",
-                elapsed_ms,
-                alias=session.bot_alias,
-                agent=session.agent_id,
-                provider=provider,
-                turn_id=getattr(turn_handle, "turn_id", ""),
-                attempts=attempt_index + 1,
-                recovered=True,
-            )
-            return
-        if attempt_index + 1 >= attempts:
-            elapsed_ms = int(round((time.perf_counter() - started_at) * 1000))
-            diag_log_slow(
-                logger,
-                "trace_reconcile_slow",
-                elapsed_ms,
-                alias=session.bot_alias,
-                agent=session.agent_id,
-                provider=provider,
-                turn_id=getattr(turn_handle, "turn_id", ""),
-                attempts=attempt_index + 1,
-                recovered=False,
-            )
-            return
-        await asyncio.sleep(poll_interval_seconds)
+            attempts=max(1, int(poll_attempts)),
+            poll_interval_seconds=poll_interval_seconds,
+        ),
+    )
+    elapsed_ms = int(round((time.perf_counter() - started_at) * 1000))
+    diag_log_slow(
+        logger,
+        "trace_reconcile_slow",
+        elapsed_ms,
+        alias=session.bot_alias,
+        agent=session.agent_id,
+        provider=provider,
+        turn_id=getattr(turn_handle, "turn_id", ""),
+        attempts=attempts_used,
+        recovered=recovered,
+    )
+
+
+def _reconcile_native_trace_attempts(
+    service: ChatHistoryService,
+    turn_handle,
+    *,
+    profile: BotProfile,
+    session: UserSession,
+    user_text: str,
+    assistant_text: str,
+    provider: str,
+    native_session_id: str,
+    attempts: int,
+    poll_interval_seconds: float,
+) -> tuple[int, bool]:
+    """Poll briefly for the CLI's final transcript writes; returns (attempts used, recovered)."""
+    last_signature = None
+    for attempt_index in range(attempts):
+        signature = native_transcript_signature(provider, native_session_id, cwd_hint=session.working_dir)
+        # An unchanged transcript would give the previous attempt's answer again.
+        if attempt_index == 0 or signature is None or signature != last_signature:
+            if service.reconcile_turn_trace(
+                turn_handle,
+                profile=profile,
+                session=session,
+                user_text=user_text,
+                assistant_text=assistant_text,
+                native_session_id=native_session_id,
+            ):
+                return attempt_index + 1, True
+            last_signature = signature
+        if attempt_index + 1 < attempts:
+            time.sleep(poll_interval_seconds)
+    return attempts, False
 
 
 def _resolve_completion_state(
@@ -7379,7 +7439,6 @@ async def _stream_cli_chat(
             last_context_usage: dict[str, Any] | None = None
             last_context_usage_session_id = ""
             last_context_usage_signature: tuple[tuple[str, str], ...] | None = None
-            last_context_usage_persisted_at = 0.0
             last_context_usage_resolved_session_id = ""
             claude_detector = None
             if done_session and done_session.enabled and done_session.sentinel:
@@ -7773,13 +7832,11 @@ async def _stream_cli_chat(
                         context_usage_signature = _context_usage_signature(status_context_usage)
                         last_context_usage = status_context_usage
                         last_context_usage_session_id = status_session_id
-                        if (
-                            context_usage_signature != last_context_usage_signature
-                            or loop.time() - last_context_usage_persisted_at >= 1.0
-                        ):
+                        # Persist only real changes: an unchanged reading rewrote the turn once a
+                        # second for the whole run, each time adding a history change row.
+                        if context_usage_signature != last_context_usage_signature:
                             await service.update_context_usage_async(turn_handle, status_context_usage)
                             last_context_usage_signature = context_usage_signature
-                            last_context_usage_persisted_at = loop.time()
                     status_signature = (
                         int(status_event.get("elapsed_seconds", 0)),
                         status_event.get("preview_text"),

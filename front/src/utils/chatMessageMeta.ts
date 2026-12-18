@@ -1,5 +1,11 @@
 import type { ChatEndlessEvent, ChatMessageMetaInfo, ChatTraceEvent } from "../services/types";
-import { isDuplicateFinalProcessTrace, mergeChatTraceEvents } from "./cliTranscript";
+import {
+  appendChatTraceEvent,
+  isDuplicateFinalProcessTrace,
+  mergeChatTraceEvents,
+  summarizeIndexedTrace,
+  type TraceSummaryCounts,
+} from "./cliTranscript";
 
 function pickTraceCount(incomingValue?: number, baseValue?: number, summaryValue?: number) {
   if (typeof incomingValue === "number" && Number.isFinite(incomingValue)) {
@@ -85,7 +91,54 @@ function mergeEndlessEvents(
   merged.forEach((event, index) => {
     event.sequence = index + 1;
   });
-  return merged.length > 0 ? merged : undefined;
+  if (merged.length === 0) {
+    return undefined;
+  }
+  // A single list that was already normalized keeps its identity, so memoised views stay valid.
+  const defined = sources.filter((source): source is ChatEndlessEvent[] => Boolean(source));
+  return defined.length === 1 && sameEndlessEvents(defined[0], merged) ? defined[0] : merged;
+}
+
+function sameEndlessEvents(left: ChatEndlessEvent[], right: ChatEndlessEvent[]) {
+  if (left.length !== right.length) {
+    return false;
+  }
+  return left.every((event, index) => {
+    const other = right[index] as Record<string, unknown>;
+    const record = event as Record<string, unknown>;
+    const keys = Object.keys(record).filter((key) => typeof record[key] !== "undefined");
+    const otherKeys = Object.keys(other).filter((key) => typeof other[key] !== "undefined");
+    return keys.length === otherKeys.length && keys.every((key) => record[key] === other[key]);
+  });
+}
+
+/**
+ * The merge for the common cases without re-merging the whole trace: one existing trace, or
+ * one streamed event added to it. Returns `null` when the full merge is needed.
+ */
+function mergeTraceIncrementally(
+  baseTrace: ChatTraceEvent[] | undefined,
+  incomingTrace: ChatTraceEvent[] | undefined,
+): { trace?: ChatTraceEvent[]; summary?: TraceSummaryCounts } | null {
+  const single = !incomingTrace || incomingTrace.length === 0
+    ? baseTrace
+    : !baseTrace || baseTrace.length === 0 ? incomingTrace : undefined;
+  if (single || (!baseTrace && !incomingTrace)) {
+    if (!single || single.length === 0) {
+      return {};
+    }
+    const summary = summarizeIndexedTrace(single);
+    return summary ? { trace: single, summary } : null;
+  }
+  if (!baseTrace || !incomingTrace || incomingTrace.length !== 1) {
+    return null;
+  }
+  const appended = appendChatTraceEvent(baseTrace, incomingTrace[0]);
+  if (!appended) {
+    return null;
+  }
+  const summary = summarizeIndexedTrace(appended.trace);
+  return summary ? { trace: appended.trace, summary } : null;
 }
 
 export type MergeMessageMetaOptions = {
@@ -133,19 +186,26 @@ export function mergeMessageMeta(
   options: MergeMessageMetaOptions = {},
 ): ChatMessageMetaInfo | undefined {
   const tracePresentation = incoming?.tracePresentation || base?.tracePresentation;
-  const trace = options.traceMode === "replace"
-    ? incoming?.trace || base?.trace || streamedTrace
-    : mergeChatTraceEvents(
-        [base?.trace, incoming?.trace, streamedTrace],
-        {
-          reconcileTraceSnapshots: options.reconcileTraceSnapshots,
-        },
-      );
+  const incremental = options.traceMode !== "replace" && !options.reconcileTraceSnapshots && !streamedTrace
+    ? mergeTraceIncrementally(base?.trace, incoming?.trace)
+    : null;
+  const trace = incremental
+    ? incremental.trace
+    : options.traceMode === "replace"
+      ? incoming?.trace || base?.trace || streamedTrace
+      : mergeChatTraceEvents(
+          [base?.trace, incoming?.trace, streamedTrace],
+          {
+            reconcileTraceSnapshots: options.reconcileTraceSnapshots,
+          },
+        );
   const hasIncomingTraceSummary = options.traceMode === "replace"
     && Boolean(incoming?.trace)
     && [incoming?.traceCount, incoming?.toolCallCount, incoming?.processCount]
       .every((value) => typeof value === "number" && Number.isFinite(value));
-  const traceSummary = trace && !hasIncomingTraceSummary ? summarizeTrace(trace) : undefined;
+  const traceSummary = incremental
+    ? incremental.summary
+    : trace && !hasIncomingTraceSummary ? summarizeTrace(trace) : undefined;
   const endlessEvents = mergeEndlessEvents([base?.endlessEvents, incoming?.endlessEvents]);
   const endlessContinueCount = pickEndlessContinueCount(
     incoming?.endlessContinueCount,

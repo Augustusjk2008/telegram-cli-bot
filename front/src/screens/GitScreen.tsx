@@ -36,7 +36,6 @@ import { GitRemotesPanel } from "../components/GitRemotesPanel";
 import { StateBadge } from "../components/StateBadge";
 import { TouchHint } from "../components/TouchHint";
 import { DynamicVirtualList } from "../components/virtual/DynamicVirtualList";
-import { MockWebBotClient } from "../services/mockWebBotClient";
 import { WebApiClientError } from "../services/types";
 import type {
   GitBranchList,
@@ -89,7 +88,7 @@ type Props = {
   botAlias: string;
   /** Shown instead of the alias when the Bot has a display name. */
   botName?: string;
-  client?: WebBotClient;
+  client: WebBotClient;
   embedded?: boolean;
   remote?: boolean;
   workspaceIdentity?: GitWorkspaceIdentity;
@@ -578,7 +577,7 @@ function GitCommitGraphLite({ nodes, selectedHash, disabled, onSelect }: GitComm
 export function GitScreen({
   botAlias,
   botName,
-  client = new MockWebBotClient(),
+  client,
   embedded = false,
   remote = false,
   workspaceIdentity,

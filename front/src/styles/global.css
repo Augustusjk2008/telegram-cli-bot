@@ -278,6 +278,20 @@ select:disabled {
   line-height: var(--chat-body-line-height);
 }
 
+/* A long CLI transcript is rendered in slices of 40 rows (CliTranscript). Slices out of view skip
+   style, layout and paint, so a growing live turn costs about the same per event; `auto` keeps the
+   last rendered height, so the scroll range does not jump. */
+.cli-transcript-chunk {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1200px;
+}
+
+/* Columns must be able to split a slice between them. */
+.chat-message-column-flow .cli-transcript-chunk {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+}
+
 /* Split view: the transcript is one strip folded into two screen-height columns, so the left
    column continues at the top of the right one (see ChatSplitColumns for the scrolling). */
 .chat-split-track {

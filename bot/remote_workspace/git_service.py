@@ -6,6 +6,7 @@ import posixpath
 import re
 import shlex
 import threading
+import time
 import weakref
 
 from bot.git_contract import build_git_capabilities
@@ -40,6 +41,18 @@ MUTATION_TIMEOUT = 120
 MAX_ARGUMENT_BYTES = 64 * 1024
 _LOCKS_GUARD = threading.Lock()
 _LOCKS: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
+# A successful `git --version` is reused per SSH session for this long; a
+# missing Git (exit 127) is never cached so installing Git takes effect at once.
+GIT_PROBE_REUSE_SECONDS = 60.0
+_PROBES_GUARD = threading.Lock()
+_GIT_PROBES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# Independent read-only commands of one view run on at most this many SSH
+# channels at once, leaving room under OpenSSH's default MaxSessions (10) for
+# SFTP, terminals and other concurrent page requests.
+MAX_PARALLEL_READS = 3
+_STATUS_ARGS = ["status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=no"]
+_UNTRACKED_ARGS = ["ls-files", "--others", "--exclude-standard", "-z"]
+_RECENT_COMMITS_ARGS = ["log", "-n8", "--date=iso", "-z", "--pretty=format:%H%x00%h%x00%an%x00%ad%x00%s%x00%B"]
 _GIT_OPTIONS = ["--no-pager", "--literal-pathspecs", "--no-optional-locks",
                 "-c", "core.quotepath=false", "-c", "core.fsmonitor=false",
                 "-c", "color.ui=false", "-c", "i18n.logOutputEncoding=UTF-8"]
@@ -106,11 +119,52 @@ class RemoteGitService:
     def _git(self, args: list[str], *, error: str = "remote_git_failed",
              allowed: tuple[int, ...] = (0,), truncated: bool = False,
              mutation: bool = False) -> dict:
-        result = self.connection.execute(
+        return self._checked(self._run(args, mutation=mutation), error=error, allowed=allowed, truncated=truncated)
+
+    def _run(self, args: list[str], *, mutation: bool = False) -> dict:
+        if mutation:
+            # Mutations revalidate the workspace root on every call, as before.
+            return self.connection.execute(
+                _command([*_GIT_OPTIONS, *args], self.platform), self.root,
+                timeout=MUTATION_TIMEOUT, max_output=MAX_COMMAND_OUTPUT,
+            )
+        return self.connection.execute(
             _command([*_GIT_OPTIONS, *args], self.platform), self.root,
-            timeout=MUTATION_TIMEOUT if mutation else READ_TIMEOUT,
-            max_output=MAX_COMMAND_OUTPUT,
+            timeout=READ_TIMEOUT, max_output=MAX_COMMAND_OUTPUT, reuse_validated_root=True,
         )
+
+    def _run_reads(self, commands: list[list[str]]) -> list[dict | BaseException]:
+        """Run independent read-only commands on separate SSH channels.
+
+        Each slot holds the command's result or the exception it raised. Callers
+        pass every slot through _checked in the order the commands used to run
+        one after another, so the reported error is the same one the sequential
+        code reported first.
+        """
+        outcomes: list[dict | BaseException | None] = [None] * len(commands)
+
+        def run(index: int) -> None:
+            try:
+                outcomes[index] = self._run(commands[index])
+            except BaseException as exc:  # handed back to the caller in order
+                outcomes[index] = exc
+
+        for start in range(0, len(commands), MAX_PARALLEL_READS):
+            batch = range(start, min(start + MAX_PARALLEL_READS, len(commands)))
+            threads = [threading.Thread(target=run, args=(index,), name="remote-git-read", daemon=True)
+                       for index in batch[1:]]
+            for thread in threads:
+                thread.start()
+            run(batch[0])
+            for thread in threads:
+                thread.join()
+        return outcomes  # type: ignore[return-value]
+
+    @staticmethod
+    def _checked(result: dict | BaseException, *, error: str = "remote_git_failed",
+                 allowed: tuple[int, ...] = (0,), truncated: bool = False) -> dict:
+        if isinstance(result, BaseException):
+            raise result
         if result["output_truncated"] and not truncated:
             code = "remote_git_status_truncated" if error == "git_status_failed" else "remote_git_output_truncated"
             raise RemoteWorkspaceError(413, code, "Remote Git output exceeded the limit; no partial status was used")
@@ -142,9 +196,24 @@ class RemoteGitService:
         # describe a broken or inaccessible repository and must remain errors.
         return message.lower().startswith("fatal: not a git repository (or any of the parent directories):")
 
-    def _repo_root(self) -> str | None:
+    def _git_installed(self) -> bool:
+        """Probe `git --version`, reusing a recent success on the same SSH session."""
+        generation = getattr(self.connection, "session_generation", None)
+        session_is_live = getattr(self.connection, "session_is_live", None)
+        with _PROBES_GUARD:
+            cached = _GIT_PROBES.get(self.connection)
+        if (cached is not None and cached[0] == generation and time.monotonic() < cached[1]
+                and (session_is_live is None or session_is_live())):
+            return True
         version = self._git(["--version"], allowed=(0, 127))
         if version["returncode"] == 127:
+            return False
+        with _PROBES_GUARD:
+            _GIT_PROBES[self.connection] = (generation, time.monotonic() + GIT_PROBE_REUSE_SECONDS)
+        return True
+
+    def _repo_root(self) -> str | None:
+        if not self._git_installed():
             raise RemoteWorkspaceError(
                 400, "remote_git_not_found",
                 "Git was not found in the SSH account's noninteractive PATH. Install Git on the remote machine "
@@ -257,10 +326,9 @@ class RemoteGitService:
         return original_paths
 
     def _status(self, *, include_original: bool = False) -> tuple[str, list[dict], bool]:
-        raw = self._git(["status", "--porcelain=v2", "--branch", "-z", "--no-renames",
-                         "--untracked-files=no"], error="git_status_failed")["stdout"]
-        untracked = self._git(["ls-files", "--others", "--exclude-standard", "-z"],
-                              error="git_status_failed")["stdout"]
+        raw_outcome, untracked_outcome = self._run_reads([_STATUS_ARGS, _UNTRACKED_ARGS])
+        raw = self._checked(raw_outcome, error="git_status_failed")["stdout"]
+        untracked = self._checked(untracked_outcome, error="git_status_failed")["stdout"]
         records = raw.split("\x00")
         if (not raw.endswith("\x00") or not any(record.startswith("# branch.oid ") for record in records)
                 or (untracked and not untracked.endswith("\x00"))):
@@ -474,24 +542,25 @@ class RemoteGitService:
             self._git(["clean", "-f", "--", *clean_paths],
                       error=error, mutation=True, truncated=True)
 
-    def _recent_commits(self, has_head: bool) -> list[dict]:
-        if not has_head:
-            return []
-        raw = self._git(["log", "-n8", "--date=iso", "-z",
-                         "--pretty=format:%H%x00%h%x00%an%x00%ad%x00%s%x00%B"])["stdout"]
+    @staticmethod
+    def _recent_commits(outcome: dict | BaseException) -> list[dict]:
+        raw = RemoteGitService._checked(outcome)["stdout"]
         fields = raw.split("\x00")
         return [dict(zip(("hash", "short_hash", "author_name", "authored_at", "subject", "message"),
                          fields[index:index + 6])) for index in range(0, len(fields) - 5, 6)]
 
-    def _stats(self, files: list[dict]) -> None:
-        if not any(not item["untracked"] for item in files):
-            return
+    @staticmethod
+    def _numstat_args(staged: bool) -> list[str]:
+        args = ["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"]
+        if staged:
+            args.append("--cached")
+        return args
+
+    @staticmethod
+    def _stats(files: list[dict], outcomes: list[dict | BaseException]) -> None:
         by_path = {item["path"]: item for item in files}
-        for staged in (False, True):
-            args = ["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"]
-            if staged:
-                args.append("--cached")
-            raw = self._git(args, error="git_status_failed")["stdout"]
+        for staged, outcome in zip((False, True), outcomes):
+            raw = RemoteGitService._checked(outcome, error="git_status_failed")["stdout"]
             for record in raw.split("\x00"):
                 fields = record.split("\t", 2)
                 if len(fields) != 3 or fields[2] not in by_path:
@@ -507,7 +576,15 @@ class RemoteGitService:
         branch, ahead, behind = _parse_status_header(header)
         total = len(files)
         files = files[:GIT_OVERVIEW_CHANGED_FILES_LIMIT]
-        self._stats(files)
+        # The same commands the sequential code ran, checked in the same order
+        # (numstat, numstat --cached, log), but on concurrent channels.
+        with_stats = any(not item["untracked"] for item in files)
+        commands = [*(self._numstat_args(staged) for staged in (False, True) if with_stats),
+                    *([_RECENT_COMMITS_ARGS] if has_head else [])]
+        outcomes = self._run_reads(commands)
+        if with_stats:
+            self._stats(files, outcomes[:2])
+        recent_commits = self._recent_commits(outcomes[-1]) if has_head else []
         return {
             "repo_found": True, "can_init": False, "working_dir": self.root,
             "repo_path": self.root, "repo_name": posixpath.basename(self.root.rstrip("/")),
@@ -516,7 +593,7 @@ class RemoteGitService:
             "changed_files_truncated": total > len(files), "changed_files_total_estimate": total,
             "status_truncated": False, "untracked_files_truncated": False,
             "count_lower_bound": total, "count_exact": True, "truncation_reason": "",
-            "recent_commits": self._recent_commits(has_head),
+            "recent_commits": recent_commits,
         }
 
     def _empty_overview(self) -> dict:
@@ -536,8 +613,7 @@ class RemoteGitService:
         return self._overview()
 
     def capabilities(self) -> dict:
-        result = self._git(["--version"], allowed=(0, 127))
-        if result["returncode"] == 127:
+        if not self._git_installed():
             return build_git_capabilities(available=False, reason="remote_git_not_found")
         payload = build_git_capabilities(
             available={
@@ -1054,20 +1130,23 @@ class RemoteGitService:
         except ValueError as exc:
             raise RemoteWorkspaceError(400, getattr(exc, "code", "invalid_cursor"), str(exc)) from exc
         self._require_repo()
-        commits_raw = self._git([
-            "log", "--topo-order", f"--skip={offset}", f"-n{normalized_limit + 1}",
-            "--date=iso-strict",
-            "--format=%H%x1f%P%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%B%x00",
-            "--all" if normalized_scope == "all" else "HEAD",
-        ], error="git_graph_failed")["stdout"]
-        commits = self._parse_graph_commits(commits_raw)
-        refs_raw = self._git([
-            "for-each-ref",
-            "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(objecttype)%00%(*objecttype)%00%(HEAD)%00",
-            "refs/heads", "refs/remotes", "refs/tags",
-        ], error="git_graph_failed")["stdout"]
-        refs_by_commit = self._parse_graph_refs(refs_raw)
-        head_result = self._git(["rev-parse", "--verify", "HEAD^{commit}"], allowed=(0, 128), error="git_graph_failed")
+        commits_outcome, refs_outcome, head_outcome = self._run_reads([
+            [
+                "log", "--topo-order", f"--skip={offset}", f"-n{normalized_limit + 1}",
+                "--date=iso-strict",
+                "--format=%H%x1f%P%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%B%x00",
+                "--all" if normalized_scope == "all" else "HEAD",
+            ],
+            [
+                "for-each-ref",
+                "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(objecttype)%00%(*objecttype)%00%(HEAD)%00",
+                "refs/heads", "refs/remotes", "refs/tags",
+            ],
+            ["rev-parse", "--verify", "HEAD^{commit}"],
+        ])
+        commits = self._parse_graph_commits(self._checked(commits_outcome, error="git_graph_failed")["stdout"])
+        refs_by_commit = self._parse_graph_refs(self._checked(refs_outcome, error="git_graph_failed")["stdout"])
+        head_result = self._checked(head_outcome, allowed=(0, 128), error="git_graph_failed")
         head_hash = head_result["stdout"].strip() if head_result["returncode"] == 0 else ""
         if head_hash:
             refs_by_commit.setdefault(head_hash, []).append({"name": "HEAD", "kind": "head", "current": True})

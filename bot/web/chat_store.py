@@ -3,10 +3,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
+import queue
 import re
 import sqlite3
 import time
 import uuid
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
@@ -39,6 +42,19 @@ _PREPARED_STORES: set[Path] = set()
 _SCHEMA_READY_STORES: set[Path] = set()
 _MIGRATION_MARKER_LOCK = threading.RLock()
 _MIGRATION_MARKERS: set[str] = set()
+_HELD_CONNECTIONS_LOCK = Lock()
+_HELD_CONNECTIONS: OrderedDict[Path, tuple[sqlite3.Connection, tuple[int, int]]] = OrderedDict()
+_MAX_HELD_CONNECTIONS = 64
+_JOURNAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024
+_HISTORY_CHANGE_SLACK_ROWS = 1000
+_MAINTENANCE_START_DELAY_SECONDS = 10.0
+_MAINTENANCE_LOCK = Lock()
+_MAINTENANCE_SCHEDULED: set[Path] = set()
+_MAINTENANCE_QUEUE: "queue.SimpleQueue[Path]" = queue.SimpleQueue()
+_MAINTENANCE_THREAD: threading.Thread | None = None
+_MAINTENANCE_PAUSED = threading.Event()
+# Held while one maintenance step runs, so a pause can wait for the batch in flight.
+_MAINTENANCE_RUN_LOCK = threading.Lock()
 logger = logging.getLogger(__name__)
 
 
@@ -359,7 +375,310 @@ def _normalize_trace_events(
     return normalized
 
 
+def _configure_connection(conn: sqlite3.Connection) -> None:
+    conn.execute("PRAGMA foreign_keys=ON")
+    # WAL with NORMAL syncs at checkpoints instead of on every commit; a power loss can drop
+    # the last commits but never corrupts the database.
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute(f"PRAGMA journal_size_limit={_JOURNAL_SIZE_LIMIT_BYTES}")
+
+
+def _hold_store_open(db_path: Path) -> None:
+    """Keep one idle connection per database for the life of the process.
+
+    Each store call opens and closes its own connection. When the last connection to a
+    WAL database closes, SQLite checkpoints, syncs and deletes the WAL, which made every
+    write cost about five syncs. The idle connection holds no transaction, so it never
+    blocks writers or checkpoints.
+    """
+    try:
+        stat_result = os.stat(db_path)
+    except OSError:
+        return
+    identity = (stat_result.st_dev, stat_result.st_ino)
+    stale: list[sqlite3.Connection] = []
+    with _HELD_CONNECTIONS_LOCK:
+        held = _HELD_CONNECTIONS.get(db_path)
+        if held is not None and held[1] == identity:
+            _HELD_CONNECTIONS.move_to_end(db_path)
+            return
+        if held is not None:
+            # The file was replaced; holding the old one would keep its space allocated.
+            stale.append(_HELD_CONNECTIONS.pop(db_path)[0])
+        try:
+            conn = sqlite3.connect(db_path, check_same_thread=False)
+            # Reading once opens the WAL index; the connection then keeps the WAL in use.
+            conn.execute("PRAGMA schema_version").fetchone()
+        except sqlite3.Error as exc:
+            logger.warning("Could not keep chat store %s open: %s", db_path, exc)
+        else:
+            _HELD_CONNECTIONS[db_path] = (conn, identity)
+            while len(_HELD_CONNECTIONS) > _MAX_HELD_CONNECTIONS:
+                stale.append(_HELD_CONNECTIONS.popitem(last=False)[1][0])
+    _close_quietly(stale)
+
+
+def _close_quietly(connections: Iterable[sqlite3.Connection]) -> None:
+    for conn in connections:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+
+
+def close_chat_store_connections() -> None:
+    """Close the idle connections that keep chat databases open (storage moves, tests)."""
+    with _HELD_CONNECTIONS_LOCK:
+        held = [conn for conn, _identity in _HELD_CONNECTIONS.values()]
+        _HELD_CONNECTIONS.clear()
+    _close_quietly(held)
+
+
+def _history_change_compaction_needed(conn: sqlite3.Connection) -> bool:
+    changes = int(conn.execute("SELECT COUNT(*) FROM history_changes").fetchone()[0] or 0)
+    messages = int(conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] or 0)
+    return changes > 2 * messages + _HISTORY_CHANGE_SLACK_ROWS
+
+
+def compact_history_changes(
+    db_path: Path | str,
+    *,
+    batch_size: int = 2000,
+    pause_seconds: float = 0.005,
+    force: bool = False,
+    should_stop: Callable[[], bool] | None = None,
+) -> int:
+    """Delete change rows that a later change of the same message supersedes.
+
+    Stores written before changes replaced older rows kept every status tick of a
+    streaming answer (millions of rows). Deletes run in short batches so streaming
+    writers in the same database only wait milliseconds. Rows created after the
+    snapshot of a conversation are never touched. `should_stop` is checked between
+    batches; a later call finishes the work.
+    """
+    removed = 0
+    with closing(sqlite3.connect(db_path, timeout=30.0)) as conn:
+        _configure_connection(conn)
+        if not force and not _history_change_compaction_needed(conn):
+            return 0
+        conversation_ids = [
+            str(row[0])
+            for row in conn.execute(
+                """
+                SELECT conversation_id FROM history_changes
+                GROUP BY conversation_id
+                HAVING COUNT(*) > COUNT(DISTINCT message_id)
+                """
+            )
+        ]
+        for conversation_id in conversation_ids:
+            if should_stop is not None and should_stop():
+                break
+            keep_ids = [
+                int(row[0])
+                for row in conn.execute(
+                    "SELECT MAX(id) FROM history_changes WHERE conversation_id = ? GROUP BY message_id",
+                    (conversation_id,),
+                )
+            ]
+            if not keep_ids:
+                continue
+            snapshot_max = max(keep_ids)
+            keep_json = json.dumps(keep_ids)
+            while True:
+                with conn:
+                    deleted = conn.execute(
+                        """
+                        DELETE FROM history_changes WHERE id IN (
+                            SELECT id FROM history_changes
+                            WHERE conversation_id = ? AND id <= ?
+                              AND id NOT IN (SELECT value FROM json_each(?))
+                            LIMIT ?
+                        )
+                        """,
+                        (conversation_id, snapshot_max, keep_json, batch_size),
+                    ).rowcount
+                removed += max(0, int(deleted or 0))
+                if not deleted or deleted < batch_size or (should_stop is not None and should_stop()):
+                    break
+                if pause_seconds > 0:
+                    time.sleep(pause_seconds)
+    return removed
+
+
+def _store_maintenance_enabled() -> bool:
+    return str(os.environ.get("TCB_CHAT_STORE_MAINTENANCE", "1")).strip().lower() not in {"0", "false", "no", "off"}
+
+
+def _schedule_store_maintenance(db_path: Path) -> None:
+    global _MAINTENANCE_THREAD
+    if not _store_maintenance_enabled() or _MAINTENANCE_PAUSED.is_set():
+        return
+    with _MAINTENANCE_LOCK:
+        if db_path in _MAINTENANCE_SCHEDULED:
+            return
+        _MAINTENANCE_SCHEDULED.add(db_path)
+        _MAINTENANCE_QUEUE.put(db_path)
+        if _MAINTENANCE_THREAD is None or not _MAINTENANCE_THREAD.is_alive():
+            _MAINTENANCE_THREAD = threading.Thread(
+                target=_run_store_maintenance, name="chat-store-maintenance", daemon=True,
+            )
+            _MAINTENANCE_THREAD.start()
+
+
+def pause_chat_store_maintenance(wait_seconds: float = 10.0) -> None:
+    """Stop background maintenance writes before storage is moved.
+
+    Waits for the batch in flight; the host restarts after a storage migration, which
+    schedules the remaining work again.
+    """
+    _MAINTENANCE_PAUSED.set()
+    if _MAINTENANCE_RUN_LOCK.acquire(timeout=max(0.0, wait_seconds)):
+        _MAINTENANCE_RUN_LOCK.release()
+
+
+def _maintenance_paused() -> bool:
+    return _MAINTENANCE_PAUSED.is_set()
+
+
+def _run_store_maintenance() -> None:
+    # Let startup traffic finish first; this is a one-time cleanup of older stores.
+    time.sleep(_MAINTENANCE_START_DELAY_SECONDS)
+    images_pending: list[Path] = []
+    while not _maintenance_paused():
+        try:
+            # Trimming change logs is quick and makes every later write cheaper, so every
+            # queued store is trimmed before the slower image migration continues.
+            db_path = _MAINTENANCE_QUEUE.get(block=not images_pending)
+        except queue.Empty:
+            db_path = None
+        with _MAINTENANCE_RUN_LOCK:
+            if _maintenance_paused():
+                return
+            if db_path is not None:
+                started_at = time.perf_counter()
+                try:
+                    if Path(db_path).is_file():
+                        removed = compact_history_changes(db_path, should_stop=_maintenance_paused)
+                        if removed:
+                            logger.info(
+                                "Compacted %s superseded history change rows in %s (%.1f s)",
+                                removed, db_path, time.perf_counter() - started_at,
+                            )
+                        images_pending.append(db_path)
+                except Exception as exc:
+                    logger.warning("Chat store maintenance failed for %s: %s", db_path, exc)
+                continue
+            db_path = images_pending[0]
+            started_at = time.perf_counter()
+            try:
+                result = externalize_trace_images(
+                    db_path,
+                    should_stop=lambda: _maintenance_paused() or not _MAINTENANCE_QUEUE.empty(),
+                ) if Path(db_path).is_file() else {"rows": 0, "bytes": 0, "done": True}
+            except Exception as exc:
+                logger.warning("Trace image storage migration failed for %s: %s", db_path, exc)
+                result = {"rows": 0, "bytes": 0, "done": True}
+            if result["rows"]:
+                logger.info(
+                    "Moved images of %s trace rows into shared storage in %s (%.1f MB, %.1f s)",
+                    result["rows"], db_path, result["bytes"] / 1e6, time.perf_counter() - started_at,
+                )
+            if result["done"]:
+                images_pending.pop(0)
+
+
+_MAINTENANCE_STATE_SQL = """
+CREATE TABLE IF NOT EXISTS chat_store_maintenance (key TEXT PRIMARY KEY, value TEXT NOT NULL)
+"""
+_TRACE_IMAGES_PROGRESS_KEY = "trace_images_rowid"
+
+
+def _maintenance_value(conn: sqlite3.Connection, key: str) -> str:
+    row = conn.execute("SELECT value FROM chat_store_maintenance WHERE key = ?", (key,)).fetchone()
+    return str(row[0]) if row is not None else ""
+
+
+def _set_maintenance_value(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO chat_store_maintenance (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
+
+
+def externalize_trace_images(
+    db_path: Path | str,
+    *,
+    max_rows: int = 16,
+    pause_seconds: float = 0.02,
+    should_stop: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
+    """Move images in rows written before image storage existed into `trace_blobs`.
+
+    Each batch reads and rewrites its rows in one short write transaction, so a
+    streaming writer never loses an update. Progress is kept in the database, so a
+    finished pass is never scanned again and a stopped one resumes where it ended.
+    `done` is False when `should_stop` ended the pass early.
+    """
+    rows = saved = 0
+    with closing(sqlite3.connect(db_path, timeout=30.0)) as conn:
+        conn.row_factory = sqlite3.Row
+        _configure_connection(conn)
+        tables = {str(row[0]) for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"trace_events", "trace_blobs", "trace_blob_refs"} <= tables:
+            return {"rows": 0, "bytes": 0, "done": True}
+        with conn:
+            conn.execute(_MAINTENANCE_STATE_SQL)
+            after = int(_maintenance_value(conn, _TRACE_IMAGES_PROGRESS_KEY) or 0)
+        while True:
+            with conn:
+                trace_previews.begin_write(conn)
+                last, changed, removed = trace_previews.externalize_stored_images(
+                    conn, after_rowid=after, max_rows=max_rows,
+                )
+                if last is None:
+                    break
+                _set_maintenance_value(conn, _TRACE_IMAGES_PROGRESS_KEY, str(last))
+            after = last
+            rows += changed
+            saved += removed
+            if should_stop is not None and should_stop():
+                return {"rows": rows, "bytes": saved, "done": False}
+            if pause_seconds > 0:
+                time.sleep(pause_seconds)
+    return {"rows": rows, "bytes": saved, "done": True}
+
+
+def inline_trace_images(db_path: Path | str, *, max_rows: int = 16) -> int:
+    """Write image data back into trace rows, for a program version without image storage."""
+    restored = 0
+    after = 0
+    with closing(sqlite3.connect(db_path, timeout=30.0)) as conn:
+        conn.row_factory = sqlite3.Row
+        _configure_connection(conn)
+        tables = {str(row[0]) for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "trace_blob_refs" not in tables:
+            return 0
+        while True:
+            with conn:
+                trace_previews.begin_write(conn)
+                last, changed = trace_previews.inline_stored_images(conn, after_rowid=after, max_rows=max_rows)
+                if last is None:
+                    if "chat_store_maintenance" in tables:
+                        # A later program with image storage scans every row again.
+                        conn.execute("DELETE FROM chat_store_maintenance WHERE key = ?", (_TRACE_IMAGES_PROGRESS_KEY,))
+                    break
+            after = last
+            restored += changed
+    return restored
+
+
 def clear_chat_store_prepare_cache() -> None:
+    close_chat_store_connections()
+    with _MAINTENANCE_LOCK:
+        _MAINTENANCE_SCHEDULED.clear()
+    _MAINTENANCE_PAUSED.clear()
     with _STORE_PREPARE_LOCK:
         _PREPARED_STORES.clear()
         _SCHEMA_READY_STORES.clear()
@@ -485,8 +804,9 @@ class ChatStore:
                 return None
             conn = sqlite3.connect(self.db_path)
             conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA foreign_keys=ON")
+            _configure_connection(conn)
             self._ensure_schema_once(conn)
+            _hold_store_open(self.db_path)
             return conn
         finally:
             elapsed_ms = int(round((time.perf_counter() - started_at) * 1000))
@@ -516,6 +836,7 @@ class ChatStore:
             self._fail_interrupted_translations(conn)
             conn.commit()
             _SCHEMA_READY_STORES.add(self.db_path)
+        _schedule_store_maintenance(self.db_path)
 
     def _table_columns(self, conn: sqlite3.Connection, table: str) -> set[str]:
         rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
@@ -618,6 +939,11 @@ class ChatStore:
 
             CREATE INDEX IF NOT EXISTS idx_messages_conversation
             ON messages(conversation_id);
+
+            -- Deleting a turn cascades to its messages; without this every deleted turn
+            -- scanned the whole messages table.
+            CREATE INDEX IF NOT EXISTS idx_messages_turn
+            ON messages(turn_id);
 
             CREATE TABLE IF NOT EXISTS history_changes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1037,14 +1363,15 @@ class ChatStore:
         for child in children:
             trace_rows = conn.execute(
                 """
-                SELECT kind, raw_type, title, tool_name, call_id, summary, payload_json, created_at
+                SELECT id, kind, raw_type, title, tool_name, call_id, summary, payload_json, created_at
                 FROM trace_events
                 WHERE turn_id = ?
                 ORDER BY ordinal ASC, created_at ASC, id ASC
                 """,
                 (str(child["id"]),),
-            )
+            ).fetchall()
             for trace_row in trace_rows:
+                copied_event_id = f"trace_{uuid.uuid4().hex}"
                 conn.execute(
                     """
                     INSERT INTO trace_events (
@@ -1053,7 +1380,7 @@ class ChatStore:
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        f"trace_{uuid.uuid4().hex}",
+                        copied_event_id,
                         str(root["id"]),
                         next_ordinal,
                         trace_row["kind"],
@@ -1066,6 +1393,7 @@ class ChatStore:
                         trace_row["created_at"],
                     ),
                 )
+                trace_previews.copy_image_refs(conn, str(trace_row["id"]), copied_event_id)
                 next_ordinal += 1
 
         child_message_ids = [
@@ -1190,8 +1518,14 @@ class ChatStore:
             return self.get_conversation_revision(conversation_id, conn=conn)
         current_revision = revision or self._next_conversation_revision(conn, conversation_id)
         timestamp = now or _utc_now()
+        placeholders = ", ".join("?" for _ in normalized_ids)
+        # A delta reply only uses each message's latest change, so a new change makes the
+        # older rows of that message dead weight; a streaming answer used to add one per second.
+        conn.execute(
+            f"DELETE FROM history_changes WHERE conversation_id = ? AND message_id IN ({placeholders})",
+            (conversation_id, *normalized_ids),
+        )
         if operation == "upsert":
-            placeholders = ", ".join("?" for _ in normalized_ids)
             conn.execute(
                 f"UPDATE messages SET updated_revision = ? WHERE id IN ({placeholders})",
                 (current_revision, *normalized_ids),
@@ -5664,7 +5998,7 @@ class ChatStore:
                         SELECT {trace_previews.BODY_COLUMNS} FROM trace_events
                         WHERE turn_id=? ORDER BY ordinal, created_at, id
                         """, (turn_id,))
-                    events = [trace_previews.full_event(event) for event in rows]
+                    events = [trace_previews.full_event(event, conn) for event in rows]
                     scores = None
                 trace = _prune_redundant_final_trace(_normalize_trace_events(events, scores), str(row["content"] or ""))
                 return {"message_id": message_id, **_trace_counts(trace), "trace": trace}

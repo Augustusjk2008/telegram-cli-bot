@@ -208,3 +208,39 @@ def test_antigravity_workspace_mcp_setup_keeps_user_edit_when_removing(tmp_path)
 
     assert removed["conflict"] is True
     assert json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"][CLUSTER_MCP_SERVER_NAME]["args"] == ["user-edited"]
+
+
+def test_cluster_cli_probe_is_cached_until_setup_is_prepared(monkeypatch, tmp_path):
+    import subprocess
+
+    from bot.models import BotProfile
+    from bot.web import api_service
+
+    profile = BotProfile(alias="main", working_dir=str(tmp_path), cli_type="claude", cli_path="claude")
+
+    class Manager:
+        main_profile = profile
+        managed_profiles = {}
+
+    calls: list[list[str]] = []
+
+    def fake_run(command, **_kwargs):
+        calls.append(list(command))
+        return subprocess.CompletedProcess(command, 0, stdout=f"{CLUSTER_MCP_SERVER_NAME}\n", stderr="")
+
+    monkeypatch.setattr(api_service.subprocess, "run", fake_run)
+    monkeypatch.setattr(api_service, "prepare_cluster_mcp_launcher", lambda **_kwargs: type(
+        "Launcher", (), {"launcher_path": tmp_path / "launcher.sh", "to_dict": lambda self: {}},
+    )())
+    api_service._invalidate_cluster_cli_probes()
+    try:
+        first = api_service._cluster_mcp_target_status(profile, "claude", active_cli_type="claude")
+        second = api_service._cluster_mcp_target_status(profile, "claude", active_cli_type="claude")
+        assert first == second == {"state": "installed", "message": "已安装"}
+        assert len(calls) == 1
+
+        api_service.prepare_cluster_setup(Manager(), "main")
+        api_service._cluster_mcp_target_status(profile, "claude", active_cli_type="claude")
+        assert len(calls) == 2
+    finally:
+        api_service._invalidate_cluster_cli_probes()

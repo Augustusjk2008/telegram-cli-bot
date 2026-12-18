@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 
 def _trace_event(kind: str, **extra: Any) -> dict[str, Any]:
@@ -784,31 +784,147 @@ def _consume_claude_line(
     return
 
 
+def _iter_transcript_lines(
+    transcript_path: Path,
+    start_offset: int,
+    end_offset: int | None = None,
+) -> Iterator[bytes]:
+    """Yield whole lines starting at or after `start_offset` and before `end_offset`."""
+    with transcript_path.open("rb") as handle:
+        position = 0
+        if start_offset > 0:
+            handle.seek(start_offset - 1)
+            position = start_offset
+            if handle.read(1) != b"\n":
+                position += len(handle.readline())
+        for raw_line in handle:
+            if end_offset is not None and position >= end_offset:
+                return
+            position += len(raw_line)
+            yield raw_line
+
+
+def iter_native_turn_start_offsets(
+    provider: str,
+    transcript_path: Path,
+    *,
+    chunk_size: int = 1 << 20,
+) -> Iterator[int]:
+    """Yield the byte offsets of lines that start a turn, newest first.
+
+    Reads the file backwards in chunks and decodes only lines that can start a turn, so
+    finding the last turn of a large transcript does not parse the rest of it.
+    """
+    with transcript_path.open("rb") as handle:
+        handle.seek(0, 2)
+        position = handle.tell()
+        carry = b""
+        while position > 0:
+            read_size = min(chunk_size, position)
+            position -= read_size
+            handle.seek(position)
+            lines = (handle.read(read_size) + carry).split(b"\n")
+            if position > 0:
+                # The first piece may continue in the previous chunk.
+                carry = lines[0]
+                line_offset = position + len(lines[0]) + 1
+                lines = lines[1:]
+            else:
+                carry = b""
+                line_offset = 0
+            starts: list[tuple[int, bytes]] = []
+            for line in lines:
+                starts.append((line_offset, line))
+                line_offset += len(line) + 1
+            for offset, line in reversed(starts):
+                stripped = line.strip()
+                if not stripped or not _may_start_native_turn(provider, stripped):
+                    continue
+                try:
+                    item = json.loads(stripped)
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    continue
+                if isinstance(item, dict) and _starts_native_turn(provider, item):
+                    yield offset
+
+
+def _may_start_native_turn(provider: str, raw_line: bytes) -> bool:
+    # Cheap byte checks before decoding: tail reads skip every line before the first boundary.
+    if provider == "codex":
+        return b'"turn_context"' in raw_line
+    return b'"user"' in raw_line and b'"tool_result"' not in raw_line
+
+
+def _starts_native_turn(provider: str, item: dict[str, Any]) -> bool:
+    item_type = str(item.get("type") or "").strip()
+    if provider == "codex":
+        return item_type == "turn_context"
+    if item_type != "user":
+        return False
+    user_text = _extract_claude_user_text(item)
+    # A skill injection is a turn boundary only without a preceding Skill call; never start on one.
+    return bool(user_text) and not _is_claude_skill_injection_text(user_text) and (
+        _classify_claude_user_text(item, _new_claude_parser_state()) == "real_user_text"
+    )
+
+
 def load_native_transcript(
     provider: str,
     transcript_path: Path,
     *,
     session_id: str,
     include_trace: bool = True,
+    start_offset: int = 0,
 ) -> list[dict[str, Any]]:
-    if not transcript_path.is_file():
-        return []
+    return list(iter_native_transcript_turns(
+        provider,
+        transcript_path,
+        session_id=session_id,
+        include_trace=include_trace,
+        start_offset=start_offset,
+    ))
 
-    turns: list[dict[str, Any]] = []
+
+def iter_native_transcript_turns(
+    provider: str,
+    transcript_path: Path,
+    *,
+    session_id: str,
+    include_trace: bool = True,
+    start_offset: int = 0,
+    end_offset: int | None = None,
+) -> Iterator[dict[str, Any]]:
+    """Yield the transcript's turns in order.
+
+    Lines are read one at a time, so memory holds one turn rather than the whole file.
+    With `start_offset`, parsing begins at the first turn boundary after that byte
+    offset; every turn from there on is the same as in a full read. `end_offset` stops
+    before the line at that offset (the next turn's first line).
+    """
+    if not transcript_path.is_file():
+        return
+
     current_turn: dict[str, Any] | None = None
     turn_index = 0
     claude_parser_state = _new_claude_parser_state() if provider == "claude" else None
+    waiting_for_boundary = start_offset > 0
 
-    for raw_line in transcript_path.read_text(encoding="utf-8").splitlines():
+    for raw_line in _iter_transcript_lines(transcript_path, start_offset, end_offset):
         stripped = raw_line.strip()
         if not stripped:
             continue
+        if waiting_for_boundary and not _may_start_native_turn(provider, stripped):
+            continue
         try:
             item = json.loads(stripped)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             continue
         if not isinstance(item, dict):
             continue
+        if waiting_for_boundary:
+            if not _starts_native_turn(provider, item):
+                continue
+            waiting_for_boundary = False
 
         timestamp = _extract_timestamp(item)
         item_type = str(item.get("type") or "").strip()
@@ -816,7 +932,7 @@ def load_native_transcript(
         if provider == "codex" and item_type == "turn_context":
             finalized = _finalize_turn(provider, session_id, turn_index, current_turn or {}, include_trace=include_trace)
             if finalized is not None:
-                turns.append(finalized)
+                yield finalized
                 turn_index += 1
             current_turn = _new_turn_state(
                 _resolve_payload(item).get("content") or item.get("content"),
@@ -838,7 +954,7 @@ def load_native_transcript(
                     )
                 finalized = _finalize_turn(provider, session_id, turn_index, current_turn or {}, include_trace=include_trace)
                 if finalized is not None:
-                    turns.append(finalized)
+                    yield finalized
                     turn_index += 1
                 current_turn = _new_turn_state(user_text, timestamp)
                 if claude_parser_state is not None:
@@ -869,9 +985,7 @@ def load_native_transcript(
         )
     finalized = _finalize_turn(provider, session_id, turn_index, current_turn or {}, include_trace=include_trace)
     if finalized is not None:
-        turns.append(finalized)
-
-    return turns
+        yield finalized
 
 
 def create_stream_trace_state(provider: str) -> dict[str, Any]:

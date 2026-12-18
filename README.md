@@ -450,6 +450,21 @@ python -m scripts.trace_body_compression check-legacy
 
 </details>
 
+工具结果常以 base64 文本内嵌截图。每张图片（解码后为 PNG、JPEG、GIF 或 WebP、长度至少 4096 字符的规范 base64）在工作区历史库中只按原始字节保存一份，记录里以 `orbit-trace-blob:v1:<sha256>` 标记代替，读取时还原为原文。升级后宿主会在后台分批迁移旧记录中的图片，释放的空间留给之后的历史复用。
+
+<details>
+<summary>查看聊天历史库、把空闲空间还给磁盘，以及回退前写回图片</summary>
+
+```powershell
+python -m scripts.chat_store_maintenance status
+python -m scripts.chat_store_maintenance compact --vacuum
+python -m scripts.chat_store_maintenance restore-images
+```
+
+`status` 列出各工作区历史库的文件大小、空闲页和已存图片。`compact` 完成宿主在后台执行的迁移；加 `--vacuum` 时还会重写每个库文件，把空闲页还给磁盘，需要约为库文件两倍的可用空间。`restore-images` 把图片写回记录；切换到不含图片存储的程序版本前运行，否则展开的工具结果会显示标记而非图片数据。`--vacuum` 和 `restore-images` 需要先停止宿主；所有命令都可用 `--workspace` 只处理一个工作区。
+
+</details>
+
 <details>
 <summary>归档 pytest 临时工作区的聊天历史</summary>
 

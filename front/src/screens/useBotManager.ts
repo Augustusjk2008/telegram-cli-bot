@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { watchChatActivity } from "../services/watchChatActivity";
-import { MockWebBotClient } from "../services/mockWebBotClient";
 import { WebApiClientError } from "../services/types";
 import type {
   BotClusterConfig,
@@ -67,7 +66,11 @@ export function useBotManager({
   onBotsChange,
   includeArchived = true,
 }: UseBotManagerArgs = {}) {
-  const client = useMemo(() => suppliedClient ?? new MockWebBotClient(), [suppliedClient]);
+  // The client stays optional for callers whose own prop is optional; the app always passes one.
+  if (!suppliedClient) {
+    throw new Error("useBotManager 需要 WebBotClient");
+  }
+  const client = suppliedClient;
   const [bots, setBots] = useState<BotSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");

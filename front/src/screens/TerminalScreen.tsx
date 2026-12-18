@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Play } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
-import { MockWebBotClient } from "../services/mockWebBotClient";
 import { createTerminalSession, type TerminalSession } from "../services/terminalSession";
 import type { WebBotClient } from "../services/webBotClient";
 import { toolbarButtonClass } from "../components/ToolbarButton";
@@ -16,7 +15,7 @@ type Props = {
   authToken: string;
   botAlias: string;
   remote?: boolean;
-  client?: WebBotClient;
+  client: WebBotClient;
   isVisible: boolean;
   pendingWorkingDir?: string;
   themeName?: UiThemeName;
@@ -96,7 +95,7 @@ export function TerminalScreen({
   authToken,
   botAlias,
   remote = false,
-  client = new MockWebBotClient(),
+  client,
   isVisible,
   pendingWorkingDir,
   isImmersive = false,

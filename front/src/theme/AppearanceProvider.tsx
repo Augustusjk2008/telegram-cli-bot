@@ -43,6 +43,11 @@ function cacheKey(sessionKey = "login") {
   return `web-ui-themes:account:v2:${sessionKey}:${window.location.pathname}`;
 }
 
+/** The account whose cached library is shown while a saved session is restored. */
+function lastAccountKey() {
+  return `web-ui-themes:last-account:v1:${window.location.pathname}`;
+}
+
 function loginThemeKey() {
   return `web-ui-theme:login:v1:${window.location.pathname}`;
 }
@@ -116,6 +121,8 @@ function useAppearanceState() {
     if (!next) { setLoading(false); return; }
     if (next.previewOnly) {
       try { setLoginThemeId(localStorage.getItem(loginThemeKey())); } catch { /* Login themes also work without browser storage. */ }
+    } else {
+      try { localStorage.setItem(lastAccountKey(), next.key); } catch { /* Only the restore preview uses it. */ }
     }
     try {
       const raw = localStorage.getItem(cacheKey(next.key));
@@ -123,6 +130,19 @@ function useAppearanceState() {
     } catch { /* The server remains authoritative if the cache is unavailable. */ }
     void reload().catch(() => {});
   }, [accept, reload]);
+
+  /**
+   * Shows the last signed-in account's cached theme while its session is restored, without
+   * binding a session or asking the server, so the page keeps its colours across the reload.
+   */
+  const previewLastAccountAppearance = useCallback(() => {
+    if (sessionRef.current) return;
+    try {
+      const key = localStorage.getItem(lastAccountKey());
+      const raw = key ? localStorage.getItem(cacheKey(key)) : null;
+      if (raw) accept(validateLibrary(JSON.parse(raw)), false);
+    } catch { /* The built-in theme stays until the session is bound. */ }
+  }, [accept]);
 
   const appearance = useMemo(() => {
     const preview = session?.previewOnly && library.themes.find((theme) => theme.id === loginThemeId);
@@ -187,7 +207,7 @@ function useAppearanceState() {
   const openManager = useCallback(() => { if (sessionRef.current && !sessionRef.current.previewOnly && sessionRef.current.canManage !== false) setManagerOpen(true); }, []);
   const closeManager = useCallback(() => setManagerOpen(false), []);
   const canManage = Boolean(session && !session.previewOnly && session.canManage !== false);
-  return { library, appearance, loading, error, canManage, canSelect: Boolean(session?.previewOnly || canManage), bindSession, reload, createTheme, importThemes, uploadThemeAsset, updateTheme, deleteTheme, selectTheme, managerOpen, openManager, closeManager };
+  return { library, appearance, loading, error, canManage, canSelect: Boolean(session?.previewOnly || canManage), bindSession, previewLastAccountAppearance, reload, createTheme, importThemes, uploadThemeAsset, updateTheme, deleteTheme, selectTheme, managerOpen, openManager, closeManager };
 }
 
 type AppearanceContextValue = ReturnType<typeof useAppearanceState>;

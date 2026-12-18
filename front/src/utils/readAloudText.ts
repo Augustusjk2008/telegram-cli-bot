@@ -1,42 +1,24 @@
-import { unified } from "unified";
-import remarkParse from "remark-parse";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import type { Root, RootContent } from "mdast";
+export type ReadAloudTextExtractor = (markdown: string) => string;
 
-const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
+let extractor: ReadAloudTextExtractor | null = null;
+let loading: Promise<ReadAloudTextExtractor> | null = null;
 
-function spokenText(node: Root | RootContent): string {
-  switch (node.type) {
-    case "text":
-    case "inlineCode":
-      return node.value;
-    case "code":
-    case "html":
-    case "definition":
-    case "image":
-    case "imageReference":
-    case "math":
-    case "inlineMath":
-      return "";
-    case "break":
-      return "\n";
-    default: {
-      if (!("children" in node)) return "";
-      const separator = ["root", "blockquote", "list", "listItem", "table", "tableRow"].includes(node.type) ? "\n" : "";
-      return node.children.map((child) => spokenText(child)).join(separator);
-    }
-  }
+/** The Markdown-to-speech extractor once loaded, so callers can stay synchronous afterwards. */
+export function loadedReadAloudText(): ReadAloudTextExtractor | null {
+  return extractor;
 }
 
-/** Read Markdown prose without link destinations, code blocks or formatting syntax. */
-export function readAloudText(markdown: string): string {
-  const visible = markdown.replace(/<(think|thinking)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, "");
-  return spokenText(parser.parse(visible) as Root)
-    .replace(/[\t ]+/g, " ")
-    .replace(/ *\n */g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+/** Loads the Markdown parser used for read-aloud text; repeated calls share one import. */
+export function loadReadAloudText(): Promise<ReadAloudTextExtractor> {
+  if (extractor) return Promise.resolve(extractor);
+  loading ??= import("../services/readAloudMarkdown").then((module) => {
+    extractor = module.readAloudText;
+    return extractor;
+  }).catch((error: unknown) => {
+    loading = null;
+    throw error;
+  });
+  return loading;
 }
 
 /** Short utterances avoid browser limits on long answers; preserve sentence/word boundaries. */

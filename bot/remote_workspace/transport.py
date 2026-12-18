@@ -38,6 +38,9 @@ MAX_TEXT_BYTES = 2 * 1024 * 1024
 READ_CHUNK_BYTES = 32768
 MAX_COMMAND_OUTPUT = 1024 * 1024
 MAX_DIRECTORY_ENTRIES = 10000
+# How long a validated exec working directory may be reused by callers that opt
+# in (read-only Git). Entries belong to one SSH session and die with it.
+EXEC_ROOT_REUSE_SECONDS = 30.0
 _IDENTITY_FIELDS = SSH_IDENTITY_FIELDS
 
 
@@ -237,6 +240,10 @@ class RemoteConnection:
         self._sftp: paramiko.SFTPClient | None = None
         self._lock = threading.RLock()
         self._closed = False
+        # Bumped whenever the SSH session is dropped, so per-session caches here
+        # and in callers (see session_generation) never outlive their session.
+        self._generation = 0
+        self._exec_roots: dict[str, tuple[str, float, Any, int]] = {}
 
     @property
     def platform(self) -> str:
@@ -257,9 +264,22 @@ class RemoteConnection:
             raise RemoteWorkspaceError(502, "remote_windows_unavailable",
                                        "Windows SSH requires powershell.exe (Windows PowerShell 5.1) and native drive paths")
 
+    @property
+    def session_generation(self) -> int:
+        """Changes whenever the SSH session is replaced or closed."""
+        return self._generation
+
+    def session_is_live(self) -> bool:
+        """Whether the current SSH session is open; a local check with no network I/O."""
+        client = self._client
+        transport = client.get_transport() if client is not None else None
+        return bool(not self._closed and transport and transport.is_active() and transport.is_authenticated())
+
     def _disconnect(self) -> None:
         sftp, client = self._sftp, self._client
         self._sftp = self._client = None
+        self._generation += 1
+        self._exec_roots.clear()
         for resource in (sftp, client):
             if resource is not None:
                 with suppress(Exception):
@@ -689,23 +709,58 @@ class RemoteConnection:
                 raise
             return {"path": resolved, "name": posixpath.basename(resolved), "working_dir": root}
 
-    def _open_channel(self, root: str, timeout: float):
+    def _reusable_exec_root(self, root: str) -> tuple[str, Any] | None:
+        """Return a directory validated for root on the live session, if still fresh.
+
+        Read without the SFTP lock so read-only commands neither repeat the four
+        SFTP round trips of validation nor queue behind a long file transfer.
+        """
+        entry = self._exec_roots.get(root)
+        if entry is None or self._closed:
+            return None
+        directory, expires_at, transport, generation = entry
+        client = self._client
+        if (generation != self._generation or time.monotonic() >= expires_at or client is None
+                or client.get_transport() is not transport or not transport.is_active()):
+            return None
+        return directory, transport
+
+    def _open_channel(self, root: str, timeout: float, *, reuse_validated_root: bool = False):
+        channel_timeout = min(timeout, IO_TIMEOUT)
+        reusable = self._reusable_exec_root(root) if reuse_validated_root else None
+        if reusable is not None:
+            directory, transport = reusable
+            with _remote_errors():
+                channel = transport.open_session(timeout=channel_timeout)
+                channel.settimeout(channel_timeout)
+            return channel, directory
         with self._operation() as sftp:
             directory = self._resolve("", root)
             if not stat.S_ISDIR(sftp.stat(directory).st_mode):
                 raise RemoteWorkspaceError(400, "not_a_directory", "Remote root is not a directory")
-            channel = self._client.get_transport().open_session(timeout=min(timeout, IO_TIMEOUT))
-            channel.settimeout(min(timeout, IO_TIMEOUT))
+            transport = self._client.get_transport()
+            channel = transport.open_session(timeout=channel_timeout)
+            channel.settimeout(channel_timeout)
+            self._exec_roots[root] = (
+                directory, time.monotonic() + EXEC_ROOT_REUSE_SECONDS, transport, self._generation,
+            )
             return channel, directory
 
-    def execute(self, command: str, root: str, timeout: float = 60, max_output: int = 65536) -> dict:
+    def execute(self, command: str, root: str, timeout: float = 60, max_output: int = 65536, *,
+                reuse_validated_root: bool = False) -> dict:
+        """Run command in root on a new exec channel.
+
+        reuse_validated_root lets read-only callers skip revalidating a root this
+        SSH session validated within EXEC_ROOT_REUSE_SECONDS; mutations and
+        other callers keep validating on every call.
+        """
         if not isinstance(command, str) or not command.strip() or "\x00" in command:
             raise RemoteWorkspaceError(400, "invalid_command", "Command is required")
         if not isinstance(timeout, (int, float)) or not 0 < timeout <= 3600:
             raise RemoteWorkspaceError(400, "invalid_timeout", "Timeout must be between 0 and 3600 seconds")
         if not isinstance(max_output, int) or not 0 < max_output <= MAX_COMMAND_OUTPUT:
             raise RemoteWorkspaceError(400, "invalid_output_limit", "Invalid command output limit")
-        channel, directory = self._open_channel(root, timeout)
+        channel, directory = self._open_channel(root, timeout, reuse_validated_root=reuse_validated_root)
         if self.platform == "windows":
             script = windows.command_script(command, directory).encode("utf-8")
             return self._run_channel(channel, windows.STDIN_COMMAND, timeout, max_output, script)

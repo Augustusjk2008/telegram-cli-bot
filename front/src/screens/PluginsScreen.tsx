@@ -8,12 +8,11 @@ import { PluginInstallResultDialog } from "../components/plugins/PluginInstallRe
 import { SectionHeader } from "../components/SectionHeader";
 import { SurfacePanel } from "../components/SurfacePanel";
 import { ToolbarButton, toolbarButtonClass } from "../components/ToolbarButton";
-import { MockWebBotClient } from "../services/mockWebBotClient";
 import type { HostEffect, PluginInstallBatchResult, PluginSummary } from "../services/types";
 import type { WebBotClient } from "../services/webBotClient";
 
 type Props = {
-  client?: WebBotClient;
+  client: WebBotClient;
   botAlias?: string;
   canOperate?: boolean;
   embedded?: boolean;
@@ -39,7 +38,7 @@ function buttonClass(extra = "") {
 }
 
 export function PluginsScreen({
-  client = new MockWebBotClient(),
+  client,
   botAlias = "main",
   canOperate = true,
   embedded = false,

@@ -39,8 +39,8 @@ import { DesktopBotSwitcherPopover } from "../components/DesktopBotSwitcherPopov
 import { AnnouncementButton } from "../components/AnnouncementButton";
 import { ClearUnreadButton } from "../components/ClearUnreadButton";
 import { AnnouncementDialog } from "../components/AnnouncementDialog";
-import { MockWebBotClient } from "../services/mockWebBotClient";
-import { RealWebBotClient } from "../services/realWebBotClient";
+import { createWebBotClient, usesMockWebBotClient } from "./webBotClientFactory";
+import { AppSplash } from "./AppSplash";
 import type { AnnouncementListResult, BotStatus, BotSummary, GitWorkspaceIdentity, PublicHostInfo, SessionState } from "../services/types";
 import type { WebBotClient } from "../services/webBotClient";
 import { ChatScreen } from "../screens/ChatScreen";
@@ -65,6 +65,7 @@ import {
   LazyMobileDebugScreen as MobileDebugScreen,
   LazySettingsScreen as SettingsScreen,
   LazyTerminalScreen as TerminalScreen,
+  preloadDesktopWorkbench,
 } from "./lazyScreens";
 import "../styles/tokens.css";
 import "../styles/global.css";
@@ -72,6 +73,8 @@ import "../styles/orbit.css";
 
 import { botDisplayName } from "../utils/botDisplayName";
 const SESSION_TOKEN_STORAGE_KEY = "web-session-token";
+// Set while this browser holds a signed-in session; only used to start loading screens early.
+const SESSION_HINT_STORAGE_KEY = "orbit:session-hint:v1";
 const LEGACY_TOKEN_STORAGE_KEY = "web-api-token";
 const MAX_CACHED_CHAT_SCREENS = 3;
 const EMPTY_ANNOUNCEMENT_STATE: AnnouncementListResult = {
@@ -98,6 +101,31 @@ function readStoredToken() {
     );
   } catch {
     return "";
+  }
+}
+
+function isLoopbackHost() {
+  const host = window.location.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  return host === "localhost" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host);
+}
+
+function readSessionHint() {
+  try {
+    return localStorage.getItem(SESSION_HINT_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function storeSessionHint(signedIn: boolean) {
+  try {
+    if (signedIn) {
+      localStorage.setItem(SESSION_HINT_STORAGE_KEY, "1");
+    } else {
+      localStorage.removeItem(SESSION_HINT_STORAGE_KEY);
+    }
+  } catch {
+    // The hint only speeds up loading.
   }
 }
 
@@ -244,9 +272,11 @@ export function App() {
 }
 
 function AppContent() {
-  const useMockClient = import.meta.env.MODE === "test" || import.meta.env.VITE_USE_MOCK === "true";
-  const [client, setClient] = useState<WebBotClient>(() => useMockClient ? new MockWebBotClient() : new RealWebBotClient());
-  const { appearance, bindSession, selectTheme } = useAppearance();
+  const useMockClient = usesMockWebBotClient;
+  const [client, setClient] = useState<WebBotClient>(() => createWebBotClient());
+  // The mock only restores an explicit token; the real host may also hold a cookie session.
+  const [restoringSession, setRestoringSession] = useState(() => !useMockClient || Boolean(readStoredToken()));
+  const { appearance, bindSession, previewLastAccountAppearance, selectTheme } = useAppearance();
   const themeName = appearance.themeId;
   const [chatEnterToSend, setChatEnterToSend] = useState(() => readStoredChatEnterToSend());
   const [viewMode, setViewMode] = useState<ViewMode>(() => readStoredViewMode());
@@ -265,6 +295,7 @@ function AppContent() {
   const [loginError, setLoginError] = useState("");
   const [loginLoading, setLoginLoading] = useState(false);
   const [publicHostInfo, setPublicHostInfo] = useState<PublicHostInfo | null>(null);
+  const hostInfoRequestedRef = useRef(false);
   const [mountedChatBots, setMountedChatBots] = useState<string[]>([]);
   const [desktopChatStatusByBot, setDesktopChatStatusByBot] = useState<Record<string, ChatWorkbenchStatus>>({});
   const [desktopChatPaneVisible, setDesktopChatPaneVisible] = useState(true);
@@ -510,33 +541,31 @@ function AppContent() {
     };
   }, []);
 
+  // Host details are only shown on the login page; read them once, when it first appears.
+  const showsLoginScreen = !isLoggedIn && !restoringSession;
   useEffect(() => {
-    let cancelled = false;
-
+    if (!showsLoginScreen || hostInfoRequestedRef.current) {
+      return;
+    }
+    hostInfoRequestedRef.current = true;
     client.getPublicHostInfo()
-      .then((hostInfo) => {
-        if (cancelled) {
-          return;
-        }
-        setPublicHostInfo(hostInfo);
-      })
+      .then(setPublicHostInfo)
       .catch(() => {
-        if (cancelled) {
-          return;
-        }
-        setPublicHostInfo(null);
+        // Let a later visit to the login page try again.
+        hostInfoRequestedRef.current = false;
       });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [client]);
+  }, [client, showsLoginScreen]);
 
   useLayoutEffect(() => {
+    if (!isLoggedIn && restoringSession) {
+      // Neither the login theme nor its illustrations are needed until restoring fails.
+      previewLastAccountAppearance();
+      return;
+    }
     bindSession(isLoggedIn && accountKey
       ? { key: accountKey, client, canManage: !isGuest(session) }
       : { key: "login", client, canManage: false, previewOnly: true });
-  }, [accountKey, bindSession, client, isLoggedIn, session?.role]);
+  }, [accountKey, bindSession, client, isLoggedIn, previewLastAccountAppearance, restoringSession, session?.role]);
 
   useEffect(() => {
     persistChatEnterToSend(chatEnterToSend);
@@ -601,7 +630,14 @@ function AppContent() {
     if (!storedToken && useMockClient) {
       return;
     }
-    const nextClient = useMockClient ? new MockWebBotClient() : new RealWebBotClient();
+    const nextClient = createWebBotClient();
+    // Fetch the desktop workbench alongside the session check when a session is likely.
+    if (
+      (storedToken || readSessionHint() || isLoopbackHost())
+      && resolveEffectiveLayoutMode(readStoredViewMode(), readViewportWidth()) === "desktop"
+    ) {
+      preloadDesktopWorkbench();
+    }
     setLoginLoading(true);
     nextClient.restoreSession(storedToken)
       .then(async (nextSession) => {
@@ -620,9 +656,11 @@ function AppContent() {
         setDesktopChatStatusByBot({});
         setLoginError("");
         setIsTerminalImmersive(false);
+        storeSessionHint(true);
         void refreshAnnouncements(nextClient, true);
       })
       .catch(() => {
+        storeSessionHint(false);
         if (storedToken) {
           clearStoredToken();
           setLoginError("本地登录已失效，请重登");
@@ -630,11 +668,12 @@ function AppContent() {
       })
       .finally(() => {
         setLoginLoading(false);
+        setRestoringSession(false);
       });
   }, [useMockClient]);
 
   async function handleLogin(input: { username: string; password: string; remember?: boolean }) {
-    const nextClient = useMockClient ? new MockWebBotClient() : new RealWebBotClient();
+    const nextClient = createWebBotClient();
     setLoginLoading(true);
     setLoginError("");
     try {
@@ -650,6 +689,7 @@ function AppContent() {
       setMountedChatBots(restoredAlias ? [chatInstanceKeyFor(sessionAccountKey(nextSession), restoredAlias)] : []);
       setDesktopChatStatusByBot({});
       setIsTerminalImmersive(false);
+      storeSessionHint(true);
       void refreshAnnouncements(nextClient, true);
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : "登录失败");
@@ -659,7 +699,7 @@ function AppContent() {
   }
 
   async function handleRegister(input: { username: string; password: string; registerCode: string; remember?: boolean }) {
-    const nextClient = useMockClient ? new MockWebBotClient() : new RealWebBotClient();
+    const nextClient = createWebBotClient();
     setLoginLoading(true);
     setLoginError("");
     try {
@@ -675,6 +715,7 @@ function AppContent() {
       setMountedChatBots(restoredAlias ? [chatInstanceKeyFor(sessionAccountKey(nextSession), restoredAlias)] : []);
       setDesktopChatStatusByBot({});
       setIsTerminalImmersive(false);
+      storeSessionHint(true);
       void refreshAnnouncements(nextClient, true);
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : "注册失败");
@@ -684,7 +725,7 @@ function AppContent() {
   }
 
   async function handleGuestLogin(input?: { remember?: boolean }) {
-    const nextClient = useMockClient ? new MockWebBotClient() : new RealWebBotClient();
+    const nextClient = createWebBotClient();
     setLoginLoading(true);
     setLoginError("");
     try {
@@ -700,6 +741,7 @@ function AppContent() {
       setMountedChatBots(restoredAlias ? [chatInstanceKeyFor(sessionAccountKey(nextSession), restoredAlias)] : []);
       setDesktopChatStatusByBot({});
       setIsTerminalImmersive(false);
+      storeSessionHint(true);
       void refreshAnnouncements(nextClient, true);
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : "进入失败");
@@ -711,7 +753,8 @@ function AppContent() {
   function handleLogout() {
     void client.logout().catch(() => undefined);
     clearStoredToken();
-    setClient(useMockClient ? new MockWebBotClient() : new RealWebBotClient());
+    storeSessionHint(false);
+    setClient(createWebBotClient());
     setSession(null);
     setCurrentBot(null);
     setShowBotManager(false);
@@ -892,6 +935,10 @@ function AppContent() {
       onChatRead={chatReadSync.applyRemoteReads}
     />
   );
+
+  if (!isLoggedIn && restoringSession) {
+    return <AppSplash />;
+  }
 
   if (!isLoggedIn) {
     return (

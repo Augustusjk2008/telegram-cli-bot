@@ -2,7 +2,6 @@ import { cliTypeLabel } from "../utils/cliType";
 import { useEffect, useState } from "react";
 import { clsx } from "clsx";
 import { LoaderCircle, RotateCcw, Save, SlidersHorizontal } from "lucide-react";
-import { MockWebBotClient } from "../services/mockWebBotClient";
 import {
   SettingsDirtyBadge,
   SettingsNotice,
@@ -19,7 +18,7 @@ import { getErrorMessage } from "../utils/errorMessage";
 
 type Props = {
   botAlias: string;
-  client?: WebBotClient;
+  client: WebBotClient;
   className?: string;
   reloadKey?: string | number;
   canManage?: boolean;
@@ -94,7 +93,7 @@ function chatControlledParamValue(
 
 export function BotCliParamsPanel({
   botAlias,
-  client = new MockWebBotClient(),
+  client,
   className = "",
   reloadKey = "",
   canManage = true,

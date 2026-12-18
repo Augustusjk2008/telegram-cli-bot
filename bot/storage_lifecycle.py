@@ -24,6 +24,11 @@ async def stop_all_agent_processes(server: Any | None = None) -> dict[str, Any]:
     from bot.sessions import sessions, sessions_lock
 
     errors: list[str] = []
+    # Chat-history maintenance rewrites database pages in the background; a write
+    # during the copy would fail its checkpoint or hash check.
+    from bot.web.chat_store import pause_chat_store_maintenance
+
+    await asyncio.to_thread(pause_chat_store_maintenance)
     # Stop firing scheduled runs first so none starts while sessions stop.
     scheduler = get_active_scheduler_service()
     if scheduler is not None:

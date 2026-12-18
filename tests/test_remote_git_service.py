@@ -54,11 +54,13 @@ class Connection:
         self.remote_urls = {}
         self.merge_head = False
 
-    def execute(self, command, root, *, timeout, max_output):
+    def execute(self, command, root, *, timeout, max_output, reuse_validated_root=False):
         tokens = shlex.split(command)
         args = tokens[tokens.index("git") + 1 + len(remote._GIT_OPTIONS):]
         self.calls.append((args, root, timeout, max_output, command))
         assert timeout in (remote.READ_TIMEOUT, remote.MUTATION_TIMEOUT)
+        # Only reads may reuse a recently validated workspace root.
+        assert reuse_validated_root is (timeout == remote.READ_TIMEOUT)
         assert max_output == remote.MAX_COMMAND_OUTPUT
         override = self.overrides.get(args[0])
         if override is not None:

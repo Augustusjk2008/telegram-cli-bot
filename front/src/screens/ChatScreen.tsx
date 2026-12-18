@@ -23,7 +23,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 import { clsx } from "clsx";
-import { CheckCheck, ChevronDown, ChevronUp, Copy, LoaderCircle, Paperclip, Trash2 } from "lucide-react";
+import { CheckCheck, ChevronDown, ChevronUp, CircleAlert, Copy, LoaderCircle, Paperclip, Trash2, X } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { ChatActionBar } from "../components/ChatActionBar";
 import { isLegacyDefaultOption, normalizeCustomValue } from "../components/CustomOptionSelect";
@@ -46,7 +46,6 @@ import { ImmersiveToggleButton } from "../components/ImmersiveToggleButton";
 import { PlanDraftCard } from "../components/PlanDraftCard";
 import { ChatAttachmentImageContext, ChatAttachmentImageTile, type ChatAttachmentImageLoader } from "../components/ChatAttachmentImage";
 import { isChatAttachmentImagePath } from "../services/chatAttachmentImages";
-import { MockWebBotClient } from "../services/mockWebBotClient";
 import { isChatStreamIncompleteError } from "../services/chatStreamError";
 import { WebApiClientError } from "../services/types";
 import type {
@@ -133,7 +132,7 @@ import {
 type Props = {
   botAlias: string;
   accountId?: string;
-  client?: WebBotClient;
+  client: WebBotClient;
   readOnly?: boolean;
   readOnlyReason?: string;
   disabledReason?: string;
@@ -200,6 +199,8 @@ type ParsedUserAttachment = {
   filename: string;
   savedPath: string;
 };
+
+type TraceLoadEntry = { loading: boolean; error?: string };
 
 type ChatMessageRowModel = {
   item: ChatMessage;
@@ -918,9 +919,14 @@ function rememberTraceEventDetail(cache: TraceEventDetailCache, key: string, eve
 }
 
 function appendTraceToMessage(item: ChatMessage, traceEvent: ChatTraceEvent): ChatMessage {
+  const meta = mergeMessageMeta(item.meta, { trace: [traceEvent], traceVersion: 1 });
+  // A repeated event leaves the trace array as it was; keep the row as it was too.
+  if (item.meta?.trace && meta?.trace === item.meta.trace && areMessageValuesEqual(item.meta, meta)) {
+    return item;
+  }
   return {
     ...item,
-    meta: mergeMessageMeta(item.meta, { trace: [traceEvent], traceVersion: 1 }),
+    meta,
   };
 }
 
@@ -1266,7 +1272,8 @@ type ChatMessageRowProps = {
   endlessRetryAtMs: number | null;
   assistantName: string;
   allowTrace: boolean;
-  traceLoadState: Record<string, { loading: boolean; error?: string }>;
+  /** This row's own trace-load state; the whole map would re-render every row on any change. */
+  traceLoad?: TraceLoadEntry;
   onLoadMessageTrace: (messageId: string) => void;
   onLoadMessageTraceEvent: (messageId: string, trace: ChatTraceEvent) => Promise<ChatTraceEvent | null>;
   onLoadFullMessageTrace: (messageId: string) => Promise<ChatTraceEvent[] | null>;
@@ -1300,7 +1307,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   endlessRetryAtMs,
   assistantName,
   allowTrace,
-  traceLoadState,
+  traceLoad,
   onLoadMessageTrace,
   onLoadMessageTraceEvent,
   onLoadFullMessageTrace,
@@ -1361,6 +1368,13 @@ const ChatMessageRow = memo(function ChatMessageRow({
     () => onLoadFullMessageTrace(item.id),
     [item.id, onLoadFullMessageTrace],
   );
+  const trace = item.meta?.trace;
+  const endlessEvents = item.meta?.endlessEvents;
+  // Rebuilt only when the trace changes, so text-only stream batches reuse the entries.
+  const transcriptEntries = useMemo(
+    () => buildCliTranscriptEntries({ trace, endlessEvents }),
+    [endlessEvents, trace],
+  );
 
   if (item.role === "system") {
     return (
@@ -1384,13 +1398,11 @@ const ChatMessageRow = memo(function ChatMessageRow({
     : fullVisibleUserText;
   const userAttachments = parsedUserMessage?.attachments || [];
   const isStreamingAssistant = item.role === "assistant" && item.state === "streaming";
-  const trace = item.meta?.trace;
   const isAssistant = item.role === "assistant";
   const manuallyStopped = isAssistant && !isStreamingAssistant && isCancelledChatCompletion(item);
-  const endlessEvents = item.meta?.endlessEvents;
   const endlessContinueCount = item.meta?.endlessContinueCount;
   const traceCount = typeof item.meta?.traceCount === "number" ? item.meta.traceCount : trace?.length ?? 0;
-  const messageTraceLoadState = traceLoadState[messageClientStateKey];
+  const messageTraceLoadState = traceLoad;
   const traceLoadedCount = typeof item.meta?.traceLoadedCount === "number"
     ? item.meta.traceLoadedCount
     : trace?.length ?? 0;
@@ -1409,11 +1421,6 @@ const ChatMessageRow = memo(function ChatMessageRow({
   const canCopyFinalAnswer = hasFinalAnswerText && (item.state === "done" || item.state === "error");
   const canFavoriteFinalAnswer = item.role === "assistant" && item.state === "done" && Boolean(item.text.trim());
   const canStartEndlessMode = canContinue && item.state === "error";
-  const transcriptEntries = buildCliTranscriptEntries({
-    trace,
-    endlessEvents,
-  });
-
   return (
     <motion.div
       data-message-id={item.id}
@@ -1725,7 +1732,7 @@ const ChatMessageList = memo(forwardRef<ChatMessageListHandle, {
         endlessRetryAtMs={endlessRetryAtMs}
         assistantName={assistantName}
         allowTrace={allowTrace}
-        traceLoadState={traceLoadState}
+        traceLoad={traceLoadState[row.messageClientStateKey]}
         onLoadMessageTrace={handleLoadMessageTrace}
         onLoadMessageTraceEvent={handleLoadMessageTraceEvent}
         onLoadFullMessageTrace={handleLoadFullMessageTrace}
@@ -6115,11 +6122,6 @@ function ChatScreenView({
       {loading ? (
         <div className="mt-10 rounded-lg border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-elevated-bg)] px-4 py-8 text-center text-sm text-[var(--muted)] shadow-[var(--shadow-surface)]">加载中...</div>
       ) : null}
-      {error ? (
-        <div data-testid="chat-error-banner" className="rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3 py-2 text-sm text-[var(--status-danger)] shadow-[var(--shadow-surface)]">
-          {error}
-        </div>
-      ) : null}
       {selectionNotice ? (
         <div data-testid="deepseek-selection-notice" className="rounded-lg border border-[var(--status-info-border)] bg-[var(--status-info-bg)] px-3 py-2 text-sm text-[var(--status-info)] shadow-[var(--shadow-surface)]">
           {selectionNotice}
@@ -6385,6 +6387,28 @@ function ChatScreenView({
         />
       ) : null}
       <div className="border-t border-[var(--workbench-hairline)] bg-[var(--workbench-titlebar-bg)]">
+        {/* Pinned above the composer so a failure stays in view however far the transcript is scrolled. */}
+        {error ? (
+          <div
+            data-testid="chat-error-banner"
+            role="alert"
+            className={`chat-error-notice flex items-start gap-2 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] text-sm text-[var(--status-danger)] shadow-[var(--shadow-surface)] ${mobileLayout ? "mx-2 mt-1 py-1.5 pl-2 pr-1" : "mx-3 mt-2 py-2 pl-3 pr-1.5"}`}
+          >
+            <CircleAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+            <p className={`m-0 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${mobileLayout ? "max-h-16" : "max-h-24"}`}>
+              {error}
+            </p>
+            <button
+              type="button"
+              aria-label="关闭错误提示"
+              title="关闭错误提示"
+              onClick={() => setError("")}
+              className={`inline-flex shrink-0 items-center justify-center rounded-md text-[var(--status-danger)] hover:bg-[var(--status-danger)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)] ${mobileLayout ? "-my-1 h-8 w-8" : "h-6 w-6"}`}
+            >
+              <X aria-hidden="true" className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : null}
         {childAgentReadOnly ? (
           <p className="px-4 py-3 text-xs font-medium text-[var(--muted)]">{childReadOnlyStatus}</p>
         ) : chatMutationsDisabled ? (
@@ -6550,7 +6574,7 @@ function areChatScreenPropsEqual(previous: Props, next: Props): boolean {
 
 function BotChatSessions(props: Props) {
   const { botAlias, accountId, isVisible = true } = props;
-  const client = useMemo<WebBotClient>(() => props.client ?? new MockWebBotClient(), [props.client]);
+  const { client } = props;
   const selectionKey = `tcb.webChatSelection.${JSON.stringify([accountId?.trim() || "", botAlias])}`;
   const supportsSessions = Boolean(client.listChatSessions && client.forChatSession);
   const wantedId = useRef<string>("main");

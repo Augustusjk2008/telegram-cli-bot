@@ -17,7 +17,6 @@ import { AiInlineCompletionSettingsPanel } from "../components/AiInlineCompletio
 import { WeixinGatewayPanel } from "../components/admin/WeixinGatewayPanel";
 import { NotificationSettingsForm, NOTIFICATION_ENV_CATEGORY } from "../components/admin/NotificationSettingsForm";
 import { ScheduledTasksPanel } from "../components/admin/ScheduledTasksPanel";
-import { MockWebBotClient } from "../services/mockWebBotClient";
 import type {
   AdminUser,
   AnnouncementItem,
@@ -60,7 +59,7 @@ const UsagePanel = lazy(() => import("../components/admin/UsagePanel").then((mod
 })));
 
 type Props = {
-  client?: WebBotClient;
+  client: WebBotClient;
   onClose: () => void;
   initialBots?: BotSummary[];
   onBotsChange?: (bots: BotSummary[]) => void;
@@ -326,7 +325,7 @@ function envDraftString(values: Record<string, EnvConfigValue>, key: string) {
 }
 
 export function AdminCenterScreen({
-  client = new MockWebBotClient(),
+  client,
   onClose,
   initialBots = [],
   onBotsChange,

@@ -37,3 +37,8 @@ export const LazyPluginsScreen = lazy(loadPluginsScreen);
 export const LazySettingsScreen = lazy(loadSettingsScreen);
 export const LazyTerminalScreen = lazy(loadTerminalScreen);
 export const LazyDesktopWorkbench = lazy(loadDesktopWorkbench);
+
+/** Starts downloading the desktop workbench while a saved session is still being restored. */
+export function preloadDesktopWorkbench() {
+  void loadDesktopWorkbench().catch(() => undefined);
+}

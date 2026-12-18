@@ -11,6 +11,7 @@ from bot.models import BotProfile, UserSession
 from bot.web.async_chat_store import AsyncChatStore
 from bot.web.chat_store import ChatStore, ChatTurnHandle, is_cli_history_provider
 from bot.web.native_history_builder import (
+    resolve_native_trace_for_current_turn,
     resolve_native_trace_for_turn,
     resolve_native_traces_for_turns,
 )
@@ -1048,7 +1049,7 @@ class ChatHistoryService:
             return False
 
         input_text = user_message.get("agent_input_text")
-        recovered = resolve_native_trace_for_turn(
+        recovered = resolve_native_trace_for_current_turn(
             provider,
             session_id,
             user_text=input_text if input_text is not None else user_message["content"],

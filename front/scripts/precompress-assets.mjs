@@ -10,17 +10,41 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const distRoot = path.resolve(scriptDir, '..', process.env.TCB_FRONT_DIST_DIR || 'dist');
 const manifestPath = path.join(distRoot, '.vite', 'manifest.json');
 
-function collectCompressibleAssets(manifest) {
+// Text-like build output worth serving as .br/.gz sidecars (aiohttp picks them up itself).
+// Keep this selection identical in scripts/verify-build-assets.mjs.
+const MANIFEST_COMPRESSIBLE = /\.(?:js|mjs|css|svg|json|wasm)$/i;
+// PDF.js decoders copied by scripts/pdfjsAssetsPlugin.ts: WebAssembly and their JS fallbacks.
+const PDFJS_WASM_DIR = 'assets/pdfjs/wasm';
+const PDFJS_WASM_COMPRESSIBLE = /\.(?:wasm|js)$/i;
+
+async function collectCompressibleAssets(manifest) {
   const files = new Set();
   for (const entry of Object.values(manifest)) {
     if (!entry || typeof entry !== 'object') {
       continue;
     }
-    const candidates = [entry.file, ...(Array.isArray(entry.css) ? entry.css : [])];
+    const candidates = [
+      entry.file,
+      ...(Array.isArray(entry.css) ? entry.css : []),
+      ...(Array.isArray(entry.assets) ? entry.assets : []),
+    ];
     for (const candidate of candidates) {
-      if (typeof candidate === 'string' && /\.(?:js|css)$/i.test(candidate)) {
+      if (typeof candidate === 'string' && MANIFEST_COMPRESSIBLE.test(candidate)) {
         files.add(candidate);
       }
+    }
+  }
+  let wasmNames = [];
+  try {
+    wasmNames = await fs.readdir(path.join(distRoot, PDFJS_WASM_DIR));
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      throw error;
+    }
+  }
+  for (const name of wasmNames) {
+    if (PDFJS_WASM_COMPRESSIBLE.test(name)) {
+      files.add(`${PDFJS_WASM_DIR}/${name}`);
     }
   }
   return [...files].sort();
@@ -35,7 +59,7 @@ function resolveDistAsset(relativePath) {
 }
 
 const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
-const assetFiles = collectCompressibleAssets(manifest);
+const assetFiles = await collectCompressibleAssets(manifest);
 if (assetFiles.length === 0) {
   throw new Error('Vite manifest 未列出可预压缩的 JS/CSS 资源。');
 }
@@ -55,4 +79,4 @@ for (const relativePath of assetFiles) {
   ]);
 }
 
-console.log(`已为 ${assetFiles.length} 个 Vite JS/CSS 资源生成 Brotli 和 gzip 副本。`);
+console.log(`已为 ${assetFiles.length} 个 Vite 构建资源生成 Brotli 和 gzip 副本。`);

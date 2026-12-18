@@ -446,7 +446,41 @@ _PUBLIC_RUNTIME_ENV_SCRIPT_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _HEAD_TAG_RE = re.compile(r"<head\b[^>]*>", re.IGNORECASE)
-_VITE_FINGERPRINTED_ASSET_RE = re.compile(r"^assets/.+-[A-Za-z0-9_-]{8}\.(?:js|css)$")
+# Vite names emitted files `<name>-<8-character hash>.<ext>`; only files the build
+# manifest references are trusted to carry such a hash (pdf.js cmaps look alike).
+_VITE_FINGERPRINTED_ASSET_RE = re.compile(r"^assets/(?:[^/]+/)*[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$")
+STATIC_IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
+# Unhashed but rarely changing assets: theme art, tutorial shots, the soundfont and
+# the pdf.js data files whose names never change between pdf.js versions.
+STATIC_SHARED_CACHE_CONTROL = "public, max-age=86400, stale-while-revalidate=604800"
+STATIC_REVALIDATE_CACHE_CONTROL = "no-cache"
+_STATIC_SHARED_CACHE_PREFIXES = (
+    "assets/theme-illustrations/",
+    "assets/tutorial/",
+    "assets/soundfonts/",
+    "assets/pdfjs/cmaps/",
+    "assets/pdfjs/standard_fonts/",
+    "assets/pdfjs/iccs/",
+)
+# Types the platform MIME table may not know (Python's table lacks them on some hosts).
+_STATIC_CONTENT_TYPE_FALLBACKS = {
+    ".webp": "image/webp",
+    ".woff2": "font/woff2",
+    ".woff": "font/woff",
+    ".ttf": "font/ttf",
+    ".mjs": "text/javascript",
+    ".wasm": "application/wasm",
+}
+
+
+def _static_asset_cache_control(asset_path: str, immutable_assets: frozenset[str]) -> str:
+    if asset_path in immutable_assets:
+        return STATIC_IMMUTABLE_CACHE_CONTROL
+    if asset_path.startswith(_STATIC_SHARED_CACHE_PREFIXES):
+        return STATIC_SHARED_CACHE_CONTROL
+    # Everything else (logos, pdf.js wasm that must match the hashed worker) is
+    # revalidated with the ETag / Last-Modified aiohttp already sends.
+    return STATIC_REVALIDATE_CACHE_CONTROL
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -866,6 +900,121 @@ def _sse_headers() -> dict[str, str]:
         "Connection": "keep-alive",
         "X-Accel-Buffering": "no",
     }
+
+
+# A chat stream viewer whose socket falls this far behind is no longer served: its
+# buffer is dropped and the response ends, and the browser recovers by polling.
+SSE_OUTBOX_MAX_BYTES = 8 * 1024 * 1024
+SSE_OUTBOX_MAX_EVENTS = 4096
+# Silence longer than this gets an SSE comment so proxies and tunnels keep the stream open.
+SSE_KEEPALIVE_INTERVAL_SECONDS = 15.0
+# After the turn ends (or the viewer was dropped), a write that is still stuck on a dead
+# connection gets this long before the transport is aborted.
+SSE_WRITER_GRACE_SECONDS = 30.0
+_SSE_KEEPALIVE_FRAME = b": ping\n\n"
+# A status event made only of these keys is a snapshot (elapsed time, preview, context
+# usage); an unwritten one may be replaced by a newer snapshot of the same shape.
+_SSE_STATUS_SNAPSHOT_KEYS = frozenset({
+    "type", "turn_id", "assistant_message_id", "elapsed_seconds",
+    "preview_text", "replace_text", "context_usage", "session_id",
+})
+
+
+def _sse_status_coalesce_key(event: dict[str, Any]) -> tuple[Any, ...] | None:
+    if event.get("type") != "status" or not set(event) <= _SSE_STATUS_SNAPSHOT_KEYS:
+        return None
+    return (event.get("turn_id"), event.get("assistant_message_id"), event.get("session_id"), frozenset(event))
+
+
+class _SseOutbox:
+    """Unwritten SSE frames of one chat stream viewer.
+
+    The turn appends without waiting for the socket; the handler writes whatever is
+    pending. Only a pending snapshot status can be replaced (by a newer one of the same
+    shape, which is then appended at the end); every other frame keeps its order.
+    """
+
+    def __init__(self, *, max_bytes: int, max_events: int) -> None:
+        self._max_bytes = max(1, int(max_bytes))
+        self._max_events = max(1, int(max_events))
+        self._entries: list[list[Any]] = []
+        self._status_entry: list[Any] | None = None
+        self._bytes = 0
+        self._count = 0
+        self._wakeup = asyncio.Event()
+        self.closed = False
+        self.overflowed = False
+        self.coalesced_count = 0
+
+    @property
+    def has_frames(self) -> bool:
+        return self._count > 0
+
+    @property
+    def pending_bytes(self) -> int:
+        return self._bytes
+
+    def put(self, frame: bytes, *, coalesce_key: tuple[Any, ...] | None = None, is_status: bool = False) -> bool:
+        """Queue one frame; False means the viewer fell too far behind and was dropped."""
+        if self.overflowed or self.closed:
+            return False
+        previous = self._status_entry
+        if coalesce_key is not None and previous is not None and previous[1] == coalesce_key:
+            self._bytes -= len(previous[0])
+            self._count -= 1
+            previous[0] = None
+            self.coalesced_count += 1
+        entry = [frame, coalesce_key]
+        self._entries.append(entry)
+        self._bytes += len(frame)
+        self._count += 1
+        if is_status:
+            # A status that is not a snapshot ends the run that a later snapshot may replace.
+            self._status_entry = entry if coalesce_key is not None else None
+        if self._bytes > self._max_bytes or self._count > self._max_events:
+            self.overflowed = True
+            self.discard()
+        self._wakeup.set()
+        return not self.overflowed
+
+    def take(self) -> bytes:
+        frames = b"".join(entry[0] for entry in self._entries if entry[0] is not None)
+        self.discard()
+        return frames
+
+    def discard(self) -> None:
+        self._entries = []
+        self._status_entry = None
+        self._bytes = 0
+        self._count = 0
+
+    def close(self) -> None:
+        self.closed = True
+        self._wakeup.set()
+
+    async def wait(self, timeout: float) -> None:
+        """Return when a frame is pending, the producer finished, or after ``timeout``."""
+        if self._count or self.closed or self.overflowed:
+            return
+        self._wakeup.clear()
+        try:
+            await asyncio.wait_for(self._wakeup.wait(), timeout=max(0.0, timeout))
+        except asyncio.TimeoutError:
+            pass
+
+
+def _abort_request_transport(request: web.Request) -> None:
+    transport = request.transport
+    if transport is None:
+        return
+    abort = getattr(transport, "abort", None)
+    try:
+        if callable(abort):
+            abort()
+        else:
+            transport.close()
+    except Exception:  # pragma: no cover - the connection is already gone
+        logger.debug("关闭 Web SSE 连接失败", exc_info=True)
 
 
 def _get_total_memory_bytes() -> int | None:
@@ -2543,7 +2692,9 @@ class WebApiServer:
     async def get_cluster_status_view(self, request: web.Request) -> web.Response:
         await self._with_capability(request, CAP_VIEW_BOT_STATUS)
         alias = self._manager_alias(request)
-        return _json({"ok": True, "data": get_cluster_status(self.manager, alias)})
+        # The status probes each CLI (`<cli> mcp get`), which can take seconds.
+        data = await asyncio.to_thread(get_cluster_status, self.manager, alias)
+        return _json({"ok": True, "data": data})
 
     async def get_cluster_run_tasks_view(self, request: web.Request) -> web.Response:
         auth = await self._with_capability(request, CAP_VIEW_CHAT_HISTORY)
@@ -2572,7 +2723,9 @@ class WebApiServer:
     async def post_cluster_setup_prepare(self, request: web.Request) -> web.Response:
         await self._with_cluster_bot_config_access(request)
         alias = self._manager_alias(request)
-        return _json({"ok": True, "data": prepare_cluster_setup(self.manager, alias)})
+        # Setup writes the MCP launcher and per-CLI configuration files.
+        data = await asyncio.to_thread(prepare_cluster_setup, self.manager, alias)
+        return _json({"ok": True, "data": data})
 
     async def post_cluster_config(self, request: web.Request) -> web.Response:
         await self._with_cluster_bot_config_access(request)
@@ -2766,9 +2919,51 @@ class WebApiServer:
         )
         # The handler owns the socket. A single server task owns the turn, even if
         # the socket disappears during the handshake or while waiting for an event.
-        events: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
-        delivered = asyncio.Event()
+        # The turn never waits for the socket: frames go to a bounded per-viewer outbox
+        # that the handler drains, so a slow or half-open viewer cannot stall the CLI.
+        outbox = _SseOutbox(max_bytes=SSE_OUTBOX_MAX_BYTES, max_events=SSE_OUTBOX_MAX_EVENTS)
+        loop = asyncio.get_running_loop()
         connected = True
+        writing = True
+        last_write_at = loop.time()
+        abort_handle: asyncio.TimerHandle | None = None
+
+        def abort_if_writer_stuck() -> None:
+            # A viewer that is still receiving (slowly) keeps its connection.
+            nonlocal abort_handle
+            abort_handle = None
+            if not writing:
+                return
+            remaining = last_write_at + SSE_WRITER_GRACE_SECONDS - loop.time()
+            if remaining > 0:
+                abort_handle = loop.call_later(remaining, abort_if_writer_stuck)
+                return
+            logger.debug("Web SSE 写入停滞，关闭连接: alias=%s user_id=%s", alias, auth.user_id)
+            _abort_request_transport(request)
+
+        def abort_stuck_writer_later() -> None:
+            # A write blocked on a dead connection must not outlive the turn forever.
+            # Once the handler returned, the connection may already serve another request.
+            nonlocal abort_handle
+            if writing and abort_handle is None:
+                abort_handle = loop.call_later(SSE_WRITER_GRACE_SECONDS, abort_if_writer_stuck)
+
+        def deliver(event: dict[str, Any]) -> None:
+            nonlocal connected
+            if compact_trace and event.get("type") == "trace":
+                event = {**event, "event": compact_trace_event(event.get("event"))}
+            encoded_event = _format_sse(event["type"], event)
+            if event.get("sequence") is not None:
+                encoded_event = f"id: {int(event['sequence'])}\n".encode("ascii") + encoded_event
+            if not outbox.put(
+                encoded_event,
+                coalesce_key=_sse_status_coalesce_key(event),
+                is_status=event.get("type") == "status",
+            ):
+                # The viewer fell too far behind: stop serving it, as if it had disconnected.
+                connected = False
+                logger.info("Web SSE 客户端积压过多，停止推送: alias=%s user_id=%s", alias, auth.user_id)
+                abort_stuck_writer_later()
 
         async def consume_stream() -> None:
             try:
@@ -2786,11 +2981,7 @@ class WebApiServer:
                             chat_session=self._scope_chat_session(scope),
                         )
                     if connected:
-                        # At most one event waits for delivery. Disconnect releases
-                        # the outstanding acknowledgement and all later events drain.
-                        delivered.clear()
-                        events.put_nowait(event)
-                        await delivered.wait()
+                        deliver(event)
             finally:
                 close_event_stream = getattr(event_stream, "aclose", None)
                 if callable(close_event_stream):
@@ -2798,7 +2989,8 @@ class WebApiServer:
 
         def stream_finished(task: asyncio.Task[None]) -> None:
             self._chat_stream_tasks.discard(task)
-            events.put_nowait(None)
+            outbox.close()
+            abort_stuck_writer_later()
             if not task.cancelled():
                 error = task.exception()
                 if error is not None and not connected:
@@ -2811,23 +3003,32 @@ class WebApiServer:
         try:
             await response.prepare(request)
             await response.write(b": ready\n\n")
-            while (event := await events.get()) is not None:
-                if compact_trace and event.get("type") == "trace":
-                    event = {**event, "event": compact_trace_event(event.get("event"))}
-                encoded_event = _format_sse(event["type"], event)
-                if event.get("sequence") is not None:
-                    encoded_event = f"id: {int(event['sequence'])}\n".encode("ascii") + encoded_event
-                await response.write(encoded_event)
-                delivered.set()
-            task.result()
+            last_write_at = loop.time()
+            while not outbox.overflowed:
+                if outbox.has_frames:
+                    await response.write(outbox.take())
+                    last_write_at = loop.time()
+                    continue
+                if outbox.closed:
+                    break
+                idle_seconds = loop.time() - last_write_at
+                if idle_seconds >= SSE_KEEPALIVE_INTERVAL_SECONDS:
+                    await response.write(_SSE_KEEPALIVE_FRAME)
+                    last_write_at = loop.time()
+                    continue
+                await outbox.wait(SSE_KEEPALIVE_INTERVAL_SECONDS - idle_seconds)
+            if not outbox.overflowed:
+                task.result()
+            # A dropped viewer gets a plain end of stream without a terminal event.
             await response.write_eof()
         except (ClientConnectionResetError, ConnectionResetError, BrokenPipeError):
             logger.debug("Web SSE 客户端已断开: alias=%s user_id=%s", alias, auth.user_id)
         finally:
             connected = False
-            if not events.empty():
-                events.get_nowait()
-            delivered.set()
+            writing = False
+            outbox.discard()
+            if abort_handle is not None:
+                abort_handle.cancel()
         return response
 
     # Queued chat messages ---------------------------------------------------
@@ -3573,7 +3774,8 @@ class WebApiServer:
     async def get_pwd(self, request: web.Request) -> web.Response:
         auth = await self._with_capability(request, CAP_VIEW_FILE_TREE)
         alias = self._manager_alias(request)
-        return _json({"ok": True, "data": get_working_directory(self.manager, alias, self._chat_user_id(auth))})
+        data = await asyncio.to_thread(get_working_directory, self.manager, alias, self._chat_user_id(auth))
+        return _json({"ok": True, "data": data})
 
     async def get_ls(self, request: web.Request) -> web.Response:
         auth = await self._with_capability(request, CAP_VIEW_FILE_TREE)
@@ -3581,7 +3783,9 @@ class WebApiServer:
         target_path = request.query.get("path") or None
         include_child_counts = str(request.query.get("include_child_counts", "")).strip().lower() in {"1", "true", "yes", "on"}
         if auth.role == ROLE_GUEST:
-            base_dir = get_working_directory(self.manager, alias, self._chat_user_id(auth))["working_dir"]
+            base_dir = (await asyncio.to_thread(
+                get_working_directory, self.manager, alias, self._chat_user_id(auth),
+            ))["working_dir"]
             data = await asyncio.to_thread(
                 get_directory_listing,
                 self.manager,
@@ -3977,7 +4181,9 @@ class WebApiServer:
         auth = await self._with_capability(request, CAP_MUTATE_BROWSE_STATE)
         alias = self._manager_alias(request)
         body = await self._parse_json(request)
-        data = change_working_directory(self.manager, alias, self._chat_user_id(auth), body.get("path", ""))
+        data = await asyncio.to_thread(
+            change_working_directory, self.manager, alias, self._chat_user_id(auth), body.get("path", ""),
+        )
         return _json({"ok": True, "data": data})
 
     async def post_reset(self, request: web.Request) -> web.Response:
@@ -4926,7 +5132,9 @@ class WebApiServer:
         auth = await self._with_capability(request, CAP_CHAT_SEND)
         alias = self._manager_alias(request)
         body = await self._parse_json(request)
-        result = delete_chat_attachment(self.manager, alias, self._chat_user_id(auth), body.get("saved_path", ""))
+        result = await asyncio.to_thread(
+            delete_chat_attachment, self.manager, alias, self._chat_user_id(auth), body.get("saved_path", ""),
+        )
         return _json({"ok": True, "data": result})
 
     async def read_chat_attachment_image_view(self, request: web.Request) -> web.StreamResponse:
@@ -4954,7 +5162,8 @@ class WebApiServer:
         auth = await self._with_capability(request, CAP_WRITE_FILES)
         alias = self._manager_alias(request)
         body = await self._parse_json(request)
-        data = create_directory(
+        data = await asyncio.to_thread(
+            create_directory,
             self.manager,
             alias,
             self._chat_user_id(auth),
@@ -4972,7 +5181,8 @@ class WebApiServer:
         if CAP_CREATE_WORKDIR_DIRECTORY not in auth.capabilities and CAP_MANAGE_BOTS not in auth.capabilities:
             _require_capability(auth, CAP_CREATE_WORKDIR_DIRECTORY)
         body = await self._parse_json(request)
-        data = create_workdir_directory(
+        data = await asyncio.to_thread(
+            create_workdir_directory,
             self.manager,
             alias,
             self._chat_user_id(auth),
@@ -4988,9 +5198,11 @@ class WebApiServer:
         if not _is_loopback_request(request):
             raise WebApiError(403, "loopback_required", "仅本机访问可打开系统文件夹")
         alias = self._manager_alias(request)
-        working_dir = get_working_directory(self.manager, alias, self._chat_user_id(auth))["working_dir"]
+        working_dir = (await asyncio.to_thread(
+            get_working_directory, self.manager, alias, self._chat_user_id(auth),
+        ))["working_dir"]
         try:
-            data = open_directory_in_desktop(working_dir)
+            data = await asyncio.to_thread(open_directory_in_desktop, working_dir)
         except DesktopOpenError as exc:
             raise WebApiError(exc.status, exc.code, exc.message) from exc
         return _json({"ok": True, "data": data})
@@ -5001,7 +5213,8 @@ class WebApiServer:
         body = await self._parse_json(request)
         return _json({
             "ok": True,
-            "data": reveal_directory_tree(
+            "data": await asyncio.to_thread(
+                reveal_directory_tree,
                 self.manager,
                 alias,
                 self._chat_user_id(auth),
@@ -5014,7 +5227,8 @@ class WebApiServer:
         auth = await self._with_capability(request, CAP_WRITE_FILES)
         alias = self._manager_alias(request)
         body = await self._parse_json(request)
-        data = write_file_content(
+        data = await asyncio.to_thread(
+            write_file_content,
             self.manager,
             alias,
             self._chat_user_id(auth),
@@ -5032,7 +5246,8 @@ class WebApiServer:
         auth = await self._with_capability(request, CAP_WRITE_FILES)
         alias = self._manager_alias(request)
         body = await self._parse_json(request)
-        data = create_text_file(
+        data = await asyncio.to_thread(
+            create_text_file,
             self.manager,
             alias,
             self._chat_user_id(auth),
@@ -5047,7 +5262,8 @@ class WebApiServer:
         auth = await self._with_capability(request, CAP_WRITE_FILES)
         alias = self._manager_alias(request)
         body = await self._parse_json(request)
-        data = rename_path(
+        data = await asyncio.to_thread(
+            rename_path,
             self.manager,
             alias,
             self._chat_user_id(auth),
@@ -5061,7 +5277,8 @@ class WebApiServer:
         auth = await self._with_capability(request, CAP_WRITE_FILES)
         alias = self._manager_alias(request)
         body = await self._parse_json(request)
-        data = copy_path(
+        data = await asyncio.to_thread(
+            copy_path,
             self.manager,
             alias,
             self._chat_user_id(auth),
@@ -5088,7 +5305,8 @@ class WebApiServer:
         auth = await self._with_capability(request, CAP_WRITE_FILES)
         alias = self._manager_alias(request)
         body = await self._parse_json(request)
-        data = move_path(
+        data = await asyncio.to_thread(
+            move_path,
             self.manager,
             alias,
             self._chat_user_id(auth),
@@ -5102,7 +5320,8 @@ class WebApiServer:
         auth = await self._with_capability(request, CAP_WRITE_FILES)
         alias = self._manager_alias(request)
         body = await self._parse_json(request)
-        data = delete_path(
+        data = await asyncio.to_thread(
+            delete_path,
             self.manager,
             alias,
             self._chat_user_id(auth),
@@ -5116,7 +5335,8 @@ class WebApiServer:
         auth = await self._with_capability(request, CAP_READ_FILE_CONTENT)
         alias = self._manager_alias(request)
         filename = request.query.get("filename", "")
-        metadata = get_file_metadata(
+        metadata = await asyncio.to_thread(
+            get_file_metadata,
             self.manager,
             alias,
             self._chat_user_id(auth),
@@ -6023,9 +6243,10 @@ class WebApiServer:
             if not isinstance(entry, dict):
                 continue
             candidates = [entry.get("file")]
-            css_files = entry.get("css")
-            if isinstance(css_files, list):
-                candidates.extend(css_files)
+            for key in ("css", "assets"):
+                referenced = entry.get(key)
+                if isinstance(referenced, list):
+                    candidates.extend(referenced)
             for candidate in candidates:
                 normalized = str(candidate or "").replace("\\", "/").lstrip("/")
                 if _VITE_FINGERPRINTED_ASSET_RE.fullmatch(normalized):
@@ -6039,16 +6260,23 @@ class WebApiServer:
         *,
         immutable_assets: frozenset[str],
     ) -> None:
-        if response.status not in {200, 304}:
+        if response.status not in {200, 206, 304}:
             return
-        filename = request.match_info.get("filename")
+        match_info = request.match_info
+        route = getattr(match_info, "route", None)
+        if not isinstance(getattr(route, "resource", None), web.StaticResource):
+            return
+        filename = match_info.get("filename")
         if not isinstance(filename, str):
             return
         normalized_filename = filename.replace("\\", "/").lstrip("/")
         asset_path = f"assets/{normalized_filename}"
-        if asset_path not in immutable_assets:
-            return
-        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        response.headers["Cache-Control"] = _static_asset_cache_control(asset_path, immutable_assets)
+        fallback_type = _STATIC_CONTENT_TYPE_FALLBACKS.get(Path(normalized_filename).suffix.lower())
+        if fallback_type and response.status != 304 and response.content_type in {"", "application/octet-stream"}:
+            response.content_type = fallback_type
+        # A precompressed .br/.gz sidecar may be served for this URL, and caches must
+        # not hand a compressed body to a client that did not ask for it.
         vary = [item.strip() for item in response.headers.get("Vary", "").split(",") if item.strip()]
         if not any(item.lower() == "accept-encoding" for item in vary):
             vary.append("Accept-Encoding")

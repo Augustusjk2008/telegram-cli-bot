@@ -43,6 +43,35 @@ def test_runtime_paths_loads_tcb_data_dir_from_dotenv(tmp_path, monkeypatch):
     assert reloaded.get_app_data_root() == data
 
 
+def test_dotenv_data_dir_is_parsed_once_per_file_version(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    env_path = repo / ".env"
+    env_path.write_text(f"TCB_DATA_DIR={tmp_path / 'first'}\n", encoding="utf-8")
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("TCB_DATA_DIR", raising=False)
+    runtime_paths.reset_runtime_path_cache_for_tests()
+    parse_count = 0
+    real_dotenv_values = runtime_paths.dotenv_values
+
+    def counting_dotenv_values(*args, **kwargs):
+        nonlocal parse_count
+        parse_count += 1
+        return real_dotenv_values(*args, **kwargs)
+
+    monkeypatch.setattr(runtime_paths, "dotenv_values", counting_dotenv_values)
+    try:
+        for _ in range(20):
+            assert runtime_paths.get_app_data_root() == tmp_path / "first"
+        assert parse_count == 1
+
+        env_path.write_text(f"TCB_DATA_DIR={tmp_path / 'second-value'}\n", encoding="utf-8")
+        assert runtime_paths.get_app_data_root() == tmp_path / "second-value"
+        assert parse_count == 2
+    finally:
+        runtime_paths.reset_runtime_path_cache_for_tests()
+
+
 def test_normalize_workspace_dir_collapses_windows_path_variants(monkeypatch):
     monkeypatch.setattr(runtime_paths, "_is_windows_platform", lambda: True)
     monkeypatch.setattr(runtime_paths.os.path, "abspath", lambda value: str(value).replace("/", "\\").rstrip("\\"))

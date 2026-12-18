@@ -5,7 +5,12 @@ from pathlib import Path
 from typing import Any
 
 from bot.cli import cli_data_provider
-from bot.web.native_history_adapter import _prune_redundant_summary_trace, load_native_transcript
+from bot.web.native_history_adapter import (
+    _prune_redundant_summary_trace,
+    iter_native_transcript_turns,
+    iter_native_turn_start_offsets,
+    load_native_transcript,
+)
 from bot.web.native_history_locator import (
     locate_claude_transcript,
     locate_codex_transcript,
@@ -398,6 +403,133 @@ def resolve_native_traces_for_turns(
         if result is not None:
             resolved[turn_id] = result
     return resolved
+
+
+class _NativeTurnMatcher:
+    """Single-pass equivalent of `_select_matching_native_turn` that keeps only the best turn."""
+
+    def __init__(self, *, provider: str, session_id: str, user_text: str, assistant_text: str) -> None:
+        self.provider = provider
+        self.session_id = session_id
+        self.user_text = str(user_text or "").strip()
+        self.assistant_text = str(assistant_text or "").strip()
+        self._best: tuple[tuple[int, tuple[datetime, datetime, str]], dict[str, Any]] | None = None
+        self._fallback: tuple[tuple[int, tuple[datetime, datetime, str]], dict[str, Any]] | None = None
+
+    def offer(self, turn: dict[str, Any]) -> None:
+        has_tools = int(turn.get("meta", {}).get("tool_call_count") or 0) > 0
+        same_answer = bool(self.assistant_text) and str(turn.get("content") or "").strip() == self.assistant_text
+        if _message_matches_turn(turn, provider=self.provider, session_id=self.session_id, user_text=self.user_text):
+            key = (1 + (2 if same_answer else 0) + (1 if has_tools else 0), _turn_sort_key(turn))
+            # `>=` keeps the later of equal keys, like the stable sort it replaces.
+            if self._best is None or key >= self._best[0]:
+                self._best = (key, turn)
+        elif self._best is None and same_answer and _message_matches_turn(
+            turn, provider=self.provider, session_id=self.session_id, user_text="",
+        ):
+            key = (1 + (1 if has_tools else 0), _turn_sort_key(turn))
+            if self._fallback is None or key >= self._fallback[0]:
+                self._fallback = (key, turn)
+
+    def result(self) -> tuple[int, dict[str, Any]] | None:
+        chosen = self._best if self._best is not None else self._fallback
+        if chosen is None:
+            return None
+        return chosen[0][0], chosen[1]
+
+
+# Reconciling the turn that just finished reads the transcript from its end, one turn at
+# a time; a whole read of a large Claude transcript costs seconds.
+_CURRENT_TURN_MAX_TAIL_TURNS = 8
+_CURRENT_TURN_MAX_TAIL_BYTES = 256 << 20
+# User text, final answer and native session all match: the turn that just finished.
+_DECISIVE_MATCH_SCORE = 3
+
+
+def native_transcript_signature(
+    provider: str,
+    session_id: str,
+    *,
+    cwd_hint: str | None = None,
+) -> tuple[str, int, int] | None:
+    normalized_provider = cli_data_provider(provider)
+    normalized_session_id = str(session_id or "").strip()
+    if normalized_provider not in {"codex", "claude"} or not normalized_session_id:
+        return None
+    ref = _locate_native_transcript(normalized_provider, normalized_session_id, cwd_hint=cwd_hint)
+    if ref is None:
+        return None
+    try:
+        stat_result = Path(ref.path).stat()
+    except OSError:
+        return None
+    return str(ref.path), int(stat_result.st_size), int(stat_result.st_mtime_ns)
+
+
+def resolve_native_trace_for_current_turn(
+    provider: str,
+    session_id: str,
+    *,
+    user_text: str,
+    assistant_text: str = "",
+    cwd_hint: str | None = None,
+) -> dict[str, Any] | None:
+    """Resolve the native trace of the turn that has just finished.
+
+    Parses the transcript's turns from the newest backwards, each once, and stops at the
+    first turn that matches the user text and the final answer. Without such a turn among
+    the last few, it reads the whole transcript with the rules of
+    :func:`resolve_native_trace_for_turn`.
+    """
+    normalized_provider = cli_data_provider(provider)
+    normalized_session_id = str(session_id or "").strip()
+    if normalized_provider not in {"codex", "claude"} or not normalized_session_id:
+        return None
+    ref = _locate_native_transcript(normalized_provider, normalized_session_id, cwd_hint=cwd_hint)
+    if ref is None:
+        return None
+    path = Path(ref.path)
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return None
+
+    end_offset: int | None = None
+    for checked, start_offset in enumerate(iter_native_turn_start_offsets(normalized_provider, path), start=1):
+        if size - start_offset > _CURRENT_TURN_MAX_TAIL_BYTES:
+            break
+        matcher = _NativeTurnMatcher(
+            provider=normalized_provider,
+            session_id=ref.session_id,
+            user_text=user_text,
+            assistant_text=assistant_text,
+        )
+        for turn in iter_native_transcript_turns(
+            normalized_provider,
+            path,
+            session_id=ref.session_id,
+            include_trace=True,
+            start_offset=start_offset,
+            end_offset=end_offset,
+        ):
+            matcher.offer(turn)
+        best = matcher.result()
+        if best is not None and best[0] >= _DECISIVE_MATCH_SCORE:
+            return _native_trace_result(normalized_provider, ref.session_id, path, dict(best[1]))
+        if checked >= _CURRENT_TURN_MAX_TAIL_TURNS:
+            break
+        end_offset = start_offset
+
+    matcher = _NativeTurnMatcher(
+        provider=normalized_provider,
+        session_id=ref.session_id,
+        user_text=user_text,
+        assistant_text=assistant_text,
+    )
+    for turn in iter_native_transcript_turns(normalized_provider, path, session_id=ref.session_id, include_trace=True):
+        matcher.offer(turn)
+    best = matcher.result()
+    return _native_trace_result(normalized_provider, ref.session_id, path, dict(best[1])) if best is not None else None
 
 
 def resolve_native_trace_for_turn(

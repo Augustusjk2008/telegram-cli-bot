@@ -45,6 +45,10 @@ os.environ["TCB_DATA_DIR"] = str(_SESSION_HOME / "runtime-data")
 # suite, including child processes.
 os.environ["WEB_AUTO_OPEN_BROWSER"] = "false"
 
+# Chat stores compact old history change rows in a background thread; tests call the
+# compaction directly instead of racing that thread against temporary directories.
+os.environ["TCB_CHAT_STORE_MAINTENANCE"] = "0"
+
 
 @pytest.fixture
 def temp_dir(tmp_path: Path) -> Path:
@@ -96,3 +100,14 @@ def isolated_cost_stats_service():
     cost_stats.close_cost_stats_service_sync()
     yield
     cost_stats.close_cost_stats_service_sync()
+
+
+@pytest.fixture(autouse=True)
+def release_chat_store_connections():
+    """Chat stores keep one idle connection per database; release them so a test's
+    temporary directory can be deleted (Windows refuses to delete open files)."""
+
+    yield
+    from bot.web.chat_store import close_chat_store_connections
+
+    close_chat_store_connections()

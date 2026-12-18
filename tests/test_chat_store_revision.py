@@ -429,3 +429,127 @@ def test_history_delta_keeps_legacy_after_id_and_uses_revision_only_when_request
     assert revision["deleted_ids"] == ["gone"]
     assert revision["revision"] == 3
     assert revision["cursor"] == "7"
+
+
+def _change_rows(store: ChatStore, conversation_id: str) -> list[tuple[int, str, str]]:
+    import sqlite3
+    from contextlib import closing
+
+    with closing(sqlite3.connect(store.db_path)) as conn:
+        return [
+            (int(row[0]), str(row[1]), str(row[2]))
+            for row in conn.execute(
+                "SELECT id, message_id, operation FROM history_changes WHERE conversation_id = ? ORDER BY id",
+                (conversation_id,),
+            )
+        ]
+
+
+def _delta_view(store: ChatStore, conversation_id: str, revision: int) -> tuple[list[tuple[str, str]], list[str]]:
+    delta = store.get_history_delta(conversation_id, revision=revision, limit=500)
+    return (
+        sorted((item["id"], item["content"]) for item in delta["items"]),
+        sorted(delta["deleted_ids"]),
+    )
+
+
+def test_streaming_updates_keep_one_change_row_per_message(tmp_path: Path) -> None:
+    store = ChatStore(tmp_path / f"workspace-{uuid.uuid4().hex}")
+    handle = _begin(store)
+    base_revision = store.get_history_delta(handle.conversation_id, revision=0, limit=20)["revision"]
+    for index in range(30):
+        store.replace_assistant_content(handle, f"partial {index}", state="streaming")
+    store.complete_turn(handle, content="final", completion_state="completed")
+
+    rows = _change_rows(store, handle.conversation_id)
+    assert sorted(message_id for _row_id, message_id, _op in rows) == sorted(
+        {handle.user_message_id, handle.assistant_message_id}
+    )
+    items, deleted = _delta_view(store, handle.conversation_id, base_revision)
+    assert items == [(handle.assistant_message_id, "final")]
+    assert deleted == []
+
+
+def test_compacting_legacy_change_rows_keeps_every_delta_answer(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    from bot.web.chat_store import compact_history_changes
+
+    store = ChatStore(tmp_path / f"workspace-{uuid.uuid4().hex}")
+    first = _begin(store, text="one")
+    store.complete_turn(first, content="answer one", completion_state="completed")
+    second = _begin(store, conversation_id=first.conversation_id, text="two")
+    store.complete_turn(second, content="answer two", completion_state="completed")
+    conversation_id = first.conversation_id
+    final_revision = store.get_history_delta(conversation_id, revision=0, limit=20)["revision"]
+
+    # Recreate the history an older version left behind: one row per update, so the
+    # same message appears many times with increasing revisions.
+    with closing(sqlite3.connect(store.db_path)) as conn:
+        with conn:
+            conn.execute("DELETE FROM history_changes WHERE conversation_id = ?", (conversation_id,))
+            legacy_rows = []
+            revision = 0
+            for message_id in (first.user_message_id, first.assistant_message_id) * 3 + (
+                second.user_message_id, second.assistant_message_id,
+            ) * 4:
+                revision += 1
+                legacy_rows.append((conversation_id, revision, message_id, "upsert", "2026-01-01T00:00:00Z"))
+            conn.executemany(
+                "INSERT INTO history_changes (conversation_id, revision, message_id, operation, created_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                legacy_rows,
+            )
+            conn.execute("UPDATE conversations SET revision = ? WHERE id = ?", (revision, conversation_id))
+    final_revision = revision
+
+    before = {start: _delta_view(store, conversation_id, start) for start in range(1, final_revision)}
+    removed = compact_history_changes(store.db_path, batch_size=3, pause_seconds=0, force=True)
+    after = {start: _delta_view(store, conversation_id, start) for start in range(1, final_revision)}
+
+    assert removed == len(legacy_rows) - 4
+    assert len(_change_rows(store, conversation_id)) == 4
+    assert after == before
+
+
+def test_a_stopped_change_log_compaction_finishes_on_the_next_call(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    from bot.web.chat_store import compact_history_changes
+
+    store = ChatStore(tmp_path / f"workspace-{uuid.uuid4().hex}")
+    handle = _begin(store)
+    with closing(sqlite3.connect(store.db_path)) as conn, conn:
+        conn.executemany(
+            "INSERT INTO history_changes (conversation_id, revision, message_id, operation, created_at)"
+            " VALUES (?, ?, ?, 'upsert', 'now')",
+            [(handle.conversation_id, revision, handle.assistant_message_id) for revision in range(10, 20)],
+        )
+
+    checks = iter([False, True])  # Stop requested after the first batch.
+    partial = compact_history_changes(
+        store.db_path, batch_size=3, pause_seconds=0, force=True, should_stop=lambda: next(checks, True),
+    )
+    remaining = compact_history_changes(store.db_path, batch_size=3, pause_seconds=0, force=True)
+
+    assert partial == 3
+    assert partial + remaining == 10
+    assert len(_change_rows(store, handle.conversation_id)) == 2
+
+
+def test_storage_migration_quiescing_pauses_chat_store_maintenance(monkeypatch) -> None:
+    import asyncio
+
+    from bot.storage_lifecycle import stop_all_agent_processes
+    from bot.web import chat_store
+
+    monkeypatch.setenv("TCB_CHAT_STORE_MAINTENANCE", "1")
+    try:
+        asyncio.run(stop_all_agent_processes())
+        assert chat_store._MAINTENANCE_PAUSED.is_set()
+        chat_store._schedule_store_maintenance(Path("/nonexistent/chat.sqlite"))
+        assert Path("/nonexistent/chat.sqlite") not in chat_store._MAINTENANCE_SCHEDULED
+    finally:
+        clear_chat_store_prepare_cache()

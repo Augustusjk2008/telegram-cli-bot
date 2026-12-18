@@ -305,6 +305,7 @@ import {
 import { mergeMessageMeta, summarizeTrace } from "../utils/chatMessageMeta";
 import { mapChatMessageContextUsage } from "../utils/contextUsage";
 import {
+  appendChatTraceEvent,
   mergeChatTraceEvents,
   traceEventsEquivalent,
 } from "../utils/cliTranscript";
@@ -6918,7 +6919,7 @@ export class RealWebBotClient implements WebBotClient {
     let finalMessage: ChatMessage | null = null;
     let streamTurnId = "";
     let streamAssistantMessageId = "";
-    const streamedTrace: ChatTraceEvent[] = [];
+    let streamedTrace: ChatTraceEvent[] = [];
     let streamedContextUsage: ChatMessageContextUsage | undefined;
     let streamFinished = false;
     let terminalSeen = false;
@@ -6938,10 +6939,16 @@ export class RealWebBotClient implements WebBotClient {
       return { turnId, assistantMessageId };
     };
 
+    // Returns the event to show (the added one, or the one it merged into), or null for a repeat.
     const appendStreamTrace = (traceEvent: ChatTraceEvent) => {
-      const previousTrace = streamedTrace.slice();
+      const appended = appendChatTraceEvent(streamedTrace, traceEvent);
+      if (appended) {
+        streamedTrace = appended.trace;
+        return appended.changed ? appended.event : null;
+      }
+      const previousTrace = streamedTrace;
       const mergedTrace = mergeChatTraceEvents([streamedTrace, [traceEvent]]) || [];
-      streamedTrace.splice(0, streamedTrace.length, ...mergedTrace);
+      streamedTrace = mergedTrace;
       const maxLength = Math.max(previousTrace.length, mergedTrace.length);
       for (let index = 0; index < maxLength; index += 1) {
         const previous = previousTrace[index];

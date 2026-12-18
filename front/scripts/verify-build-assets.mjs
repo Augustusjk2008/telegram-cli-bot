@@ -24,20 +24,36 @@ if (!fs.existsSync(manifestPath)) {
   process.exit(1);
 }
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+// Same selection as scripts/precompress-assets.mjs.
+const MANIFEST_COMPRESSIBLE = /\.(?:js|mjs|css|svg|json|wasm)$/i;
+const PDFJS_WASM_DIR = 'assets/pdfjs/wasm';
+const PDFJS_WASM_COMPRESSIBLE = /\.(?:wasm|js)$/i;
 const compressedAssets = new Set();
 for (const entry of Object.values(manifest)) {
   if (!entry || typeof entry !== 'object') {
     continue;
   }
-  const candidates = [entry.file, ...(Array.isArray(entry.css) ? entry.css : [])];
+  const candidates = [
+    entry.file,
+    ...(Array.isArray(entry.css) ? entry.css : []),
+    ...(Array.isArray(entry.assets) ? entry.assets : []),
+  ];
   for (const candidate of candidates) {
-    if (typeof candidate === 'string' && /\.(?:js|css)$/i.test(candidate)) {
+    if (typeof candidate === 'string' && MANIFEST_COMPRESSIBLE.test(candidate)) {
       compressedAssets.add(candidate);
     }
   }
 }
+const pdfjsWasmRoot = path.join(distRoot, PDFJS_WASM_DIR);
+if (fs.existsSync(pdfjsWasmRoot)) {
+  for (const name of fs.readdirSync(pdfjsWasmRoot)) {
+    if (PDFJS_WASM_COMPRESSIBLE.test(name)) {
+      compressedAssets.add(`${PDFJS_WASM_DIR}/${name}`);
+    }
+  }
+}
 if (compressedAssets.size === 0) {
-  console.error('Vite manifest 未列出可验证的 JS/CSS 资源。');
+  console.error('Vite manifest 未列出可验证的预压缩资源。');
   process.exit(1);
 }
 for (const relativePath of compressedAssets) {

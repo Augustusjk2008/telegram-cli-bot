@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import mimetypes
 import ntpath
@@ -40,33 +41,71 @@ _CHAT_ATTACHMENT_IMAGE_CONTENT_TYPES = {
 CHAT_ATTACHMENT_IMAGE_MAX_BYTES = 25 * 1024 * 1024
 
 
+# Uploaded chunks are written from a worker thread in batches of about this size,
+# so a slow disk never blocks the event loop and small chunks share one thread hop.
+UPLOAD_WRITE_BATCH_BYTES = 1024 * 1024
+
+
+def _open_upload_staging_file(target: Path):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return tempfile.NamedTemporaryFile("wb", dir=str(target.parent), prefix=f".{target.name}.", delete=False)
+
+
+def _write_upload_batch(handle, batch: list[bytes]) -> None:
+    handle.writelines(batch)
+
+
+def _finish_upload_staging_file(handle, temp_name: str, target: Path, *, replace_existing: bool) -> Path:
+    handle.close()
+    if replace_existing:
+        os.replace(temp_name, target)
+        return target
+    return _publish_attachment(Path(temp_name), target)
+
+
+def _discard_upload_staging_file(handle, temp_name: str) -> None:
+    try:
+        handle.close()
+    except OSError:
+        pass
+    try:
+        os.remove(temp_name)
+    except OSError:
+        pass
+
+
 async def _write_chunks(target_path: str | Path, chunks: AsyncIterator[bytes], *, replace_existing: bool) -> tuple[Path, int]:
     target = Path(target_path)
-    target.parent.mkdir(parents=True, exist_ok=True)
+    handle = await asyncio.to_thread(_open_upload_staging_file, target)
+    temp_name = handle.name
     total = 0
-    temp_name = ""
+    published = False
     try:
-        with tempfile.NamedTemporaryFile("wb", dir=str(target.parent), prefix=f".{target.name}.", delete=False) as handle:
-            temp_name = handle.name
-            async for chunk in chunks:
-                if not chunk:
-                    continue
-                total += len(chunk)
-                handle.write(chunk)
+        batch: list[bytes] = []
+        batch_size = 0
+        async for chunk in chunks:
+            if not chunk:
+                continue
+            total += len(chunk)
+            batch.append(chunk)
+            batch_size += len(chunk)
+            if batch_size >= UPLOAD_WRITE_BATCH_BYTES:
+                await asyncio.to_thread(_write_upload_batch, handle, batch)
+                batch, batch_size = [], 0
+        if batch:
+            await asyncio.to_thread(_write_upload_batch, handle, batch)
         if total <= 0:
             _raise(400, "empty_file", "文件内容不能为空")
-        if replace_existing:
-            os.replace(temp_name, target)
-        else:
-            target = _publish_attachment(Path(temp_name), target)
-        temp_name = ""
+        target = await asyncio.to_thread(
+            _finish_upload_staging_file, handle, temp_name, target, replace_existing=replace_existing,
+        )
+        published = True
         return target, total
     finally:
-        if temp_name:
-            try:
-                os.remove(temp_name)
-            except OSError:
-                pass
+        if not published:
+            # Cleanup also runs on cancellation, so it stays synchronous; it only closes
+            # and unlinks the staging file.
+            _discard_upload_staging_file(handle, temp_name)
 
 
 def get_browser_directory(session: UserSession) -> str:
@@ -1085,10 +1124,13 @@ async def save_chat_attachment_from_chunks(
     filename: str,
     chunks: AsyncIterator[bytes],
 ) -> dict[str, Any]:
-    profile = ensure_file_browser_supported(manager, alias)
-    attachment_dir = build_chat_attachment_dir(alias, user_id, profile=profile)
-    os.makedirs(attachment_dir, exist_ok=True)
-    requested = Path(attachment_dir, sanitize_uploaded_filename(filename))
+    def prepare() -> Path:
+        profile = ensure_file_browser_supported(manager, alias)
+        attachment_dir = build_chat_attachment_dir(alias, user_id, profile=profile)
+        os.makedirs(attachment_dir, exist_ok=True)
+        return Path(attachment_dir, sanitize_uploaded_filename(filename))
+
+    requested = await asyncio.to_thread(prepare)
     file_path, size = await _write_chunks(requested, chunks, replace_existing=False)
     return {
         "filename": file_path.name,
@@ -1186,13 +1228,17 @@ async def save_uploaded_file_from_chunks(
     parent_path: str | None = None,
     allow_external_paths: bool = False,
 ) -> dict[str, Any]:
-    ensure_file_browser_supported(manager, alias)
-    session = get_session_for_alias(manager, alias, user_id)
-    browser_dir = require_real_browser_directory(get_browser_directory(session))
-    parent_dir = resolve_action_parent_dir(session, parent_path, allow_external_paths=allow_external_paths)
-    file_path = resolve_safe_write_path(parent_dir, filename, allow_external_paths=allow_external_paths)
+    def prepare() -> tuple[str, str]:
+        ensure_file_browser_supported(manager, alias)
+        session = get_session_for_alias(manager, alias, user_id)
+        browser_dir = require_real_browser_directory(get_browser_directory(session))
+        parent_dir = resolve_action_parent_dir(session, parent_path, allow_external_paths=allow_external_paths)
+        file_path = resolve_safe_write_path(parent_dir, filename, allow_external_paths=allow_external_paths)
+        return browser_dir, file_path
+
+    browser_dir, file_path = await asyncio.to_thread(prepare)
     _, size = await _write_chunks(file_path, chunks, replace_existing=True)
-    invalidate_workspace_indexes(manager, alias, user_id, browser_dir)
+    await asyncio.to_thread(invalidate_workspace_indexes, manager, alias, user_id, browser_dir)
     return {
         "filename": filename,
         "saved_path": file_path,

@@ -603,6 +603,114 @@ const RetryGroupRow = memo(function RetryGroupRow({
   );
 });
 
+function renderItemKey(item: TranscriptRenderItem) {
+  return item.kind === "entry"
+    ? item.entry.id
+    : item.kind === "group"
+      ? `group-${item.groupIndex}-${item.entries[0]?.id || "empty"}`
+      : `retry-${item.retryGroupIndex}-${item.entries[0]?.id || "empty"}`;
+}
+
+function sameEntryList(left: readonly unknown[], right: readonly unknown[]) {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function sameRenderItem(left: TranscriptRenderItem, right: TranscriptRenderItem) {
+  if (left.kind === "entry" || right.kind === "entry") {
+    return left.kind === "entry" && right.kind === "entry" && left.entry === right.entry;
+  }
+  if (left.kind === "group" && right.kind === "group") {
+    return left.groupIndex === right.groupIndex && sameEntryList(left.entries, right.entries);
+  }
+  return left.kind === "retry"
+    && right.kind === "retry"
+    && left.retryGroupIndex === right.retryGroupIndex
+    && left.attempt === right.attempt
+    && sameEntryList(left.entries, right.entries);
+}
+
+/**
+ * Grouping builds new group objects on every call; reuse the previous object when a group still
+ * holds the same entries, so the memoised group rows only render when their contents change.
+ */
+function useStableRenderItems(items: TranscriptRenderItem[]) {
+  const previousRef = useRef(new Map<string, TranscriptRenderItem>());
+  return useMemo(() => {
+    const previous = previousRef.current;
+    const next = new Map<string, TranscriptRenderItem>();
+    const stable = items.map((item) => {
+      const key = renderItemKey(item);
+      const earlier = previous.get(key);
+      const kept = earlier && sameRenderItem(earlier, item) ? earlier : item;
+      next.set(key, kept);
+      return kept;
+    });
+    previousRef.current = next;
+    return stable;
+  }, [items]);
+}
+
+// A long transcript renders in fixed slices; appending an event only renders the last slice.
+const TRANSCRIPT_CHUNK_SIZE = 40;
+
+function useStableChunks(items: TranscriptRenderItem[]) {
+  const previousRef = useRef<TranscriptRenderItem[][]>([]);
+  return useMemo(() => {
+    const previous = previousRef.current;
+    const chunks: TranscriptRenderItem[][] = [];
+    for (let start = 0; start < items.length; start += TRANSCRIPT_CHUNK_SIZE) {
+      const chunk = items.slice(start, start + TRANSCRIPT_CHUNK_SIZE);
+      const earlier = previous[chunks.length];
+      chunks.push(earlier && sameEntryList(earlier, chunk) ? earlier : chunk);
+    }
+    previousRef.current = chunks;
+    return chunks;
+  }, [items]);
+}
+
+const TranscriptItemChunk = memo(function TranscriptItemChunk({
+  items,
+  onFileLinkClick,
+}: {
+  items: TranscriptRenderItem[];
+  onFileLinkClick?: (href: string) => void;
+}) {
+  return (
+    <>
+      {items.map((item) => (
+        <div key={renderItemKey(item)}>
+          {item.kind === "entry" ? (
+            <TranscriptEntryRow entry={item.entry} onFileLinkClick={onFileLinkClick} />
+          ) : item.kind === "group" ? (
+            <TranscriptGroupRow item={item} onFileLinkClick={onFileLinkClick} />
+          ) : (
+            <RetryGroupRow item={item} onFileLinkClick={onFileLinkClick} />
+          )}
+        </div>
+      ))}
+    </>
+  );
+});
+
+function TranscriptItemList({
+  items,
+  onFileLinkClick,
+}: {
+  items: TranscriptRenderItem[];
+  onFileLinkClick?: (href: string) => void;
+}) {
+  const chunks = useStableChunks(items);
+  return (
+    <>
+      {chunks.map((chunk, index) => (
+        <div key={index} className="cli-transcript-chunk">
+          <TranscriptItemChunk items={chunk} onFileLinkClick={onFileLinkClick} />
+        </div>
+      ))}
+    </>
+  );
+}
+
 export function CliTranscript({
   entries,
   resultText,
@@ -649,7 +757,8 @@ export function CliTranscript({
     onLoadTrace();
   }, [isTraceLoading, onLoadTrace, shouldLazyLoadTrace, totalTraceCount, traceExpanded, traceLoadError]);
 
-  const renderItems = useMemo(() => groupTranscriptEntries(entries), [entries]);
+  const groupedItems = useMemo(() => groupTranscriptEntries(entries), [entries]);
+  const renderItems = useStableRenderItems(groupedItems);
   const hasContentPreviews = useMemo(
     () => entries.some((entry) => Boolean(entry.trace && isTraceContentTruncated(entry.trace))),
     [entries],
@@ -692,11 +801,11 @@ export function CliTranscript({
       ? filterDuplicateFinalErrorItems(filterDuplicateFinalProcessItems(renderItems, originalResultText), originalResultText)
       : renderItems
   ), [renderItems, originalResultText, shouldFilterDuplicateFinal]);
-  const visibleProcessCount = countProcessEntries(displayRenderItems);
+  const visibleProcessCount = useMemo(() => countProcessEntries(displayRenderItems), [displayRenderItems]);
   const traceSummaryProcessCount = hasCompleteTrace || typeof processCount !== "number"
     ? visibleProcessCount
     : processCount;
-  const endlessRetryCount = countEndlessRetries(entries);
+  const endlessRetryCount = useMemo(() => countEndlessRetries(entries), [entries]);
   const traceSummaryLabel = [
     traceSummaryProcessCount > 0
       ? `${traceSummaryProcessCount} 条过程${traceToolCount > 0 ? ` · ${traceToolCount} 次工具` : ""}`
@@ -719,49 +828,27 @@ export function CliTranscript({
         ))
       : displayRenderItems
   ), [displayRenderItems, collapseProcess, endlessActive]);
-  const hasEndlessDetails = entries.some((entry) => (
+  const hasEndlessDetails = useMemo(() => entries.some((entry) => (
     entry.kind === "endless_error" || entry.kind === "endless_continue"
-  ));
+  )), [entries]);
   const endlessStreaming = state === "streaming" && (endlessActive || hasEndlessDetails);
   const shouldShowTraceDisclosure = shouldLazyLoadTrace
     || hasEndlessDetails
     || (collapseProcess && traceDetailRenderItems.length > 0);
 
-  const renderTranscriptItem = useCallback((item: TranscriptRenderItem) => (
-    item.kind === "entry" ? (
-      <TranscriptEntryRow
-        entry={item.entry}
-        onFileLinkClick={onFileLinkClick}
-      />
-    ) : item.kind === "group" ? (
-      <TranscriptGroupRow
-        item={item}
-        onFileLinkClick={onFileLinkClick}
-      />
-    ) : (
-      <RetryGroupRow
-        item={item}
-        onFileLinkClick={onFileLinkClick}
-      />
-    )
-  ), [onFileLinkClick]);
-
   const renderTranscriptItems = (items: TranscriptRenderItem[]) => (
-    items.map((item) => (
-      <div key={item.kind === "entry"
-        ? item.entry.id
-        : item.kind === "group"
-          ? `group-${item.groupIndex}-${item.entries[0]?.id || "empty"}`
-          : `retry-${item.retryGroupIndex}-${item.entries[0]?.id || "empty"}`}>
-        {renderTranscriptItem(item)}
-      </div>
-    ))
+    <TranscriptItemList items={items} onFileLinkClick={onFileLinkClick} />
   );
 
   const visibleResultText = stripThinkingBlocks(resultText);
-  const latestProgress = [...entries].reverse().find((entry) => (
-    ["process", "tool", "event"].includes(entry.kind) && stripThinkingBlocks(entry.summary).trim()
-  ));
+  let latestProgress: CliTranscriptEntry | undefined;
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (["process", "tool", "event"].includes(entry.kind) && stripThinkingBlocks(entry.summary).trim()) {
+      latestProgress = entry;
+      break;
+    }
+  }
   const progressPreview = stripThinkingBlocks(latestProgress?.summary || visibleResultText).trim();
   const progressStatus = entries.some((entry) => false)
     ? "等待授权"

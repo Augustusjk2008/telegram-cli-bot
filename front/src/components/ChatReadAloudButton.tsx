@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { LoaderCircle, Pause, Square, Volume2 } from "lucide-react";
-import { readAloudText } from "../utils/readAloudText";
+import { loadedReadAloudText, loadReadAloudText, type ReadAloudTextExtractor } from "../utils/readAloudText";
 import {
   pauseReadAloud, resumeReadAloud, startReadAloud, stopReadAloud, supportsReadAloud, type ReadAloudState,
 } from "../services/browserReadAloud";
@@ -13,7 +13,18 @@ export function ChatReadAloudButton({ text }: { text: string }) {
   const { scope, enabled } = useContext(ReadAloudContext);
   const owner = useRef(Symbol("answer-read-aloud"));
   const [state, setState] = useState<ReadAloudState>({ status: "idle" });
-  const speechText = useMemo(() => readAloudText(text), [text]);
+  // The parser loads after first paint; until then the button stays hidden, because only the
+  // parsed text tells whether an answer has anything to read (code-only answers do not).
+  const [extractor, setExtractor] = useState<ReadAloudTextExtractor | null>(loadedReadAloudText);
+  useEffect(() => {
+    if (extractor) return;
+    let cancelled = false;
+    loadReadAloudText().then((loaded) => {
+      if (!cancelled) setExtractor(() => loaded);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [extractor]);
+  const speechText = useMemo(() => extractor?.(text) ?? "", [extractor, text]);
   const supported = supportsReadAloud();
 
   useEffect(() => {

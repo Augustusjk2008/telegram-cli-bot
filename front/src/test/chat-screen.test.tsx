@@ -796,6 +796,65 @@ test("retains steering input when the Codex server rejects it", async () => {
   });
 });
 
+test("pins chat errors above the composer as a dismissible alert", async () => {
+  const user = userEvent.setup();
+  const final = deferred<ChatMessage>();
+  const history: ChatMessage[] = Array.from({ length: 12 }, (_, index) => ({
+    id: `history-${index}`,
+    role: index % 2 === 0 ? "user" : "assistant",
+    text: `历史消息 ${index}`,
+    createdAt: "2026-09-30T06:00:00Z",
+    state: "done",
+  }));
+  const client = createClient({
+    getBotOverview: async () => ({
+      alias: "main",
+      cliType: "codex_server",
+      status: "running",
+      workingDir: "C:\\workspace",
+      isProcessing: false,
+    }),
+    listMessages: async () => ({ items: history }),
+    sendMessage: vi.fn<WebBotClient["sendMessage"]>((_botAlias, _text, _onChunk, onStatus) => {
+      onStatus?.({ turnId: "turn-error-notice", assistantMessageId: "assistant-error-notice" });
+      return final.promise;
+    }),
+    steerMessage: vi.fn<WebBotClient["steerMessage"]>(async () => {
+      throw new Error("steering failed");
+    }),
+  });
+
+  render(<ChatScreen botAlias="main" client={client} />);
+  await screen.findByText("历史消息 11");
+  await user.type(screen.getByPlaceholderText("输入消息"), "原始任务");
+  await user.click(screen.getByRole("button", { name: "发送" }));
+  await waitFor(() => expect(client.sendMessage).toHaveBeenCalledTimes(1));
+  const input = screen.getByPlaceholderText("输入消息");
+  await user.type(input, "追加说明");
+  await user.click(screen.getByRole("button", { name: "发送" }));
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveAttribute("data-testid", "chat-error-banner");
+  expect(alert).toHaveTextContent("steering failed");
+  // Outside the scrolling transcript, in the composer area, so it stays in view.
+  expect(screen.getByTestId("chat-scroll-container")).not.toContainElement(alert);
+  expect(alert.parentElement).toContainElement(input);
+
+  await user.click(within(alert).getByRole("button", { name: "关闭错误提示" }));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+  await act(async () => {
+    final.resolve({
+      id: "assistant-error-notice",
+      turnId: "turn-error-notice",
+      role: "assistant",
+      text: "完成",
+      createdAt: "2026-09-30T06:02:02Z",
+      state: "done",
+    });
+  });
+});
+
 test("keeps text input locked while an active persisted voice task is foreground", async () => {
   const user = userEvent.setup();
   const steerMessage = vi.fn<WebBotClient["steerMessage"]>(async (_botAlias, text, turnId) => ({

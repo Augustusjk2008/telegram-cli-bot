@@ -19,7 +19,6 @@ import {
   settingsPrimaryButtonClassName,
   settingsTextareaClassName,
 } from "../components/SettingsSection";
-import { MockWebBotClient } from "../services/mockWebBotClient";
 import { WebApiClientError } from "../services/types";
 import { copyText } from "../utils/clipboard";
 import type {
@@ -36,7 +35,7 @@ import { defaultCliPathForType } from "./useBotManager";
 
 type Props = {
   botAlias: string;
-  client?: WebBotClient;
+  client: WebBotClient;
   /** Kept for callers compiled against the previous screen contract; the Bot settings UI does not render account actions. */
   onLogout?: () => void;
   onOpenBotManager?: () => void;
@@ -75,7 +74,7 @@ function asWebApiClientError(error: unknown): WebApiClientError | null {
 
 export function SettingsScreen({
   botAlias,
-  client = new MockWebBotClient(),
+  client,
   embedded = false,
   prefilledWorkdir,
   onWorkdirUpdated,

@@ -40,6 +40,7 @@ class _ActiveStoragePaths:
 _ACTIVE_STORAGE: _ActiveStoragePaths | None = None
 _ACTIVE_STORAGE_FINGERPRINT: tuple[str, str, str, str] | None = None
 _ACTIVE_STORAGE_LOCK = threading.RLock()
+_DOTENV_DATA_DIR_CACHE: tuple[tuple[Any, ...], str] | None = None
 
 
 def _is_windows_platform() -> bool:
@@ -144,13 +145,37 @@ def read_storage_locator() -> dict[str, Any] | None:
     return normalized
 
 
+def _dotenv_signature(path: Path) -> tuple[Any, ...]:
+    try:
+        stat_result = os.stat(path)
+    except OSError:
+        return (str(path), None)
+    return (
+        str(path),
+        stat_result.st_mtime_ns,
+        stat_result.st_ctime_ns,
+        stat_result.st_size,
+        stat_result.st_ino,
+    )
+
+
 def _dotenv_data_dir() -> str:
+    # Every path lookup checks this value, so parse `.env` only when the file changes:
+    # python-dotenv takes about 10 ms per parse, which every request paid several times.
+    global _DOTENV_DATA_DIR_CACHE
     if dotenv_values is None:
         return ""
+    path = Path.cwd() / ".env"
+    signature = _dotenv_signature(path)
+    cached = _DOTENV_DATA_DIR_CACHE
+    if cached is not None and cached[0] == signature:
+        return cached[1]
     try:
-        return str(dotenv_values(Path.cwd() / ".env").get(TCB_DATA_DIR_ENV) or "").strip()
+        value = str(dotenv_values(path).get(TCB_DATA_DIR_ENV) or "").strip()
     except (OSError, UnicodeError):
-        return ""
+        value = ""
+    _DOTENV_DATA_DIR_CACHE = (signature, value)
+    return value
 
 
 def _legacy_app_data_root() -> Path:
@@ -213,10 +238,11 @@ def freeze_active_path_resolution() -> Path:
 def reset_runtime_path_cache_for_tests() -> None:
     """Reset the process-local path cache for isolated tests."""
 
-    global _ACTIVE_STORAGE, _ACTIVE_STORAGE_FINGERPRINT
+    global _ACTIVE_STORAGE, _ACTIVE_STORAGE_FINGERPRINT, _DOTENV_DATA_DIR_CACHE
     with _ACTIVE_STORAGE_LOCK:
         _ACTIVE_STORAGE = None
         _ACTIVE_STORAGE_FINGERPRINT = None
+        _DOTENV_DATA_DIR_CACHE = None
 
 
 def get_tcb_home_root() -> Path:

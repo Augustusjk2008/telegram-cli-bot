@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 import struct
 import zlib
@@ -36,6 +39,19 @@ END;
 CREATE TRIGGER IF NOT EXISTS trace_preview_delete AFTER DELETE ON trace_events BEGIN
     DELETE FROM trace_event_previews WHERE event_id=OLD.id;
     DELETE FROM trace_stats WHERE turn_id=OLD.turn_id;
+END;
+CREATE TABLE IF NOT EXISTS trace_blobs (
+    sha256 TEXT PRIMARY KEY, media_type TEXT NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS trace_blob_refs (
+    event_id TEXT NOT NULL REFERENCES trace_events(id) ON DELETE CASCADE,
+    sha256 TEXT NOT NULL,
+    PRIMARY KEY (event_id, sha256)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_trace_blob_refs_sha256 ON trace_blob_refs(sha256);
+CREATE TRIGGER IF NOT EXISTS trace_blob_release AFTER DELETE ON trace_blob_refs
+WHEN NOT EXISTS (SELECT 1 FROM trace_blob_refs WHERE sha256=OLD.sha256) BEGIN
+    DELETE FROM trace_blobs WHERE sha256=OLD.sha256;
 END;
 COMMIT;
 """
@@ -127,11 +143,179 @@ def decode_body(event_id: str, summary: str, payload_json: str | bytes | None) -
         raise ValueError(f"Invalid compressed trace body {event_id}: {exc}") from exc
 
 
-def full_event(row: sqlite3.Row) -> dict:
+# Tool results often carry screenshots as base64 text; agents re-read the same image, so
+# the copies repeat. Each image is stored once per workspace as raw bytes, and the body
+# keeps a marker in place of the base64 run. Readers put the exact original text back,
+# so every API response is unchanged; an older program shows the marker instead.
+BLOB_MARKER_PREFIX = "orbit-trace-blob:v1:"
+_BLOB_MARKER_RE = re.compile(r"orbit-trace-blob:v1:([0-9a-f]{64})")
+MIN_IMAGE_BASE64_CHARS = 4096
+_BASE64_RUN_RE = re.compile(r"[A-Za-z0-9+/]{%d,}={0,2}" % MIN_IMAGE_BASE64_CHARS)
+
+
+def _image_media_type(data: bytes) -> str | None:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def extract_images(text: str | None) -> tuple[str | None, dict[str, tuple[str, bytes]]]:
+    """Replace base64-encoded images in `text` with markers; returns the text and the images."""
+    if not isinstance(text, str) or len(text) < MIN_IMAGE_BASE64_CHARS or "base64" not in text:
+        return text, {}
+    images: dict[str, tuple[str, bytes]] = {}
+
+    def replace(match: re.Match[str]) -> str:
+        run = match.group(0)
+        if len(run) % 4:
+            return run
+        try:
+            data = base64.b64decode(run, validate=True)
+        except (binascii.Error, ValueError):
+            return run
+        media_type = _image_media_type(data)
+        # Only a canonical encoding comes back byte for byte when the image is restored.
+        if media_type is None or base64.b64encode(data).decode("ascii") != run:
+            return run
+        digest = hashlib.sha256(data).hexdigest()
+        images[digest] = (media_type, data)
+        return BLOB_MARKER_PREFIX + digest
+
+    replaced = _BASE64_RUN_RE.sub(replace, text)
+    return (replaced, images) if images else (text, {})
+
+
+def _marked_blobs(*texts: Any) -> set[str]:
+    found: set[str] = set()
+    for text in texts:
+        if isinstance(text, str) and BLOB_MARKER_PREFIX in text:
+            found.update(_BLOB_MARKER_RE.findall(text))
+    return found
+
+
+def _restore_text(text: Any, encoded: dict[str, str]) -> Any:
+    if not isinstance(text, str) or BLOB_MARKER_PREFIX not in text:
+        return text
+    return _BLOB_MARKER_RE.sub(lambda match: encoded.get(match.group(1), match.group(0)), text)
+
+
+def restore_images(conn: sqlite3.Connection | None, *texts: Any) -> tuple[Any, ...]:
+    """Put the original base64 text back in place of image markers."""
+    hashes = _marked_blobs(*texts)
+    if not hashes or conn is None:
+        return texts
+    placeholders = ",".join("?" for _ in hashes)
+    encoded = {
+        str(row[0]): base64.b64encode(bytes(row[1])).decode("ascii")
+        for row in conn.execute(f"SELECT sha256, data FROM trace_blobs WHERE sha256 IN ({placeholders})", list(hashes))
+    }
+    return tuple(_restore_text(text, encoded) for text in texts)
+
+
+def store_images(conn: sqlite3.Connection, event_id: str, images: dict[str, tuple[str, bytes]], created_at: str) -> None:
+    for digest, (media_type, data) in images.items():
+        conn.execute(
+            "INSERT OR IGNORE INTO trace_blobs (sha256, media_type, data, created_at) VALUES (?,?,?,?)",
+            (digest, media_type, data, created_at),
+        )
+        conn.execute("INSERT OR IGNORE INTO trace_blob_refs (event_id, sha256) VALUES (?,?)", (event_id, digest))
+
+
+def copy_image_refs(conn: sqlite3.Connection, source_event_id: str, target_event_id: str) -> None:
+    """Give a copied trace row its own references, so deleting the source keeps the images."""
+    conn.execute(
+        "INSERT OR IGNORE INTO trace_blob_refs (event_id, sha256) SELECT ?, sha256 FROM trace_blob_refs WHERE event_id=?",
+        (target_event_id, source_event_id),
+    )
+
+
+def externalize_stored_images(
+    conn: sqlite3.Connection,
+    *,
+    after_rowid: int,
+    max_rows: int = 16,
+) -> tuple[int | None, int, int]:
+    """Move base64 images of rows written before image storage into `trace_blobs`.
+
+    Runs inside the caller's write transaction. Returns the last rowid examined (None
+    when no rows remain), the number of rows rewritten and the bytes taken out of them.
+    A row is rewritten only when restoring its markers gives the original text back.
+    """
+    rows = conn.execute(
+        f"""
+        SELECT rowid, turn_id, {BODY_COLUMNS} FROM trace_events
+        WHERE rowid > ? AND typeof(payload_json) <> 'blob'
+          AND (octet_length(payload_json) >= ? OR octet_length(summary) >= ?)
+        ORDER BY rowid LIMIT ?
+        """,
+        (after_rowid, MIN_IMAGE_BASE64_CHARS, MIN_IMAGE_BASE64_CHARS, max_rows),
+    ).fetchall()
+    if not rows:
+        return None, 0, 0
+    rewritten = saved = 0
+    for row in rows:
+        summary, payload_json = row["summary"], row["payload_json"]
+        new_summary, summary_images = extract_images(summary)
+        new_payload, payload_images = extract_images(payload_json)
+        images = {**summary_images, **payload_images}
+        if not images:
+            continue
+        encoded = {digest: base64.b64encode(data).decode("ascii") for digest, (_media, data) in images.items()}
+        if _restore_text(new_summary, encoded) != summary or _restore_text(new_payload, encoded) != payload_json:
+            continue
+        conn.execute(
+            "UPDATE trace_events SET summary=?, payload_json=? WHERE rowid=?",
+            (new_summary, new_payload, row["rowid"]),
+        )
+        store_images(conn, row["id"], images, str(row["created_at"] or ""))
+        # The update trigger dropped this event's preview; rebuild it from the original body.
+        save(conn, {
+            "id": row["id"], "kind": row["kind"], "raw_type": row["raw_type"], "title": row["title"],
+            "tool_name": row["tool_name"], "call_id": row["call_id"], "summary": summary,
+            "payload": json.loads(payload_json) if payload_json else None,
+        }, payload_json=payload_json)
+        rewritten += 1
+        saved += (len(summary or "") + len(payload_json or "")) - (len(new_summary or "") + len(new_payload or ""))
+    return int(rows[-1]["rowid"]), rewritten, saved
+
+
+def inline_stored_images(conn: sqlite3.Connection, *, after_rowid: int, max_rows: int = 16) -> tuple[int | None, int]:
+    """Write image data back into rows (before running a program without image storage)."""
+    rows = conn.execute(
+        """
+        SELECT e.rowid, e.id, e.summary, e.payload_json FROM trace_events AS e
+        WHERE e.rowid > ? AND typeof(e.payload_json) <> 'blob'
+          AND EXISTS (SELECT 1 FROM trace_blob_refs AS r WHERE r.event_id = e.id)
+        ORDER BY e.rowid LIMIT ?
+        """,
+        (after_rowid, max_rows),
+    ).fetchall()
+    if not rows:
+        return None, 0
+    restored = 0
+    for row in rows:
+        summary, payload_json = decode_body(row["id"], row["summary"], row["payload_json"])
+        summary, payload_json = restore_images(conn, summary, payload_json)
+        if _marked_blobs(summary, payload_json):
+            raise ValueError(f"Trace event {row['id']} refers to a missing image")
+        conn.execute("UPDATE trace_events SET summary=?, payload_json=? WHERE rowid=?", (summary, payload_json, row["rowid"]))
+        conn.execute("DELETE FROM trace_blob_refs WHERE event_id=?", (row["id"],))
+        restored += 1
+    return int(rows[-1]["rowid"]), restored
+
+
+def full_event(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> dict:
     event = dict(row)
     event["ordinal"] = int(event["ordinal"])
     stored_payload = event.pop("payload_json")
     summary, payload_json = decode_body(event["id"], event["summary"], stored_payload)
+    summary, payload_json = restore_images(conn, summary, payload_json)
     event["summary"] = summary
     try:
         event["payload"] = json.loads(payload_json) if payload_json else None
@@ -219,13 +403,16 @@ def write_event(conn: sqlite3.Connection, turn_id: str, ordinal: int, event_id: 
     if enrolled and update:
         member = conn.execute("SELECT 1 FROM trace_body_pilot_events WHERE event_id=?", (event_id,)).fetchone()
         enrolled = member is not None
-    stored_summary, stored_payload = summary, payload_json
+    stored_summary, summary_images = extract_images(summary)
+    stored_payload, payload_images = extract_images(payload_json)
+    images = {**summary_images, **payload_images}
     if enrolled and _plaintext_fits(conn, (event_id, turn_id, kind, raw_type, title, tool_name, call_id,
-                                           summary, payload_json or "", created_at)):
-        stored_summary, stored_payload = encode_body(event_id, summary, payload_json)
+                                           stored_summary, stored_payload or "", created_at)):
+        stored_summary, stored_payload = encode_body(event_id, stored_summary, stored_payload)
     if update:
         conn.execute("""UPDATE trace_events SET raw_type=?, title=?, tool_name=?, summary=?, payload_json=?, created_at=?
                         WHERE id=?""", (raw_type, title, tool_name, stored_summary, stored_payload, created_at, event_id))
+        conn.execute("DELETE FROM trace_blob_refs WHERE event_id=?", (event_id,))
     else:
         conn.execute("""INSERT INTO trace_events
                      (id,turn_id,ordinal,kind,raw_type,title,tool_name,call_id,summary,payload_json,created_at)
@@ -233,6 +420,7 @@ def write_event(conn: sqlite3.Connection, turn_id: str, ordinal: int, event_id: 
                      (event_id, turn_id, ordinal, kind, raw_type, title, tool_name, call_id, stored_summary, stored_payload, created_at))
         if enrolled:
             conn.execute("INSERT INTO trace_body_pilot_events(event_id) VALUES (?)", (event_id,))
+    store_images(conn, event_id, images, created_at)
     save(conn, {"id": event_id, "kind": kind, "raw_type": raw_type, "title": title, "tool_name": tool_name,
                 "call_id": call_id, "summary": summary, "payload": json.loads(payload_json) if payload_json else None},
          payload_json=payload_json)
@@ -242,7 +430,7 @@ def read_body(conn: sqlite3.Connection, turn_id: str, event_id: str) -> dict:
     row = conn.execute(f"SELECT {BODY_COLUMNS} FROM trace_events WHERE turn_id=? AND id=?", (turn_id, event_id)).fetchone()
     if row is None:
         raise KeyError(event_id)
-    return full_event(row)
+    return full_event(row, conn)
 
 
 def begin_write(conn: sqlite3.Connection) -> None:

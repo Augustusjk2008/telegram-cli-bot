@@ -276,6 +276,8 @@ export default defineConfig(({mode}) => {
     ...loadEnv(mode, repoRoot, ''),
     ...loadEnv(mode, frontRoot, ''),
   };
+  // Tests and mock builds swap in the mock client; production never bundles it.
+  const useMockClient = mode === 'test' || loadEnv(mode, frontRoot, 'VITE_').VITE_USE_MOCK === 'true';
   const publicEnv = Object.fromEntries(
     Object.entries(env).filter(([key]) => key.startsWith('VITE_')),
   );
@@ -339,9 +341,12 @@ export default defineConfig(({mode}) => {
       __APP_VERSION__: JSON.stringify(appVersion),
     },
     resolve: {
-      alias: {
-        '@': path.resolve(__dirname, '.'),
-      },
+      alias: [
+        { find: '@', replacement: path.resolve(__dirname, '.') },
+        ...(useMockClient
+          ? [{ find: /^\.\/webBotClientFactory$/, replacement: path.resolve(__dirname, 'src/app/webBotClientFactory.mock.ts') }]
+          : []),
+      ],
     },
     build: {
       outDir: process.env.TCB_FRONT_DIST_DIR || 'dist',
