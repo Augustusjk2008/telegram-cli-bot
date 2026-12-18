@@ -613,13 +613,15 @@ def externalize_trace_images(
     max_rows: int = 16,
     pause_seconds: float = 0.02,
     should_stop: Callable[[], bool] | None = None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, Any]:
     """Move images in rows written before image storage existed into `trace_blobs`.
 
     Each batch reads and rewrites its rows in one short write transaction, so a
     streaming writer never loses an update. Progress is kept in the database, so a
     finished pass is never scanned again and a stopped one resumes where it ended.
-    `done` is False when `should_stop` ended the pass early.
+    `done` is False when `should_stop` ended the pass early. `progress` receives the last
+    rowid examined and the largest rowid after each batch.
     """
     rows = saved = 0
     with closing(sqlite3.connect(db_path, timeout=30.0)) as conn:
@@ -631,6 +633,7 @@ def externalize_trace_images(
         with conn:
             conn.execute(_MAINTENANCE_STATE_SQL)
             after = int(_maintenance_value(conn, _TRACE_IMAGES_PROGRESS_KEY) or 0)
+        last_rowid = int(conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM trace_events").fetchone()[0]) if progress else 0
         while True:
             with conn:
                 trace_previews.begin_write(conn)
@@ -638,11 +641,17 @@ def externalize_trace_images(
                     conn, after_rowid=after, max_rows=max_rows,
                 )
                 if last is None:
+                    # Nothing left: later rows are stored with image storage when written.
+                    end = int(conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM trace_events").fetchone()[0])
+                    if end > after:
+                        _set_maintenance_value(conn, _TRACE_IMAGES_PROGRESS_KEY, str(end))
                     break
                 _set_maintenance_value(conn, _TRACE_IMAGES_PROGRESS_KEY, str(last))
             after = last
             rows += changed
             saved += removed
+            if progress is not None:
+                progress(after, max(last_rowid, after))
             if should_stop is not None and should_stop():
                 return {"rows": rows, "bytes": saved, "done": False}
             if pause_seconds > 0:
