@@ -3529,6 +3529,7 @@ function ChatScreenView({
       onRequestMobilePreview({
         origin: "chat", botAlias, client, directory, path: nextPath,
         agentId: activeAgentIdRef.current, sessionId, hostAttachment: Boolean(hostAttachmentPath),
+        chatAttachment: source === "attachment" && !remote,
       });
       return;
     }

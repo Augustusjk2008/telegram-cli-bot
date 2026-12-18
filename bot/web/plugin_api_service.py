@@ -3,10 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bot.chat_identity import chat_session_user_id
 from bot.manager import MultiBotManager
 from bot.plugins.runtime_installers import RuntimeInstallerError
 from bot.web.api_common import AuthContext, _raise, _require_capability, get_profile_or_raise, get_session_for_alias
 from bot.web.auth_store import CAP_RUN_PLUGINS, CAP_VIEW_PLUGINS
+from bot.web.files_service import is_local_chat_attachment_path, resolve_chat_attachment_path
 
 
 def _require_real_browser_directory(browser_dir: str) -> str:
@@ -173,8 +175,16 @@ def _resolve_plugin_render_input(
     path_value = resolved.get("path")
     if path_value is None:
         return resolved
-    session = get_session_for_alias(manager, alias, user_id)
     profile = get_profile_or_raise(manager, alias)
+    attachment_user_id = chat_session_user_id(user_id)
+    if is_local_chat_attachment_path(alias, attachment_user_id, str(path_value)) and not profile.remote_workspace:
+        # Chat uploads live outside the workspace; grant plugins read access to this one file only.
+        attachment = resolve_chat_attachment_path(
+            alias, attachment_user_id, str(path_value), profile=profile, action="read",
+        )
+        resolved["path"] = str(manager.plugin_service.grant_file_read(alias, attachment))
+        return resolved
+    session = get_session_for_alias(manager, alias, user_id)
     browser_dir = _require_real_browser_directory(_get_browser_directory(session))
     resolved["path"] = _resolve_safe_path(profile.working_dir, browser_dir, str(path_value))
     return resolved

@@ -17,6 +17,8 @@ export type MobileFilePreviewRequest = {
   agentId?: string;
   sessionId?: string;
   hostAttachment?: boolean;
+  /** This account's own chat upload on a local Bot: outside the workspace, yet plugins may read it. */
+  chatAttachment?: boolean;
   supportsWorkspaceFileBase?: boolean;
   onEdit?: (filename: string, isCurrent: () => boolean, options?: FileReadOptions) => Promise<boolean>;
 };
@@ -39,7 +41,7 @@ type Preview = {
   request: MobileFilePreviewRequest;
   path: string;
   filename: string;
-  isWorkspaceFile: boolean;
+  pluginEligible: boolean;
   fileOptions?: FileReadOptions;
   operation: Operation;
   choices?: PluginOpenTarget[];
@@ -89,7 +91,8 @@ function locateFile(request: MobileFilePreviewRequest, scope: MobilePreviewScope
     if (request.directory) fileOptions = { expectedDirectory: request.directory };
   }
   const identity = JSON.stringify([Boolean(request.hostAttachment), windows ? path.toLowerCase() : path]);
-  return { path, filename, isWorkspaceFile: relative !== null, fileOptions, identity };
+  const pluginEligible = relative !== null || (request.chatAttachment === true && !scope.remote);
+  return { path, filename, pluginEligible, fileOptions, identity };
 }
 
 function disposeView(request: MobileFilePreviewRequest, view?: PluginRenderResult) {
@@ -153,7 +156,7 @@ export function useMobileFilePreview(scope: MobilePreviewScope, showTab: (tab: M
     if (!slot) return;
     const { fileOptions, choices, operation } = slot.page;
     const usesPlugin = operation.kind === "plugin" || Boolean(choices)
-      || (operation.kind === "resolve" && slot.page.isWorkspaceFile && slot.scope.canUsePlugins);
+      || (operation.kind === "resolve" && slot.page.pluginEligible && slot.scope.canUsePlugins);
     const usesAbsoluteAccess = !slot.scope.remote && !fileOptions && slot.scope.canReadAbsolute;
     if (!scope.canRead || (usesPlugin && !scope.canUsePlugins) || (usesAbsoluteAccess && !scope.canReadAbsolute)) close();
   }, [scope, close]);
@@ -174,7 +177,7 @@ export function useMobileFilePreview(scope: MobilePreviewScope, showTab: (tab: M
     update(slot, { operation, data: undefined, view: undefined, choices: undefined, error: "", loading: true });
     try {
       if (operation.kind === "resolve") {
-        if (slot.page.isWorkspaceFile && slot.scope.canUsePlugins) {
+        if (slot.page.pluginEligible && slot.scope.canUsePlugins) {
           // Plugin input is resolved against the server's browse directory; pin it to this file.
           const target = await client.resolveFileOpenTarget(botAlias, path);
           if (!current()) return;

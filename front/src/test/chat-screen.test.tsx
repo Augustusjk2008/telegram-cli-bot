@@ -457,7 +457,7 @@ test.each([
   if (portrait) {
     expect(mobilePreview).toHaveBeenCalledWith({
       origin: "chat", botAlias: "main", client, agentId: "main", sessionId: "main",
-      directory: platform === "windows" ? "/C:/project" : "/srv/project", path: previewPath, hostAttachment: true,
+      directory: platform === "windows" ? "/C:/project" : "/srv/project", path: previewPath, hostAttachment: true, chatAttachment: false,
     });
     expect(read).not.toHaveBeenCalled();
     expect(full).not.toHaveBeenCalled();

@@ -84,9 +84,10 @@ class PluginService:
         self._workspace_root_for = workspace_root_for or (lambda _alias: self.repo_root)
         self.registry = PluginRegistry(self.plugins_root)
         self.artifacts = ArtifactStore(self.repo_root)
+        self.host_api = PluginHostApi(self.artifacts)
         self.runtime = PluginRuntime(
             workspace_root_for=self._workspace_root_for,
-            host_api=PluginHostApi(self.artifacts),
+            host_api=self.host_api,
             audit_hook=self._record_runtime_audit,
         )
         self.runtime_installer = runtime_installer or PluginRuntimeInstaller()
@@ -198,7 +199,16 @@ class PluginService:
         }
 
     def _resolve_input_payload(self, bot_alias: str, input_payload: dict[str, Any]) -> dict[str, Any]:
-        return resolve_input_payload(bot_alias, input_payload, self._workspace_root_for)
+        return resolve_input_payload(
+            bot_alias,
+            input_payload,
+            self._workspace_root_for,
+            lambda path: self.host_api.is_file_read_granted(bot_alias, path),
+        )
+
+    def grant_file_read(self, bot_alias: str, path: Path) -> Path:
+        """Allow read-only plugin access to one checked file outside the Bot workspace."""
+        return self.host_api.grant_file_read(bot_alias, path)
 
     def _manifest_payload(self, manifest) -> dict[str, Any]:
         return build_manifest_payload(manifest)

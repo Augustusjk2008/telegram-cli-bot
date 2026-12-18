@@ -26,6 +26,7 @@ def resolve_input_payload(
     bot_alias: str,
     input_payload: dict[str, Any],
     workspace_root_for: Callable[[str], Path],
+    is_external_readable: Callable[[Path], bool] | None = None,
 ) -> dict[str, Any]:
     resolved_input = dict(input_payload or {})
     path_value = resolved_input.get("path")
@@ -37,7 +38,8 @@ def resolve_input_payload(
         try:
             raw_path.resolve().relative_to(workspace_root.resolve())
         except ValueError as exc:
-            raise ValueError("插件输入路径必须位于工作区内") from exc
+            if is_external_readable is None or not is_external_readable(raw_path):
+                raise ValueError("插件输入路径必须位于工作区内") from exc
         resolved_input["path"] = str(raw_path.resolve())
         return resolved_input
     resolved_input["path"] = str(resolve_workspace_path(workspace_root, str(path_value)))

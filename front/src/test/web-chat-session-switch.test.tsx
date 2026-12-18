@@ -119,7 +119,7 @@ test("hands a named chat file link to portrait preview with the session client a
   fireEvent.click(link);
   expect(mobilePreview).toHaveBeenCalledWith({
     origin: "chat", botAlias: "main", client: a.client, agentId: "main", sessionId: research.id,
-    directory: (await a.client.getBotOverview("main")).workingDir, path: "notes/report.md", hostAttachment: false,
+    directory: (await a.client.getBotOverview("main")).workingDir, path: "notes/report.md", hostAttachment: false, chatAttachment: false,
   });
   expect(screen.getByPlaceholderText("输入消息")).toHaveValue("finish this later");
 });

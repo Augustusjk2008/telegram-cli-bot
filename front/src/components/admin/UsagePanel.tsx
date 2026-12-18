@@ -1163,6 +1163,7 @@ function CodexRateLimitChart({
           planType = [...knownPlanTypes][0];
         }
       }
+      if (providerName === "codex" && planType === "free") continue;
       const key = `${sample.limitId}\u0000${planType || ""}`;
       const group = grouped.get(key) || { limitId: sample.limitId, planType, samples: [] };
       group.samples.push(sample);

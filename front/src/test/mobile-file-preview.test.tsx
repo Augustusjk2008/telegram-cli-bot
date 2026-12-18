@@ -320,3 +320,14 @@ test("full reads and downloads stay anchored to the captured directory, and clos
   expect(result.current.preview?.download).toBeUndefined();
   expect(result.current.notice).toBe("");
 });
+
+test("a local chat attachment outside the workspace opens with its plugin view", async () => {
+  const { result, client, file } = setup();
+  const path = "/home/me/.tcb/chat-attachments/dev/1/report.docx";
+  const docx = { kind: "plugin_view" as const, pluginId: "docx", viewId: "document", title: "Word", input: { path } };
+  client.resolveFileOpenTarget.mockResolvedValueOnce(docx);
+  await act(async () => result.current.open(file(path, { origin: "chat", sessionId: "main", chatAttachment: true })));
+  expect(client.resolveFileOpenTarget.mock.calls).toEqual([["dev", path]]);
+  expect(client.openPluginView.mock.calls).toEqual([["dev", "docx", "document", { path }, { isolatedSession: true }]]);
+  expect(client.readFile).not.toHaveBeenCalled();
+});

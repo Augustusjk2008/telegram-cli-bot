@@ -4,6 +4,7 @@ import base64
 import binascii
 import os
 import tempfile
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from .artifacts import ArtifactStore
 from .models import PluginHostLimits, PluginManifest
 
 MAX_WORKSPACE_READ_RANGE_BYTES = 1024 * 1024
+MAX_FILE_READ_GRANTS_PER_BOT = 256
 
 
 class PluginHostPermissionError(RuntimeError):
@@ -38,9 +40,38 @@ class PluginHostContext:
     workspace_root: Path
 
 
+def _grant_key(path: Path) -> str:
+    return os.path.normcase(str(path))
+
+
 class PluginHostApi:
     def __init__(self, artifacts: ArtifactStore) -> None:
         self.artifacts = artifacts
+        self._file_read_grants: dict[str, OrderedDict[str, None]] = {}
+
+    def grant_file_read(self, bot_alias: str, path: Path) -> Path:
+        """Let this Bot's plugins read one file outside the workspace, such as a chat upload."""
+        resolved = path.expanduser().resolve()
+        grants = self._file_read_grants.setdefault(bot_alias, OrderedDict())
+        key = _grant_key(resolved)
+        grants[key] = None
+        grants.move_to_end(key)
+        while len(grants) > MAX_FILE_READ_GRANTS_PER_BOT:
+            grants.popitem(last=False)
+        return resolved
+
+    def is_file_read_granted(self, bot_alias: str, path: Path) -> bool:
+        grants = self._file_read_grants.get(bot_alias)
+        return bool(grants) and _grant_key(path.expanduser().resolve()) in grants
+
+    def _resolve_readable_path(self, context: PluginHostContext, candidate: str) -> Path:
+        try:
+            return resolve_workspace_path(context.workspace_root, candidate)
+        except ValueError:
+            raw = Path(normalize_workspace_path_input(str(candidate or "")))
+            if raw.is_absolute() and self.is_file_read_granted(context.bot_alias, raw):
+                return raw.expanduser().resolve()
+            raise
 
     def _require(self, allowed: bool, permission: str) -> None:
         if not allowed:
@@ -185,7 +216,7 @@ class PluginHostApi:
         limits = manifest.runtime.limits
         if method == "host.workspace.read_text":
             self._require(permissions.workspace_read, "workspaceRead")
-            path = resolve_workspace_path(context.workspace_root, str(params.get("path") or ""))
+            path = self._resolve_readable_path(context, str(params.get("path") or ""))
             encoding = str(params.get("encoding") or "utf-8")
             return {
                 "path": str(path),
@@ -193,14 +224,14 @@ class PluginHostApi:
             }
         if method == "host.workspace.read_bytes":
             self._require(permissions.workspace_read, "workspaceRead")
-            path = resolve_workspace_path(context.workspace_root, str(params.get("path") or ""))
+            path = self._resolve_readable_path(context, str(params.get("path") or ""))
             return {
                 "path": str(path),
                 "contentBase64": base64.b64encode(self._read_file_bytes(path, limits)).decode("ascii"),
             }
         if method == "host.workspace.read_range":
             self._require(permissions.workspace_read, "workspaceRead")
-            path = resolve_workspace_path(context.workspace_root, str(params.get("path") or ""))
+            path = self._resolve_readable_path(context, str(params.get("path") or ""))
             return self._read_file_range(path, params.get("offset"), params.get("length"), limits)
         if method == "host.workspace.write_bytes":
             self._require(permissions.workspace_write, "workspaceWrite")
@@ -221,7 +252,7 @@ class PluginHostApi:
             return {"path": str(path), "created": True}
         if method == "host.workspace.stat":
             self._require(permissions.workspace_read, "workspaceRead")
-            path = resolve_workspace_path(context.workspace_root, str(params.get("path") or ""))
+            path = self._resolve_readable_path(context, str(params.get("path") or ""))
             if not path.exists():
                 return {
                     "path": str(path),

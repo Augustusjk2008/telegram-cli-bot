@@ -726,7 +726,7 @@ test("Codex 额度趋势重复采样时间退回折线且不产生无效坐标",
   expect(pathData).not.toMatch(/[QC] |NaN/);
 });
 
-test("Codex 额度趋势按套餐拆分相同额度桶", async () => {
+test("Codex 额度趋势不显示 Free 套餐样本", async () => {
   const user = userEvent.setup();
   const client = createAdminClient();
   const stats = await client.getCodexUsageStats();
@@ -754,9 +754,8 @@ test("Codex 额度趋势按套餐拆分相同额度桶", async () => {
   await openCodexUsageTab(user);
 
   expect(await screen.findByRole("heading", { name: "通用 Codex · Pro", level: 4 })).toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: "通用 Codex · Free", level: 4 })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "通用 Codex · Free", level: 4 })).not.toBeInTheDocument();
   expect(screen.getByRole("img", { name: /通用 Codex · Pro.*共 1 个样本，当前剩余 43%/ })).toBeInTheDocument();
-  expect(screen.getByRole("img", { name: /通用 Codex · Free.*共 1 个样本，当前剩余 100%/ })).toBeInTheDocument();
 });
 
 test("Codex 额度趋势将缺少套餐字段的样本归入唯一已知套餐", async () => {
@@ -789,31 +788,6 @@ test("Codex 额度趋势将缺少套餐字段的样本归入唯一已知套餐",
   expect(await screen.findByRole("heading", { name: "通用 Codex · Pro", level: 4 })).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "通用 Codex · 套餐未知", level: 4 })).not.toBeInTheDocument();
   expect(screen.getByRole("img", { name: /通用 Codex · Pro.*共 2 个样本/ })).toBeInTheDocument();
-});
-
-test("Codex Free 额度趋势按 30 天窗口显示剩余时长", async () => {
-  const user = userEvent.setup();
-  const client = createAdminClient();
-  const stats = await client.getCodexUsageStats();
-  stats.rateLimitSamples = [
-    {
-      limitId: GENERAL_CODEX_RATE_LIMIT_ID,
-      sampledAt: "2026-08-27T19:00:00+08:00",
-      usedPercent: 0,
-      windowMinutes: 43200,
-      resetsAt: "2026-09-26T19:00:00+08:00",
-      planType: "free",
-    },
-  ];
-  vi.spyOn(client, "getCodexUsageStats").mockResolvedValue(stats);
-
-  render(<AdminCenterScreen client={client} onClose={() => undefined} initialBots={[]} />);
-  await openCodexUsageTab(user);
-
-  const chart = await screen.findByRole("img", { name: /通用 Codex · Free.*剩余时长 30 天/ });
-  const durationTicks = Array.from(chart.querySelectorAll(".codex-usage-rate-limit-duration-tick"));
-  expect(usageStat(chart.closest("article") as HTMLElement, "剩余时长")).toHaveTextContent("30 天");
-  expect(durationTicks.at(-1)?.textContent?.trim()).toBe("30 天");
 });
 
 test("Codex 额度趋势仅有一个样本时不绘制折线或数据点", async () => {
