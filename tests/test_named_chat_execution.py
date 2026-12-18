@@ -56,7 +56,8 @@ def chat_bot(tmp_path, monkeypatch):
     _isolate_providers(monkeypatch)
     profile = BotProfile(alias="main", cli_type="codex", cli_path=str(codex), working_dir=str(tmp_path),
                          chat_translation_enabled=False)
-    profile.cluster = replace(profile.cluster, enabled=True, max_parallel_agents=2)
+    # Two chat slots; cluster delegation from named chats is covered by the cluster tests.
+    profile.cluster = replace(profile.cluster, enabled=False, max_parallel_agents=2)
     return MultiBotManager(profile, str(tmp_path / "bots.json"))
 
 
@@ -188,6 +189,18 @@ async def test_parallel_turns_stop_independently_and_resume_their_native_threads
         flag, native = ("resume", codex_id) if label == "A" else ("-r", claude_id)
         assert args[args.index(flag) + 1] == native
     assert not api.get_history(manager, "main", 1)["items"]
+
+
+@pytest.mark.asyncio
+async def test_named_chat_turn_launches_with_the_cluster_tools(chat_bot, tmp_path):
+    manager = chat_bot
+    manager.main_profile.cluster = replace(manager.main_profile.cluster, enabled=True)
+    review = _create(manager, "Review", "codex")
+    events = await _send(manager, review, "delegate", allow_cluster_tier_edit=True)
+    assert events[-1]["output"] == "delegate"
+    launch = _launch(tmp_path, "delegate")
+    assert launch["cluster_prompt"] and launch["tier_editor"]
+    assert any(arg.startswith("mcp_servers.tcb-cluster.command=") for arg in launch["args"])
 
 
 @pytest.mark.asyncio

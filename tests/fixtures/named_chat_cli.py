@@ -17,8 +17,15 @@ def main():
         prompt = args[args.index("-p") + 1]
     else:
         prompt = sys.stdin.read().split("\n\nHost completion protocol:", 1)[0].strip()
+    # A cluster turn prefixes the host's delegation instructions.
+    cluster_prompt = prompt.startswith("<tcb_cluster_mode>")
+    if cluster_prompt:
+        prompt = prompt.split("</tcb_cluster_mode>", 1)[1].strip()
     assert prompt and all(c.isalnum() or c in "- " for c in prompt), repr(prompt)
-    record = {"cli": cli, "args": args}
+    record = {
+        "cli": cli, "args": args, "cluster_prompt": cluster_prompt,
+        "tier_editor": bool(os.environ.get("TCB_CLUSTER_TIER_EDITOR")),
+    }
     if cli == "antigravity":
         record["telemetry"] = os.environ["TCB_ANTIGRAVITY_STATUSLINE_PATH"]
     Path(f"{prompt}.json").write_text(json.dumps(record), encoding="utf-8")

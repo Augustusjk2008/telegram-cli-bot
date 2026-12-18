@@ -12,8 +12,7 @@ const chatMethods = new Set<keyof WebBotClient>([
 ]);
 
 const unsupportedMethods = new Set<keyof WebBotClient>([
-  "listAgents", "getClusterStatus", "getClusterTaskStatus", "prepareClusterSetup",
-  "updateClusterConfig", "connectCodexVoice", "resetSession",
+  "listAgents", "prepareClusterSetup", "connectCodexVoice", "resetSession",
 ]);
 
 const cliControlMethods = new Set<keyof WebBotClient>(["getCliParams", "updateCliParam", "updateDeepSeekSelection"]);

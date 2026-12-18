@@ -245,3 +245,26 @@ def test_resize_blockers_include_high_slots_and_exclude_archived_conversations(t
         slot_agent_ids=["cluster-slot-1", "cluster-slot-2", "cluster-slot-3"],
         target_size=2,
     ) == []
+
+
+def test_resize_blockers_include_named_chat_teams(tmp_path: Path) -> None:
+    store = ChatStore(tmp_path)
+    conversation_id = _create_conversation(store, agent_id="@ses_" + "1" * 32, title="独立 Agent 会话")
+    store.update_conversation_team(
+        conversation_id,
+        {
+            "version": 1,
+            "assignments": [
+                {"agent_id": "cluster-slot-2", "name": "审查", "responsibility": "占用第二槽位", "assignment_revision": 1}
+            ],
+        },
+        expected_revision=0,
+    )
+
+    blockers = store.list_cluster_resize_blockers(
+        bot_id=1,
+        slot_agent_ids=["cluster-slot-1", "cluster-slot-2"],
+        target_size=1,
+    )
+
+    assert [(item["conversation_id"], item["minimum_size"]) for item in blockers] == [(conversation_id, 2)]

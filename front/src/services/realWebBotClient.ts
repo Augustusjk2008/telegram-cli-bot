@@ -6314,7 +6314,6 @@ export class RealWebBotClient implements WebBotClient {
     if (this.namedChat) {
       if (data.session.cli_type !== undefined) summary.cliType = sessionCliType(data.session.cli_type);
       delete summary.cliPath;
-      delete summary.cluster;
     }
     const overview: BotOverview = {
       ...summary,
@@ -6336,7 +6335,7 @@ export class RealWebBotClient implements WebBotClient {
         ? { sessionEpoch: Number(data.session.session_epoch ?? data.session.sessionEpoch) }
         : {}),
       agents: (data.agents || []).map(mapAgentSummary),
-      activeClusterRun: this.namedChat ? null : mapActiveClusterRun(data.active_cluster_run),
+      activeClusterRun: mapActiveClusterRun(data.active_cluster_run),
       activeAgentId: String(data.active_agent_id || options.agentId || "main"),
       busyAgentIds: summary.busyAgentIds || [],
       busyAgentNames: summary.busyAgentNames || [],

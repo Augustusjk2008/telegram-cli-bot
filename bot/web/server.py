@@ -236,6 +236,7 @@ from .api_service import (
     delete_all_conversations_async,
     delete_conversation,
     delete_favorite_answer,
+    delete_named_chat_session,
     execute_plan,
     create_directory,
     create_workdir_directory,
@@ -2228,7 +2229,7 @@ class WebApiServer:
         alias = self._manager_alias(request)
         user_id = self._chat_user_id(auth)
         data = await run_chat_store_io(
-            chat_targets.delete_chat_session, self.manager, alias, user_id, request.match_info["session_id"],
+            delete_named_chat_session, self.manager, alias, user_id, request.match_info["session_id"],
             write_key=f"{alias}:{user_id}:sessions",
         )
         return _json({"ok": True, "data": data})

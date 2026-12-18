@@ -2499,7 +2499,7 @@ function ChatScreenView({
 
   const restoreClusterRunFromOverview = useCallback((overview: BotOverview) => {
     const activeRun = overview.activeClusterRun;
-    if (!isMainSession || !activeRun?.runId || activeAgentIdRef.current !== "main") {
+    if (!activeRun?.runId || activeAgentIdRef.current !== "main") {
       return;
     }
     if (clusterRunIdRef.current !== activeRun.runId) {
@@ -2518,7 +2518,7 @@ function ChatScreenView({
     }
     setClusterTaskError("");
     void pollClusterTasks();
-  }, [isMainSession, pollClusterTasks]);
+  }, [pollClusterTasks]);
 
   const scheduleAssistantPoll = useCallback((delayMs = ACTIVE_CHAT_POLL_INTERVAL_MS) => {
     stopAssistantPoll();
@@ -4832,7 +4832,7 @@ function ChatScreenView({
         if (typeof status.elapsedSeconds === "number") {
           setStreamStartedAtMs(resolveStreamStartMs(itemsRef.current, status.elapsedSeconds));
         }
-        if (isMainSession && status.clusterRunId && status.clusterRunId !== clusterRunIdRef.current) {
+        if (status.clusterRunId && status.clusterRunId !== clusterRunIdRef.current) {
           clusterRunIdRef.current = status.clusterRunId;
           setClusterRunId(status.clusterRunId);
           setClusterTaskStatus(null);
@@ -5033,7 +5033,7 @@ function ChatScreenView({
         }
       }
     }
-  }, [applyChatQueue, botAlias, client, isMainSession, markSseActivity, onUnreadResult, pollClusterTasks, restoreDraftToComposer, resumeTerminalAutoScroll, scheduleAssistantPoll, stopAssistantPoll, stopClusterTaskPoll, stopSseRecoveryWatch, streamBatcher]);
+  }, [applyChatQueue, botAlias, client, markSseActivity, onUnreadResult, pollClusterTasks, restoreDraftToComposer, resumeTerminalAutoScroll, scheduleAssistantPoll, stopAssistantPoll, stopClusterTaskPoll, stopSseRecoveryWatch, streamBatcher]);
 
   const handleExecutePlan = useCallback(async (messageId: string, content: string) => {
     if (activeAgentIdRef.current !== "main") {
@@ -5571,7 +5571,7 @@ function ChatScreenView({
   }, [endlessModeActive, isStreaming]);
   const activeAgent = agents.find((agent) => agent.id === activeAgentId) || agents[0] || fallbackAgents()[0];
   const deepseekCli = botOverview?.cliType === "deepseek";
-  const clusterMode = isMainSession && Boolean(botOverview?.cluster?.enabled);
+  const clusterMode = Boolean(botOverview?.cluster?.enabled);
   const activeConversation = conversations.find((conversation) => conversation.active);
   const liveClusterTeam = botOverview?.activeClusterRun?.team || activeConversation?.clusterTeam;
   const liveClusterTeamView: ClusterTeamViewSnapshot | null = liveClusterTeam?.assignments.length ? {
@@ -6157,7 +6157,7 @@ function ChatScreenView({
           clusterEnabled={clusterMode}
           clusterDisabled={loading || clusterSaving || !botOverview?.cluster || botOverview?.canOperate === false}
           clusterSaving={clusterSaving}
-          onToggleClusterMode={isMainSession ? () => void handleToggleClusterMode() : undefined}
+          onToggleClusterMode={isMainSession || botOverview?.cluster ? () => void handleToggleClusterMode() : undefined}
           sessionSelector={isVisible && sessionOptions.length > 0 && !botOverview?.remoteWorkspace ? {
             items: sessionOptions,
             cliOptions,
@@ -6308,7 +6308,7 @@ function ChatScreenView({
               tasks={clusterTaskStatus?.tasks || clusterTeamView.tasks}
               slots={clusterTeamView.slots}
               activeAgentId={activeAgentId}
-              navigationDisabled={loading}
+              navigationDisabled={loading || !isMainSession}
               onSelectAgent={(agentId) => {
                 if (agentId !== "main") {
                   setClusterTeamSnapshot({

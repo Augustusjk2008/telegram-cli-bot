@@ -21,7 +21,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import aclosing, asynccontextmanager, contextmanager, nullcontext
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager, contextmanager, nullcontext
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -190,8 +190,8 @@ from bot.web.chat_sync_events import (
     publish_chat_sync,
 )
 from bot.web.chat_targets import (
-    ChatTarget, after_chat_catalog_change, chat_session_summary, check_named_chat_owner, require_chat_cli_executable,
-    reserve_chat_catalog, with_chat_target,
+    ChatTarget, after_chat_catalog_change, chat_session_summary, check_named_chat_owner, delete_chat_session,
+    require_chat_cli_executable, reserve_chat_catalog, resolve_named_chat_target, with_chat_target,
 )
 from bot.web.chat_favorite_store import ChatFavoriteStore, FavoriteScope, build_favorite_item
 from bot.web.async_chat_store import run_chat_store_io
@@ -329,7 +329,6 @@ def _publishes_conversation_sync(function: Callable[..., Awaitable[_ResultT]]) -
 @dataclass
 class _ClusterRunControl:
     semaphore: asyncio.Semaphore
-    agent_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     task_handles: dict[str, asyncio.Task[Any]] = field(default_factory=dict)
     cancel_requested: bool = False
@@ -337,6 +336,25 @@ class _ClusterRunControl:
 
 
 _CLUSTER_RUN_CONTROLS: dict[str, _ClusterRunControl] = {}
+_CLUSTER_SLOT_LOCKS: dict[tuple[asyncio.AbstractEventLoop, str, int, str], asyncio.Lock] = {}
+
+
+def _cluster_slot_lock(alias: str, user_id: int, agent_id: str) -> asyncio.Lock:
+    """One child task at a time per physical slot, whichever chat's team queued it."""
+    key = (
+        asyncio.get_running_loop(),
+        str(alias or "").strip().lower(),
+        int(user_id),
+        str(agent_id or "").strip().lower(),
+    )
+    return _CLUSTER_SLOT_LOCKS.setdefault(key, asyncio.Lock())
+
+
+def _is_cluster_parent_session(session: UserSession) -> bool:
+    """The default chat and every named chat can lead a cluster; child slot sessions cannot."""
+    return session.agent_id == "main"
+
+
 _WINDOWS_DRIVES_VIRTUAL_ROOT = "::windows-drives::"
 _WINDOWS_DRIVES_DISPLAY_ROOT = "盘符列表"
 _WINDOWS_DRIVE_ROOT_RE = re.compile(r"^[A-Za-z]:[\\/]*$")
@@ -839,6 +857,11 @@ def build_bot_summary(
         )
 
     named_chat = bool(getattr(session, "web_session_id", ""))
+    cluster = profile.cluster.to_dict()
+    if named_chat:
+        # Like the Bot's own executable, the tiers' host paths stay out of named chat views.
+        for tier_config in cluster.get("tier_configs", {}).values():
+            tier_config.pop("cli_path", None)
     return {
         "alias": profile.alias,
         "display_name": profile.display_name,
@@ -855,7 +878,7 @@ def build_bot_summary(
         "status": run_status,
         "service_status": service_status,
         **({"remote_workspace_status": remote_workspace_status} if remote_workspace_status else {}),
-        "cluster": {"enabled": False} if named_chat else profile.cluster.to_dict(),
+        "cluster": cluster,
         "last_answer_completed_at": latest_answer_completed_at,
         "last_answer_terminal_at": latest_answer_terminal_at,
         **activity,
@@ -914,7 +937,12 @@ def get_overview(
     session_snapshot = history_service.build_session_snapshot(profile, session)
     session_snapshot["session_epoch"] = max(0, int(getattr(session, "session_epoch", 0) or 0))
     runtime_map = get_bot_session_runtime(bot_id, alias)
-    agent_runtime = {"main": runtime_map.get(session.storage_scope, {})} if session.web_session_id else runtime_map
+    if session.web_session_id:
+        # A named chat addresses only its own main agent (listed first); its team's child
+        # tasks show through active_cluster_run.
+        agent_items = _build_agent_status_items(profile, {"main": runtime_map.get(session.storage_scope, {})})[:1]
+    else:
+        agent_items = _build_agent_status_items(profile, runtime_map)
     notify_chat_queue_read(session)
     return {
         "chat_queue": chat_queue_state(session),
@@ -925,7 +953,7 @@ def get_overview(
         },
         "voice": voice,
         "session": session_snapshot,
-        "agents": _build_agent_status_items(profile, agent_runtime),
+        "agents": agent_items,
         "active_agent_id": session.agent_id,
         "active_cluster_run": (
             {
@@ -1440,24 +1468,38 @@ async def _wait_for_cluster_tasks_if_requested(
     await _CLUSTER_RUNTIME.wait_for_task_change(run_id, task_ids, wait_seconds)
 
 
+def _cluster_parent_session(manager: MultiBotManager, run: Any) -> UserSession:
+    """The chat that leads ``run``: the default chat, or the named chat that started it."""
+    session_id = str(getattr(run, "parent_session_id", "") or "").strip()
+    if not session_id:
+        return get_chat_session_for_alias(manager, run.bot_alias, run.user_id, "main")[2]
+    profile = get_profile_or_raise(manager, run.bot_alias)
+    try:
+        return get_web_chat_session(
+            resolve_session_bot_id(manager, run.bot_alias),
+            run.bot_alias,
+            run.user_id,
+            profile.working_dir,
+            session_id,
+        )
+    except KeyError:
+        raise ClusterToolError("cluster_team_changed", "主会话所在的 Agent 已删除") from None
+
+
+def _cluster_parent_target(manager: MultiBotManager, run: Any) -> ChatTarget:
+    """Resolve the leading chat for a new turn, with a named chat's own tool and owner checks."""
+    session_id = str(getattr(run, "parent_session_id", "") or "").strip()
+    if not session_id:
+        return ChatTarget(*get_chat_session_for_alias(manager, run.bot_alias, run.user_id, "main"))
+    return resolve_named_chat_target(manager, run.bot_alias, run.user_id, session_id)
+
+
 def _chat_store_for_cluster_run(manager: MultiBotManager, run: Any) -> ChatStore:
-    _profile, _agent, session = get_chat_session_for_alias(
-        manager,
-        run.bot_alias,
-        run.user_id,
-        "main",
-    )
-    return _get_chat_store(session)
+    return _get_chat_store(_cluster_parent_session(manager, run))
 
 
 def _active_main_conversation_for_cluster_run(manager: MultiBotManager, run: Any) -> str:
-    _profile, _agent, session = get_chat_session_for_alias(
-        manager,
-        run.bot_alias,
-        run.user_id,
-        "main",
-    )
-    return str(session.active_conversation_id or "").strip()
+    return str(_cluster_parent_session(manager, run).active_conversation_id or "").strip()
 
 
 def _cluster_parent_turn_snapshot(manager: MultiBotManager, run: Any) -> tuple[str, str]:
@@ -1465,12 +1507,7 @@ def _cluster_parent_turn_snapshot(manager: MultiBotManager, run: Any) -> tuple[s
     if not parent_conversation_id:
         return "", ""
     try:
-        _profile, _agent, session = get_chat_session_for_alias(
-            manager,
-            run.bot_alias,
-            run.user_id,
-            "main",
-        )
+        session = _cluster_parent_session(manager, run)
     except Exception:
         return parent_conversation_id, ""
     with session._lock:
@@ -1583,7 +1620,7 @@ def _require_cluster_tier_editor(
     _require_update_admission()
     _require_cluster_run_control_ready(run_id)
     _require_current_cluster_team(manager, run)
-    _, _, session = get_chat_session_for_alias(manager, run.bot_alias, run.user_id, "main")
+    session = _cluster_parent_session(manager, run)
     with session._lock:
         execution_id = session._execution_id
         active = session.is_processing and not session.stop_requested and execution_id
@@ -2925,6 +2962,25 @@ def _clear_cluster_child_session_bindings(
         child_session.persist()
 
 
+def _release_cluster_slot_binding(manager: MultiBotManager, run: Any, agent_id: str, conversation_id: str) -> None:
+    """Detach a shared slot from a named chat's child conversation once that chat's task ends.
+
+    Child transcripts open from the default chat and show the slot's current conversation, so
+    another chat's finished work must not stay there. That chat's next task on the slot selects
+    its child conversation again, with its native session.
+    """
+    try:
+        child_session = get_chat_session_for_alias(manager, run.bot_alias, run.user_id, agent_id)[2]
+        with child_session._lock:
+            if child_session.is_processing or str(child_session.active_conversation_id or "") != conversation_id:
+                return
+            child_session.active_conversation_id = None
+            _clear_all_native_sessions_locked(child_session)
+        child_session.persist()
+    except Exception:
+        logger.warning("释放集群槽位的子会话绑定失败 run_id=%s agent=%s", run.run_id, agent_id, exc_info=True)
+
+
 def _retire_cluster_child_conversations(
     manager: MultiBotManager,
     alias: str,
@@ -2966,6 +3022,54 @@ def _retire_cluster_run_for_conversation(
         return
     _CLUSTER_RUNTIME.retire_run(run_id)
     _cleanup_cluster_run_control_if_idle(run_id)
+
+
+def _retire_named_chat_cluster(manager: MultiBotManager, alias: str, user_id: int, session: UserSession) -> None:
+    """Retire the cluster runs and child conversations of a named chat that is being deleted."""
+    user_id = chat_session_user_id(user_id)
+    try:
+        for run in _CLUSTER_RUNTIME.parent_session_runs(alias, user_id, session.web_session_id):
+            _CLUSTER_RUNTIME.retire_run(run.run_id)
+            _cleanup_cluster_run_control_if_idle(run.run_id)
+    except Exception:
+        # The child conversations below must still be retired.
+        logger.warning("结束已删除 Agent 的集群运行失败 alias=%s", alias, exc_info=True)
+    child_ids = set(_get_chat_store(session).deactivate_cluster_children_of_scope(
+        bot_id=session.bot_id,
+        user_id=session.user_id,
+        working_dir=session.working_dir,
+        agent_id=session.storage_scope,
+    ))
+    if not child_ids:
+        return
+    # Slots are shared, so detach only the idle ones still showing this chat's child work.
+    for agent in get_profile_or_raise(manager, alias).normalized_agents():
+        if agent.id == "main":
+            continue
+        _profile, _agent, child_session = get_chat_session_for_alias(manager, alias, user_id, agent.id)
+        with child_session._lock:
+            if child_session.is_processing or str(child_session.active_conversation_id or "") not in child_ids:
+                continue
+            child_session.active_conversation_id = None
+            _clear_all_native_sessions_locked(child_session)
+        child_session.persist()
+
+
+def delete_named_chat_session(manager: MultiBotManager, alias: str, user_id: int, session_id: str) -> dict[str, Any]:
+    """Delete a named chat once its own turn and the child tasks it delegated have ended."""
+    shared_user_id = chat_session_user_id(user_id)
+    return delete_chat_session(
+        manager,
+        alias,
+        user_id,
+        session_id,
+        cluster_busy=lambda session: _CLUSTER_RUNTIME.has_pending_tasks(
+            bot_alias=alias,
+            user_id=shared_user_id,
+            parent_session_id=session.web_session_id,
+        ),
+        retire_cluster=lambda session: _retire_named_chat_cluster(manager, alias, shared_user_id, session),
+    )
 
 
 @asynccontextmanager
@@ -3034,7 +3138,7 @@ def _create_conversation_locked(
         _raise(409, "conversation_switch_blocked", "当前任务运行中，先终止或等待完成")
     previous_conversation_id = str(session.active_conversation_id or "").strip()
     if (
-        session.storage_scope == "main"
+        _is_cluster_parent_session(session)
         and previous_conversation_id
         and _CLUSTER_RUNTIME.has_pending_tasks(
             bot_alias=alias,
@@ -3045,7 +3149,7 @@ def _create_conversation_locked(
         _raise(409, "cluster_team_busy", "当前主会话仍有子任务运行，暂不能切换会话")
 
     store, conversation_id = _create_agent_conversation(profile, session, title=title, execution_mode=resolved_execution_mode)
-    if session.storage_scope == "main" and conversation_id != previous_conversation_id:
+    if _is_cluster_parent_session(session) and conversation_id != previous_conversation_id:
         _retire_cluster_child_conversations(manager, alias, user_id, previous_conversation_id)
         _clear_cluster_child_session_bindings(
             manager,
@@ -3088,12 +3192,12 @@ async def create_conversation(
         while True:
             previous_conversation_id = (
                 str(session.active_conversation_id or "").strip()
-                if session.storage_scope == "main"
+                if _is_cluster_parent_session(session)
                 else ""
             )
             async with _cluster_parent_lock_scope(alias, user_id, previous_conversation_id):
                 if (
-                    session.storage_scope == "main"
+                    _is_cluster_parent_session(session)
                     and str(session.active_conversation_id or "").strip() != previous_conversation_id
                 ):
                     continue
@@ -3132,7 +3236,7 @@ def _select_conversation_locked(
         _raise(409, "conversation_switch_blocked", "当前任务运行中，先终止或等待完成")
     previous_conversation_id = str(session.active_conversation_id or "").strip()
     if (
-        session.storage_scope == "main"
+        _is_cluster_parent_session(session)
         and str(conversation_id or "").strip() != previous_conversation_id
         and _CLUSTER_RUNTIME.has_pending_tasks(
             bot_alias=alias,
@@ -3174,7 +3278,7 @@ def _select_conversation_locked(
         _clear_all_native_sessions_locked(session)
         restore_conversation_binding(profile, session, conversation)
     session.persist()
-    if session.storage_scope == "main" and str(conversation["id"]) != previous_conversation_id:
+    if _is_cluster_parent_session(session) and str(conversation["id"]) != previous_conversation_id:
         _retire_cluster_child_conversations(manager, alias, user_id, previous_conversation_id)
         _clear_cluster_child_session_bindings(
             manager,
@@ -3216,10 +3320,10 @@ async def select_conversation(
         while True:
             previous_conversation_id = (
                 str(session.active_conversation_id or "").strip()
-                if session.storage_scope == "main"
+                if _is_cluster_parent_session(session)
                 else ""
             )
-            target_parent_id = target_conversation_id if session.storage_scope == "main" else ""
+            target_parent_id = target_conversation_id if _is_cluster_parent_session(session) else ""
             async with _cluster_parent_lock_scope(
                 alias,
                 user_id,
@@ -3227,7 +3331,7 @@ async def select_conversation(
                 target_parent_id,
             ):
                 if (
-                    session.storage_scope == "main"
+                    _is_cluster_parent_session(session)
                     and str(session.active_conversation_id or "").strip() != previous_conversation_id
                 ):
                     continue
@@ -3282,7 +3386,7 @@ def _delete_conversation_locked(
     is_active = str(session.active_conversation_id or "") == str(conversation_id or "")
     _ensure_conversation_execution_mode(conversation, requested_execution_mode)
     native_provider = cli_data_provider(str(conversation.get("native_provider") or profile.cli_type))
-    if session.storage_scope == "main" and _CLUSTER_RUNTIME.has_pending_tasks(
+    if _is_cluster_parent_session(session) and _CLUSTER_RUNTIME.has_pending_tasks(
         bot_alias=alias,
         user_id=chat_session_user_id(user_id),
         main_conversation_id=str(conversation_id or "").strip(),
@@ -3290,7 +3394,7 @@ def _delete_conversation_locked(
         _raise(409, "cluster_team_busy", "该主会话仍有子任务运行，暂不能删除")
     cluster_team_revision = (
         _conversation_cluster_team_revision(store, conversation_id)
-        if session.storage_scope == "main"
+        if _is_cluster_parent_session(session)
         else 0
     )
     native_session_id = str(conversation.get("native_session_id") or "").strip()
@@ -3324,7 +3428,7 @@ def _delete_conversation_locked(
     session.persist()
 
     store.delete_conversation_by_id(conversation_id)
-    if session.storage_scope == "main":
+    if _is_cluster_parent_session(session):
         _retire_cluster_child_conversations(manager, alias, user_id, conversation_id)
         _clear_cluster_child_session_bindings(
             manager,
@@ -3363,7 +3467,7 @@ async def delete_conversation(
 ) -> dict[str, Any]:
     target = target or ChatTarget(*get_chat_session_for_alias(manager, alias, user_id, agent_id))
     session = target.session
-    parent = conversation_id if session.storage_scope == "main" else ""
+    parent = conversation_id if _is_cluster_parent_session(session) else ""
     with _session_lifecycle_scope(session, conversation_change=True):
         async with _cluster_parent_lock_scope(alias, user_id, parent):
             io = run_chat_store_io(
@@ -3408,7 +3512,7 @@ def _archive_conversation_locked(
     if str(conversation.get("archived_at") or "").strip():
         _raise(404, "conversation_not_found", "未找到会话")
     _ensure_conversation_execution_mode(conversation, requested_execution_mode)
-    if session.storage_scope == "main" and _CLUSTER_RUNTIME.has_pending_tasks(
+    if _is_cluster_parent_session(session) and _CLUSTER_RUNTIME.has_pending_tasks(
         bot_alias=alias,
         user_id=chat_session_user_id(user_id),
         main_conversation_id=str(conversation_id or "").strip(),
@@ -3416,12 +3520,12 @@ def _archive_conversation_locked(
         _raise(409, "cluster_team_busy", "该主会话仍有子任务运行，暂不能归档")
     cluster_team_revision = (
         _conversation_cluster_team_revision(store, conversation_id)
-        if session.storage_scope == "main"
+        if _is_cluster_parent_session(session)
         else 0
     )
 
     store.archive_conversation_by_id(conversation_id)
-    if session.storage_scope == "main":
+    if _is_cluster_parent_session(session):
         _retire_cluster_child_conversations(manager, alias, user_id, conversation_id)
         _clear_cluster_child_session_bindings(
             manager,
@@ -3465,7 +3569,7 @@ async def archive_conversation(
 ) -> dict[str, Any]:
     target = target or ChatTarget(*get_chat_session_for_alias(manager, alias, user_id, agent_id))
     session = target.session
-    parent = conversation_id if session.storage_scope == "main" else ""
+    parent = conversation_id if _is_cluster_parent_session(session) else ""
     with _session_lifecycle_scope(session, conversation_change=True):
         async with _cluster_parent_lock_scope(alias, user_id, parent):
             io = run_chat_store_io(
@@ -3619,7 +3723,7 @@ def delete_all_conversations(
     )
     cluster_conversations = (
         [str(item.get("id") or "").strip() for item in conversations_to_delete]
-        if session.storage_scope == "main"
+        if _is_cluster_parent_session(session)
         else []
     )
     for conversation_id in cluster_conversations:
@@ -3716,7 +3820,7 @@ async def delete_all_conversations_async(
     resolved_mode = _resolve_requested_execution_mode(execution_mode, profile)
     with _session_lifecycle_scope(session, conversation_change=True):
         parents = []
-        if session.storage_scope == "main":
+        if _is_cluster_parent_session(session):
             conversations = _get_chat_store(session).list_conversations(
                 bot_id=session.bot_id,
                 user_id=session.user_id,
@@ -3900,7 +4004,7 @@ async def reset_user_session(
 
 
 def _find_active_cluster_run_for_session(alias: str, user_id: int, session: UserSession) -> Any | None:
-    if session.web_session_id:
+    if not _is_cluster_parent_session(session):
         return None
     user_id = chat_session_user_id(user_id)
     conversation_id = str(session.active_conversation_id or "").strip()
@@ -3916,7 +4020,12 @@ def _find_active_cluster_run_for_session(alias: str, user_id: int, session: User
             max(0, int(state.get("cluster_team_revision") or 0)),
         )
     )
-    if run is None or run.bot_alias != alias or run.user_id != user_id:
+    if (
+        run is None
+        or run.bot_alias != alias
+        or run.user_id != user_id
+        or getattr(run, "parent_session_id", "") != session.web_session_id
+    ):
         return None
     return run
 
@@ -4573,13 +4682,21 @@ async def _run_cluster_parent_wakeup(manager: MultiBotManager, run_id: str) -> b
         except (WebApiError, ClusterToolError):
             _clear_cluster_parent_wakeup_pending(live_run)
             return False
+        try:
+            target = _cluster_parent_target(manager, live_run)
+        except WebApiError as exc:
+            if exc.code == "chat_catalog_busy":
+                # A workspace change holds the named chats; deliver the notice once it ends.
+                loop = asyncio.get_running_loop()
+                after_chat_catalog_change(
+                    manager, live_run.bot_alias,
+                    functools.partial(loop.call_soon_threadsafe, _schedule_cluster_parent_wakeup, manager, run_id),
+                )
+            else:
+                _clear_cluster_parent_wakeup_pending(live_run)
+            return False
 
-        _profile, _agent, session = get_chat_session_for_alias(
-            manager,
-            live_run.bot_alias,
-            live_run.user_id,
-            "main",
-        )
+        session = target.session
         with session._lock:
             session_busy = bool(
                 session.active_conversation_id != parent_conversation_id
@@ -4622,6 +4739,7 @@ async def _run_cluster_parent_wakeup(manager: MultiBotManager, run_id: str) -> b
             cluster_run_id=run.run_id,
             allow_unsafe_cli=run.allow_unsafe_cli,
             cost_stats_user=wakeup_cost_user,
+            **({"target": target} if target.session.web_session_id else {}),
         )
     except WebApiError as exc:
         if exc.code in {"session_busy", "bot_chat_capacity", "chat_catalog_busy", "conversation_changed", "execution_changed", "conversation_switch_blocked"}:
@@ -4810,6 +4928,7 @@ def _start_cluster_run_if_requested(
     team_state: dict[str, Any] | None = None,
     parent_request_id: str = "",
     cost_user: str = "",
+    parent_session_id: str = "",
 ):
     del cluster  # Legacy clients may still send this field; orchestration is Bot-scoped.
     if not profile.cluster.enabled:
@@ -4833,6 +4952,7 @@ def _start_cluster_run_if_requested(
             else {"version": 1, "assignments": []}
         ),
         cost_user=str(cost_user or "").strip(),
+        parent_session_id=str(parent_session_id or "").strip(),
     )
     run = _CLUSTER_RUNTIME.ensure_run(
         request,
@@ -4845,13 +4965,10 @@ def _start_cluster_run_if_requested(
 
 
 def _ensure_cluster_main_conversation_locked(
-    manager: MultiBotManager,
     profile: BotProfile,
-    alias: str,
-    user_id: int,
+    session: UserSession,
     execution_mode: str,
 ) -> tuple[str, dict[str, Any]]:
-    _profile, _agent, session = get_chat_session_for_alias(manager, alias, user_id, "main")
     store = _get_chat_store(session)
     conversation_id = str(session.active_conversation_id or "").strip()
     if conversation_id:
@@ -4872,18 +4989,16 @@ async def _ensure_cluster_main_conversation(
     alias: str,
     user_id: int,
     execution_mode: str,
+    *,
+    session: UserSession | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    _profile, _agent, session = get_chat_session_for_alias(manager, alias, user_id, "main")
+    """Return the leading chat's active conversation and its team; ``session`` defaults to the default chat."""
+    if session is None:
+        _profile, _agent, session = get_chat_session_for_alias(manager, alias, user_id, "main")
     while True:
         parent_conversation_id = str(session.active_conversation_id or "").strip()
         if not parent_conversation_id:
-            return _ensure_cluster_main_conversation_locked(
-                manager,
-                profile,
-                alias,
-                user_id,
-                execution_mode,
-            )
+            return _ensure_cluster_main_conversation_locked(profile, session, execution_mode)
         async with _CLUSTER_TEAM_SERVICE.conversation_lock(
             alias,
             chat_session_user_id(user_id),
@@ -4891,13 +5006,7 @@ async def _ensure_cluster_main_conversation(
         ):
             if str(session.active_conversation_id or "").strip() != parent_conversation_id:
                 continue
-            return _ensure_cluster_main_conversation_locked(
-                manager,
-                profile,
-                alias,
-                user_id,
-                execution_mode,
-            )
+            return _ensure_cluster_main_conversation_locked(profile, session, execution_mode)
 
 
 def _cluster_agent_result_error(result: dict[str, Any]) -> str:
@@ -4983,10 +5092,13 @@ async def _run_cluster_agent_task(
     if task is None:
         return
     control = _cluster_run_control(run_id, run.profile.cluster.max_parallel_agents)
-    agent_lock = control.agent_locks.setdefault(task.agent_id, asyncio.Lock())
+    # The slot's session runs one task at a time, so a task queued by another chat's team
+    # for the same slot waits here until that task ends. The slot comes before this run's
+    # concurrency permit, which a task waiting for a busy slot would otherwise hold idle.
+    slot_lock = _cluster_slot_lock(run.bot_alias, run.user_id, task.agent_id)
     try:
-        async with control.semaphore:
-            async with agent_lock:
+        async with slot_lock:
+            async with control.semaphore, AsyncExitStack() as slot_release:
                 if _cluster_task_is_cancelled(run_id, task_id, control):
                     return
                 live_run = _CLUSTER_RUNTIME.get_run(run_id)
@@ -5000,7 +5112,12 @@ async def _run_cluster_agent_task(
                     return
                 dynamic_cluster_task = bool(live_run.main_conversation_id)
                 if dynamic_cluster_task:
-                    _ensure_cluster_child_conversation(manager, live_run, live_task)
+                    child_conversation_id = _ensure_cluster_child_conversation(manager, live_run, live_task)
+                    if live_run.parent_session_id:
+                        # Runs after the stream below is closed, while the slot is still held.
+                        slot_release.callback(
+                            _release_cluster_slot_binding, manager, live_run, live_task.agent_id, child_conversation_id,
+                        )
                 execution = getattr(live_task, "execution_snapshot", None) or getattr(live_task, "execution", None)
                 task_profile = _cluster_execution_profile(live_task.profile, execution)
                 final_output = ""
@@ -5023,9 +5140,9 @@ async def _run_cluster_agent_task(
                     translate_chat=False,
                     cost_stats_user=getattr(live_task, "cost_user", ""),
                 )
-                # Close the stream before the agent lock is released: its cleanup clears the
+                # Close the stream before the slot lock is released: its cleanup clears the
                 # session's execution ID and running flags, and the next queued task for this
-                # agent must not inherit them (a late cleanup would mark that run idle).
+                # slot must not inherit them (a late cleanup would mark that run idle).
                 async with aclosing(event_stream):
                     async for event in event_stream:
                         if _cluster_task_is_cancelled(run_id, task_id, control):
@@ -7048,7 +7165,7 @@ async def _stream_cli_chat(
         env["TCB_CLUSTER_BOT_ALIAS"] = alias
         env["TCB_CLUSTER_USER_ID"] = str(user_id)
         env[TIER_EDITOR_ENV] = (
-            _CLUSTER_RUNTIME.tier_editor(cluster_run_id) if session.storage_scope == "main" else ""
+            _CLUSTER_RUNTIME.tier_editor(cluster_run_id) if _is_cluster_parent_session(session) else ""
         )
     public_cli = cli_type if session.web_session_id else profile.cli_path
     named_failure = f"{cli_type} 执行失败，请检查该工具的配置和运行状态"
@@ -9053,6 +9170,7 @@ async def run_chat(
                 alias,
                 shared_user_id,
                 EXECUTION_MODE_CLI,
+                session=session,
             )
         cluster_run = _start_cluster_run_if_requested(
             profile=profile,
@@ -9066,9 +9184,10 @@ async def run_chat(
             internal_continuation=internal_continuation,
             main_conversation_id=main_conversation_id,
             team_state=cluster_team_state,
-            allow_cluster_tier_edit=allow_cluster_tier_edit and not session.web_session_id,
+            allow_cluster_tier_edit=allow_cluster_tier_edit,
             parent_request_id=str(session._execution_id or ""),
             cost_user=_cost_stats_user_from_actor(actor),
+            parent_session_id=session.web_session_id,
         )
         request = _build_chat_run_request(
             alias,
@@ -9169,6 +9288,7 @@ async def stream_chat(
                     alias,
                     shared_user_id,
                     EXECUTION_MODE_CLI,
+                    session=session,
                 )
             cluster_run = _start_cluster_run_if_requested(
                 profile=profile,
@@ -9182,9 +9302,10 @@ async def stream_chat(
                 internal_continuation=internal_continuation,
                 main_conversation_id=main_conversation_id,
                 team_state=cluster_team_state,
-                allow_cluster_tier_edit=allow_cluster_tier_edit and not session.web_session_id,
+                allow_cluster_tier_edit=allow_cluster_tier_edit,
                 parent_request_id=str(session._execution_id or ""),
                 cost_user=_cost_stats_user_from_actor(actor),
+                parent_session_id=session.web_session_id,
             )
             request = _build_chat_run_request(
                 alias,
@@ -9565,6 +9686,10 @@ async def rename_managed_bot(manager: MultiBotManager, alias: str, new_alias: st
         reserve_chat_catalog(manager, alias, changing_owner=True),
         reserve_chat_catalog(manager, new_alias, changing_owner=True) if new_alias != alias else nullcontext(),
     ):
+        # Child tasks and their slot locks are keyed by alias. No turn can delegate while
+        # the catalog is held, so tasks that are still pending are the only ones to wait for.
+        if _CLUSTER_RUNTIME.has_pending_tasks(bot_alias=alias):
+            _raise(409, "conversation_switch_blocked", "当前 Bot 有集群任务运行中，先终止或等待完成后再改名")
         try:
             profile = await manager.rename_bot(alias, new_alias)
         except ChatRenamePending as exc:

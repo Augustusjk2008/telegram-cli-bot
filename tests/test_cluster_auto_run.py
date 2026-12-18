@@ -169,12 +169,15 @@ def test_cluster_run_is_not_created_for_child_or_internal_continuation(monkeypat
     assert api_service._start_cluster_run_if_requested(**disabled) is None
 
 
-def test_agent_slot_remains_busy_between_main_conversations() -> None:
+@pytest.mark.asyncio
+async def test_chats_share_a_slot_and_run_its_tasks_one_at_a_time(monkeypatch) -> None:
+    import bot.web.api_service as api_service
+
     profile = BotProfile(
         alias="main",
         working_dir=".",
         agents=[AgentProfile(id="worker", name="Worker")],
-        cluster=BotClusterConfig(enabled=True),
+        cluster=BotClusterConfig(enabled=True, max_parallel_agents=1),
     )
     team = {
         "version": 1,
@@ -186,10 +189,9 @@ def test_agent_slot_remains_busy_between_main_conversations() -> None:
         }],
     }
     runtime = ClusterRuntime()
-    runs = []
-    for conversation_id in ("conv_a", "conv_b"):
-        run_id = derive_cluster_run_id(conversation_id, 1)
-        runs.append(runtime.ensure_run(
+    # The default chat and a named chat each lead a team whose role uses the same slot.
+    runs = [
+        runtime.ensure_run(
             ClusterRunRequest(
                 bot_alias="main",
                 user_id=1,
@@ -197,22 +199,49 @@ def test_agent_slot_remains_busy_between_main_conversations() -> None:
                 main_conversation_id=conversation_id,
                 team_revision=1,
                 team=team,
+                parent_session_id=session_id,
             ),
-            run_id,
-        ))
-    first_request = runtime.validate_ask_agent(
-        runs[0].run_id,
-        {"agent_id": "worker", "message": "first"},
-    )
-    runtime.create_agent_task(runs[0].run_id, first_request)
-
-    with pytest.raises(ClusterToolError) as exc_info:
-        runtime.validate_ask_agent(
-            runs[1].run_id,
-            {"agent_id": "worker", "message": "second"},
+            derive_cluster_run_id(conversation_id, 1),
         )
+        for conversation_id, session_id in (("conv_default", ""), ("conv_named", "ses_" + "1" * 32))
+    ]
+    tasks = [
+        runtime.create_agent_task(run.run_id, runtime.validate_ask_agent(run.run_id, {"agent_id": "worker", "message": message}))
+        for run, message in zip(runs, ("first", "second"))
+    ]
+    events: list[str] = []
 
-    assert exc_info.value.code == "cluster_agent_busy"
+    async def fake_stream(*args, **_kwargs):
+        events.append(f"start:{args[3]}")
+        try:
+            await asyncio.sleep(0)  # The other chat's task tries to take the slot meanwhile.
+            yield {"type": "done", "output": args[3], "returncode": 0}
+        finally:
+            events.append(f"end:{args[3]}")
+
+    def release_slot(_manager, run, agent_id, conversation_id):
+        events.append(f"release:{run.parent_session_id}:{agent_id}:{conversation_id}")
+
+    monkeypatch.setattr(api_service, "_CLUSTER_RUNTIME", runtime)
+    monkeypatch.setattr(api_service, "_ensure_cluster_child_conversation", lambda *_args, **_kwargs: "conv_child")
+    monkeypatch.setattr(api_service, "_stream_cli_chat", fake_stream)
+    monkeypatch.setattr(api_service, "_release_cluster_slot_binding", release_slot)
+    monkeypatch.setattr(api_service, "_schedule_cluster_parent_wakeup", lambda *_args: None)
+    api_service._CLUSTER_RUN_CONTROLS.clear()
+    try:
+        await asyncio.gather(*(
+            api_service._run_cluster_agent_task(object(), run.run_id, task.task_id)
+            for run, task in zip(runs, tasks)
+        ))
+    finally:
+        api_service._CLUSTER_RUN_CONTROLS.clear()
+
+    # Only the named chat hands the slot back; the default chat's child view keeps its work.
+    assert events == [
+        "start:first", "end:first",
+        "start:second", "end:second", f"release:ses_{'1' * 32}:worker:conv_child",
+    ]
+    assert [run.tasks[task.task_id].status for run, task in zip(runs, tasks)] == ["completed", "completed"]
 
 
 def test_cluster_run_keeps_immutable_profile_snapshot() -> None:

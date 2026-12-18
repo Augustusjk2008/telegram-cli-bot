@@ -29,6 +29,8 @@ class ClusterRunRequest:
     team: dict[str, Any] | None = None
     # Account the run's cost statistics are attributed to; refreshed by every main turn.
     cost_user: str = ""
+    # Named Web chat that owns the main conversation; empty for the default chat.
+    parent_session_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -125,6 +127,8 @@ class ClusterRun:
     pending_parent_wakeup_task_ids: set[str] = field(default_factory=set)
     parent_wakeup_task: asyncio.Task | None = None
     cost_user: str = ""
+    # Named Web chat that owns the main conversation; empty for the default chat.
+    parent_session_id: str = ""
 
 
 def derive_cluster_run_id(main_conversation_id: str, team_revision: int) -> str:
@@ -195,12 +199,14 @@ class ClusterRuntime:
             int(request.user_id),
             str(request.main_conversation_id or "").strip(),
             max(0, int(request.team_revision or 0)),
+            str(request.parent_session_id or "").strip(),
         )
         actual_identity = (
             str(run.bot_alias or "").strip().lower(),
             int(run.user_id),
             str(run.main_conversation_id or "").strip(),
             max(0, int(run.team_revision or 0)),
+            str(run.parent_session_id or "").strip(),
         )
         if actual_identity != expected_identity:
             raise ClusterToolError("cluster_run_conflict", "run_id 与当前主会话或编组版本不匹配")
@@ -233,6 +239,7 @@ class ClusterRuntime:
             updated_at=now,
             events=[{"kind": "run_started", "created_at": now}],
             cost_user=str(request.cost_user or "").strip(),
+            parent_session_id=str(request.parent_session_id or "").strip(),
         )
         self._runs[run.run_id] = run
         return run
@@ -320,17 +327,32 @@ class ClusterRuntime:
         bot_alias: str,
         user_id: int | None = None,
         main_conversation_id: str = "",
+        parent_session_id: str | None = None,
     ) -> bool:
         alias = str(bot_alias or "").strip()
         conversation_id = str(main_conversation_id or "").strip()
+        # Chat store workers call this too; iterate snapshots the event loop cannot resize.
         return any(
             task.status in {"queued", "running"}
-            for run in self._runs.values()
+            for run in list(self._runs.values())
             if run.bot_alias == alias
             and (user_id is None or run.user_id == user_id)
             and (not conversation_id or run.main_conversation_id == conversation_id)
-            for task in run.tasks.values()
+            and (parent_session_id is None or run.parent_session_id == parent_session_id)
+            for task in list(run.tasks.values())
         )
+
+    def parent_session_runs(self, bot_alias: str, user_id: int, parent_session_id: str) -> list[ClusterRun]:
+        """Runs whose main conversations belong to one named Web chat."""
+        alias = str(bot_alias or "").strip()
+        session_id = str(parent_session_id or "").strip()
+        if not session_id:
+            return []
+        return [
+            run
+            for run in list(self._runs.values())
+            if run.bot_alias == alias and run.user_id == user_id and run.parent_session_id == session_id
+        ]
 
     def unload_bot_runs(self, bot_alias: str) -> list[str]:
         if self.has_pending_tasks(bot_alias=bot_alias):
@@ -1001,15 +1023,8 @@ class ClusterRuntime:
         )
         if allow_write and run.profile.cluster.write_policy == "main_only":
             raise ClusterToolError("cluster_tool_forbidden", "当前策略不允许子 agent 写文件")
-        if any(
-            task.agent_id == agent_id and task.status in {"queued", "running"}
-            for candidate_run in self._runs.values()
-            if candidate_run.run_id != run.run_id
-            and candidate_run.bot_alias == run.bot_alias
-            and candidate_run.user_id == run.user_id
-            for task in candidate_run.tasks.values()
-        ):
-            raise ClusterToolError("cluster_agent_busy", "子 agent 正在另一轮任务中，请等待完成后重试")
+        # Every chat's team maps its roles onto the Bot's physical slots. A task for a slot
+        # that another chat is using stays queued; the host runs one task per slot at a time.
         try:
             execution = resolve_cluster_execution(
                 execution_profile or run.profile,

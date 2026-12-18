@@ -222,6 +222,33 @@ test("refreshes an inherited chat's controls from its own overview after a Bot s
   expect(screen.getByPlaceholderText("输入消息")).toHaveValue("inherited draft");
 });
 
+test("shows a named chat's cluster run and toggle without navigating into child agents", async () => {
+  const { root, a } = chatDirectory();
+  const overview = vi.mocked(a.client.getBotOverview).getMockImplementation()!;
+  vi.spyOn(a.client, "getBotOverview").mockImplementation(async (alias, options) => {
+    const current = await overview(alias, options);
+    return {
+      ...current,
+      cluster: { ...current.cluster!, enabled: true },
+      activeClusterRun: {
+        runId: "run-named", status: "running", capacity: 2, teamRevision: 1,
+        team: { version: 1, assignments: [{ agentId: "cluster-slot-1", name: "审查员", responsibility: "复核", assignmentRevision: 1 }] },
+      },
+    };
+  });
+  const tasks = vi.spyOn(a.client, "getClusterTaskStatus").mockResolvedValue({
+    tasks: [], queuedCount: 0, runningCount: 0, completedCount: 0, failedCount: 0, pendingCount: 0,
+  });
+  render(<ChatScreen botAlias="main" client={root.client} />);
+  await choose(research);
+  const dock = within(await screen.findByTestId("cluster-team-dock"));
+  expect(screen.getByRole("button", { name: "关闭集群模式" })).toBeInTheDocument();
+  await waitFor(() => expect(tasks).toHaveBeenCalledWith("main", "run-named", { includeOutput: false }));
+  fireEvent.click(dock.getByRole("button", { name: "展开集群编组" }));
+  expect(dock.getByText("审查员")).toBeInTheDocument();
+  expect(dock.getByRole("button", { name: "查看审查员对话" })).toBeDisabled();
+});
+
 test("switches between two running sessions, restores each draft and queues follow-ups only in their owning session", async () => {
   const { root, a, b } = chatDirectory();
   render(<ChatScreen botAlias="main" accountId="alice" client={root.client} />);
@@ -238,7 +265,6 @@ test("switches between two running sessions, restores each draft and queues foll
   expect(a.kill).not.toHaveBeenCalled();
   expect(screen.getByPlaceholderText("输入消息")).toHaveValue("");
   expect(screen.queryByText("继续调查")).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /集群模式/ })).not.toBeInTheDocument();
   await send("开始复核");
   fireEvent.click(screen.getByRole("button", { name: "终止任务" }));
   fireEvent.click(within(screen.getByRole("dialog", { name: "确认终止任务" })).getByRole("button", { name: "确认终止" }));

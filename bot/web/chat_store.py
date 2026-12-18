@@ -2236,6 +2236,54 @@ class ChatStore:
             )
         return max(0, int(result.rowcount or 0))
 
+    def deactivate_cluster_children_of_scope(
+        self,
+        *,
+        bot_id: int,
+        user_id: int,
+        working_dir: str,
+        agent_id: str,
+    ) -> list[str]:
+        """Deactivate the child conversations of every main conversation in one chat scope.
+
+        Returns the IDs of the child conversations it deactivated.
+        """
+        conn = self._connect(create=False)
+        if conn is None:
+            return []
+        now = _utc_now()
+        with closing(conn):
+            with conn:
+                child_ids = [
+                    str(row[0])
+                    for row in conn.execute(
+                        """
+                        SELECT id
+                        FROM conversations
+                        WHERE archived_at IS NULL
+                          AND status = 'active'
+                          AND cluster_parent_conversation_id IN (
+                              SELECT id
+                              FROM conversations
+                              WHERE bot_id = ? AND user_id = ? AND working_dir = ? AND agent_id = ?
+                          )
+                        """,
+                        (bot_id, user_id, working_dir, agent_id),
+                    ).fetchall()
+                ]
+                conn.executemany(
+                    """
+                    UPDATE conversations
+                    SET status = 'inactive',
+                        native_session_id = NULL,
+                        native_session_meta_json = NULL,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    [(now, child_id) for child_id in child_ids],
+                )
+        return child_ids
+
     def list_cluster_resize_blockers(
         self,
         *,
@@ -2267,7 +2315,7 @@ class ChatStore:
                     SELECT *
                     FROM conversations
                     WHERE bot_id = ?
-                      AND agent_id = 'main'
+                      AND (agent_id = 'main' OR substr(agent_id, 1, 1) = '@')
                       AND COALESCE(cluster_parent_conversation_id, '') = ''
                       AND archived_at IS NULL
                       {provider_clause}

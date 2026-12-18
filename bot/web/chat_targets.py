@@ -202,8 +202,16 @@ def create_chat_session(
         return chat_session_summary(session.web_session_id, session.web_session_title, cli_type, profile)
 
 
-def delete_chat_session(manager: MultiBotManager, alias: str, user_id: int, session_id: str) -> dict:
-    """Delete an idle named chat together with its history and favorites; the default chat stays."""
+def delete_chat_session(
+    manager: MultiBotManager, alias: str, user_id: int, session_id: str, *,
+    cluster_busy: Callable[[UserSession], bool] | None = None,
+    retire_cluster: Callable[[UserSession], None] | None = None,
+) -> dict:
+    """Delete an idle named chat together with its history and favorites; the default chat stays.
+
+    ``cluster_busy`` reports child tasks the chat still runs, which block the deletion like
+    its own turn. ``retire_cluster`` drops the chat's cluster state before its history goes.
+    """
     if session_id == "main":
         raise WebApiError(400, "main_session_undeletable", "主 Agent 不能删除")
     with reserve_chat_catalog(manager, alias):
@@ -217,6 +225,8 @@ def delete_chat_session(manager: MultiBotManager, alias: str, user_id: int, sess
             if (session.is_processing or session.endless_mode or session.process is not None
                     or session._lifecycle_operation or session._control_stop_task is not None):
                 raise WebApiError(409, "chat_session_busy", "该 Agent 正在处理任务，请先停止或等待完成")
+            if cluster_busy is not None and cluster_busy(session):
+                raise WebApiError(409, "chat_session_busy", "该 Agent 的子任务仍在运行，请先停止或等待完成")
             # Never cleared: requests that already resolved this object must not start a turn on it.
             session._lifecycle_operation = "deleted"
         try:
@@ -227,6 +237,12 @@ def delete_chat_session(manager: MultiBotManager, alias: str, user_id: int, sess
             raise
         scope = session.storage_scope
         deleted_count = deleted_favorite_count = 0
+        if retire_cluster is not None:
+            try:
+                # Needs the chat's conversations, so it runs before they are deleted.
+                retire_cluster(session)
+            except Exception:
+                logger.warning("清理已删除 Agent 的集群状态失败 alias=%s session=%s", alias, session_id, exc_info=True)
         try:
             deleted_count = ChatStore(Path(session.working_dir)).delete_conversations_for_workspace(
                 bot_id=session.bot_id, user_id=session.user_id, working_dir=session.working_dir, agent_id=scope,
@@ -254,15 +270,15 @@ def resolve_named_chat_target(
             raise WebApiError(404, "session_not_found", "Agent 不存在") from None
         if Path(session.working_dir).resolve() != Path(profile.working_dir).resolve():
             raise WebApiError(409, "session_workdir_changed", "Agent 工作目录已变化，请在 Bot 管理中确认工作区")
-        # Named sessions run ordinary text turns, including on a Bot with a cluster in its default chat.
         cli_type, cli_path = _session_cli(profile, session)
         params = dict(profile.cli_params.get_params(cli_type))
         # The default chat's approval bypass decides every named chat; each turn still
         # clamps it to the requester's unsafe-CLI permission.
         params["yolo"] = bool(profile.cli_params.get_param(profile.cli_type, "yolo"))
+        # The Bot's cluster switch and physical slots apply to every chat: a named chat
+        # forms its own team, and its child tasks share the slots with the other chats.
         profile = deepcopy(replace(
             profile, cli_type=cli_type, cli_path=cli_path,
             cli_params=CliParamsConfig(**{cli_type: params}),
-            cluster=replace(profile.cluster, enabled=False), agents=[],
         ))
         return ChatTarget(profile, profile.get_agent("main"), session)

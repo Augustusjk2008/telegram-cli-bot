@@ -164,7 +164,9 @@ async def test_local_catalog_pins_only_the_selected_tool_and_trusted_custom_path
         target = chat_targets.resolve_named_chat_target(manager, "main", 101, item["id"])
         assert target.profile.cli_type == kind
         assert target.profile.cli_path == (str(tmp_path / "private-codex") if kind.startswith("codex") else commands[kind])
-        assert target.agent.id == "main" and not target.profile.cluster.enabled
+        # A named chat leads its own team on the Bot's cluster switch and slots.
+        assert target.agent.id == "main" and target.profile.cluster == profile.cluster
+        assert [agent.id for agent in target.profile.agents] == [agent.id for agent in profile.agents]
         assert target.profile.cli_params.get_param(kind, "extra_args") == [f"private-{kind}-arg"]
         profile.cli_params.get_param(kind, "extra_args").append("later")
         assert target.profile.cli_params.get_param(kind, "extra_args") == [f"private-{kind}-arg"]

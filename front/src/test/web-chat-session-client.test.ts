@@ -129,10 +129,13 @@ describe("named Web chat client", () => {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Reviews" }),
     });
     await expect(named.killTask("another-bot")).rejects.toThrow();
-    await expect(named.updateClusterConfig(alias, { enabled: true })).rejects.toMatchObject({ code: "chat_session_unsupported" });
     await expect(named.resetSession(alias)).rejects.toMatchObject({ code: "chat_session_unsupported" });
     expect(() => named.connectCodexVoice(alias, { onMessage: vi.fn(), onClose: vi.fn() })).toThrow();
     expect(fetchMock).toHaveBeenCalledTimes(5);
+    // The cluster switch is Bot-wide, so a named chat toggles it through the owner route.
+    fetchMock.mockResolvedValueOnce(ok({ cluster: { enabled: true }, status: {} }));
+    expect(await named.updateClusterConfig(alias, { enabled: true })).toMatchObject({ cluster: { enabled: true } });
+    expect(fetchMock.mock.calls[5][0]).toBe("/node/test-host/api/admin/bots/bot%20A/cluster/config");
   });
 
   it("keeps every chat operation on the named route, including when the server rejects it", async () => {
@@ -283,7 +286,7 @@ describe("named Web chat client", () => {
     const overview = {
       bot: {
         alias: "bot", cli_type: "codex_server", cli_path: "/bot/default", voice: { enabled: true },
-        cluster: { tier_configs: { high: { cli_path: "/private/child" } } },
+        cluster: { enabled: true, tier_configs: { high: { cli_type: "claude" } } },
       },
       session: { cli_type: "claude", cli_path: raw.cli_path },
     };
@@ -310,7 +313,8 @@ describe("named Web chat client", () => {
     const scoped = await root.forChatSession("bot", raw.id).getBotOverview("bot");
     expect(scoped).toMatchObject({ cliType: "claude", voice: { enabled: false } });
     expect(scoped).not.toHaveProperty("cliPath");
-    expect(scoped).not.toHaveProperty("cluster");
+    // The host leaves the tiers' executable paths out of a named chat's cluster settings.
+    expect(scoped.cluster).toMatchObject({ enabled: true, tierConfigs: { high: { cliType: "claude" } } });
     expect(await root.getBotOverview("bot")).toMatchObject({ cliType: "codex_server", cliPath: "/bot/default" });
   });
 

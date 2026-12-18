@@ -62,6 +62,7 @@ def _run_request(
         team_revision=team_revision,
         team=team,
         cost_user=str(getattr(run, "cost_user", "") or ""),
+        parent_session_id=str(getattr(run, "parent_session_id", "") or ""),
     )
 
 

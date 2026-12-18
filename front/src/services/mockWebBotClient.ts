@@ -5128,7 +5128,6 @@ export class MockWebBotClient implements WebBotClient {
     if (this.chatSessionId !== "main") {
       bot.cliType = this.selectedCliType ?? bot.cliType;
       delete bot.cliPath;
-      delete bot.cluster;
     }
     return bot;
   }
