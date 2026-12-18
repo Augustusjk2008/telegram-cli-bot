@@ -1140,6 +1140,14 @@ async def error_middleware(request: web.Request, handler):
         )
 
 
+def _is_api_request_path(path: str) -> bool:
+    # API routes are also mounted under WEB_BASE_PATH and the public forward path.
+    # Without no-store there, browsers heuristically cache file downloads by Last-Modified.
+    base = WebApiServer._web_base_path()
+    prefixes = ("", base, _configured_public_web_base_path(base))
+    return any(path.startswith(f"{prefix}/api/") for prefix in prefixes)
+
+
 @web.middleware
 async def cors_middleware(request: web.Request, handler):
     base = WebApiServer._web_base_path()
@@ -1190,7 +1198,7 @@ async def cors_middleware(request: web.Request, handler):
     response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-API-Token"
     response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
     response.headers["Access-Control-Allow-Credentials"] = "true"
-    if request.path.startswith("/api/"):
+    if _is_api_request_path(request.path):
         response.headers["Cache-Control"] = "no-store"
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"

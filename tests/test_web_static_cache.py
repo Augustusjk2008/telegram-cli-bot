@@ -127,3 +127,21 @@ async def test_static_assets_get_a_cache_policy_by_kind(monkeypatch: pytest.Monk
     assert missing.status == 404
     assert "immutable" not in missing.headers.get("Cache-Control", "")
     assert health.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.asyncio
+async def test_api_responses_are_not_cached_under_mounted_base_paths(monkeypatch: pytest.MonkeyPatch, dist: Path) -> None:
+    # A heuristically cached file download would otherwise return the old body after the file changes.
+    monkeypatch.setattr("bot.web.server.WEB_BASE_PATH", "/node/test-node")
+    monkeypatch.setattr("bot.web.server.WEB_FIXED_PUBLIC_FORWARD_ENABLED", False)
+    monkeypatch.setattr("bot.web.server.WEB_PUBLIC_URL", "https://hub.example/hub/node/test-node")
+    server = WebApiServer(object(), host="127.0.0.1", port=8768, tunnel_service=Mock(should_autostart=lambda: False))
+    monkeypatch.setattr(server, "_get_static_dir", lambda subdir=None: str(dist / subdir) if subdir else str(dist))
+
+    async with TestServer(server._build_app()) as test_server:
+        async with TestClient(test_server) as client:
+            for path in ("/api/health", "/node/test-node/api/health", "/hub/node/test-node/api/health"):
+                response = await client.get(path)
+                await response.read()
+                assert response.status == 200, path
+                assert response.headers["Cache-Control"] == "no-store", path

@@ -8039,6 +8039,8 @@ export class RealWebBotClient implements WebBotClient {
     const params = new URLSearchParams({ filename });
     appendFileLocation(params, options);
     const response = await fetch(withApiBase(`/api/bots/${encodeURIComponent(botAlias)}/files/download?${params.toString()}`), {
+      // Workspace files change in place; also bypass copies cached before the host sent no-store.
+      cache: "no-store",
       credentials: "same-origin",
       headers: this.headers(),
       signal,
