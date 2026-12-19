@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Archive, Download, MoreHorizontal, Pencil, SquarePen, Trash2 } from "lucide-react";
 import { toolbarButtonClass } from "./ToolbarButton";
 import { FileEntry } from "../services/types";
+import { formatFileSize } from "../utils/fileSize";
 import { FileIcon, FolderIcon, getFileIconKind, getFolderIconKind } from "../workbench/fileTreeIcons";
 
 type Props = {
@@ -72,11 +73,11 @@ export function FileList({ files, onDirClick, onFileClick, onEdit, onRename, onC
             ) : (
               <FileIcon kind={getFileIconKind(file.name)} />
             )}
-            <div className="min-w-0 flex-1 truncate">
-              <span className="font-medium">{file.name}</span>
+            <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+              <span className="min-w-0 truncate font-medium">{file.name}</span>
               {!file.isDir && file.size !== undefined && (
-                <span className="ml-1.5 text-[11px] text-[var(--muted)]">
-                  {(file.size / 1024).toFixed(1)} KB
+                <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--muted)]">
+                  {formatFileSize(file.size)}
                 </span>
               )}
             </div>

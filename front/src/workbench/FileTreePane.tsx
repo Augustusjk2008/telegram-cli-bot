@@ -28,6 +28,7 @@ import type { UiThemeName } from "../theme";
 import { PAPER_STYLE } from "../theme/types";
 import { isAbsolutePathInput } from "../utils/pathInput";
 import { deletePathWithReadonlyConfirmation } from "../utils/deletePath";
+import { formatFileSize } from "../utils/fileSize";
 import { FileIcon, FolderIcon, getFileIconKind, getFolderIconKind } from "./fileTreeIcons";
 import { FILE_TREE_COMPACT_CHAIN_LIMIT, type FileTreeNode, type UseFileTreeResult } from "./useFileTree";
 
@@ -146,24 +147,6 @@ function workspaceBaseName(path: string, remote = false) {
   const trimmedPath = path.replace(remote ? /\/+$/ : /[\\/]+$/, "");
   const parts = trimmedPath.split(remote ? "/" : /[\\/]/);
   return parts[parts.length - 1] || path;
-}
-
-function formatFileSize(value: number) {
-  if (!Number.isFinite(value) || value < 0) {
-    return "--";
-  }
-  if (value < 1024) {
-    return `${Math.floor(value)} B`;
-  }
-
-  const units = ["KB", "MB", "GB", "TB", "PB"];
-  let scaled = value / 1024;
-  let unitIndex = 0;
-  while (scaled >= 1024 && unitIndex < units.length - 1) {
-    scaled /= 1024;
-    unitIndex += 1;
-  }
-  return `${Number(scaled.toFixed(1))} ${units[unitIndex]}`;
 }
 
 function fileTreeEntryMetadata(entry: FileTreeNode) {
