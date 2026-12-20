@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import hashlib
 import re
 import shutil
-import stat
 import tempfile
 import threading
 import time
@@ -14,6 +12,15 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping
+
+from .archive_safety import (
+    remove_path,
+    reject_symlink_ancestors,
+    replace_dir,
+    safe_extract,
+    sha256_file,
+    zip_member_parts,
+)
 
 
 class RuntimeInstallerError(RuntimeError):
@@ -60,24 +67,7 @@ _DOWNLOAD_CHUNK_BYTES = 64 * 1024
 _DOWNLOAD_TIMEOUT_SECONDS = 60.0
 _MAX_EXTRACTED_BYTES_MULTIPLIER = 8
 _DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:")
-_WINDOWS_RESERVED_NAMES = {
-    "con",
-    "prn",
-    "aux",
-    "nul",
-    "conin$",
-    "conout$",
-    *(f"com{index}" for index in range(1, 10)),
-    *(f"lpt{index}" for index in range(1, 10)),
-    "com¹",
-    "com²",
-    "com³",
-    "lpt¹",
-    "lpt²",
-    "lpt³",
-}
-_WINDOWS_FORBIDDEN_NAME_CHARS = set('<>:"|?*')
-
+_ARCHIVE_LABEL = "运行时压缩包"
 
 class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -95,29 +85,15 @@ def _runtime_install_lock(key: str) -> threading.Lock:
 
 
 def _remove_path(path: Path) -> None:
-    if path.is_dir() and not path.is_symlink():
-        shutil.rmtree(path, ignore_errors=True)
-    elif path.exists() or path.is_symlink():
-        path.unlink(missing_ok=True)
+    remove_path(path)
 
 
 def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(_DOWNLOAD_CHUNK_BYTES), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return sha256_file(path)
 
 
 def _reject_symlink_ancestors(path: Path) -> None:
-    current = path
-    while True:
-        if current.is_symlink():
-            raise RuntimeInstallerError("运行时路径包含符号链接")
-        parent = current.parent
-        if parent == current:
-            return
-        current = parent
+    reject_symlink_ancestors(path, error=RuntimeInstallerError, message="运行时路径包含符号链接")
 
 
 def _target_path(plugin_root: Path, spec: RuntimeInstallSpec) -> Path:
@@ -138,72 +114,18 @@ def _target_path(plugin_root: Path, spec: RuntimeInstallSpec) -> Path:
 
 
 def _zip_member_parts(member: zipfile.ZipInfo) -> tuple[str, ...]:
-    raw_name = str(member.orig_filename or "")
-    if not raw_name or "\x00" in raw_name:
-        raise RuntimeInstallerError("运行时压缩包包含不安全成员")
-    normalized = raw_name.replace("\\", "/")
-    if normalized.startswith("/") or normalized.startswith("//") or _DRIVE_PATH_RE.match(normalized):
-        raise RuntimeInstallerError("运行时压缩包包含绝对路径")
-    raw_parts = normalized.split("/")
-    if member.is_dir() and raw_parts and raw_parts[-1] == "":
-        raw_parts.pop()
-    if not raw_parts or any(part in {"", ".", ".."} for part in raw_parts):
-        raise RuntimeInstallerError("运行时压缩包包含越界路径")
-    for part in raw_parts:
-        if part[-1] in ". ":
-            raise RuntimeInstallerError("运行时压缩包包含 Windows 不安全文件名")
-        if any(ord(char) < 0x20 or char in _WINDOWS_FORBIDDEN_NAME_CHARS for char in part):
-            raise RuntimeInstallerError("运行时压缩包包含 Windows 不安全文件名")
-        device_name = part.split(".", 1)[0].rstrip(" .").casefold()
-        if device_name in _WINDOWS_RESERVED_NAMES:
-            raise RuntimeInstallerError("运行时压缩包包含 Windows 保留设备名")
-    mode = (member.external_attr >> 16) & 0xFFFF
-    file_type = stat.S_IFMT(mode)
-    if file_type == stat.S_IFLNK:
-        raise RuntimeInstallerError("运行时压缩包包含符号链接")
-    if file_type and file_type not in {stat.S_IFREG, stat.S_IFDIR}:
-        raise RuntimeInstallerError("运行时压缩包包含不支持的文件类型")
-    return tuple(raw_parts)
+    return zip_member_parts(member, error=RuntimeInstallerError, label=_ARCHIVE_LABEL)
 
 
 def _safe_extract(archive: zipfile.ZipFile, target_dir: Path, max_bytes: int) -> None:
-    _reject_symlink_ancestors(target_dir)
-    target_root = target_dir.resolve()
-    target_root.mkdir(parents=True, exist_ok=True)
-    seen: set[tuple[str, ...]] = set()
-    declared_bytes = 0
-    actual_bytes = 0
-    for member in archive.infolist():
-        parts = _zip_member_parts(member)
-        alias = tuple(part.casefold() for part in parts)
-        if alias in seen:
-            raise RuntimeInstallerError("运行时压缩包包含重复成员")
-        seen.add(alias)
-        lexical_destination = target_dir.joinpath(*parts)
-        _reject_symlink_ancestors(lexical_destination)
-        destination = lexical_destination.resolve()
-        if destination != target_root and target_root not in destination.parents:
-            raise RuntimeInstallerError("运行时压缩包包含越界路径")
-        if member.is_dir():
-            destination.mkdir(parents=True, exist_ok=True)
-            continue
-        declared_bytes += max(0, int(member.file_size))
-        if declared_bytes > max_bytes:
-            raise RuntimeInstallerError("运行时压缩包解压后超过大小限制")
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        member_bytes = 0
-        with archive.open(member, "r") as source, destination.open("wb") as target:
-            while True:
-                chunk = source.read(_DOWNLOAD_CHUNK_BYTES)
-                if not chunk:
-                    break
-                member_bytes += len(chunk)
-                actual_bytes += len(chunk)
-                if actual_bytes > max_bytes:
-                    raise RuntimeInstallerError("运行时压缩包解压后超过大小限制")
-                target.write(chunk)
-        if member_bytes != int(member.file_size):
-            raise RuntimeInstallerError("运行时压缩包成员大小不匹配")
+    safe_extract(
+        archive,
+        target_dir,
+        max_bytes,
+        error=RuntimeInstallerError,
+        label=_ARCHIVE_LABEL,
+        path_message="运行时路径包含符号链接",
+    )
 
 
 def _find_runtime_root(extract_dir: Path, required_member: str) -> Path:
@@ -222,25 +144,7 @@ def _find_runtime_root(extract_dir: Path, required_member: str) -> Path:
 
 def _replace_runtime_dir(source: Path, target: Path) -> None:
     """Replace a runtime directory while restoring the old one if promotion fails."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    backup = target.parent / f".{target.name}.backup-{uuid.uuid4().hex}"
-    promoted = False
-    try:
-        if target.exists() or target.is_symlink():
-            target.rename(backup)
-        try:
-            source.rename(target)
-            promoted = True
-        except Exception:
-            if target.exists() or target.is_symlink():
-                _remove_path(target)
-            if backup.exists() or backup.is_symlink():
-                backup.rename(target)
-            raise
-    finally:
-        _remove_path(source)
-        if promoted:
-            _remove_path(backup)
+    replace_dir(source, target)
 
 
 class PluginRuntimeInstaller:

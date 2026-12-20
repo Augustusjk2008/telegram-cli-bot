@@ -6308,7 +6308,7 @@ function ChatScreenView({
               tasks={clusterTaskStatus?.tasks || clusterTeamView.tasks}
               slots={clusterTeamView.slots}
               activeAgentId={activeAgentId}
-              navigationDisabled={loading || !isMainSession}
+              navigationDisabled={loading}
               onSelectAgent={(agentId) => {
                 if (agentId !== "main") {
                   setClusterTeamSnapshot({
@@ -6335,7 +6335,7 @@ function ChatScreenView({
         favorites={favoriteItems}
         searchHits={globalSearchHits}
         query={conversationQuery}
-        disabled={isStreaming || voiceInputLocked}
+        disabled={isStreaming || voiceInputLocked || (!isMainSession && childAgentReadOnly)}
         deletingConversationId={deletingConversationId}
         deletingFavoriteId={deletingFavoriteId}
         favoriteError={favoriteError}

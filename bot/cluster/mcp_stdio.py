@@ -34,7 +34,7 @@ def _tools_for_environment() -> list[dict[str, Any]]:
         "run_id": {"type": "string"},
         "model_tier": {"type": "string", "enum": list(MODEL_TIER_KEYS)},
         "cli_type": {"type": "string", "enum": ["", *sorted(CLUSTER_CLI_TYPES)],
-                     "description": "An empty string inherits the Bot CLI."},
+                     "description": "An empty string inherits the CLI of the chat that delegates."},
     }
     return [
         {

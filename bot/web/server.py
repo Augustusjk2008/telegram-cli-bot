@@ -215,12 +215,21 @@ from .routes import (
     git_routes,
     github_routes,
     lan_chat_routes,
+    plugin_market_routes,
     plugin_routes,
     terminal_routes,
     remote_routes,
     schedule_routes,
     translation_routes,
     theme_routes,
+)
+from .plugin_market_api_service import (
+    get_active_plugin_market_operation,
+    get_plugin_market,
+    get_plugin_market_operation,
+    require_plugin_package_upload,
+    start_plugin_market_operation,
+    upload_plugin_market_package,
 )
 from .api_service import (
     AuthContext,
@@ -237,6 +246,7 @@ from .api_service import (
     delete_conversation,
     delete_favorite_answer,
     delete_named_chat_session,
+    resolve_cluster_child_view,
     execute_plan,
     create_directory,
     create_workdir_directory,
@@ -1293,6 +1303,7 @@ class WebApiServer:
         self._loop_lag_task: asyncio.Task[None] | None = None
         self._restart_task: asyncio.Task[None] | None = None
         self._update_task: asyncio.Task[None] | None = None
+        self._plugin_market_service = None
         self._tunnel_ready_task: asyncio.Task[None] | None = None
         self._exposure_restart_lock = asyncio.Lock()
         self._started_monotonic = time.monotonic()
@@ -2315,6 +2326,61 @@ class WebApiServer:
         plugin_id = request.match_info.get("plugin_id", "").strip()
         return _json({"ok": True, "data": await uninstall_plugin(self.manager, auth, plugin_id)})
 
+    @property
+    def plugin_market(self):
+        """The plugin market service, created on first use so hosts without plugins never build it."""
+        if getattr(self, "_plugin_market_service", None) is None:
+            plugin_service = getattr(self.manager, "plugin_service", None)
+            if plugin_service is None:
+                raise WebApiError(503, "plugins_unavailable", "插件服务不可用")
+            from bot.plugins.market.service import PluginMarketService
+
+            self._plugin_market_service = PluginMarketService(plugin_service)
+        return self._plugin_market_service
+
+    async def get_plugin_market(self, request: web.Request) -> web.Response:
+        auth = await self._with_capability(request, CAP_VIEW_PLUGINS)
+        refresh = str(request.query.get("refresh", "")).lower() in {"1", "true", "yes"}
+        return _json({"ok": True, "data": await get_plugin_market(self.plugin_market, auth, refresh=refresh)})
+
+    async def post_plugin_market_operation(self, request: web.Request) -> web.Response:
+        auth = await self._with_capability(request, CAP_RUN_PLUGINS)
+        body = await self._parse_json(request)
+        data = start_plugin_market_operation(self.plugin_market, auth, dict(body or {}))
+        return _json({"ok": True, "data": data}, status=202)
+
+    async def get_active_plugin_market_operation(self, request: web.Request) -> web.Response:
+        auth = await self._with_capability(request, CAP_VIEW_PLUGINS)
+        return _json({"ok": True, "data": get_active_plugin_market_operation(self.plugin_market, auth)})
+
+    async def get_plugin_market_operation(self, request: web.Request) -> web.Response:
+        auth = await self._with_capability(request, CAP_VIEW_PLUGINS)
+        operation_id = request.match_info.get("operation_id", "").strip()
+        return _json({"ok": True, "data": get_plugin_market_operation(self.plugin_market, auth, operation_id)})
+
+    async def post_plugin_market_package(self, request: web.Request) -> web.Response:
+        auth = await self._with_capability(request, CAP_RUN_PLUGINS)
+        require_plugin_package_upload(auth)
+        size_text = request.query.get("size", "").strip()
+        expected_bytes = None
+        if size_text:
+            if not size_text.isdigit():
+                raise WebApiError(400, "invalid_plugin_package_size", "size 必须是非负整数")
+            expected_bytes = int(size_text)
+        reader = await request.multipart()
+        field = await reader.next()
+        if field is None or field.name != "file" or not field.filename:
+            raise WebApiError(400, "missing_plugin_package", "需要 multipart file 插件包")
+
+        async def chunks():
+            while chunk := await field.read_chunk(1024 * 1024):
+                yield chunk
+
+        data = await upload_plugin_market_package(
+            self.plugin_market, auth, field.filename, chunks(), expected_bytes=expected_bytes,
+        )
+        return _json({"ok": True, "data": data}, status=202)
+
     async def get_chat_sessions_view(self, request: web.Request) -> web.Response:
         auth = await self._with_capability(request, CAP_VIEW_BOT_STATUS)
         data = await run_chat_store_io(
@@ -2352,7 +2418,7 @@ class WebApiServer:
         alias = self._manager_alias(request)
         auth = self._bot_auth(base_auth, alias)
         _require_capability(auth, CAP_VIEW_BOT_STATUS)
-        scope = await self._chat_request_scope(request, alias, auth)
+        scope = await self._chat_request_scope(request, alias, auth, child_view=True)
         execution_mode = self._request_execution_mode(request, include_body=False)
         data = await run_chat_store_io(
             get_overview,
@@ -2545,24 +2611,41 @@ class WebApiServer:
 
     async def _chat_request_scope(
         self, request: web.Request, alias: str, auth: AuthContext, body: dict[str, Any] | None = None,
+        *, child_view: bool = False,
     ) -> dict[str, Any]:
+        """Resolve the chat a request addresses.
+
+        On a named chat's route, ``child_view`` lets a read select a cluster slot with
+        ``agent_id``; it then reads that chat's own child conversation on the slot.
+        """
         session_id = request.match_info.get("session_id")
         selector_body = body if body is not None else await self._optional_chat_body(request)
+        child_agent_ids = set()
         for key, value in chain(request.query.items(), selector_body.items()):
             if key in {"session_id", "sessionId"} and value not in (None, "", session_id or "main"):
                 raise WebApiError(400, "session_scope_mismatch", "请求的 Agent 与 URL 不一致，请重新选择 Agent")
             if session_id is not None and key in {"agent_id", "agentId"}:
-                if not isinstance(value, str) or value.strip().lower() not in {"", "main"}:
+                agent_id = value.strip().lower() if isinstance(value, str) else None
+                if agent_id is None or (agent_id not in {"", "main"} and not (child_view and session_id != "main")):
                     raise WebApiError(400, "invalid_agent_id", "独立 Agent 仅支持 main")
+                if agent_id not in {"", "main"}:
+                    child_agent_ids.add(agent_id)
         if session_id is None:
             # Legacy handlers that read only the query keep their original agent selection.
             agent_id = self._request_agent_id(request) if body is None else self._request_agent_id(request, body)
             return {"agent_id": agent_id}
         if session_id == "main":
             return {"agent_id": "main"}
-        target = await run_chat_store_io(
-            chat_targets.resolve_named_chat_target, self.manager, alias, self._chat_user_id(auth), session_id,
-        )
+        user_id = self._chat_user_id(auth)
+        if child_agent_ids:
+            if len(child_agent_ids) > 1:
+                raise WebApiError(400, "invalid_agent_id", "请求同时指定了多个子 Agent")
+            [agent_id] = child_agent_ids
+            target = await run_chat_store_io(
+                resolve_cluster_child_view, self.manager, alias, user_id, session_id, agent_id,
+            )
+            return {"agent_id": agent_id, "target": target}
+        target = await run_chat_store_io(chat_targets.resolve_named_chat_target, self.manager, alias, user_id, session_id)
         return {"agent_id": "main", "target": target}
 
     @staticmethod
@@ -4432,7 +4515,7 @@ class WebApiServer:
         auth = await self._with_capability(request, CAP_VIEW_CHAT_HISTORY)
         alias = self._manager_alias(request)
         limit = int(request.query.get("limit", "50"))
-        scope = await self._chat_request_scope(request, alias, auth)
+        scope = await self._chat_request_scope(request, alias, auth, child_view=True)
         execution_mode = self._request_execution_mode(request, include_body=False)
         chat_user_id = self._chat_user_id(auth)
         data = await run_chat_store_io(
@@ -4454,7 +4537,7 @@ class WebApiServer:
         after_id = request.query.get("after_id", "")
         revision = int(request.query.get("revision", "0")) if "revision" in request.query else None
         cursor = request.query.get("cursor", "")
-        scope = await self._chat_request_scope(request, alias, auth)
+        scope = await self._chat_request_scope(request, alias, auth, child_view=True)
         execution_mode = self._request_execution_mode(request, include_body=False)
         chat_user_id = self._chat_user_id(auth)
         data = await run_chat_store_io(
@@ -4477,7 +4560,7 @@ class WebApiServer:
         alias = self._manager_alias(request)
         limit = int(request.query.get("limit", "50"))
         query = request.query.get("q", "")
-        scope = await self._chat_request_scope(request, alias, auth)
+        scope = await self._chat_request_scope(request, alias, auth, child_view=True)
         execution_mode = self._request_execution_mode(request, include_body=False)
         data = await run_chat_store_io(
             list_conversations,
@@ -4516,7 +4599,7 @@ class WebApiServer:
         auth = await self._with_capability(request, CAP_VIEW_CHAT_HISTORY)
         alias = self._manager_alias(request)
         query = request.query.get("q", "")
-        scope = await self._chat_request_scope(request, alias, auth)
+        scope = await self._chat_request_scope(request, alias, auth, child_view=True)
         execution_mode = self._request_execution_mode(request, include_body=False)
         data = await run_chat_store_io(
             list_favorite_answers,
@@ -4793,7 +4876,7 @@ class WebApiServer:
         auth = await self._with_capability(request, CAP_VIEW_CHAT_TRACE)
         alias = self._manager_alias(request)
         message_id = request.match_info.get("message_id", "")
-        scope = await self._chat_request_scope(request, alias, auth)
+        scope = await self._chat_request_scope(request, alias, auth, child_view=True)
         execution_mode = self._request_execution_mode(request, include_body=False)
         chat_user_id = self._chat_user_id(auth)
         # Clients that can read single events on demand ask for capped payloads.
@@ -4815,7 +4898,7 @@ class WebApiServer:
         auth = await self._with_capability(request, CAP_VIEW_CHAT_TRACE)
         alias = self._manager_alias(request)
         message_id = request.match_info.get("message_id", "")
-        scope = await self._chat_request_scope(request, alias, auth)
+        scope = await self._chat_request_scope(request, alias, auth, child_view=True)
         execution_mode = self._request_execution_mode(request, include_body=False)
         chat_user_id = self._chat_user_id(auth)
         data = await run_chat_store_io(
@@ -5824,6 +5907,9 @@ class WebApiServer:
                 return "智能体仍有运行中的任务"
         if any(task.status in {"queued", "running"} for run in _CLUSTER_RUNTIME._runs.values() for task in run.tasks.values()):
             return "集群仍有排队或运行中的任务"
+        plugin_market_service = getattr(self, "_plugin_market_service", None)
+        if plugin_market_service is not None and plugin_market_service.is_busy():
+            return "插件市场仍有安装任务"
         if config.RESTART_REQUESTED:
             return "宿主正在重启"
         return ""
@@ -6325,6 +6411,7 @@ class WebApiServer:
             files_routes,
             html_preview_routes,
             plugin_routes,
+            plugin_market_routes,
             git_routes,
             github_routes,
             admin_routes,
@@ -6547,6 +6634,10 @@ class WebApiServer:
         self._loop_lag_task = asyncio.create_task(self._watch_loop_lag(), name="web-loop-lag-watch")
         self._update_task = asyncio.create_task(self._auto_update_loop())
         try:
+            self.plugin_market.start_background()
+        except Exception as exc:
+            logger.warning("插件市场后台刷新未启动: %s", exc)
+        try:
             if self._fixed_forward_service.should_autostart():
                 fixed_snapshot = await self._fixed_forward_service.start()
                 logger.debug("固定公网转发状态: %s %s", fixed_snapshot.get("status"), fixed_snapshot.get("public_url") or "")
@@ -6651,6 +6742,9 @@ class WebApiServer:
             self._update_task.cancel()
             await asyncio.gather(self._update_task, return_exceptions=True)
             self._update_task = None
+        plugin_market_service = getattr(self, "_plugin_market_service", None)
+        if plugin_market_service is not None:
+            await plugin_market_service.shutdown()
         await self._stop_loop_stall_watchdog()
         if self._loop_lag_task is not None:
             self._loop_lag_task.cancel()

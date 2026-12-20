@@ -14,6 +14,29 @@
 - Updating a plugin through the Web API merges the configuration, writes the manifest, rediscovers immediately, then clears the view sessions and stops that plugin's process; later executions start it on demand.
 - Web refresh calls `reload_plugins()`, which runs invalidation cleanup only for plugins whose manifest signature changed or that were removed; pure backend source edits are not part of the manifest signature, so a refresh cannot guarantee that the process restarts. Configuration updates and overwrite installs take the explicit invalidation path.
 
+## Plugin market
+
+- Code lives in `bot/plugins/market/`:
+  - `protocol.py`: index and package metadata, version ranges, host compatibility and URL rules.
+  - `package.py`: build, inspect and verified extraction of `.ocp` packages.
+  - `fetch.py`: HTTPS-only reads with size caps and ETag, and downloads checked by size and SHA-256.
+  - `deps.py`: pip into `<plugin>/.deps`.
+  - `service.py`: cached index, catalog payload and install operations.
+  - `publish.py` and `__main__.py`: the `pack`, `verify` and `build-index` publisher CLI.
+- Web wiring: `bot/web/plugin_market_api_service.py`, `bot/web/routes/plugin_market_routes.py`, and the `plugin_market` property and handlers in `bot/web/server.py`. The contract, including the static website layout, is in `bot/plugins/market/PROTOCOL.md`; keep it, both READMEs and the frontend `PluginMarket*` types in step.
+- Plugins are official-only, so v1 has no signatures, publisher keys or sandbox. Integrity comes from HTTPS, the size and SHA-256 that the index records, and each package's `META-INF/package.json` file list, which must match the archive exactly.
+- Zip member checks are shared with the runtime installer through `bot/plugins/archive_safety.py`; `runtime_installers.py` keeps its own messages through thin wrappers.
+- Settings come from `bot.config` at call time (`PLUGIN_MARKET_ENABLED`, `PLUGIN_MARKET_URL`, `PLUGIN_MARKET_PIP_INDEX_URL`), so Admin Center edits apply without a restart. `tests/conftest.py` disables the market so a test host never contacts it.
+- Cache and staging live in `<storage root>/.plugin-market` (next to `plugins/`, so the final rename stays on one filesystem). Storage migration skips that directory, and the host clears its staging and uploads at startup.
+- `PluginService.install_staged_plugin` performs activation under `_mutation_lock`. That lock also serializes `install_plugin`, `uninstall_plugin`, `update_plugin` and `install_plugin_runtime`. Disk work runs in worker threads. Activation:
+  - refuses a `plugins/<id>` held by another plugin or other content;
+  - carries the installed `enabled`/`config` over (the `merge_bundled_manifest` rule) and copies runtime-installer targets (`preserve_paths`) the new copy lacks;
+  - writes `.orbit-market.json` and blocks new processes of the plugin (`PluginRuntime.block_plugin`) while it invalidates and swaps;
+  - swaps directories through `.plugin-backups`, retrying transient Windows locks. A `<id>.swap.json` journal written before anything moves lets `PluginService.__init__` restore the old directory after a crash.
+- The bundled-manifest sync skips any directory holding `.orbit-market.json`. A bundled or directory install over a market copy replaces it and drops the record.
+- `PLUGIN_PYTHON_BOOTSTRAP` adds `<plugin>/.deps` through `site.addsitedir` and places the added paths after the standard library, just ahead of the host site-packages; the plugin root and entry directory still come first. `.deps` is reused only when the requirements SHA-256, Python tag and platform all match. Otherwise the catalog marks it `dependenciesStale` and a reinstall rebuilds it.
+- Operations run one at a time, live in memory and do not survive a restart. `_update_idle_reason` blocks update application while one runs. The background loop refreshes the index 15 seconds after start and then every 6 hours, and never installs.
+
 ## Behavior that must be preserved
 
 - The current `plugin.json` only accepts schema v2; `views[].viewMode`, `views[].dataProfile`, `runtime.permissions`, `runtime.limits`, `configSchema`, `catalogActions`, `fileHandlers` and the optional `icon` all belong to the current v2 contract.
@@ -31,4 +54,5 @@
 - Plugin runtime and Host API: `tests/test_plugin_runtime.py`, `tests/test_plugins_host_api.py`.
 - External runtime installers: `tests/test_plugin_runtime_installers.py`.
 - Directory installation outcome classification: `tests/test_plugin_install_outcomes.py`.
+- Plugin market protocol, packages, installs, `.deps` bootstrap and routes: `tests/test_plugin_market.py`.
 - When the plugin file view or waveform UI is involved, run `npm run test:gate`, `npm run lint` and `npm run build`, and complete interactive acceptance in a manually started application.

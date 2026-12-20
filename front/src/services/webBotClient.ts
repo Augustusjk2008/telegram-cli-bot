@@ -159,6 +159,9 @@ import type {
   RemoveBotResult,
   InstallablePluginSummary,
   PluginInstallBatchResult,
+  PluginMarketCatalog,
+  PluginMarketInstallItem,
+  PluginMarketOperation,
   PluginRenderResult,
   PluginSummary,
   PluginUpdateInput,
@@ -294,6 +297,15 @@ export interface WebBotClient {
   }): Promise<PluginInstallBatchResult>;
   uninstallPlugin(pluginId: string): Promise<void>;
   updatePlugin(pluginId: string, input: PluginUpdateInput): Promise<PluginSummary>;
+  /** Official plugin market; a network failure is reported in `lastError`, never thrown. */
+  getPluginMarket(options?: { refresh?: boolean }): Promise<PluginMarketCatalog>;
+  /** Starts one host operation that installs the items in order (`version` omitted = latest installable). */
+  startPluginMarketOperation(items: PluginMarketInstallItem[]): Promise<PluginMarketOperation>;
+  getPluginMarketOperation(operationId: string): Promise<PluginMarketOperation>;
+  /** Latest market operation, running or finished; null when none. */
+  getActivePluginMarketOperation(): Promise<PluginMarketOperation | null>;
+  /** Installs an offline `.ocp` package (admin only). */
+  uploadPluginMarketPackage(file: File): Promise<PluginMarketOperation>;
   listAgents(botAlias: string): Promise<AgentListResult>;
   getClusterStatus(botAlias: string): Promise<ClusterStatus>;
   getClusterTaskStatus(

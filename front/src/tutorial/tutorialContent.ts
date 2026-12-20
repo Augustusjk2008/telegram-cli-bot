@@ -706,7 +706,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         id: "tiers",
         title: "四档模型",
         body: [
-          "低档、中档、高档和专业档各自可以选择执行 CLI、模型和思考深度；执行 CLI 留空时继承主 Bot 的 CLI，模型和思考深度留空时继承所选 CLI 的配置。",
+          "低档、中档、高档和专业档各自可以选择执行 CLI、模型和思考深度；执行 CLI 留空时继承委派方的 CLI：主 Agent 用 Bot 的 CLI，独立 Agent 用它自己的 CLI。模型和思考深度留空时继承所选 CLI 的配置。",
           "专业档用于特殊工作；主 Agent 按约定只在用户明确提出时选用。",
         ],
         points: ["档位只作用于子任务；已入队的任务保留入队时的配置。"],
@@ -1037,6 +1037,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         body: [
           "工作台活动栏的「插件」里可以安装、启用、禁用和卸载插件。",
           "点击「安装插件」并选择插件父目录后，会递归查找并安装其中的 `plugin.json`。",
+          "切换到「插件市场」标签可以浏览官方插件，并一键安装或更新；安装在主机上执行，页面显示下载与依赖安装进度。",
         ],
         points: ["远程工作区不提供插件。"],
         shot: "plugins",

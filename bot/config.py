@@ -198,6 +198,7 @@ def _effective_frontend_base_path(name: str, web_base_path: str) -> str:
 
 
 DEFAULT_APP_UPDATE_REPOSITORY = "https://github.com/Augustusjk2008/telegram-cli-bot"
+DEFAULT_PLUGIN_MARKET_URL = "https://www.rnncode.cn/plugin-market/v1/"
 
 # ============ 常量定义 ============
 CLI_COMMANDS = {
@@ -248,6 +249,7 @@ def _refresh_environment_config() -> None:
     global PUSHPLUS_API_URL, PUSHPLUS_TIMEOUT_SECONDS, PUSHPLUS_PREVIEW_CHARS
     global WEB_AUTO_OPEN_BROWSER, TCB_KEEP_AWAKE
     global SERVICE_LOG_ENABLED, SERVICE_LOG_MAX_BYTES, SERVICE_LOG_BACKUP_COUNT
+    global PLUGIN_MARKET_ENABLED, PLUGIN_MARKET_URL, PLUGIN_MARKET_PIP_INDEX_URL
 
     allowed_user_ids: list[int] = []
     allowed_raw = os.environ.get("ALLOWED_USER_IDS", "")
@@ -335,6 +337,10 @@ def _refresh_environment_config() -> None:
     # Public client ID of a GitHub OAuth App with device flow enabled; empty
     # keeps GitHub sign-in to personal access tokens.
     GITHUB_OAUTH_CLIENT_ID = _get_project_config("GITHUB_OAUTH_CLIENT_ID", "").strip()
+    # Official plugin market: a base directory holding index.json, or the index URL itself.
+    PLUGIN_MARKET_ENABLED = _get_project_bool("PLUGIN_MARKET_ENABLED", True)
+    PLUGIN_MARKET_URL = _get_project_config("PLUGIN_MARKET_URL", DEFAULT_PLUGIN_MARKET_URL).strip()
+    PLUGIN_MARKET_PIP_INDEX_URL = _get_project_config("PLUGIN_MARKET_PIP_INDEX_URL", "").strip()
 
     TCB_LSP_ENABLED = _get_project_bool("TCB_LSP_ENABLED", False)
     TCB_LSP_PYRIGHT_COMMAND = _get_project_config("TCB_LSP_PYRIGHT_COMMAND", "").strip()

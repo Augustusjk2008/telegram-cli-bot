@@ -483,6 +483,19 @@ def clamp_unsafe_cli_params(params_config: CliParamsConfig, *, allow_unsafe_cli:
     return CliParamsConfig.from_dict(data)
 
 
+def chat_cli_params(params_config: CliParamsConfig, bot_cli_type: str, cli_type: str) -> Dict[str, Any]:
+    """Return the parameters a Bot's chat runs ``cli_type`` with.
+
+    A chat keeps that CLI's own parameters but takes the approval bypass of the Bot's
+    current CLI, so a named chat that pins another CLI, and the child tasks that inherit
+    its CLI, follow the default chat. Each turn still clamps it to the requester's
+    unsafe-CLI permission.
+    """
+    params = copy.deepcopy(params_config.get_params(cli_type))
+    params["yolo"] = bool(params_config.get_param(bot_cli_type, "yolo"))
+    return params
+
+
 def _filter_unsafe_extra_args(cli_type: str, extra_args: Any) -> list[str]:
     if not isinstance(extra_args, list):
         return []

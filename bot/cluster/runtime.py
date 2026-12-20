@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any, Callable
 
 from bot.cluster import ClusterToolError
-from bot.cluster.config import MODEL_TIER_KEYS, ClusterExecutionSnapshot, resolve_cluster_execution
+from bot.cluster.config import MODEL_TIER_KEYS, ClusterExecutionSnapshot, ClusterLeader, resolve_cluster_execution
 from bot.cluster.tier_selection import check_tier_revision
 from bot.models import BotProfile
 
@@ -504,6 +504,7 @@ class ClusterRuntime:
         request: AskAgentRequest,
         *,
         execution_profile: BotProfile | None = None,
+        leader: ClusterLeader | None = None,
         parent_conversation_id: str = "",
         parent_turn_id: str = "",
     ) -> ClusterAgentTask:
@@ -514,6 +515,7 @@ class ClusterRuntime:
             profile,
             request.model_tier,
             execution_mode=run.execution_mode,
+            leader=leader,
         )
         task = ClusterAgentTask(
             task_id=f"clt_{uuid.uuid4().hex[:12]}",
@@ -983,6 +985,7 @@ class ClusterRuntime:
 
     def validate_ask_agent(
         self, run_id: str, payload: dict[str, Any], *, execution_profile: BotProfile | None = None,
+        leader: ClusterLeader | None = None,
     ) -> AskAgentRequest:
         run = self._run(run_id)
         agent_id = str(payload.get("agent_id") or payload.get("agentId") or "").strip().lower()
@@ -1008,7 +1011,7 @@ class ClusterRuntime:
         if not isinstance(model_tier, str) or model_tier not in MODEL_TIER_KEYS:
             raise ClusterToolError("cluster_tier_invalid", f"model_tier must be one of {', '.join(MODEL_TIER_KEYS)}.")
         if "expected_revision" in payload:
-            check_tier_revision(execution_profile or run.profile, model_tier, payload["expected_revision"])
+            check_tier_revision(execution_profile or run.profile, model_tier, payload["expected_revision"], leader=leader)
         if "timeout_seconds" in payload:
             timeout_source = payload.get("timeout_seconds")
         elif "timeoutSeconds" in payload:
@@ -1030,6 +1033,7 @@ class ClusterRuntime:
                 execution_profile or run.profile,
                 model_tier,
                 execution_mode=run.execution_mode,
+                leader=leader,
             )
         except ValueError as exc:
             raise ClusterToolError("cluster_execution_unsupported", str(exc)) from exc

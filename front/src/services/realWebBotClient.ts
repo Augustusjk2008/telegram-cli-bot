@@ -236,6 +236,9 @@ import type {
   PluginRuntimeInstallResult,
   InstallablePluginSummary,
   PluginInstallBatchResult,
+  PluginMarketCatalog,
+  PluginMarketInstallItem,
+  PluginMarketOperation,
   OfflineUpdatePackageList,
   PluginViewWindowRequest,
   PluginViewWindowPayload,
@@ -6254,6 +6257,37 @@ export class RealWebBotClient implements WebBotClient {
         "Content-Type": "application/json",
       },
       body: JSON.stringify(input),
+    });
+  }
+
+  async getPluginMarket(options: { refresh?: boolean } = {}): Promise<PluginMarketCatalog> {
+    return this.requestJson<PluginMarketCatalog>(options.refresh ? "/api/plugin-market?refresh=1" : "/api/plugin-market");
+  }
+
+  async startPluginMarketOperation(items: PluginMarketInstallItem[]): Promise<PluginMarketOperation> {
+    return this.requestJson<PluginMarketOperation>("/api/plugin-market/operations", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ items }),
+    });
+  }
+
+  async getPluginMarketOperation(operationId: string): Promise<PluginMarketOperation> {
+    return this.requestJson<PluginMarketOperation>(`/api/plugin-market/operations/${encodeURIComponent(operationId)}`);
+  }
+
+  async getActivePluginMarketOperation(): Promise<PluginMarketOperation | null> {
+    const data = await this.requestJson<PluginMarketOperation | null>("/api/plugin-market/operations/active");
+    return data ?? null;
+  }
+
+  async uploadPluginMarketPackage(file: File): Promise<PluginMarketOperation> {
+    const body = new FormData();
+    body.append("file", file);
+    return this.requestJson<PluginMarketOperation>(`/api/plugin-market/packages?size=${file.size}`, {
+      method: "POST", body,
     });
   }
 

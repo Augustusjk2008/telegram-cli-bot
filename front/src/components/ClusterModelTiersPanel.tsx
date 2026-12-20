@@ -125,7 +125,7 @@ export function ClusterModelTiersPanel({
     <section className="@container space-y-1.5 rounded-md border border-[var(--workbench-hairline)] px-2.5 py-2">
       <h3 className="text-xs font-semibold text-[var(--text)]">集群模型档位</h3>
       <p className="text-[11px] leading-4 text-[var(--muted)]">
-        每档可选择执行 CLI、模型和思考深度；留空时继承所选 CLI 配置。
+        每档可选择执行 CLI、模型和思考深度，留空时继承所选 CLI 配置。执行 CLI 留空时由委派方决定：主 Agent 用 Bot 的 CLI，独立 Agent 用它自己的 CLI；后者与主 Agent 不同时，只沿用本档的思考深度。
       </p>
       <div className="divide-y divide-[var(--workbench-hairline)]">
         {TIER_LABELS.map((tier) => {
@@ -166,7 +166,7 @@ export function ClusterModelTiersPanel({
                     })}
                     className="h-8 min-w-0 rounded-[var(--radius-control)] border border-[var(--workbench-hairline)] bg-[var(--bg)] px-2.5 text-xs text-[var(--text)] outline-none focus:border-[var(--accent-outline)] focus:ring-2 focus:ring-[var(--workbench-focus-ring)] disabled:opacity-60"
                   >
-                    <option value="">继承主 Bot CLI（{String(inheritedCliType || "codex")}）</option>
+                    <option value="">继承委派方 CLI（主 Agent：{String(inheritedCliType || "codex")}）</option>
                     {CLI_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>{option.label}</option>
                     ))}

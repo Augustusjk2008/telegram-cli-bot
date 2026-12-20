@@ -205,9 +205,56 @@ class ClusterExecutionSnapshot:
     params_config: Any
 
 
+@dataclass(frozen=True)
+class ClusterLeader:
+    """The CLI of a named chat that leads a run and pins its own CLI.
+
+    A tier without a CLI of its own runs this one.  The default chat and named
+    chats that follow the Bot CLI pass no leader.
+    """
+
+    cli_type: str
+    cli_path: str
+
+
+_DEEPSEEK_REASONING_EFFORTS = frozenset({"off", "low", "high", "max"})
+
+
+def _accepts_reasoning_effort(cli_type: str, effort: str) -> bool:
+    # DeepSeek's Harness takes a fixed set; the other CLIs take any plain-word name.
+    return not effort or cli_type != "deepseek" or effort in _DEEPSEEK_REASONING_EFFORTS
+
+
 def _tier_value(value: Any) -> str:
     candidate = _string(value)
     return "" if candidate.casefold() == "none" else candidate
+
+
+def _inherited_cli(profile: Any, leader: ClusterLeader | None) -> tuple[str, str]:
+    from bot.models import normalize_cli_type_config
+
+    if leader is not None:
+        return normalize_cli_type_config(leader.cli_type), _string(leader.cli_path)
+    return normalize_cli_type_config(getattr(profile, "cli_type", "codex")), _string(getattr(profile, "cli_path", ""))
+
+
+def leader_tier_selection(
+    profile: Any, selection: ClusterTierConfig, leader: ClusterLeader | None,
+) -> ClusterTierConfig:
+    """Return what ``selection`` runs for the chat that delegates it.
+
+    A tier without a CLI runs the leader's CLI.  Its path, provider and model
+    were chosen for the Bot CLI, so they apply only while the leader runs that
+    CLI; the reasoning effort carries over when the leader's CLI accepts it.
+    """
+    if selection.cli_type or leader is None:
+        return selection
+    bot_cli_type, _bot_path = _inherited_cli(profile, None)
+    leader_cli_type, _leader_path = _inherited_cli(profile, leader)
+    if leader_cli_type == bot_cli_type:
+        return selection
+    effort = _tier_value(selection.reasoning_effort)
+    return ClusterTierConfig(reasoning_effort=effort if _accepts_reasoning_effort(leader_cli_type, effort) else "")
 
 
 def configured_cluster_tier(cluster: BotClusterConfig, tier: str) -> ClusterTierConfig:
@@ -255,14 +302,17 @@ def patch_bot_cluster_config(current: BotClusterConfig, patch: dict[str, Any]) -
     return normalize_bot_cluster_config(data)
 
 
-def resolve_cluster_cli(profile: Any, selection: ClusterTierConfig) -> tuple[str, str]:
+def resolve_cluster_cli(
+    profile: Any, selection: ClusterTierConfig, leader: ClusterLeader | None = None,
+) -> tuple[str, str]:
     from bot.config import default_cli_path
-    from bot.models import normalize_cli_type_config
 
+    selection = leader_tier_selection(profile, selection, leader)
     configured_cli_type = _string(selection.cli_type).lower()
 
-    main_cli_type = normalize_cli_type_config(getattr(profile, "cli_type", "codex"))
-    cli_type = configured_cli_type or main_cli_type
+    main_cli_type, main_cli_path = _inherited_cli(profile, None)
+    inherited_cli_type, inherited_cli_path = _inherited_cli(profile, leader)
+    cli_type = configured_cli_type or inherited_cli_type
     if cli_type not in CLUSTER_CLI_TYPES:
         raise ValueError(f"不支持的 cluster tier cli_type: {cli_type}")
     if getattr(profile, "remote_workspace", None) and cli_type == "antigravity":
@@ -271,8 +321,10 @@ def resolve_cluster_cli(profile: Any, selection: ClusterTierConfig) -> tuple[str
     configured_path = _string(selection.cli_path)
     if configured_path:
         cli_path = configured_path
-    elif cli_type == main_cli_type and _string(getattr(profile, "cli_path", "")):
-        cli_path = _string(profile.cli_path)
+    elif cli_type == inherited_cli_type and inherited_cli_path:
+        cli_path = inherited_cli_path
+    elif cli_type == main_cli_type and main_cli_path:
+        cli_path = main_cli_path
     else:
         cli_path = default_cli_path(cli_type)
     return cli_type, cli_path
@@ -284,26 +336,35 @@ def resolve_cluster_execution(
     *,
     execution_mode: str = "",
     selection: ClusterTierConfig | None = None,
+    leader: ClusterLeader | None = None,
 ) -> ClusterExecutionSnapshot:
     """Resolve a tier against a Bot profile and copy its CLI namespace.
 
-    The returned params object is a detached copy.  Callers can therefore
-    enqueue it as a task snapshot without observing later profile changes.
+    ``leader`` is the CLI of the named chat that delegates the task; without
+    one, a tier that names no CLI inherits the Bot CLI.  The returned params
+    object is a detached copy.  Callers can therefore enqueue it as a task
+    snapshot without observing later profile changes.
     """
 
-    from bot.cli_params import CliParamsConfig, antigravity_model_effort
+    from bot.cli_params import CliParamsConfig, antigravity_model_effort, chat_cli_params
     from bot.models import EXECUTION_MODE_CLI
 
     tier = _string(model_tier).lower()
     if tier not in MODEL_TIER_KEYS:
         raise ValueError(f"Unknown model_tier. Choose one of {', '.join(MODEL_TIER_KEYS)}.")
     cluster = getattr(profile, "cluster", None) or BotClusterConfig()
-    tier_config = selection or configured_cluster_tier(cluster, tier)
+    tier_config = leader_tier_selection(profile, selection or configured_cluster_tier(cluster, tier), leader)
 
-    cli_type, cli_path = resolve_cluster_cli(profile, tier_config)
+    cli_type, cli_path = resolve_cluster_cli(profile, tier_config, leader)
 
     profile_params = getattr(profile, "cli_params", None)
     params = CliParamsConfig.from_dict(profile_params.to_dict() if profile_params is not None else None)
+    if leader is not None:
+        bot_cli_type, _bot_path = _inherited_cli(profile, None)
+        leader_cli_type, _leader_path = _inherited_cli(profile, leader)
+        if cli_type == leader_cli_type:
+            # A tier on the leader's CLI runs with that chat's parameters, approval bypass included.
+            setattr(params, cli_type, chat_cli_params(params, bot_cli_type, cli_type))
     target_params = params.get_params(cli_type)
     model = _tier_value(tier_config.model) or _tier_value(target_params.get("model"))
     reasoning_key = "reasoning_effort" if cli_type in {"codex", "codex_server", "deepseek", "opencode"} else "effort"
@@ -313,7 +374,7 @@ def resolve_cluster_execution(
     )
     if cli_type == "antigravity" and model:
         reasoning_effort = antigravity_model_effort(model) or ""
-    if cli_type == "deepseek" and reasoning_effort not in {"", "off", "low", "high", "max"}:
+    if not _accepts_reasoning_effort(cli_type, reasoning_effort):
         raise ValueError("DeepSeek reasoning_effort 无效")
     configured_provider = _tier_value(tier_config.provider)
     if configured_provider and cli_type not in {"deepseek", "opencode"}:

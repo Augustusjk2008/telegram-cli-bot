@@ -2103,6 +2103,107 @@ export type PluginInstallBatchResult = {
   installed: PluginInstallBatchItem[];
 };
 
+export type PluginMarketInstalledSource = "market" | "bundled" | "local";
+
+export type PluginMarketInstalled = {
+  version: string;
+  /** market = installed from the market; bundled = from examples/plugins; local = dev/other copy. */
+  source: PluginMarketInstalledSource;
+  enabled: boolean;
+  /** Host Python/platform changed since install; reinstall the same version to repair. */
+  dependenciesStale: boolean;
+};
+
+export type PluginMarketVersion = {
+  version: string;
+  channel: "stable" | "beta";
+  /** RFC 3339 or "". */
+  publishedAt: string;
+  /** Plain text, may contain newlines. */
+  changelog: string;
+  yanked: boolean;
+  compatible: boolean;
+  /** Chinese text from the host, "" when compatible. */
+  incompatibleReason: string;
+  permissions: PluginRuntimePermissions;
+  /** Bytes of the package the host would install, null if none for this platform. */
+  packageSize: number | null;
+};
+
+export type PluginMarketPlugin = {
+  id: string;
+  name: string;
+  summary: string;
+  description: string;
+  publisher: string;
+  /** "" when absent. */
+  homepage: string;
+  license: string;
+  categories: string[];
+  /** e.g. [".csv", ".tsv"] */
+  fileExtensions: string[];
+  /** data: URL built by the host, "" when absent. */
+  iconUrl: string;
+  /** Newest compatible, non-yanked stable version; null = nothing installable. */
+  latestVersion: string | null;
+  installed: PluginMarketInstalled | null;
+  /** Installed and latestVersion is newer. */
+  updateAvailable: boolean;
+  /** Newest first. */
+  versions: PluginMarketVersion[];
+};
+
+export type PluginMarketOperationStage = "queued" | "downloading" | "verifying" | "dependencies" | "activating" | "done";
+
+export type PluginMarketOperationItem = {
+  pluginId: string;
+  name: string;
+  version: string;
+  status: "pending" | "running" | "succeeded" | "failed";
+  installOutcome: PluginInstallOutcome | null;
+  previousVersion: string | null;
+  error: { code: string; message: string } | null;
+};
+
+export type PluginMarketOperation = {
+  operationId: string;
+  kind: "install" | "upload";
+  /** failed if any item failed. */
+  status: "running" | "succeeded" | "failed";
+  /** Stage of the item currently processed. */
+  stage: PluginMarketOperationStage;
+  /** Epoch seconds. */
+  startedAt: number;
+  finishedAt: number | null;
+  /** Current download. */
+  progress: { downloadedBytes: number; totalBytes: number } | null;
+  items: PluginMarketOperationItem[];
+  /** Tail of dependency-install (pip) output, may be empty. */
+  log: string[];
+  /** First failure. */
+  error: { code: string; message: string } | null;
+};
+
+export type PluginMarketCatalog = {
+  enabled: boolean;
+  url: string;
+  /** Market display name, may be "". */
+  name: string;
+  generatedAt: string;
+  /** Epoch seconds of the last successful fetch, null if never. */
+  fetchedAt: number | null;
+  lastError: { code: string; message: string } | null;
+  host: { version: string; platform: string; python: string };
+  canInstall: boolean;
+  canUpload: boolean;
+  updatesAvailable: number;
+  plugins: PluginMarketPlugin[];
+  /** Latest operation (running or finished). */
+  activeOperation: PluginMarketOperation | null;
+};
+
+export type PluginMarketInstallItem = { pluginId: string; version?: string };
+
 export type PluginUpdateInput = {
   enabled?: boolean;
   config?: Record<string, unknown>;

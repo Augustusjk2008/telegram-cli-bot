@@ -1092,6 +1092,8 @@ class StorageMigrationService:
             "chat-attachments",
             "plugins",
             ".plugin-backups",
+            # Plugin market download cache and staging; rebuilt on demand, never migrated.
+            ".plugin-market",
             "cluster-mcp",
             "bin",
             runtime_paths.STORAGE_LOCATOR_FILENAME,

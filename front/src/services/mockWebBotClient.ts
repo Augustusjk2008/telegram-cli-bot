@@ -186,6 +186,13 @@ import type {
   HostEffect,
   InstallablePluginSummary,
   PluginInstallBatchResult,
+  PluginMarketCatalog,
+  PluginMarketInstallItem,
+  PluginMarketInstalledSource,
+  PluginMarketOperation,
+  PluginMarketOperationItem,
+  PluginMarketPlugin,
+  PluginMarketVersion,
   OfflineUpdatePackageList,
   PluginAction,
   PluginActionInvokeInput,
@@ -1559,6 +1566,143 @@ function buildPluginPermissions(
     workspaceWrite: false,
     tempArtifacts: false,
     ...permissions,
+  };
+}
+
+type MockPluginMarketEntry = Omit<PluginMarketPlugin, "installed" | "updateAvailable" | "latestVersion">;
+
+function mockMarketVersion(
+  version: string,
+  overrides: Partial<PluginMarketVersion> = {},
+): PluginMarketVersion {
+  return {
+    version,
+    channel: "stable",
+    publishedAt: "",
+    changelog: "",
+    yanked: false,
+    compatible: true,
+    incompatibleReason: "",
+    permissions: buildPluginPermissions({ workspaceRead: true }),
+    packageSize: 48_000,
+    ...overrides,
+  };
+}
+
+const MOCK_PLUGIN_MARKET_ENTRIES: MockPluginMarketEntry[] = [
+  {
+    id: "vivado-waveform",
+    name: "Vivado Waveform",
+    summary: "Vivado/HDL 波形预览，支持 VCD 与 FST。",
+    description: "在工作台中打开 VCD/FST 波形文件，支持信号搜索、缩放和光标测量。",
+    publisher: "Orbit",
+    homepage: "https://www.rnncode.cn/plugins/vivado-waveform",
+    license: "MIT",
+    categories: ["hdl"],
+    fileExtensions: [".vcd", ".fst"],
+    iconUrl: "",
+    versions: [
+      mockMarketVersion("0.2.0", {
+        publishedAt: "2026-12-10T08:00:00Z",
+        changelog: "新增 FST 支持\n修复大文件缩放卡顿",
+        permissions: buildPluginPermissions({ workspaceRead: true, tempArtifacts: true }),
+        packageSize: 1_572_864,
+      }),
+      mockMarketVersion("0.1.0", { publishedAt: "2026-10-02T08:00:00Z", changelog: "首个版本", packageSize: 1_258_291 }),
+    ],
+  },
+  {
+    id: "csv-preview",
+    name: "CSV Preview",
+    summary: "以表格预览 CSV/TSV 文件。",
+    description: "按需分页加载大型 CSV/TSV 文件，支持列排序与筛选。",
+    publisher: "Orbit",
+    homepage: "",
+    license: "Apache-2.0",
+    categories: ["data"],
+    fileExtensions: [".csv", ".tsv"],
+    iconUrl: "",
+    versions: [
+      mockMarketVersion("0.4.0-beta.1", {
+        channel: "beta",
+        publishedAt: "2026-12-15T08:00:00Z",
+        changelog: "试验性的列统计视图",
+        permissions: buildPluginPermissions({ workspaceRead: true, workspaceList: true }),
+      }),
+      mockMarketVersion("0.3.0", {
+        publishedAt: "2026-12-01T08:00:00Z",
+        changelog: "支持 TSV\n列宽自适应",
+        permissions: buildPluginPermissions({ workspaceRead: true, workspaceList: true }),
+        packageSize: 262_144,
+      }),
+      mockMarketVersion("0.2.0", { publishedAt: "2026-11-01T08:00:00Z", changelog: "编码识别有误", yanked: true }),
+    ],
+  },
+  {
+    id: "timing-report",
+    name: "Timing Report",
+    summary: "结构化 timing 表格视图。",
+    description: "解析 Vivado timing 报告并以表格展示关键路径。",
+    publisher: "Orbit",
+    homepage: "",
+    license: "MIT",
+    categories: ["hdl"],
+    fileExtensions: [".rpt"],
+    iconUrl: "",
+    versions: [
+      mockMarketVersion("0.2.0", { publishedAt: "2026-11-20T08:00:00Z", changelog: "支持 hold 路径" }),
+      mockMarketVersion("0.1.0", { publishedAt: "2026-09-12T08:00:00Z", changelog: "首个版本" }),
+    ],
+  },
+  {
+    id: "cuda-profiler",
+    name: "CUDA Profiler",
+    summary: "查看 Nsight Systems 性能报告。",
+    description: "解析 .nsys-rep 报告并展示内核时间线。",
+    publisher: "Orbit",
+    homepage: "",
+    license: "MIT",
+    categories: ["profiling"],
+    fileExtensions: [".nsys-rep"],
+    iconUrl: "",
+    versions: [
+      mockMarketVersion("0.1.0", {
+        publishedAt: "2026-12-05T08:00:00Z",
+        changelog: "首个版本",
+        compatible: false,
+        incompatibleReason: "需要 Windows x86-64 主机，当前主机为 linux-x86_64",
+        packageSize: null,
+      }),
+    ],
+  },
+];
+
+const MOCK_PLUGIN_MARKET_STAGES: PluginMarketOperation["stage"][] = ["downloading", "verifying", "dependencies", "activating"];
+
+function compareMockVersions(left: string, right: string) {
+  const parse = (value: string) => {
+    const [core, pre = ""] = value.split("-", 2);
+    return { parts: core.split(".").map((part) => Number.parseInt(part, 10) || 0), pre };
+  };
+  const a = parse(left);
+  const b = parse(right);
+  for (let index = 0; index < Math.max(a.parts.length, b.parts.length); index += 1) {
+    const diff = (a.parts[index] || 0) - (b.parts[index] || 0);
+    if (diff) return diff;
+  }
+  if (a.pre === b.pre) return 0;
+  if (!a.pre) return 1;
+  if (!b.pre) return -1;
+  return a.pre < b.pre ? -1 : 1;
+}
+
+function cloneMockMarketOperation(operation: PluginMarketOperation): PluginMarketOperation {
+  return {
+    ...operation,
+    progress: operation.progress ? { ...operation.progress } : null,
+    items: operation.items.map((item) => ({ ...item, error: item.error ? { ...item.error } : null })),
+    log: [...operation.log],
+    error: operation.error ? { ...operation.error } : null,
   };
 }
 
@@ -3087,6 +3231,13 @@ export class MockWebBotClient implements WebBotClient {
       },
     },
   ];
+  private pluginMarketSources = new Map<string, PluginMarketInstalledSource>([
+    ["vivado-waveform", "market"],
+    ["timing-report", "market"],
+  ]);
+  private pluginMarketFetchedAt = 1797580800;
+  private pluginMarketOperation: PluginMarketOperation | null = null;
+  private pluginMarketOperationSeq = 0;
   private installablePlugins: InstallablePluginSummary[] = [
     {
       id: "document-renderer",
@@ -3810,6 +3961,7 @@ export class MockWebBotClient implements WebBotClient {
     this.appendAgentChatMessage(botAlias, "main", message);
   }
 
+  // Like the host, a named chat reads its child agents' conversations but writes only to its own.
   private checkChatAgent(agentId = "main") {
     if (this.chatSessionId !== "main" && agentId !== "main") {
       throw new WebApiClientError("独立 Agent 仅支持主代理", { code: "invalid_agent_id", status: 400 });
@@ -3817,7 +3969,6 @@ export class MockWebBotClient implements WebBotClient {
   }
 
   private agentKey(botAlias: string, agentId = "main") {
-    this.checkChatAgent(agentId);
     return `${botAlias}:${agentId || "main"}`;
   }
 
@@ -3833,6 +3984,7 @@ export class MockWebBotClient implements WebBotClient {
   }
 
   private appendAgentChatMessage(botAlias: string, agentId: string, message: ChatMessage) {
+    this.checkChatAgent(agentId);
     const key = agentId === "main" ? botAlias : this.agentKey(botAlias, agentId);
     if (!this.chatMessages[key]) {
       this.chatMessages[key] = [];
@@ -5048,6 +5200,191 @@ export class MockWebBotClient implements WebBotClient {
     };
     this.plugins[index] = updated;
     return this.clonePluginSummary(updated);
+  }
+
+  private mockMarketPlugin(entry: MockPluginMarketEntry): PluginMarketPlugin {
+    const installedPlugin = this.plugins.find((plugin) => plugin.id === entry.id);
+    const latest = entry.versions.find((version) => version.channel === "stable" && version.compatible && !version.yanked);
+    const installed = installedPlugin
+      ? {
+          version: installedPlugin.version,
+          source: this.pluginMarketSources.get(entry.id) || "local",
+          enabled: installedPlugin.enabled !== false,
+          dependenciesStale: false,
+        }
+      : null;
+    return {
+      ...entry,
+      categories: [...entry.categories],
+      fileExtensions: [...entry.fileExtensions],
+      versions: entry.versions.map((version) => ({ ...version, permissions: { ...version.permissions } })),
+      latestVersion: latest?.version ?? null,
+      installed,
+      updateAvailable: Boolean(installed && latest && compareMockVersions(latest.version, installed.version) > 0),
+    };
+  }
+
+  async getPluginMarket(options: { refresh?: boolean } = {}): Promise<PluginMarketCatalog> {
+    if (options.refresh) {
+      this.pluginMarketFetchedAt = Math.floor(Date.now() / 1000);
+    }
+    const plugins = MOCK_PLUGIN_MARKET_ENTRIES.map((entry) => this.mockMarketPlugin(entry));
+    const capabilities = this.session.capabilities || [];
+    return {
+      enabled: true,
+      url: "https://www.rnncode.cn/plugin-market/v1/index.json",
+      name: "Orbit 官方插件市场",
+      generatedAt: "2026-12-18T08:00:00Z",
+      fetchedAt: this.pluginMarketFetchedAt,
+      lastError: null,
+      host: { version: "3.2.4", platform: "linux-x86_64", python: "3.12.3" },
+      canInstall: capabilities.includes("run_plugins"),
+      canUpload: capabilities.includes("admin_ops"),
+      updatesAvailable: plugins.filter((plugin) => plugin.updateAvailable).length,
+      plugins,
+      activeOperation: this.pluginMarketOperation ? cloneMockMarketOperation(this.pluginMarketOperation) : null,
+    };
+  }
+
+  private beginMockMarketOperation(kind: PluginMarketOperation["kind"], items: PluginMarketOperationItem[]): PluginMarketOperation {
+    if (this.pluginMarketOperation?.status === "running") {
+      throw new WebApiClientError("已有插件市场任务正在运行", { status: 409, code: "plugin_market_operation_running" });
+    }
+    this.pluginMarketOperationSeq += 1;
+    this.pluginMarketOperation = {
+      operationId: `pmo_mock_${this.pluginMarketOperationSeq}`,
+      kind,
+      status: "running",
+      stage: "queued",
+      startedAt: Math.floor(Date.now() / 1000),
+      finishedAt: null,
+      progress: null,
+      items,
+      log: [],
+      error: null,
+    };
+    return cloneMockMarketOperation(this.pluginMarketOperation);
+  }
+
+  async startPluginMarketOperation(items: PluginMarketInstallItem[]): Promise<PluginMarketOperation> {
+    const resolved = items.map((item) => {
+      const entry = MOCK_PLUGIN_MARKET_ENTRIES.find((candidate) => candidate.id === item.pluginId);
+      if (!entry) {
+        throw new WebApiClientError("插件不存在", { status: 404, code: "plugin_market_plugin_not_found" });
+      }
+      const plugin = this.mockMarketPlugin(entry);
+      const version = item.version
+        ? entry.versions.find((candidate) => candidate.version === item.version)
+        : entry.versions.find((candidate) => candidate.version === plugin.latestVersion);
+      if (!version) {
+        throw new WebApiClientError("插件版本不存在", { status: 404, code: "plugin_market_version_not_found" });
+      }
+      if (!version.compatible) {
+        throw new WebApiClientError(version.incompatibleReason || "插件与当前主机不兼容", { status: 409, code: "plugin_market_incompatible" });
+      }
+      return { pluginId: entry.id, name: entry.name, version: version.version, status: "pending", installOutcome: null, previousVersion: null, error: null } satisfies PluginMarketOperationItem;
+    });
+    return this.beginMockMarketOperation("install", resolved);
+  }
+
+  /** Each read advances the mock operation by one stage, so polling walks through every stage. */
+  async getPluginMarketOperation(operationId: string): Promise<PluginMarketOperation> {
+    const operation = this.pluginMarketOperation;
+    if (!operation || operation.operationId !== operationId) {
+      throw new WebApiClientError("插件市场任务不存在", { status: 404, code: "plugin_market_operation_not_found" });
+    }
+    if (operation.status === "running") {
+      this.advanceMockMarketOperation(operation);
+    }
+    return cloneMockMarketOperation(operation);
+  }
+
+  async getActivePluginMarketOperation(): Promise<PluginMarketOperation | null> {
+    return this.pluginMarketOperation ? cloneMockMarketOperation(this.pluginMarketOperation) : null;
+  }
+
+  async uploadPluginMarketPackage(file: File): Promise<PluginMarketOperation> {
+    if (!/\.ocp$/i.test(file.name)) {
+      throw new WebApiClientError("插件包格式不支持", { status: 400, code: "plugin_market_package_invalid" });
+    }
+    const stem = file.name.replace(/\.ocp$/i, "");
+    const entry = MOCK_PLUGIN_MARKET_ENTRIES.find((candidate) => stem === candidate.id || stem.startsWith(`${candidate.id}-`));
+    const pluginId = entry?.id || stem.replace(/-\d+(\.\d+)*$/, "").toLowerCase() || "custom-plugin";
+    const version = entry ? (this.mockMarketPlugin(entry).latestVersion || entry.versions[0].version) : (/-(\d+(?:\.\d+)*)$/.exec(stem)?.[1] || "0.1.0");
+    return this.beginMockMarketOperation("upload", [{
+      pluginId,
+      name: entry?.name || pluginId,
+      version,
+      status: "pending",
+      installOutcome: null,
+      previousVersion: null,
+      error: null,
+    }]);
+  }
+
+  private advanceMockMarketOperation(operation: PluginMarketOperation) {
+    const item = operation.items.find((candidate) => candidate.status === "pending" || candidate.status === "running");
+    if (!item) {
+      return;
+    }
+    if (item.status === "pending") {
+      item.status = "running";
+      operation.stage = "downloading";
+      operation.progress = { downloadedBytes: 0, totalBytes: 262_144 };
+      return;
+    }
+    const nextStage = MOCK_PLUGIN_MARKET_STAGES[MOCK_PLUGIN_MARKET_STAGES.indexOf(operation.stage) + 1];
+    if (nextStage) {
+      operation.stage = nextStage;
+      operation.progress = nextStage === "verifying" && operation.progress
+        ? { ...operation.progress, downloadedBytes: operation.progress.totalBytes }
+        : operation.progress;
+      if (nextStage === "dependencies") {
+        operation.log = [...operation.log, `Installing dependencies for ${item.pluginId}`, "Successfully installed"];
+      }
+      return;
+    }
+    this.applyMockMarketItem(operation.kind, item);
+    if (operation.items.every((candidate) => candidate.status === "succeeded" || candidate.status === "failed")) {
+      operation.stage = "done";
+      operation.progress = null;
+      operation.finishedAt = Math.floor(Date.now() / 1000);
+      operation.status = operation.items.some((candidate) => candidate.status === "failed") ? "failed" : "succeeded";
+      operation.error = operation.items.find((candidate) => candidate.error)?.error ?? null;
+    } else {
+      operation.stage = "queued";
+    }
+  }
+
+  private applyMockMarketItem(kind: PluginMarketOperation["kind"], item: PluginMarketOperationItem) {
+    const index = this.plugins.findIndex((plugin) => plugin.id === item.pluginId);
+    const previousVersion = index >= 0 ? this.plugins[index].version : null;
+    if (index >= 0) {
+      this.plugins[index] = { ...this.plugins[index], version: item.version };
+    } else {
+      const entry = MOCK_PLUGIN_MARKET_ENTRIES.find((candidate) => candidate.id === item.pluginId);
+      const base = this.buildInstalledPluginFromSourcePath(item.pluginId);
+      this.plugins = [...this.plugins, {
+        ...base,
+        name: item.name || base.name,
+        version: item.version,
+        description: entry?.summary || base.description,
+        fileHandlers: entry
+          ? [{ id: `${entry.id}-files`, label: entry.name, extensions: [...entry.fileExtensions], viewId: `${entry.id}-view` }]
+          : base.fileHandlers,
+        views: entry
+          ? [{ id: `${entry.id}-view`, title: entry.name, renderer: "table", viewMode: "snapshot", dataProfile: "light" }]
+          : base.views,
+      }];
+    }
+    this.pluginMarketSources.set(item.pluginId, kind === "upload" && !MOCK_PLUGIN_MARKET_ENTRIES.some((entry) => entry.id === item.pluginId) ? "local" : "market");
+    item.status = "succeeded";
+    item.previousVersion = previousVersion;
+    item.installOutcome = previousVersion === null
+      ? "installed"
+      : compareMockVersions(item.version, previousVersion) > 0
+        ? "upgraded"
+        : compareMockVersions(item.version, previousVersion) < 0 ? "downgraded" : "reinstalled";
   }
 
   async listAgents(botAlias: string): Promise<AgentListResult> {

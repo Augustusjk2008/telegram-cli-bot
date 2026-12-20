@@ -9,8 +9,8 @@ from typing import Any
 
 from bot.cluster import ClusterToolError
 from bot.cluster.config import (
-    CLUSTER_CLI_TYPES, MODEL_TIER_KEYS, ClusterExecutionSnapshot, ClusterTierConfig, configured_cluster_tier,
-    resolve_cluster_execution,
+    CLUSTER_CLI_TYPES, MODEL_TIER_KEYS, ClusterExecutionSnapshot, ClusterLeader, ClusterTierConfig,
+    configured_cluster_tier, resolve_cluster_execution,
 )
 from bot.config import default_cli_path
 from bot.models import BotProfile
@@ -45,10 +45,12 @@ def read_tier_request(payload: dict[str, Any], *, editing: bool) -> tuple[str, d
     return tier, patch
 
 
-def tier_revision(profile: BotProfile, tier: str, target_cli: str | None = None) -> str:
+def tier_revision(
+    profile: BotProfile, tier: str, target_cli: str | None = None, *, leader: ClusterLeader | None = None,
+) -> str:
     saved = configured_cluster_tier(profile.cluster, tier)
     selector = saved.cli_type if target_cli is None else target_cli
-    backend = selector or profile.cli_type
+    backend = selector or (leader.cli_type if leader is not None else profile.cli_type)
     params = profile.cli_params.get_params(backend)
     # Bind a preview to its target and the inputs to inheritance. Two backends
     # can advertise the same model ID or effort.
@@ -57,17 +59,24 @@ def tier_revision(profile: BotProfile, tier: str, target_cli: str | None = None)
         default_cli_path(backend), profile.working_dir, profile.remote_workspace,
         {key: params.get(key) for key in ("provider", "model", "reasoning_effort", "effort")},
     ]
+    if leader is not None:
+        inputs.append([leader.cli_type, leader.cli_path])
     return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:24]
 
 
-def check_tier_revision(profile: BotProfile, tier: str, expected: str, target_cli: str | None = None) -> None:
+def check_tier_revision(
+    profile: BotProfile, tier: str, expected: str, target_cli: str | None = None, *,
+    leader: ClusterLeader | None = None,
+) -> None:
     if not isinstance(expected, str) or not expected:
         raise ClusterToolError("cluster_tier_invalid", "Use the revision returned by get_agent_tiers.")
-    if tier_revision(profile, tier, target_cli) != expected:
+    if tier_revision(profile, tier, target_cli, leader=leader) != expected:
         raise ClusterToolError("cluster_tier_changed", "The tier or target CLI changed. Read get_agent_tiers for the intended CLI again.")
 
 
-def patched_tier(profile: BotProfile, tier: str, patch: dict[str, str]) -> ClusterTierConfig:
+def patched_tier(
+    profile: BotProfile, tier: str, patch: dict[str, str], *, leader: ClusterLeader | None = None,
+) -> ClusterTierConfig:
     current = configured_cluster_tier(profile.cluster, tier)
     cli = patch.get("cli_type", current.cli_type)
     if (cli or profile.cli_type) != (current.cli_type or profile.cli_type):
@@ -75,21 +84,35 @@ def patched_tier(profile: BotProfile, tier: str, patch: dict[str, str]) -> Clust
         current = ClusterTierConfig(cli_type=cli)
     elif current.cli_type and not cli:
         current = replace(current, cli_path="")
-    return replace(current, **patch)
+    selection = replace(current, **patch)
+    if (
+        leader is not None and not selection.cli_type and leader.cli_type != profile.cli_type
+        and any(patch.get(name) for name in ("model", "reasoning_effort"))
+    ):
+        # An inherited tier's overrides belong to the Bot CLI, which this chat does not run.
+        raise ClusterToolError(
+            "cluster_tier_invalid",
+            f"This tier has no CLI of its own, so each chat runs it with its own CLI: {leader.cli_type} here, "
+            f"{profile.cli_type} in the default chat. Pass cli_type together with the model or reasoning_effort "
+            "to bind the tier to one CLI.",
+        )
+    return selection
 
 
 def public_tier_settings(selection: ClusterTierConfig | ClusterExecutionSnapshot) -> dict[str, str]:
     return {field: getattr(selection, field) for field in (*EDITABLE_FIELDS, "provider")}
 
 
-def tier_summary(profile: BotProfile, tier: str, target_cli: str | None = None) -> dict[str, Any]:
+def tier_summary(
+    profile: BotProfile, tier: str, target_cli: str | None = None, *, leader: ClusterLeader | None = None,
+) -> dict[str, Any]:
     config = configured_cluster_tier(profile.cluster, tier)
     item = {
         "configured": public_tier_settings(config),
-        "revision": tier_revision(profile, tier, target_cli),
+        "revision": tier_revision(profile, tier, target_cli, leader=leader),
     }
     try:
-        execution = resolve_cluster_execution(profile, tier)
+        execution = resolve_cluster_execution(profile, tier, leader=leader)
     except ValueError as exc:
         return {**item, "availability": "unsupported", "effective": None, "error": str(exc)}
     available = resolve_cli_executable(execution.cli_path, profile.working_dir)

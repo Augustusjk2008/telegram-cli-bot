@@ -45,6 +45,9 @@ os.environ["TCB_DATA_DIR"] = str(_SESSION_HOME / "runtime-data")
 # suite, including child processes.
 os.environ["WEB_AUTO_OPEN_BROWSER"] = "false"
 
+# A host started by a test must not reach the real plugin market.
+os.environ["PLUGIN_MARKET_ENABLED"] = "false"
+
 # Chat stores compact old history change rows in a background thread; tests call the
 # compaction directly instead of racing that thread against temporary directories.
 os.environ["TCB_CHAT_STORE_MAINTENANCE"] = "0"

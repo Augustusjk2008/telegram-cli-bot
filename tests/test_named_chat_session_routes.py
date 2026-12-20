@@ -528,6 +528,27 @@ async def test_retry_translation_and_trace_require_message_in_selected_session(a
 
 
 @pytest.mark.asyncio
+async def test_named_route_reads_but_never_changes_a_child_agent(api):
+    profile = api.server.manager.main_profile
+    profile.cluster = replace(profile.cluster, enabled=True, max_parallel_agents=1)
+    profile.ensure_cluster_slots()
+    [slot] = [agent.id for agent in profile.normalized_agents() if agent.id != "main"]
+    item = await data(api, "POST", SESSIONS, body={"title": "Lead"})
+    base = f"{SESSIONS}/{item['id']}"
+    for suffix in ("", "/history", "/history/delta", "/conversations", "/favorites"):
+        assert (await dispatch(api, "GET", f"{base}{suffix}?agent_id={slot}", token="reader")).status == 200
+    overview = await data(api, "GET", f"{base}?agent_id={slot}")
+    assert (overview["active_agent_id"], [agent["id"] for agent in overview["agents"]]) == (slot, [slot])
+    for method, path, body in (
+        ("POST", base + "/conversations", {"agent_id": slot}),
+        ("GET", f"{SESSIONS}/main/history?agent_id={slot}", None),
+        ("GET", f"{base}/history?agent_id={slot}&agentId=main&agent_id=other", None),
+    ):
+        response = await dispatch(api, method, path, body=body)
+        assert (response.status, json.loads(response.text)["error"]["code"]) == (400, "invalid_agent_id")
+
+
+@pytest.mark.asyncio
 async def test_delete_removes_an_idle_named_chat_and_its_history(api, tmp_path):
     manager = api.server.manager
     doomed = await data(api, "POST", SESSIONS, body={"title": "Doomed"})

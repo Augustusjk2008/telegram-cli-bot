@@ -222,7 +222,7 @@ test("refreshes an inherited chat's controls from its own overview after a Bot s
   expect(screen.getByPlaceholderText("输入消息")).toHaveValue("inherited draft");
 });
 
-test("shows a named chat's cluster run and toggle without navigating into child agents", async () => {
+test("opens a named chat's child agent read-only from its cluster team and returns", async () => {
   const { root, a } = chatDirectory();
   const overview = vi.mocked(a.client.getBotOverview).getMockImplementation()!;
   vi.spyOn(a.client, "getBotOverview").mockImplementation(async (alias, options) => {
@@ -236,6 +236,10 @@ test("shows a named chat's cluster run and toggle without navigating into child 
       },
     };
   });
+  // The named chat's own client reads the child view; the host pins it to this chat's child conversation.
+  const list = vi.mocked(a.client.listMessages).mockImplementation(async (_alias, options) => ({
+    items: [message(options?.agentId === "cluster-slot-1" ? "审查员回复" : "调查历史")],
+  }));
   const tasks = vi.spyOn(a.client, "getClusterTaskStatus").mockResolvedValue({
     tasks: [], queuedCount: 0, runningCount: 0, completedCount: 0, failedCount: 0, pendingCount: 0,
   });
@@ -245,8 +249,15 @@ test("shows a named chat's cluster run and toggle without navigating into child 
   expect(screen.getByRole("button", { name: "关闭集群模式" })).toBeInTheDocument();
   await waitFor(() => expect(tasks).toHaveBeenCalledWith("main", "run-named", { includeOutput: false }));
   fireEvent.click(dock.getByRole("button", { name: "展开集群编组" }));
-  expect(dock.getByText("审查员")).toBeInTheDocument();
-  expect(dock.getByRole("button", { name: "查看审查员对话" })).toBeDisabled();
+  fireEvent.click(dock.getByRole("button", { name: "查看审查员对话" }));
+  expect(await screen.findByText("审查员回复")).toBeInTheDocument();
+  expect(list).toHaveBeenLastCalledWith("main", expect.objectContaining({ agentId: "cluster-slot-1" }));
+  expect(screen.queryByPlaceholderText("输入消息")).not.toBeInTheDocument();
+  expect(vi.mocked(root.client.listMessages)).not.toHaveBeenCalledWith("main", expect.objectContaining({ agentId: "cluster-slot-1" }));
+
+  fireEvent.click(dock.getByRole("button", { name: "返回主 Agent" }));
+  expect(await screen.findByText("调查历史")).toBeInTheDocument();
+  expect(screen.getByPlaceholderText("输入消息")).toBeInTheDocument();
 });
 
 test("switches between two running sessions, restores each draft and queues follow-ups only in their owning session", async () => {

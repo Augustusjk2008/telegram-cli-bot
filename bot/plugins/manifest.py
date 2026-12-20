@@ -20,6 +20,7 @@ from .models import (
 
 MAX_PLUGIN_READ_BYTES = 256 * 1024 * 1024
 PLUGIN_ICON_EXTENSIONS = {".svg", ".png", ".webp"}
+PLUGIN_VIEW_RENDERERS = frozenset({"waveform", "table", "tree", "document", "hex", "media"})
 
 
 def _expect_mapping(value: Any, label: str) -> dict[str, Any]:
@@ -283,7 +284,7 @@ def load_plugin_manifest(path: Path) -> PluginManifest:
 
     views: list[PluginViewSpec] = []
     seen_view_ids: set[str] = set()
-    allowed_renderers = {"waveform", "table", "tree", "document", "hex", "media"}
+    allowed_renderers = set(PLUGIN_VIEW_RENDERERS)
     for item in views_raw:
         current = _expect_mapping(item, "view")
         view_id = str(current.get("id") or "").strip()

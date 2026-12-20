@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .market.protocol import INSTALL_RECORD_NAME
+
 
 def read_manifest_json(path: Path) -> dict[str, Any] | None:
     try:
@@ -128,6 +130,9 @@ def sync_bundled_plugin_manifests(source_plugins_root: Path, plugins_root: Path)
     for source_dir in iter_source_plugin_dirs(source_plugins_root):
         target_manifest_path = plugins_root / source_dir.name / "plugin.json"
         if not target_manifest_path.is_file():
+            continue
+        # A copy installed from the plugin market follows the market, not the bundled source.
+        if (target_manifest_path.parent / INSTALL_RECORD_NAME).exists():
             continue
         source_raw = read_manifest_json(source_dir / "plugin.json")
         installed_raw = read_manifest_json(target_manifest_path)

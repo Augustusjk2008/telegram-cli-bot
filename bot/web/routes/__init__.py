@@ -15,6 +15,7 @@ from . import (
     git_routes,
     github_routes,
     lan_chat_routes,
+    plugin_market_routes,
     plugin_routes,
     schedule_routes,
     terminal_routes,

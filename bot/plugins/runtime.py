@@ -19,11 +19,23 @@ PLUGIN_STDIO_STREAM_BUFFER_LIMIT = 1024 * 1024
 PLUGIN_STDOUT_READ_CHUNK_BYTES = 64 * 1024
 PLUGIN_MAX_FRAME_BYTES = 8 * 1024 * 1024
 PLUGIN_CALL_TIMEOUT_SECONDS = 60.0
+# A plugin's own ``.deps`` (dependencies installed by the plugin market) goes just ahead of
+# the host site-packages, after the standard library; ``site.addsitedir`` also honours the
+# ``.pth`` files it holds.
 PLUGIN_PYTHON_BOOTSTRAP = (
-    "import runpy, sys; "
+    "import os, runpy, site, sys; "
     "entry=sys.argv[1]; "
     "entry_dir=sys.argv[2]; "
     "plugin_root=sys.argv[3]; "
+    "deps=os.path.join(plugin_root, '.deps'); "
+    "before=list(sys.path); "
+    "site.addsitedir(deps) if os.path.isdir(deps) else None; "
+    "added=[path for path in sys.path if path not in before]; "
+    "rest=[path for path in sys.path if path not in added]; "
+    "site_dirs=set(getattr(site, 'getsitepackages', list)()); "
+    "first=next((index for index, path in enumerate(rest) if path in site_dirs "
+    "or os.path.basename(path) in ('site-packages', 'dist-packages')), len(rest)); "
+    "sys.path[:]=rest[:first] + added + rest[first:]; "
     "sys.path.insert(0, entry_dir) if entry_dir not in sys.path else None; "
     "sys.path.insert(0, plugin_root) if plugin_root not in sys.path else None; "
     "sys.argv=[entry, *sys.argv[4:]]; "
@@ -67,6 +79,8 @@ class PluginRuntime:
         self._processes: dict[tuple[str, str], _PluginProcess] = {}
         self._manifests: dict[tuple[str, str], PluginManifest] = {}
         self._process_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        # Plugins whose directory is being replaced; no process may start from them meanwhile.
+        self._blocked_plugins: set[str] = set()
 
     def active_process_count(self) -> int:
         return sum(1 for wrapped in self._processes.values() if wrapped.process.returncode is None)
@@ -336,7 +350,15 @@ class PluginRuntime:
             await self._stop_process(key, wrapped, send_shutdown=False)
             raise
 
+    def block_plugin(self, plugin_id: str) -> None:
+        self._blocked_plugins.add(plugin_id)
+
+    def unblock_plugin(self, plugin_id: str) -> None:
+        self._blocked_plugins.discard(plugin_id)
+
     async def _call(self, bot_alias: str, manifest: PluginManifest, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if manifest.plugin_id in self._blocked_plugins:
+            raise RuntimeError(f"插件正在更新，请稍后重试: {manifest.plugin_id}")
         key = (bot_alias, manifest.plugin_id)
         async with self._process_locks.setdefault(key, asyncio.Lock()):
             wrapped = self._processes.get(key)

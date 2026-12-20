@@ -15,7 +15,8 @@ from typing import NamedTuple
 
 from bot import config
 from bot.cli import validate_cli_type
-from bot.cli_params import CliParamsConfig
+from bot.cli_params import CliParamsConfig, chat_cli_params
+from bot.cluster.config import ClusterLeader
 from bot.manager import MultiBotManager
 from bot.models import AgentProfile, BotProfile, UserSession
 from bot.platform.executables import resolve_cli_executable
@@ -139,6 +140,14 @@ def _session_cli(profile: BotProfile, session: UserSession) -> tuple[str, str]:
     ):
         raise WebApiError(409, "invalid_session_cli", "Agent 保存的工具配置无效")
     return selected, path or config.CLI_COMMANDS[selected]
+
+
+def chat_cluster_leader(profile: BotProfile, session: UserSession) -> ClusterLeader | None:
+    """The CLI that this chat's child tiers without their own CLI run; None follows the Bot CLI."""
+    if not session.web_session_id or (session.selected_cli_type is None and session.selected_cli_path is None):
+        return None
+    cli_type, cli_path = _session_cli(profile, session)
+    return ClusterLeader(cli_type=cli_type, cli_path=cli_path)
 
 
 def chat_session_summary(
@@ -271,10 +280,7 @@ def resolve_named_chat_target(
         if Path(session.working_dir).resolve() != Path(profile.working_dir).resolve():
             raise WebApiError(409, "session_workdir_changed", "Agent 工作目录已变化，请在 Bot 管理中确认工作区")
         cli_type, cli_path = _session_cli(profile, session)
-        params = dict(profile.cli_params.get_params(cli_type))
-        # The default chat's approval bypass decides every named chat; each turn still
-        # clamps it to the requester's unsafe-CLI permission.
-        params["yolo"] = bool(profile.cli_params.get_param(profile.cli_type, "yolo"))
+        params = chat_cli_params(profile.cli_params, profile.cli_type, cli_type)
         # The Bot's cluster switch and physical slots apply to every chat: a named chat
         # forms its own team, and its child tasks share the slots with the other chats.
         profile = deepcopy(replace(

@@ -158,6 +158,21 @@ ENV_SCHEMA: tuple[EnvField, ...] = (
         "完整 HTTP(S) 最新 Release 接口地址，或 GitHub 仓库地址；兼容 owner/repo。自定义接口需返回 GitHub Releases 格式的 JSON。",
         "string", config.DEFAULT_APP_UPDATE_REPOSITORY, "updates",
     ),
+    EnvField(
+        "PLUGIN_MARKET_ENABLED", "插件市场",
+        "启用官方插件市场：浏览、安装和更新插件；后台每 6 小时刷新一次索引，从不自动安装。",
+        "boolean", "true", "updates", restart_required=False,
+    ),
+    EnvField(
+        "PLUGIN_MARKET_URL", "插件市场地址",
+        "插件市场目录（其下的 index.json）或索引 JSON 的完整地址；须为 HTTPS，本机测试可用 http://127.0.0.1。",
+        "string", config.DEFAULT_PLUGIN_MARKET_URL, "updates", restart_required=False,
+    ),
+    EnvField(
+        "PLUGIN_MARKET_PIP_INDEX_URL", "插件依赖 PyPI 源",
+        "安装插件 Python 依赖时使用的 PyPI 索引地址；留空使用 pip 自身配置。",
+        "string", "", "updates", restart_required=False,
+    ),
     EnvField("CHAT_COMPLETION_NOTIFY_ENABLED", "聊天完成通知", "聊天完成后是否发送通知。", "boolean", "true", "notifications", restart_required=False),
     EnvField("PUSHPLUS_ENABLED", "PushPlus 开关", "是否启用 PushPlus 推送。", "boolean", "false", "notifications", restart_required=False),
     EnvField("PUSHPLUS_TOKEN", "PushPlus Token", "PushPlus 发送 token。", "password", "", "notifications", sensitive=True, restart_required=False, max_length=8192),

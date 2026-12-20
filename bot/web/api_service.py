@@ -56,8 +56,10 @@ from bot.cluster.config import (
     MODEL_TIER_KEYS,
     TIER_EDITOR_ENV,
     ClusterExecutionSnapshot,
+    ClusterLeader,
     ClusterTierConfig,
     configured_cluster_tier,
+    leader_tier_selection,
     patch_bot_cluster_config,
     resolve_cluster_cli,
     resolve_cluster_execution,
@@ -190,8 +192,9 @@ from bot.web.chat_sync_events import (
     publish_chat_sync,
 )
 from bot.web.chat_targets import (
-    ChatTarget, after_chat_catalog_change, chat_session_summary, check_named_chat_owner, delete_chat_session,
-    require_chat_cli_executable, reserve_chat_catalog, resolve_named_chat_target, with_chat_target,
+    ChatTarget, after_chat_catalog_change, chat_cluster_leader, chat_session_summary, check_named_chat_owner,
+    delete_chat_session, require_chat_cli_executable, reserve_chat_catalog, resolve_named_chat_target,
+    with_chat_target,
 )
 from bot.web.chat_favorite_store import ChatFavoriteStore, FavoriteScope, build_favorite_item
 from bot.web.async_chat_store import run_chat_store_io
@@ -792,6 +795,7 @@ def build_bot_summary(
     profile: Optional[BotProfile] = None,
     session: Optional[UserSession] = None,
     runtime_map: dict[str, dict[str, Any]] | None = None,
+    named_view: bool = False,
 ) -> dict[str, Any]:
     profile = profile or get_profile_or_raise(manager, alias)
     run_status = _build_run_status(manager, alias, profile)
@@ -856,7 +860,7 @@ def build_bot_summary(
             ],
         )
 
-    named_chat = bool(getattr(session, "web_session_id", ""))
+    named_chat = named_view or bool(getattr(session, "web_session_id", ""))
     cluster = profile.cluster.to_dict()
     if named_chat:
         # Like the Bot's own executable, the tiers' host paths stay out of named chat views.
@@ -937,7 +941,17 @@ def get_overview(
     session_snapshot = history_service.build_session_snapshot(profile, session)
     session_snapshot["session_epoch"] = max(0, int(getattr(session, "session_epoch", 0) or 0))
     runtime_map = get_bot_session_runtime(bot_id, alias)
-    if session.web_session_id:
+    child_view = isinstance(target, ClusterChildView)
+    if child_view:
+        # A named chat's child view lists only the viewed slot, in the state of its pinned
+        # conversation, and keeps host paths out like the chat's own views.
+        session_snapshot.pop("cli_path", None)
+        agent_items = [item for item in _build_agent_status_items(profile, {session.agent_id: {
+            "is_processing": session_snapshot["is_processing"],
+            "message_count": session.message_count,
+            "active_conversation_id": session.active_conversation_id,
+        }}) if item["id"] == session.agent_id]
+    elif session.web_session_id:
         # A named chat addresses only its own main agent (listed first); its team's child
         # tasks show through active_cluster_run.
         agent_items = _build_agent_status_items(profile, {"main": runtime_map.get(session.storage_scope, {})})[:1]
@@ -947,7 +961,7 @@ def get_overview(
     return {
         "chat_queue": chat_queue_state(session),
         "bot": {
-            **build_bot_summary(manager, alias, user_id, session=session, runtime_map=runtime_map),
+            **build_bot_summary(manager, alias, user_id, session=session, runtime_map=runtime_map, named_view=child_view),
             "execution_mode": resolved_execution_mode,
             "voice": voice,
         },
@@ -1494,6 +1508,13 @@ def _cluster_parent_target(manager: MultiBotManager, run: Any) -> ChatTarget:
     return resolve_named_chat_target(manager, run.bot_alias, run.user_id, session_id)
 
 
+def _cluster_leader(manager: MultiBotManager, run: Any, profile: BotProfile) -> ClusterLeader | None:
+    """The CLI that the leading named chat runs; tiers without a CLI inherit it, or the Bot CLI when None."""
+    if not str(getattr(run, "parent_session_id", "") or "").strip():
+        return None
+    return chat_cluster_leader(profile, _cluster_parent_session(manager, run))
+
+
 def _chat_store_for_cluster_run(manager: MultiBotManager, run: Any) -> ChatStore:
     return _get_chat_store(_cluster_parent_session(manager, run))
 
@@ -1537,15 +1558,17 @@ def _require_current_cluster_team(manager: MultiBotManager, run: Any) -> None:
 
 def _cluster_tier_options(
     profile: BotProfile, tier: str, selection: ClusterTierConfig, *, validate: bool,
+    leader: ClusterLeader | None = None,
 ) -> dict[str, Any]:
-    cli_type = selection.cli_type or profile.cli_type
+    effective = leader_tier_selection(profile, selection, leader)
+    cli_type = effective.cli_type or (leader.cli_type if leader is not None else profile.cli_type)
     options: dict[str, Any] = {
         "cli_type": cli_type, "availability": "available", "provider": "",
         "default_model": "", "default_reasoning_effort": "",
         "models": [], "reasoning_efforts": [], "reasoning_efforts_by_model": {},
     }
     try:
-        cli_type, cli_path = resolve_cluster_cli(profile, selection)
+        cli_type, cli_path = resolve_cluster_cli(profile, selection, leader)
     except ValueError as exc:
         if validate:
             raise ClusterToolError("cluster_tier_invalid", str(exc)) from exc
@@ -1561,7 +1584,7 @@ def _cluster_tier_options(
         schema, catalog = _cli_selection_schema(target, params)
         models = _deepseek_catalog_list(schema["model"]["enum"])
         efforts = _deepseek_catalog_list((schema.get("reasoning_effort") or schema["effort"])["enum"])
-        provider = normalize_deepseek_value(selection.provider) or catalog.get("selected_provider") or ""
+        provider = normalize_deepseek_value(effective.provider) or catalog.get("selected_provider") or ""
         default_model = normalize_deepseek_value(params.get("model")) or ""
         if cli_type == "antigravity":
             options["reasoning_efforts_by_model"] = {
@@ -1602,10 +1625,10 @@ def _cluster_tier_options(
             options["default_reasoning_effort"] = antigravity_model_effort(default_model) or ""
     if validate:
         try:
-            execution = resolve_cluster_execution(profile, tier, selection=selection)
+            execution = resolve_cluster_execution(profile, tier, selection=selection, leader=leader)
         except ValueError as exc:
             raise ClusterToolError("cluster_tier_invalid", str(exc), options) from exc
-        validate_tier_selection(selection, execution, options)
+        validate_tier_selection(effective, execution, options)
     return options
 
 
@@ -1635,14 +1658,20 @@ async def _cluster_tier_tool(
     execution_id = _require_cluster_tier_editor(manager, run, run_id, editor) if editing else ""
     tier, patch = read_tier_request(payload, editing=editing)
     profile = copy.deepcopy(get_profile_or_raise(manager, run.bot_alias))
+    # A tier without a CLI runs the CLI of the chat that leads this run.
+    leader = _cluster_leader(manager, run, profile)
     data = {"run_id": run_id, "scope": "bot", "cli_types": sorted(CLUSTER_CLI_TYPES)}
     if not tier:
-        tiers = await asyncio.to_thread(lambda: {key: tier_summary(profile, key) for key in MODEL_TIER_KEYS})
+        tiers = await asyncio.to_thread(
+            lambda: {key: tier_summary(profile, key, leader=leader) for key in MODEL_TIER_KEYS},
+        )
         return {**data, "tiers": tiers}
     if editing:
-        check_tier_revision(profile, tier, payload["expected_revision"], patch.get("cli_type"))
-    selection = patched_tier(profile, tier, patch)
-    options = await asyncio.to_thread(_cluster_tier_options, profile, tier, selection, validate=editing)
+        check_tier_revision(profile, tier, payload["expected_revision"], patch.get("cli_type"), leader=leader)
+    selection = patched_tier(profile, tier, patch, leader=leader)
+    options = await asyncio.to_thread(
+        _cluster_tier_options, profile, tier, selection, validate=editing, leader=leader,
+    )
     if editing:
         def require_current_turn() -> None:
             _require_cluster_tier_editor(manager, run, run_id, editor, expected_execution=execution_id)
@@ -1653,13 +1682,14 @@ async def _cluster_tier_tool(
         ):
             try:
                 data["changed"] = await manager.update_cluster_tier(
-                    run.bot_alias, tier, selection, payload["expected_revision"], require_current_turn=require_current_turn,
+                    run.bot_alias, tier, selection, payload["expected_revision"],
+                    require_current_turn=require_current_turn, leader=leader,
                 )
             except OSError:
                 logger.exception("Could not save cluster tier %s for %s", tier, run.bot_alias)
                 _raise(500, "cluster_tier_save_failed", "The host could not save the tier settings.")
             profile = copy.deepcopy(get_profile_or_raise(manager, run.bot_alias))
-    summary = await asyncio.to_thread(tier_summary, profile, tier, selection.cli_type)
+    summary = await asyncio.to_thread(tier_summary, profile, tier, selection.cli_type, leader=leader)
     return {**data, "model_tier": tier, **summary, "options": options}
 
 
@@ -1806,10 +1836,13 @@ async def handle_cluster_mcp_tool(
             current_profile = get_profile_or_raise(manager, run.bot_alias)
             if not current_profile.cluster.enabled:
                 _raise(409, "cluster_not_enabled", "该 Bot 未启用集群模式")
-            request = _CLUSTER_RUNTIME.validate_ask_agent(run_id, payload, execution_profile=current_profile)
+            leader = _cluster_leader(manager, run, current_profile)
+            request = _CLUSTER_RUNTIME.validate_ask_agent(
+                run_id, payload, execution_profile=current_profile, leader=leader,
+            )
             parent_conversation_id, parent_turn_id = _cluster_parent_turn_snapshot(manager, run)
             task = _CLUSTER_RUNTIME.create_agent_task(
-                run_id, request, execution_profile=current_profile,
+                run_id, request, execution_profile=current_profile, leader=leader,
                 parent_conversation_id=parent_conversation_id, parent_turn_id=parent_turn_id,
             )
         control = _cluster_run_control(run_id, run.profile.cluster.max_parallel_agents)
@@ -2624,6 +2657,13 @@ def list_conversations(
         limit=bounded_limit,
         query=query,
     )
+    if isinstance(target, ClusterChildView):
+        # The slot also holds other chats' child conversations; list the ones of this chat's conversation.
+        try:
+            parent_id = store.get_conversation(active_id)["cluster_parent_conversation_id"]
+        except KeyError:
+            parent_id = ""
+        items = [item for item in items if parent_id and item.get("cluster_parent_conversation_id") == parent_id]
     decorated_items = [
         {
             **item,
@@ -2965,9 +3005,9 @@ def _clear_cluster_child_session_bindings(
 def _release_cluster_slot_binding(manager: MultiBotManager, run: Any, agent_id: str, conversation_id: str) -> None:
     """Detach a shared slot from a named chat's child conversation once that chat's task ends.
 
-    Child transcripts open from the default chat and show the slot's current conversation, so
-    another chat's finished work must not stay there. That chat's next task on the slot selects
-    its child conversation again, with its native session.
+    The default chat's child view shows the slot's current conversation, so another chat's
+    finished work must not stay there; named chats read theirs through ``resolve_cluster_child_view``.
+    That chat's next task on the slot selects its child conversation again, with its native session.
     """
     try:
         child_session = get_chat_session_for_alias(manager, run.bot_alias, run.user_id, agent_id)[2]
@@ -2979,6 +3019,73 @@ def _release_cluster_slot_binding(manager: MultiBotManager, run: Any, agent_id: 
         child_session.persist()
     except Exception:
         logger.warning("释放集群槽位的子会话绑定失败 run_id=%s agent=%s", run.run_id, agent_id, exc_info=True)
+
+
+class ClusterChildView(ChatTarget):
+    """A named chat's read-only view of the conversation its team runs on a cluster slot."""
+
+    __slots__ = ()
+
+
+# Pins a child view while the chat has no child conversation on the slot. No stored conversation
+# has this ID, so reads stay empty instead of falling back to the slot's latest conversation.
+_NO_CHILD_CONVERSATION = "cluster-child-none"
+# Run state a child view copies from the slot while the slot runs the viewed conversation.
+_CHILD_VIEW_LIVE_FIELDS = (
+    "is_processing", "endless_mode", "endless_attempt", "endless_group_id", "endless_retry_at_ms",
+    "codex_session_id", "claude_session_id", "antigravity_conversation_id", "deepseek_session_id",
+    "opencode_session_id", "claude_session_initialized",
+)
+
+
+def _named_chat_child_conversation_id(leader: UserSession, agent_id: str) -> str:
+    """The child conversation that the chat's current team last ran on the slot ``agent_id``."""
+    parent_id = str(leader.active_conversation_id or "").strip()
+    if not parent_id:
+        return ""
+    store = _get_chat_store(leader)
+    try:
+        assignments = store.get_conversation_team(parent_id)["cluster_team"].get("assignments") or []
+    except KeyError:
+        return ""
+    revision = next(
+        (int(item.get("assignment_revision") or 0) for item in assignments
+         if str(item.get("agent_id") or "").strip().lower() == agent_id),
+        0,
+    )
+    if revision < 1:
+        return ""
+    child = store.find_active_cluster_child_conversation(
+        parent_conversation_id=parent_id, agent_id=agent_id, assignment_revision=revision,
+        execution_mode=EXECUTION_MODE_CLI,
+    )
+    return str(child["id"]) if child else ""
+
+
+def resolve_cluster_child_view(
+    manager: MultiBotManager, alias: str, user_id: int, session_id: str, agent_id: str,
+) -> ClusterChildView:
+    """Resolve a named chat's read-only view of its child conversation on a cluster slot.
+
+    Every chat's team shares the slot's session, which holds only the conversation it runs now.
+    The view therefore reads a detached copy pinned to this chat's child conversation: it never
+    persists, and it shows the slot's run state only while the slot runs that conversation.
+    """
+    leader = resolve_named_chat_target(manager, alias, user_id, session_id).session
+    profile, agent, slot = get_chat_session_for_alias(manager, alias, user_id, agent_id)
+    if agent.id == "main":
+        _raise(400, "invalid_agent_id", "独立 Agent 仅支持 main")
+    conversation_id = _named_chat_child_conversation_id(leader, agent.id)
+    with slot._lock:
+        view = UserSession(
+            slot.bot_id, slot.bot_alias, slot.user_id, slot.working_dir, slot.agent_id,
+            session_epoch=slot.session_epoch, message_count=slot.message_count,
+            active_conversation_id=conversation_id or _NO_CHILD_CONVERSATION, _persist_enabled=False,
+        )
+        if conversation_id and str(slot.active_conversation_id or "") == conversation_id:
+            for name in _CHILD_VIEW_LIVE_FIELDS:
+                setattr(view, name, getattr(slot, name))
+    return ClusterChildView(profile, agent, view)
 
 
 def _retire_cluster_child_conversations(

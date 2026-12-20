@@ -3,12 +3,17 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import logging
+import os
 import shutil
+import time
 from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+
+from bot.atomic_files import write_json_atomic
 
 from .artifacts import ArtifactRecord, ArtifactStore
 from .audit import append_plugin_audit_event
@@ -32,6 +37,7 @@ from .execution import (
 )
 from .host_api import PluginHostApi
 from .manifest import load_plugin_manifest
+from .market.protocol import INSTALL_RECORD_NAME
 from .manifest_payloads import (
     build_manifest_payload,
     build_manifest_signature,
@@ -60,6 +66,27 @@ _DEFAULT_SNAPSHOT_CACHE_MAX_ENTRIES = 64
 _DEFAULT_SNAPSHOT_CACHE_MAX_BYTES = 64 * 1024 * 1024
 
 
+_SWAP_JOURNAL_SUFFIX = ".swap.json"
+logger = logging.getLogger(__name__)
+
+
+class PluginTargetConflictError(FileExistsError):
+    """``plugins/<id>`` holds something other than the plugin being installed."""
+
+
+def _rename_with_retry(source: Path, target: Path, *, attempts: int = 15, delay_seconds: float = 0.2) -> None:
+    """Rename, retrying briefly while Windows still holds handles of a stopped plugin process."""
+    for attempt in range(attempts):
+        try:
+            source.rename(target)
+            return
+        except PermissionError as exc:
+            transient = os.name == "nt" and getattr(exc, "winerror", None) in {5, 32, 33}
+            if not transient or attempt == attempts - 1:
+                raise
+            time.sleep(delay_seconds)
+
+
 class PluginService:
     def __init__(
         self,
@@ -80,6 +107,7 @@ class PluginService:
             if source_plugins_root is not None
             else self.repo_root / "examples" / "plugins"
         )
+        self._restore_interrupted_swaps()
         self._sync_bundled_plugin_manifests()
         self._workspace_root_for = workspace_root_for or (lambda _alias: self.repo_root)
         self.registry = PluginRegistry(self.plugins_root)
@@ -104,6 +132,8 @@ class PluginService:
         self._snapshot_inflight: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._session_inflight: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._inflight_lock = asyncio.Lock()
+        # Serializes changes to the installed plugin directories and manifests.
+        self._mutation_lock = asyncio.Lock()
         self._render_semaphore = asyncio.Semaphore(max(1, int(render_concurrency)))
         self._last_idle_eviction_at = 0.0
         self._idle_eviction_interval_seconds = 5.0
@@ -359,6 +389,16 @@ class PluginService:
         source_path: str | Path | None = None,
         force: bool = False,
     ) -> dict[str, Any]:
+        async with self._mutation_lock:
+            return await self._install_plugin_unlocked(install_id, source_path=source_path, force=force)
+
+    async def _install_plugin_unlocked(
+        self,
+        install_id: str | None = None,
+        *,
+        source_path: str | Path | None = None,
+        force: bool = False,
+    ) -> dict[str, Any]:
         source_dir = self._resolve_install_source_dir(install_id, source_path=source_path)
         manifest = load_plugin_manifest(source_dir / "plugin.json")
         target_dir = self.plugins_root / source_dir.name
@@ -466,13 +506,155 @@ class PluginService:
         }
 
     async def uninstall_plugin(self, plugin_id: str) -> dict[str, Any]:
-        self.registry.discover()
-        manifest = self.registry.get_manifest(plugin_id)
-        resolved_id = manifest.plugin_id
-        await self._invalidate_plugin(resolved_id, dispose_sessions=True)
-        shutil.rmtree(manifest.root)
-        self.registry.discover()
-        return {"id": resolved_id, "deleted": True}
+        async with self._mutation_lock:
+            self.registry.discover()
+            manifest = self.registry.get_manifest(plugin_id)
+            resolved_id = manifest.plugin_id
+            await self._invalidate_plugin(resolved_id, dispose_sessions=True)
+            shutil.rmtree(manifest.root)
+            self.registry.discover()
+            return {"id": resolved_id, "deleted": True}
+
+    async def install_staged_plugin(
+        self,
+        staged_dir: Path,
+        *,
+        install_record: dict[str, Any],
+        preserve_paths: tuple[str, ...] = (),
+    ) -> tuple[dict[str, Any], str | None]:
+        """Move a verified plugin directory into place as ``plugins/<id>``.
+
+        The installed copy's ``enabled`` flag and ``config`` carry over, as do the
+        ``preserve_paths`` (relative directories such as downloaded runtimes) that the
+        new copy lacks. ``install_record`` is written next to the manifest. No process
+        of the plugin starts during the swap, the old directory is restored if the
+        swap fails, and a swap journal restores it after a crash. Returns the new
+        plugin payload and the previous version.
+        """
+        async with self._mutation_lock:
+            manifest, existing_root, previous_version = await asyncio.to_thread(
+                self._prepare_staged_plugin, staged_dir, install_record, tuple(preserve_paths)
+            )
+            plugin_id = manifest.plugin_id
+            self.runtime.block_plugin(plugin_id)
+            try:
+                await self._invalidate_plugin(plugin_id, dispose_sessions=True)
+                backups = await asyncio.to_thread(self._swap_in_staged_plugin, staged_dir, plugin_id, existing_root)
+            finally:
+                self.runtime.unblock_plugin(plugin_id)
+            payload = self._manifest_payload(self.registry.get_manifest(plugin_id))
+        await asyncio.to_thread(self._remove_backup_dirs, backups)
+        return payload, previous_version
+
+    def _prepare_staged_plugin(
+        self,
+        staged_dir: Path,
+        install_record: dict[str, Any],
+        preserve_paths: tuple[str, ...],
+    ) -> tuple[Any, Path | None, str | None]:
+        staged_manifest_path = staged_dir / "plugin.json"
+        staged_raw = read_manifest_json(staged_manifest_path)
+        if staged_raw is None:
+            raise ValueError(f"暂存插件缺少有效的 plugin.json: {staged_dir}")
+        manifest = load_plugin_manifest(staged_manifest_path)
+        existing = self.registry.discover().get(manifest.plugin_id)
+        target_dir = self.plugins_root / manifest.plugin_id
+        if target_dir.exists() and (existing is None or existing.root.resolve() != target_dir.resolve()):
+            raise PluginTargetConflictError(
+                f"插件目录 {target_dir.name} 已被其他内容占用，请先移走或卸载它再安装 {manifest.plugin_id}"
+            )
+        if existing is not None:
+            merged = merge_bundled_manifest(staged_raw, read_manifest_json(existing.root / "plugin.json") or {})
+            if merged != staged_raw:
+                staged_manifest_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                load_plugin_manifest(staged_manifest_path)
+            for relative in preserve_paths:
+                source = existing.root.joinpath(*Path(relative).parts)
+                destination = staged_dir.joinpath(*Path(relative).parts)
+                if source.is_dir() and not source.is_symlink() and not destination.exists():
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copytree(source, destination, symlinks=True)
+        write_json_atomic(staged_dir / INSTALL_RECORD_NAME, install_record)
+        return manifest, (existing.root if existing is not None else None), (existing.version if existing is not None else None)
+
+    @property
+    def _backup_root(self) -> Path:
+        return self.plugins_root.parent / ".plugin-backups"
+
+    def _swap_in_staged_plugin(self, staged_dir: Path, plugin_id: str, existing_root: Path | None) -> list[tuple[Path, Path]]:
+        target_dir = self.plugins_root / plugin_id
+        self.plugins_root.mkdir(parents=True, exist_ok=True)
+        plan = self._plan_backups([existing_root, target_dir])
+        journal = self._backup_root / f"{plugin_id}{_SWAP_JOURNAL_SUFFIX}"
+        if plan:
+            # Written before anything moves, so a crash mid-swap can be undone at the next start.
+            write_json_atomic(journal, {"backups": [[str(original), str(backup)] for original, backup in plan]})
+        moved: list[tuple[Path, Path]] = []
+        promoted = False
+        try:
+            for original, backup_dir in plan:
+                _rename_with_retry(original, backup_dir)
+                moved.append((original, backup_dir))
+            _rename_with_retry(staged_dir, target_dir)
+            promoted = True
+            self.registry.discover()
+        except Exception:
+            if promoted:
+                shutil.rmtree(target_dir, ignore_errors=True)
+            for original, backup_dir in reversed(moved):
+                if backup_dir.exists() and not original.exists():
+                    backup_dir.rename(original)
+            journal.unlink(missing_ok=True)
+            try:
+                self.registry.discover()
+            except Exception:
+                pass
+            raise
+        journal.unlink(missing_ok=True)
+        return moved
+
+    def _plan_backups(self, paths: list[Path | None]) -> list[tuple[Path, Path]]:
+        plan: list[tuple[Path, Path]] = []
+        seen: set[Path] = set()
+        reserved: set[Path] = set()
+        for path in paths:
+            current = Path(path) if path else None
+            if current is None or not current.exists() or current in seen:
+                continue
+            seen.add(current)
+            self._backup_root.mkdir(parents=True, exist_ok=True)
+            backup_dir = self._backup_root / f"{current.name}.backup"
+            index = 0
+            while backup_dir.exists() or backup_dir in reserved:
+                index += 1
+                backup_dir = self._backup_root / f"{current.name}.backup-{index}"
+            reserved.add(backup_dir)
+            plan.append((current, backup_dir))
+        return plan
+
+    @staticmethod
+    def _remove_backup_dirs(backups: list[tuple[Path, Path]]) -> None:
+        for _original, backup_dir in backups:
+            shutil.rmtree(backup_dir, ignore_errors=True)
+
+    def _restore_interrupted_swaps(self) -> None:
+        """Put back directories that a swap moved aside before the host stopped mid-way."""
+        if not self._backup_root.is_dir():
+            return
+        for journal in sorted(self._backup_root.glob(f"*{_SWAP_JOURNAL_SUFFIX}")):
+            raw = read_manifest_json(journal) or {}
+            for pair in raw.get("backups") or []:
+                if not (isinstance(pair, list) and len(pair) == 2):
+                    continue
+                original, backup_dir = Path(pair[0]), Path(pair[1])
+                try:
+                    if backup_dir.is_dir() and not original.exists():
+                        original.parent.mkdir(parents=True, exist_ok=True)
+                        backup_dir.rename(original)
+                        logger.warning("已从中断的插件替换中恢复目录: %s", original)
+                except OSError as exc:
+                    logger.warning("无法恢复中断替换的插件目录 %s: %s", original, exc)
+            journal.unlink(missing_ok=True)
 
     async def update_plugin(
         self,
@@ -481,20 +663,21 @@ class PluginService:
         enabled: bool | None = None,
         config: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        self.registry.discover()
-        manifest = self.registry.get_manifest(plugin_id)
-        manifest_path = manifest.root / "plugin.json"
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if enabled is not None:
-            raw["enabled"] = bool(enabled)
-        if config is not None:
-            current_config = raw.get("config") if isinstance(raw.get("config"), dict) else {}
-            raw["config"] = {**current_config, **dict(config)}
-        manifest_path.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        self.registry.discover()
+        async with self._mutation_lock:
+            self.registry.discover()
+            manifest = self.registry.get_manifest(plugin_id)
+            manifest_path = manifest.root / "plugin.json"
+            raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if enabled is not None:
+                raw["enabled"] = bool(enabled)
+            if config is not None:
+                current_config = raw.get("config") if isinstance(raw.get("config"), dict) else {}
+                raw["config"] = {**current_config, **dict(config)}
+            manifest_path.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            self.registry.discover()
 
-        await self._invalidate_plugin(plugin_id, dispose_sessions=True)
-        return self._manifest_payload(self.registry.get_manifest(plugin_id))
+            await self._invalidate_plugin(plugin_id, dispose_sessions=True)
+            return self._manifest_payload(self.registry.get_manifest(plugin_id))
 
     def resolve_file_target(self, path: str) -> dict[str, Any]:
         resolution = self.registry.resolve_file_handler(path)
@@ -772,16 +955,18 @@ class PluginService:
         plugin_id: str,
         audit_context: dict[str, Any],
     ) -> dict[str, Any]:
-        self.registry.discover()
-        manifest = self.registry.get_manifest(plugin_id)
-        if manifest.plugin_id != "mermaid-visio":
-            raise RuntimeInstallerError(f"不支持的插件运行时: {manifest.plugin_id}")
-        result = await asyncio.to_thread(
-            self.runtime_installer.install,
-            GRAPHVIZ_RUNTIME_KEY,
-            manifest.root,
-        )
-        await self._invalidate_plugin(manifest.plugin_id, dispose_sessions=True)
+        # Writes into the plugin directory, so it must not overlap a market swap of it.
+        async with self._mutation_lock:
+            self.registry.discover()
+            manifest = self.registry.get_manifest(plugin_id)
+            if manifest.plugin_id != "mermaid-visio":
+                raise RuntimeInstallerError(f"不支持的插件运行时: {manifest.plugin_id}")
+            result = await asyncio.to_thread(
+                self.runtime_installer.install,
+                GRAPHVIZ_RUNTIME_KEY,
+                manifest.root,
+            )
+            await self._invalidate_plugin(manifest.plugin_id, dispose_sessions=True)
         self._record_runtime_audit(
             {
                 "event": "install_plugin_runtime",
