@@ -17,6 +17,7 @@ import { RemoteWorkspacePicker } from "../components/RemoteWorkspacePicker";
 import { joinRemotePath, normalizeRemotePath, parentRemotePath, relativeRemotePath } from "../services/remoteWorkspace";
 import { resolveMarkdownImagePath, resolvePreviewFilePath } from "../utils/fileLinks";
 import { useEditorTabs } from "../workbench/useEditorTabs";
+import { useFileTree } from "../workbench/useFileTree";
 
 const remote: RemoteWorkspace = { connectionId: "ssh-1", host: "linux.test", port: 22, username: "dev", root: "/home/dev", hostKeyFingerprint: "SHA256:abc" };
 const wire = { connection_id: "ssh-1", host: "linux.test", port: 22, username: "dev", root: "/srv/project", host_key_fingerprint: "SHA256:abc", key_filename: "C:/keys/id_ed25519" };
@@ -285,15 +286,27 @@ test("restored terminal tab reconnects with its remote alias, cwd and owner", as
   expect(create).toHaveBeenCalledTimes(2);
 });
 
-test("shared mobile files screen edits and downloads remote text while hiding unsupported file actions", async () => {
+test("shared mobile files screen edits, downloads and deletes remote entries without local-only actions", async () => {
   const client = new MockWebBotClient();
-  vi.spyOn(client, "listFiles").mockResolvedValue({ workingDir: remote.root, entries: [{ name: "Case\\Name.txt", isDir: false }] });
+  vi.spyOn(client, "listFiles").mockResolvedValue({ workingDir: remote.root, entries: [{ name: "build", isDir: true }, { name: "Case\\Name.txt", isDir: false }] });
   const read = vi.spyOn(client, "readFileFull").mockResolvedValue({ mode: "cat", content: "before", isFullContent: true, lastModifiedNs: "123", encoding: "utf-8" });
   const write = vi.spyOn(client, "writeFile").mockResolvedValue({ path: "", fileSizeBytes: 5, lastModifiedNs: "124" });
   const download = vi.spyOn(client, "downloadFile").mockResolvedValue(undefined);
+  const remove = vi.spyOn(client, "deletePath").mockResolvedValue(undefined);
+  const rename = vi.spyOn(client, "renamePath").mockResolvedValue({ oldPath: "/home/dev/build", path: "/home/dev/dist" });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
   render(<FilesScreen onRequestMobilePreview={vi.fn()} client={client} botAlias="remote" remoteWorkspace={remote} />);
-  fireEvent.click(await screen.findByRole("button", { name: "更多操作 Case\\Name.txt" }));
-  expect(screen.queryByRole("menuitem", { name: /重命名|删除/ })).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "更多操作 build" }));
+  expect(screen.queryByRole("menuitem", { name: "压缩 build" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("menuitem", { name: "重命名 build" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "文件夹名" }), { target: { value: "dist" } });
+  fireEvent.click(screen.getByRole("button", { name: "重命名" }));
+  // The listed folder is named explicitly: the host's shared browse directory may have moved.
+  await waitFor(() => expect(rename).toHaveBeenCalledWith("remote", "/home/dev/build", "dist"));
+  fireEvent.click(await screen.findByRole("button", { name: "更多操作 build" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "删除 build" }));
+  await waitFor(() => expect(remove).toHaveBeenCalledWith("remote", "/home/dev/build", undefined));
+  fireEvent.click(screen.getByRole("button", { name: "更多操作 Case\\Name.txt" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "下载 Case\\Name.txt" }));
   await waitFor(() => expect(download).toHaveBeenCalledWith("remote", "Case\\Name.txt", expect.any(Function), expect.any(AbortSignal)));
   expect(screen.getByLabelText("上传文件")).toBeEnabled();
@@ -559,8 +572,64 @@ test.each([
   await waitFor(() => expect(upload).toHaveBeenCalledWith("remote", file, expect.any(Function), expect.any(AbortSignal), targetDirectory));
   expect(await screen.findByRole("button", { name: `打开 ${prefix}report.txt` })).toBeInTheDocument();
   expect(list).toHaveBeenCalled();
-  fireEvent.contextMenu(screen.getByRole("button", { name: `打开 ${prefix}report.txt` }));
-  expect(screen.queryByRole("menuitem", { name: /重命名|删除/ })).not.toBeInTheDocument();
+});
+
+test("remote desktop tree offers delete, rename and copy but keeps local-only folder actions hidden", async () => {
+  const client = new MockWebBotClient();
+  vi.spyOn(client, "listFiles").mockImplementation(async (_alias, path) => ({
+    workingDir: path || remote.root,
+    entries: path === `${remote.root}/docs` ? [] : [{ name: "docs", isDir: true }, { name: "notes.txt", isDir: false }],
+  }));
+  const remove = vi.spyOn(client, "deletePath").mockResolvedValue(undefined);
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  render(<PersistentTerminalProvider client={client}><DesktopWorkbench botAlias="remote" client={client} remoteWorkspace={remote} /></PersistentTerminalProvider>);
+  fireEvent.contextMenu(await screen.findByRole("button", { name: "打开 notes.txt" }));
+  const fileMenu = screen.getByRole("menu", { name: "文件树菜单" });
+  for (const action of ["改名", "复制", "删除"]) {
+    expect(within(fileMenu).getByRole("button", { name: action })).toBeInTheDocument();
+  }
+  fireEvent.contextMenu(screen.getByRole("button", { name: "展开 docs" }));
+  const folderMenu = screen.getByRole("menu", { name: "文件树菜单" });
+  expect(within(folderMenu).getByRole("button", { name: "改名" })).toBeInTheDocument();
+  expect(within(folderMenu).queryByRole("button", { name: "压缩" })).not.toBeInTheDocument();
+  expect(within(folderMenu).queryByRole("button", { name: "设为工作目录" })).not.toBeInTheDocument();
+  fireEvent.click(within(folderMenu).getByRole("button", { name: "删除" }));
+  await waitFor(() => expect(remove).toHaveBeenCalledWith("remote", "/home/dev/docs", undefined));
+});
+
+test.each([remote, windowsRemote])("remote tree mutations send absolute paths and return tree paths ($host)", async (workspace) => {
+  const client = new MockWebBotClient();
+  const root = workspace.root;
+  vi.spyOn(client, "listFiles").mockImplementation(async (_alias, path) => ({
+    workingDir: path || root,
+    entries: path === `${root}/docs` ? [{ name: "a.txt", isDir: false }] : [{ name: "docs", isDir: true }, { name: "b.txt", isDir: false }],
+  }));
+  // The host answers absolute requests with canonical absolute paths.
+  const rename = vi.spyOn(client, "renamePath").mockResolvedValue({ oldPath: `${root}/docs/a.txt`, path: `${root}/docs/c.txt` });
+  const copy = vi.spyOn(client, "copyPath").mockResolvedValue({ sourcePath: `${root}/b.txt`, path: `${root}/b 副本.txt`, fileSizeBytes: 1, lastModifiedNs: "" });
+  const move = vi.spyOn(client, "movePath").mockResolvedValue({ oldPath: `${root}/b.txt`, path: `${root}/docs/b.txt` });
+  const remove = vi.spyOn(client, "deletePath").mockResolvedValue(undefined);
+  const { result } = renderHook(() => useFileTree("remote", client, { remote: true, platform: workspace.platform }));
+  await waitFor(() => expect(result.current.rootPath).toBe(root));
+  await act(() => result.current.toggleDirectory("docs"));
+
+  const results: unknown[] = [];
+  await act(async () => { results.push(await result.current.renameFile("docs/a.txt", "c.txt")); });
+  await act(async () => { results.push(await result.current.copyFile("b.txt")); });
+  await act(async () => { results.push(await result.current.moveFile("b.txt", "docs")); });
+  await act(async () => { results.push(await result.current.moveFile("docs/c.txt", "")); });
+  await act(() => result.current.deletePath("docs", { confirmReadonly: true }));
+
+  expect(rename).toHaveBeenCalledWith("remote", `${root}/docs/a.txt`, "c.txt");
+  expect(copy).toHaveBeenCalledWith("remote", `${root}/b.txt`);
+  expect(move.mock.calls).toEqual([["remote", `${root}/b.txt`, `${root}/docs`], ["remote", `${root}/docs/c.txt`, root]]);
+  expect(remove).toHaveBeenCalledWith("remote", `${root}/docs`, { confirmReadonly: true });
+  expect(results).toEqual([
+    { oldPath: "docs/a.txt", path: "docs/c.txt" },
+    { sourcePath: "b.txt", path: "b 副本.txt", fileSizeBytes: 1, lastModifiedNs: "" },
+    { oldPath: "b.txt", path: "docs/b.txt" },
+    { oldPath: "docs/c.txt", path: "c.txt" },
+  ]);
 });
 
 test("Windows connection payload carries platform only on initial connection and maps returned config", async () => {

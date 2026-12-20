@@ -650,20 +650,31 @@ export function useFileTree(botAlias: string, client: WebBotClient, options?: {
     return { ...result, path };
   }
 
+  /**
+   * Remote requests name absolute paths: relative ones resolve against the
+   * host's shared browse directory, which another page may have moved away
+   * from this tree's root. Results then come back as tree paths.
+   */
+  function entryRequestPath(path: string) {
+    return remote ? joinAbsoluteTreePath(rootPath, path, true, platform) : path;
+  }
+
   async function renameFile(path: string, newName: string) {
-    const result = await client.renamePath(botAlias, path, newName);
+    const result = await client.renamePath(botAlias, entryRequestPath(path), newName);
+    const renamed = remote ? { oldPath: path, path: joinTreePath(parentTreePath(path), newName) } : result;
     await refreshBranch(parentTreePath(path));
-    selectPath(result.path);
-    highlightPath(result.path);
-    return result;
+    selectPath(renamed.path);
+    highlightPath(renamed.path);
+    return renamed;
   }
 
   async function copyFile(path: string) {
-    const result = await client.copyPath(botAlias, path);
+    const result = await client.copyPath(botAlias, entryRequestPath(path));
+    const copied = remote ? { ...result, sourcePath: path, path: relativeRemotePath(result.path, rootPath, platform) } : result;
     await refreshBranch(parentTreePath(path));
-    selectPath(result.path);
-    highlightPath(result.path);
-    return result;
+    selectPath(copied.path);
+    highlightPath(copied.path);
+    return copied;
   }
 
   async function compressDirectory(path: string) {
@@ -680,7 +691,10 @@ export function useFileTree(botAlias: string, client: WebBotClient, options?: {
   }
 
   async function moveFile(path: string, targetParentPath: string) {
-    const result = await client.movePath(botAlias, path, targetParentPath);
+    const response = await client.movePath(botAlias, entryRequestPath(path), entryRequestPath(targetParentPath));
+    const result = remote
+      ? { oldPath: path, path: joinTreePath(targetParentPath, path.slice(path.lastIndexOf("/") + 1)) }
+      : response;
     const sourceParentPath = parentTreePath(path);
     const targetExpandedPaths = uniqueExpandedPaths([...expandedPathsRef.current, ...ancestorPathsForPath(result.path)]);
     setExpandedPathsSynced(targetExpandedPaths);
@@ -713,7 +727,7 @@ export function useFileTree(botAlias: string, client: WebBotClient, options?: {
       : false;
     const nextSelectedPath = shouldMoveSelection ? resolveSelectionAfterDelete(path) : selectedBeforeDelete;
 
-    await client.deletePath(botAlias, path, options);
+    await client.deletePath(botAlias, entryRequestPath(path), options);
     updateExpandedPathsSynced((current) => current.filter((item) => item !== path && !item.startsWith(`${path}/`)));
     setBranchesSynced((current) => Object.fromEntries(
       Object.entries(current).filter(([key]) => key !== path && !key.startsWith(`${path}/`)),

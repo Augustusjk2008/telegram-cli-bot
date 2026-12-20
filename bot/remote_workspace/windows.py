@@ -90,18 +90,58 @@ function Assert-OrbitPath([string]$path, [bool]$missing) {
 """
 
 
+# Reparse points inside a deleted folder are removed as links: the read-only
+# scan does not enter them and .NET Framework's recursive Directory.Delete never
+# recurses through them (PowerShell 5.1 Remove-Item -Recurse can follow them).
+_DELETE = """$target = {target}
+$attributes = [IO.File]::GetAttributes($target)
+$readonly = New-Object 'System.Collections.Generic.List[string]'
+$pending = New-Object 'System.Collections.Generic.Stack[string]'
+$pending.Push($target)
+while ($pending.Count -gt 0) {{
+    $current = $pending.Pop()
+    $currentAttributes = [IO.File]::GetAttributes($current)
+    if (($currentAttributes -band [IO.FileAttributes]::ReadOnly) -ne 0) {{ $readonly.Add($current) }}
+    if ((($currentAttributes -band [IO.FileAttributes]::Directory) -ne 0) -and (($currentAttributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)) {{
+        foreach ($child in [IO.Directory]::GetFileSystemEntries($current)) {{ $pending.Push($child) }}
+    }}
+}}
+if (($readonly.Count -gt 0) -and -not ${confirm}) {{ throw 'readonly_confirmation_required' }}
+foreach ($item in $readonly) {{
+    $writable = [int]([IO.File]::GetAttributes($item)) -band (-bnot [int]([IO.FileAttributes]::ReadOnly))
+    [IO.File]::SetAttributes($item, [IO.FileAttributes]$writable)
+}}
+if (($attributes -band [IO.FileAttributes]::Directory) -ne 0) {{
+    [IO.Directory]::Delete($target, $true)
+}} else {{
+    [IO.File]::Delete($target)
+}}
+"""
+
+
 def file_script(paths: list[str], *, missing: bool = False, action: str = "check",
-                temporary: str = "", exists: bool = False, version: str | None = None) -> str:
+                temporary: str = "", exists: bool = False, version: str | None = None,
+                destination: str = "", confirm_readonly: bool = False) -> str:
     """Guard against junctions/symlinks and safely prepare or commit a staged file.
 
 Windows SFTP realpath alone is insufficient to enforce the selected root.
 Reparse points are deliberately unavailable in Windows file APIs. Commands and
 terminals, as on POSIX, still have the SSH account's normal filesystem access.
+``delete`` removes ``paths[-1]`` recursively and requires ``confirm_readonly``
+when it holds read-only entries; ``copy`` copies the file ``paths[-1]`` to a
+new ``destination`` and never overwrites.
 """
     script = _ENCODING + _FILE_HELPERS + "\ntry {\n"
     for path in paths:
         script += f"Assert-OrbitPath {literal(native_path(path))} ${str(missing).lower()}\n"
-    if action != "check":
+    if action == "delete":
+        script += _DELETE.format(target=literal(native_path(paths[-1])), confirm=str(confirm_readonly).lower())
+    elif action == "copy":
+        source, target = literal(native_path(paths[-1])), literal(native_path(destination))
+        script += f"Assert-OrbitPath {target} $true\n"
+        script += f"if ([IO.File]::Exists({target}) -or [IO.Directory]::Exists({target})) {{ throw 'path_exists' }}\n"
+        script += f"[IO.File]::Copy({source}, {target}, $false)\n"
+    elif action != "check":
         target = literal(native_path(paths[-1]))
         source = literal(native_path(temporary))
         script += f"Assert-OrbitPath {source} $false\n"
@@ -136,7 +176,7 @@ if (('sha256:' + $digest) -ne {literal(version)}) {{ throw 'file_version_conflic
     while ($cause.InnerException) { $cause = $cause.InnerException }
     if ($cause -is [UnauthorizedAccessException]) { $code = 'permission_denied' }
     if ($cause -is [IO.PathTooLongException]) { $code = 'invalid_path' }
-    if ($code -notin @('forbidden_path', 'path_not_found', 'path_exists', 'file_version_conflict', 'permission_denied', 'invalid_path')) {
+    if ($code -notin @('forbidden_path', 'path_not_found', 'path_exists', 'file_version_conflict', 'permission_denied', 'invalid_path', 'readonly_confirmation_required')) {
         $code = 'remote_io_error'
     }
     [Console]::Error.WriteLine('ORBIT:' + $code)

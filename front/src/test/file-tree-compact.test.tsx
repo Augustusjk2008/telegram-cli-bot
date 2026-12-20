@@ -117,3 +117,51 @@ test("opening a chat attachment opens the file without moving the file tree", as
   expect(await screen.findAllByText("notes.txt")).not.toHaveLength(0);
   expect(reveal).not.toHaveBeenCalled();
 });
+
+test("a chat link opens a file type a plugin claims in that plugin, while HTML and plain files keep the preview", async () => {
+  const client = new MockWebBotClient();
+  vi.spyOn(client, "listFiles").mockImplementation(async (_alias, path) => ({
+    workingDir: path || "/workspace",
+    entries: [{ name: "README.md", isDir: false }],
+  }));
+  const video = "reviews/door.mp4";
+  const resolveTarget = vi.spyOn(client, "resolveFileOpenTarget").mockImplementation(async (_alias, path) => (
+    path === video
+      ? { kind: "plugin_view", pluginId: "media-player", viewId: "player", title: "door.mp4", input: { path } }
+      : { kind: "file" }
+  ));
+  const openView = vi.spyOn(client, "openPluginView").mockResolvedValue({
+    pluginId: "media-player", viewId: "player", title: "door.mp4", renderer: "media", mode: "snapshot",
+    payload: { path: video, mediaType: "video" },
+  });
+  const readFile = vi.spyOn(client, "readFile");
+  const createHtmlPreview = vi.spyOn(client, "createHtmlPreview");
+  render(
+    <PersistentTerminalProvider client={client}>
+      <DesktopWorkbench
+        botAlias="main"
+        client={client}
+        chatPaneContent={({ requestPreview }) => (
+          <>
+            <button type="button" onClick={() => requestPreview(video)}>视频</button>
+            <button type="button" onClick={() => requestPreview("README.md")}>说明</button>
+            <button type="button" onClick={() => requestPreview("reviews/compare.html")}>对比</button>
+          </>
+        )}
+      />
+    </PersistentTerminalProvider>,
+  );
+
+  await screen.findByRole("button", { name: "打开 README.md" });
+  fireEvent.click(screen.getByRole("button", { name: "视频" }));
+  expect(await screen.findByTestId("plugin-video")).toBeInTheDocument();
+  expect(openView).toHaveBeenCalledWith("main", "media-player", "player", { path: video });
+  expect(readFile).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "说明" }));
+  await waitFor(() => expect(readFile).toHaveBeenCalledWith("main", "README.md"));
+  fireEvent.click(screen.getByRole("button", { name: "对比" }));
+  await waitFor(() => expect(createHtmlPreview).toHaveBeenCalled());
+  expect(resolveTarget.mock.calls.map((call) => call[1])).toEqual([video, "README.md"]);
+  expect(openView).toHaveBeenCalledTimes(1);
+});

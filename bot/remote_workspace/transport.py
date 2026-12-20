@@ -41,6 +41,9 @@ MAX_DIRECTORY_ENTRIES = 10000
 # How long a validated exec working directory may be reused by callers that opt
 # in (read-only Git). Entries belong to one SSH session and die with it.
 EXEC_ROOT_REUSE_SECONDS = 30.0
+# Folder deletes and file copies run on the remote host, outside the SFTP lock.
+FILE_COMMAND_TIMEOUT = 300
+MAX_COPY_NAME_ATTEMPTS = 1000
 _IDENTITY_FIELDS = SSH_IDENTITY_FIELDS
 
 
@@ -183,6 +186,45 @@ def _inside(root: str, path: str) -> None:
         raise RemoteWorkspaceError(403, "forbidden_path", "Path escapes the remote workspace root")
 
 
+def same_or_below(path: str, parent: str, platform: str = "posix") -> bool:
+    """Whether path is parent or inside it; Windows paths compare case-insensitively."""
+    if platform == "windows":
+        path, parent = path.lower(), parent.lower()
+    return path == parent or path.startswith(parent.rstrip("/") + "/")
+
+
+def _same_path(left: str, right: str, platform: str = "posix") -> bool:
+    return left.lower() == right.lower() if platform == "windows" else left == right
+
+
+_WINDOWS_FAILURES = {
+    "forbidden_path": 403, "permission_denied": 403, "invalid_path": 400, "path_not_found": 404,
+    "path_exists": 409, "file_version_conflict": 409, "readonly_confirmation_required": 409,
+    "remote_io_error": 502,
+}
+
+
+def _raise_windows_failure(result: dict) -> None:
+    if not result["returncode"]:
+        return
+    match = re.search(r"ORBIT:(" + "|".join(_WINDOWS_FAILURES) + r")\b", result["stderr"])
+    if match:
+        code = match[1]
+        raise RemoteWorkspaceError(_WINDOWS_FAILURES[code], code, "Windows filesystem operation failed: " + code)
+    raise RemoteWorkspaceError(502, "remote_windows_unavailable",
+                               "Windows SSH requires powershell.exe (Windows PowerShell 5.1) and native drive paths")
+
+
+def _command_failure(result: dict, message: str) -> RemoteWorkspaceError:
+    """Describe a failed POSIX file command with the first line of its diagnostics."""
+    output = str(result.get("stderr") or result.get("stdout") or "")
+    detail = next((line.strip() for line in output.splitlines() if line.strip()), "")[:300]
+    text = f"{message}: {detail}" if detail else message
+    if "Permission denied" in output or "Operation not permitted" in output:
+        return RemoteWorkspaceError(403, "permission_denied", text)
+    return RemoteWorkspaceError(502, "remote_io_error", text)
+
+
 def _absolute(path: str, platform: str = "posix") -> str:
     if platform == "windows":
         path = _windows_path(path)
@@ -254,15 +296,7 @@ class RemoteConnection:
         with _remote_errors():
             channel = self._client.get_transport().open_session(timeout=IO_TIMEOUT)
             result = self._run_channel(channel, windows.STDIN_COMMAND, IO_TIMEOUT, 65536, script.encode("utf-8"))
-        if result["returncode"]:
-            match = re.search(r"ORBIT:(forbidden_path|path_not_found|path_exists|file_version_conflict|permission_denied|invalid_path|remote_io_error)", result["stderr"])
-            if match:
-                code = match[1]
-                status = {"forbidden_path": 403, "permission_denied": 403, "invalid_path": 400,
-                          "path_not_found": 404, "path_exists": 409, "file_version_conflict": 409}.get(code, 502)
-                raise RemoteWorkspaceError(status, code, "Windows filesystem operation failed: " + code)
-            raise RemoteWorkspaceError(502, "remote_windows_unavailable",
-                                       "Windows SSH requires powershell.exe (Windows PowerShell 5.1) and native drive paths")
+        _raise_windows_failure(result)
 
     @property
     def session_generation(self) -> int:
@@ -708,6 +742,183 @@ class RemoteConnection:
                     raise RemoteWorkspaceError(409, "path_exists", "Path already exists")
                 raise
             return {"path": resolved, "name": posixpath.basename(resolved), "working_dir": root}
+
+    def _lstat_optional(self, path: str):
+        try:
+            return self._sftp.lstat(path)
+        except OSError as exc:
+            if exc.errno != errno.ENOENT:
+                raise
+            return None
+
+    def _resolve_entry(self, path: str, root: str) -> tuple[str, Any]:
+        """Return an existing entry strictly below root and its lstat attributes.
+
+        Only the parent directories are canonicalized, so a final symlink is the
+        entry itself: rename, move and delete act on the link, never its target.
+        """
+        root = _absolute(root, self.platform)
+        if not isinstance(path, str) or "\x00" in path:
+            raise RemoteWorkspaceError(400, "invalid_path", "Invalid remote path")
+        if _absolute(self._sftp.normalize(root), self.platform) != root:
+            raise RemoteWorkspaceError(403, "forbidden_path", "Remote root has changed")
+        candidate = join_remote_path(root, path, self.platform).rstrip("/") or "/"
+        name = posixpath.basename(candidate)
+        if name in {"", ".", ".."} or _absolute(candidate, self.platform) == root:
+            raise RemoteWorkspaceError(400, "invalid_path", "Choose a file or folder inside the remote workspace")
+        _inside(root, _absolute(candidate, self.platform))
+        if self.platform == "windows":
+            self._windows_files([root, candidate])
+        resolved = posixpath.join(_absolute(self._sftp.normalize(posixpath.dirname(candidate)), self.platform), name)
+        _inside(root, resolved)
+        if resolved == root:
+            raise RemoteWorkspaceError(400, "invalid_path", "Choose a file or folder inside the remote workspace")
+        return resolved, self._sftp.lstat(resolved)
+
+    def _run_file_command(self, root: str, *, posix: str = "", windows_script: str = "") -> dict:
+        """Run one file mutation on a new exec channel outside the SFTP lock; never retried."""
+        channel, _directory = self._open_channel(root, FILE_COMMAND_TIMEOUT)
+        try:
+            if self.platform == "windows":
+                result = self._run_channel(channel, windows.STDIN_COMMAND, FILE_COMMAND_TIMEOUT, 65536,
+                                           windows_script.encode("utf-8"))
+            else:
+                result = self._run_channel(channel, "exec /bin/sh -c " + shlex.quote("LC_ALL=C; export LC_ALL\n" + posix),
+                                           FILE_COMMAND_TIMEOUT, 65536)
+        except RemoteWorkspaceError as exc:
+            if exc.code not in {"remote_timeout", "remote_disconnected"}:
+                raise
+            raise RemoteWorkspaceError(
+                exc.status, exc.code,
+                "The remote file operation did not report completion and may be partly done; refresh before retrying",
+                {**exc.data, "refresh_required": True},
+            ) from exc
+        if self.platform == "windows":
+            _raise_windows_failure(result)
+        return result
+
+    def delete_path(self, path: str, *, root: str, confirm_readonly: bool = False) -> dict:
+        """Delete one entry below root; folders are removed recursively on the remote host.
+
+        A symlink is removed itself. A folder delete that fails or times out may have
+        removed part of the folder. On Windows, read-only entries (for example Git
+        objects) require confirm_readonly, as local Windows deletes do.
+        """
+        root = _absolute(root, self.platform)
+        with self._operation() as sftp:
+            resolved, attrs = self._resolve_entry(path, root)
+            is_directory = stat.S_ISDIR(attrs.st_mode)
+            if self.platform != "windows" and not is_directory:
+                sftp.remove(resolved)
+                return {"path": resolved, "deleted_type": "file"}
+        deleted_type = "directory" if is_directory else "file"
+        if self.platform == "windows":
+            try:
+                self._run_file_command(root, windows_script=windows.file_script(
+                    [root, resolved], action="delete", confirm_readonly=confirm_readonly,
+                ))
+            except RemoteWorkspaceError as exc:
+                if exc.code == "readonly_confirmation_required":
+                    exc.data["deleted_type"] = deleted_type
+                raise
+        else:
+            parent, name = posixpath.split(resolved)
+            # Enter the checked parent physically so a symlink swapped in since is not followed.
+            result = self._run_file_command(root, posix=(
+                f"cd -P {shlex.quote(parent)} || {{ [ -e {shlex.quote(parent)} ] && exit 5; exit 3; }}\n"
+                f'[ "$(pwd -P)" = {shlex.quote(parent)} ] || exit 4\n'
+                f"rm -rf -- {shlex.quote('./' + name)}"
+            ))
+            if result["returncode"] == 3:
+                raise RemoteWorkspaceError(404, "path_not_found", "The folder no longer exists")
+            if result["returncode"] == 4:
+                raise RemoteWorkspaceError(409, "file_version_conflict", "The folder moved before it was deleted; nothing was deleted")
+            if result["returncode"] == 5:
+                raise RemoteWorkspaceError(403, "permission_denied", "The parent folder cannot be entered; nothing was deleted")
+            if result["returncode"]:
+                raise _command_failure(result, "The folder was not fully deleted")
+        return {"path": resolved, "deleted_type": deleted_type}
+
+    def _rename_entry(self, source: str, target: str, root: str) -> dict:
+        if self.platform == "windows":
+            self._windows_files([root, target], missing=True)
+        if self._lstat_optional(target) is not None:
+            raise RemoteWorkspaceError(409, "path_exists", "Path already exists")
+        try:
+            self._sftp.rename(source, target)  # Standard SFTP rename refuses overwrite.
+        except OSError:
+            if self._lstat_optional(target) is not None and self._lstat_optional(source) is not None:
+                raise RemoteWorkspaceError(409, "path_exists", "Path already exists") from None
+            raise
+        return {"old_path": source, "path": target}
+
+    def rename_path(self, path: str, new_name: str, *, root: str) -> dict:
+        """Rename an entry inside its directory; an existing name is never overwritten."""
+        if (not isinstance(new_name, str) or new_name in {"", ".", ".."} or "/" in new_name or "\x00" in new_name
+                or (self.platform == "windows" and "\\" in new_name)):
+            raise RemoteWorkspaceError(400, "invalid_filename", "Invalid file or folder name")
+        root = _absolute(root, self.platform)
+        with self._operation():
+            source, _attrs = self._resolve_entry(path, root)
+            target = join_remote_path(posixpath.dirname(source), new_name, self.platform)
+            _inside(root, target)
+            return self._rename_entry(source, target, root)
+
+    def move_path(self, path: str, target_directory: str, *, root: str) -> dict:
+        """Move an entry into another directory below root; an existing name is never overwritten."""
+        root = _absolute(root, self.platform)
+        with self._operation() as sftp:
+            source, attrs = self._resolve_entry(path, root)
+            directory = self._resolve(target_directory, root)
+            if not stat.S_ISDIR(sftp.stat(directory).st_mode):
+                raise RemoteWorkspaceError(400, "not_a_directory", "The move target is not a folder")
+            if stat.S_ISDIR(attrs.st_mode) and same_or_below(directory, source, self.platform):
+                raise RemoteWorkspaceError(400, "invalid_move_target", "A folder cannot be moved into itself or its subfolders")
+            target = posixpath.join(directory, posixpath.basename(source))
+            if _same_path(target, source, self.platform):
+                raise RemoteWorkspaceError(400, "same_move_target", "The entry is already in that folder")
+            return self._rename_entry(source, target, root)
+
+    def copy_file(self, path: str, *, root: str) -> dict:
+        """Copy a regular file beside itself as "<name> 副本", matching local copies.
+
+        The bytes are copied on the remote host. POSIX stages the copy under a unique
+        name and publishes it with a non-overwriting SFTP rename.
+        """
+        root = _absolute(root, self.platform)
+        with self._operation() as sftp:
+            source = self._resolve(path, root)
+            if not stat.S_ISREG(sftp.stat(source).st_mode):
+                raise RemoteWorkspaceError(400, "not_a_file", "Only files can be copied")
+            directory = posixpath.dirname(source)
+            stem, suffix = posixpath.splitext(posixpath.basename(source))
+            for attempt in range(1, MAX_COPY_NAME_ATTEMPTS + 1):
+                name = f"{stem} 副本{suffix}" if attempt == 1 else f"{stem} 副本 {attempt}{suffix}"
+                target = join_remote_path(directory, name, self.platform)
+                if self._lstat_optional(target) is None:
+                    break
+            else:
+                raise RemoteWorkspaceError(409, "path_exists", "Too many copies of this file already exist")
+        if self.platform == "windows":
+            self._run_file_command(root, windows_script=windows.file_script(
+                [root, source], action="copy", destination=target,
+            ))
+        else:
+            staged = posixpath.join(directory, ".orbit-" + uuid.uuid4().hex + ".tmp")
+            try:
+                result = self._run_file_command(root, posix=f"cp -p -- {shlex.quote(source)} {shlex.quote(staged)}")
+                if result["returncode"]:
+                    raise _command_failure(result, "The file was not copied")
+                with self._operation():
+                    self._rename_entry(staged, target, root)
+                staged = ""
+            finally:
+                if staged:
+                    with suppress(Exception), self._operation() as sftp:
+                        sftp.remove(staged)
+        with self._operation() as sftp:
+            size = sftp.stat(target).st_size
+        return {"source_path": source, "path": target, "size": size, "file_size_bytes": size, "last_modified_ns": ""}
 
     def _reusable_exec_root(self, root: str) -> tuple[str, Any] | None:
         """Return a directory validated for root on the live session, if still fresh.

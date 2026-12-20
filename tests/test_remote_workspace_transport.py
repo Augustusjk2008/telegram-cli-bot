@@ -6,6 +6,7 @@ import errno
 import hashlib
 import io
 import posixpath
+import shlex
 import stat
 import threading
 from types import SimpleNamespace
@@ -137,7 +138,8 @@ class MemorySFTP:
 
     def _rename(self, old, new):
         self.rename_calls += 1
-        self.nodes[new] = self.nodes.pop(old)
+        for path in [path for path in self.nodes if path == old or path.startswith(old + "/")]:
+            self.nodes[new + path[len(old):]] = self.nodes.pop(path)
         if self.fail_after_rename:
             raise EOFError("Response lost after mutation")
 
@@ -855,6 +857,178 @@ def test_mkdir_existing_directory_reports_path_exists_without_reissuing_mkdir(ss
     ssh.clients[0].sftp.mkdir.assert_not_called()
 
 
+class CommandChannel(Channel):
+    """An exec channel that applies the simulated effect of the remote command."""
+
+    def __init__(self, effect=None, *, returncode=0, stderr=b""):
+        super().__init__(stderr=stderr)
+        self.effect, self.returncode = effect, returncode
+
+    def exec_command(self, command):
+        super().exec_command(command)
+        if self.effect:
+            self.effect(command)
+
+    def recv_exit_status(self):
+        return -1 if self.closed else self.returncode
+
+
+def remove_tree(nodes, path):
+    for name in [name for name in nodes if name == path or name.startswith(path + "/")]:
+        del nodes[name]
+
+
+def posix_script(channel):
+    command = shlex.split(channel.commands[0])
+    assert command[:3] == ["exec", "/bin/sh", "-c"]
+    return command[3]
+
+
+def test_delete_removes_files_and_symlinks_themselves_over_sftp(ssh):
+    ssh.nodes[ROOT + "/outside-link"] = {"mode": stat.S_IFLNK | 0o777, "link": "/outside"}
+    ssh.nodes[ROOT + "/inner-link"] = {"mode": stat.S_IFLNK | 0o777, "link": "file.txt"}
+    _, connection = connected(ssh)
+    sessions = ssh.clients[0].transport.open_session.call_count
+    assert connection.delete_path("outside-link", root=ROOT) == {"path": ROOT + "/outside-link", "deleted_type": "file"}
+    assert connection.delete_path("inner-link", root=ROOT)["deleted_type"] == "file"
+    assert ssh.nodes["/outside/secret"]["data"] == b"secret" and ROOT + "/file.txt" in ssh.nodes
+    connection.delete_path(ROOT + "/file.txt", root=ROOT)
+    assert ROOT + "/file.txt" not in ssh.nodes
+    assert ssh.clients[0].transport.open_session.call_count == sessions
+    with error_code("path_not_found"):
+        connection.delete_path("file.txt", root=ROOT)
+
+
+@pytest.mark.parametrize("path, code", [
+    ("", "invalid_path"), (".", "invalid_path"), ("sub/..", "invalid_path"), (ROOT, "invalid_path"),
+    ("up/project", "invalid_path"), ("../outside/secret", "forbidden_path"), ("/outside/secret", "forbidden_path"),
+    ("link/secret", "forbidden_path"), (ROOT + "-other/file", "forbidden_path"),
+])
+def test_delete_refuses_the_root_and_paths_outside_it(ssh, path, code):
+    ssh.nodes[ROOT + "/sub"] = {"mode": stat.S_IFDIR | 0o755}
+    ssh.nodes[ROOT + "/link"] = {"mode": stat.S_IFLNK | 0o777, "link": "/outside"}
+    ssh.nodes[ROOT + "/up"] = {"mode": stat.S_IFLNK | 0o777, "link": "/home/dev"}
+    before = dict(ssh.nodes)
+    _, connection = connected(ssh)
+    with error_code(code):
+        connection.delete_path(path, root=ROOT)
+    assert ssh.nodes == before
+
+
+def test_folder_delete_runs_one_physical_rm_on_the_remote_host(ssh):
+    ssh.nodes[ROOT + "/build"] = {"mode": stat.S_IFDIR | 0o755}
+    ssh.nodes[ROOT + "/build/out.o"] = {"mode": stat.S_IFREG | 0o644, "data": b"x"}
+    _, connection = connected(ssh)
+    channel = ssh.next_channel = CommandChannel(lambda _command: remove_tree(ssh.nodes, ROOT + "/build"))
+    assert connection.delete_path("build/", root=ROOT) == {"path": ROOT + "/build", "deleted_type": "directory"}
+    assert not any(path.startswith(ROOT + "/build") for path in ssh.nodes)
+    script = posix_script(channel)
+    assert f"cd -P {ROOT} || {{ [ -e {ROOT} ] && exit 5; exit 3; }}\n" in script
+    assert f'[ "$(pwd -P)" = {ROOT} ] || exit 4\n' in script
+    assert script.endswith("\nrm -rf -- ./build") and len(channel.commands) == 1
+
+
+@pytest.mark.parametrize("returncode, stderr, code", [
+    (1, b"rm: cannot remove './build/out.o': Permission denied\n", "permission_denied"),
+    (1, b"rm: cannot remove './build': Directory not empty\n", "remote_io_error"),
+    (3, b"", "path_not_found"),
+    (4, b"", "file_version_conflict"),
+    (5, b"", "permission_denied"),
+])
+def test_folder_delete_failures_are_reported_and_not_retried(ssh, returncode, stderr, code):
+    ssh.nodes[ROOT + "/build"] = {"mode": stat.S_IFDIR | 0o755}
+    _, connection = connected(ssh)
+    channel = ssh.next_channel = CommandChannel(returncode=returncode, stderr=stderr)
+    with error_code(code) as error:
+        connection.delete_path("build", root=ROOT)
+    assert len(channel.commands) == 1
+    assert stderr.decode().strip() in error.value.message
+
+
+def test_folder_delete_timeout_is_not_retried_and_requires_refresh(ssh, monkeypatch):
+    ssh.nodes[ROOT + "/build"] = {"mode": stat.S_IFDIR | 0o755}
+    _, connection = connected(ssh)
+    monkeypatch.setattr(remote, "FILE_COMMAND_TIMEOUT", 0.05)
+    channel = ssh.next_channel = Channel(running=True)
+    with error_code("remote_timeout") as error:
+        connection.delete_path("build", root=ROOT)
+    assert error.value.data["refresh_required"] is True
+    assert len(channel.commands) == 1 and channel.closed
+
+
+def test_rename_and_move_never_overwrite_and_move_symlinks_themselves(ssh):
+    ssh.nodes[ROOT + "/docs"] = {"mode": stat.S_IFDIR | 0o755}
+    ssh.nodes[ROOT + "/docs/guide.md"] = {"mode": stat.S_IFREG | 0o644, "data": b"guide"}
+    ssh.nodes[ROOT + "/other.txt"] = {"mode": stat.S_IFREG | 0o644, "data": b"other"}
+    ssh.nodes[ROOT + "/outside-link"] = {"mode": stat.S_IFLNK | 0o777, "link": "/outside"}
+    _, connection = connected(ssh)
+    assert connection.rename_path("file.txt", "notes.txt", root=ROOT) == {
+        "old_path": ROOT + "/file.txt", "path": ROOT + "/notes.txt",
+    }
+    with error_code("path_exists"):
+        connection.rename_path("notes.txt", "other.txt", root=ROOT)
+    for name in ("", ".", "..", "a/b", "nul\x00"):
+        with error_code("invalid_filename"):
+            connection.rename_path("notes.txt", name, root=ROOT)
+    assert ssh.nodes[ROOT + "/other.txt"]["data"] == b"other" and ROOT + "/notes.txt" in ssh.nodes
+    connection.rename_path("docs", "manual", root=ROOT)
+    assert ssh.nodes[ROOT + "/manual/guide.md"]["data"] == b"guide"
+
+    assert connection.move_path("notes.txt", "manual", root=ROOT) == {
+        "old_path": ROOT + "/notes.txt", "path": ROOT + "/manual/notes.txt",
+    }
+    connection.mkdir("manual/sub", root=ROOT)
+    for source, target, code in [
+        ("manual/notes.txt", "manual", "same_move_target"),
+        ("manual", "manual", "invalid_move_target"),
+        ("manual", "manual/sub", "invalid_move_target"),
+        ("other.txt", "manual/notes.txt", "not_a_directory"),
+        ("other.txt", "outside-link", "forbidden_path"),
+    ]:
+        with error_code(code):
+            connection.move_path(source, target, root=ROOT)
+    connection.create_file("manual/sub/other.txt", "theirs", root=ROOT)
+    with error_code("path_exists"):
+        connection.move_path("other.txt", "manual/sub", root=ROOT)
+    assert connection.read_file("manual/sub/other.txt", ROOT)["content"] == "theirs"
+    connection.move_path("outside-link", "manual", root=ROOT)
+    assert ssh.nodes[ROOT + "/manual/outside-link"]["link"] == "/outside"
+    assert ssh.nodes["/outside/secret"]["data"] == b"secret"
+
+
+def test_copy_is_made_remotely_and_published_without_overwrite(ssh):
+    _, connection = connected(ssh)
+
+    def cp(command):
+        source, staged = shlex.split(shlex.split(command)[3].splitlines()[-1])[-2:]
+        ssh.nodes[staged] = dict(ssh.nodes[source])
+
+    ssh.next_channel = CommandChannel(cp)
+    assert connection.copy_file("file.txt", root=ROOT) == {
+        "source_path": ROOT + "/file.txt", "path": ROOT + "/file 副本.txt",
+        "size": 8, "file_size_bytes": 8, "last_modified_ns": "",
+    }
+    assert ssh.nodes[ROOT + "/file 副本.txt"]["data"] == b"one\ntwo\n"
+    assert posix_script(ssh.next_channel).splitlines()[-1].startswith(f"cp -p -- {ROOT}/file.txt {ROOT}/.orbit-")
+    ssh.next_channel = CommandChannel(cp)
+    assert connection.copy_file("file.txt", root=ROOT)["path"] == ROOT + "/file 副本 2.txt"
+
+    def cp_and_race(command):
+        cp(command)
+        ssh.nodes[ROOT + "/file 副本 3.txt"] = {"mode": stat.S_IFREG | 0o600, "data": b"theirs"}
+
+    ssh.next_channel = CommandChannel(cp_and_race)
+    with error_code("path_exists"):
+        connection.copy_file("file.txt", root=ROOT)
+    assert ssh.nodes[ROOT + "/file 副本 3.txt"]["data"] == b"theirs"
+    ssh.next_channel = CommandChannel(returncode=1, stderr=b"cp: cannot open 'file.txt' for reading: Permission denied\n")
+    with error_code("permission_denied"):
+        connection.copy_file("file.txt", root=ROOT)
+    assert not any(".orbit-" in path for path in ssh.nodes)
+    with error_code("not_a_file"):
+        connection.copy_file(".", root=ROOT)
+
+
 def test_terminal_channels_share_transport_but_close_independently(ssh):
     from bot.platform.terminal import PtyWrapper
 
@@ -1023,3 +1197,38 @@ def test_windows_exec_uses_stdin_and_terminal_uses_powershell(ssh, monkeypatch):
     terminal.close()
     assert channel.size == {"width": 80, "height": 24} and channel.closed
     assert not ssh.clients[0].closed
+
+
+def test_windows_delete_copy_and_rename_use_native_checks(ssh, monkeypatch):
+    config, connection, operations = windows_connection(ssh, monkeypatch)
+    root = config["root"]
+    ssh.nodes[root + "/build"] = {"mode": stat.S_IFDIR | 0o755}
+    channel = ssh.next_channel = CommandChannel(returncode=1, stderr=b"ORBIT:readonly_confirmation_required\r\n")
+    with error_code("readonly_confirmation_required") as error:
+        connection.delete_path(r"C:\work\project\build", root=root)
+    assert error.value.status == 409 and error.value.data["deleted_type"] == "directory"
+    script = channel.sent.decode("utf-8")
+    assert channel.commands == [remote.windows.STDIN_COMMAND]
+    assert remote.windows.literal(r"C:\work\project\build") in script
+    assert "[IO.Directory]::Delete($target, $true)" in script and "-not $false)" in script
+    assert root + "/build" in ssh.nodes
+
+    channel = ssh.next_channel = CommandChannel(lambda _command: ssh.nodes.pop(root + "/build"))
+    assert connection.delete_path("build", root=root, confirm_readonly=True)["deleted_type"] == "directory"
+    assert "-not $true)" in channel.sent.decode("utf-8") and root + "/build" not in ssh.nodes
+    copy = root + "/file 副本.txt"
+    channel = ssh.next_channel = CommandChannel(lambda _command: ssh.nodes.update({copy: dict(ssh.nodes[root + "/file.txt"])}))
+    assert connection.copy_file("file.txt", root=root)["path"] == copy
+    script = channel.sent.decode("utf-8")
+    assert "[IO.File]::Copy(" in script and remote.windows.literal(r"C:\work\project\file 副本.txt") in script
+    channel = ssh.next_channel = CommandChannel(lambda _command: ssh.nodes.pop(copy))
+    assert connection.delete_path("file 副本.txt", root=root)["deleted_type"] == "file"
+    assert "[IO.File]::Delete($target)" in channel.sent.decode("utf-8") and copy not in ssh.nodes
+
+    with error_code("invalid_path"):
+        connection.rename_path("file.txt", "NUL.txt", root=root)
+    with error_code("invalid_filename"):
+        connection.rename_path("file.txt", r"sub\name.txt", root=root)
+    assert connection.rename_path("file.txt", "renamed.txt", root=root)["path"] == root + "/renamed.txt"
+    assert ssh.nodes[root + "/renamed.txt"]["data"] == b"original"
+    assert "check" in operations and ssh.clients[0].sftp.rename_calls == 1

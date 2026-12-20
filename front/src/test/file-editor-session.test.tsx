@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
+import { installBrowserSaveShortcutGuard } from "../app/browserSaveShortcut";
 import { FileEditorSurface } from "../components/FileEditorSurface";
 import { FileEditorDocument, getFileEditorDocument, pruneFileEditorDocuments } from "../utils/fileEditorSession";
 
@@ -205,6 +206,25 @@ test("only the active surface saves or handles navigation commands; standalone r
   rerender(<FileEditorSurface {...props} onSave={leftSave} />);
   fireEvent.keyDown(window, { key: "s", ctrlKey: true });
   expect(leftSave).toHaveBeenCalledTimes(2);
+});
+
+test("Ctrl/Cmd+S never reaches the browser's save-page action, even with a clean editor", () => {
+  releases.push(installBrowserSaveShortcutGuard());
+  const onSave = vi.fn();
+  const props = { path: "a.txt", value: "abc", onChange: vi.fn(), onClose: vi.fn(), onSave };
+  const { rerender } = render(<FileEditorSurface {...props} canSave={false} />);
+  expect(fireEvent.keyDown(window.document.body, { key: "s", ctrlKey: true })).toBe(false);
+  expect(fireEvent.keyDown(window.document.body, { key: "S", metaKey: true })).toBe(false);
+  expect(onSave).not.toHaveBeenCalled();
+  const isolated = window.document.createElement("div");
+  isolated.addEventListener("keydown", (event) => event.stopPropagation());
+  window.document.body.appendChild(isolated);
+  releases.push(() => isolated.remove());
+  expect(fireEvent.keyDown(isolated, { key: "s", ctrlKey: true })).toBe(false);
+  expect(fireEvent.keyDown(window.document.body, { key: "S", ctrlKey: true, shiftKey: true })).toBe(true);
+  rerender(<FileEditorSurface {...props} canSave />);
+  expect(fireEvent.keyDown(window.document.body, { key: "s", ctrlKey: true })).toBe(false);
+  expect(onSave).toHaveBeenCalledTimes(1);
 });
 
 test("real CodeMirror surfaces mirror synchronously without inactive autofocus or stale prop rewrites", async () => {

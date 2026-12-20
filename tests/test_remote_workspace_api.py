@@ -319,6 +319,102 @@ async def test_remote_upload_accepts_files_over_20mb(tmp_path, monkeypatch, payl
 
 
 @pytest.mark.asyncio
+async def test_remote_entry_mutations_use_ssh_with_the_local_path_contract(tmp_path, monkeypatch):
+    server, auth = _server(tmp_path, monkeypatch)
+    auth.capabilities.add(CAP_MUTATE_BROWSE_STATE)
+    connection = Mock()
+    connection.canonical_root.side_effect = lambda path: path
+    connection.list_directory.return_value = {"working_dir": CONFIG["root"], "entries": [], "is_virtual_root": False}
+    connection.rename_path.return_value = {"old_path": "/srv/project/src/a.txt", "path": "/srv/project/src/b.txt"}
+    connection.copy_file.return_value = {
+        "source_path": "/srv/project/src/c.txt", "path": "/srv/project/src/c 副本.txt",
+        "size": 3, "file_size_bytes": 3, "last_modified_ns": "",
+    }
+    connection.move_path.return_value = {"old_path": "/srv/project/src/b.txt", "path": "/srv/project/lib/b.txt"}
+    connection.delete_path.return_value = {"path": "/srv/project/src/old.txt", "deleted_type": "file"}
+    monkeypatch.setattr(remote_routes, "get_remote_workspace_service", lambda: Mock(get=Mock(return_value=connection)))
+    async with TestClient(TestServer(server._build_app())) as client:
+        assert (await client.post("/api/bots/main/cd", json={"path": "src"})).status == 200
+        # Relative paths resolve against the browse directory and come back relative, as local ones do.
+        response = await client.post("/api/bots/main/files/rename", json={"path": "a.txt", "new_name": " b.txt "})
+        assert (await response.json())["data"] == {"old_path": "a.txt", "path": "b.txt"}
+        connection.rename_path.assert_called_once_with("/srv/project/src/a.txt", "b.txt", root=CONFIG["root"])
+        response = await client.post("/api/bots/main/files/copy", json={"path": "c.txt"})
+        assert (await response.json())["data"] == {
+            "source_path": "c.txt", "path": "c 副本.txt", "file_size_bytes": 3, "last_modified_ns": "",
+        }
+        response = await client.post("/api/bots/main/files/delete", json={"path": "old.txt"})
+        assert (await response.json())["data"] == {"path": "old.txt", "deleted_type": "file", "working_dir": "/srv/project/src"}
+        connection.delete_path.assert_called_once_with("/srv/project/src/old.txt", root=CONFIG["root"], confirm_readonly=False)
+        # The desktop tree sends absolute paths, so its view never depends on the browse directory.
+        response = await client.post("/api/bots/main/files/move", json={
+            "path": "/srv/project/src/b.txt", "target_parent_path": "/srv/project/lib",
+        })
+        assert (await response.json())["data"] == {"old_path": "/srv/project/src/b.txt", "path": "/srv/project/lib/b.txt"}
+        connection.move_path.assert_called_once_with("/srv/project/src/b.txt", "/srv/project/lib", root=CONFIG["root"])
+
+        for suffix, code in [("delete", "invalid_delete_path"), ("rename", "invalid_rename_path"),
+                             ("move", "invalid_move_path"), ("copy", "invalid_copy_path")]:
+            response = await client.post(f"/api/bots/main/files/{suffix}", json={"path": " ", "new_name": "x"})
+            assert response.status == 400 and (await response.json())["error"]["code"] == code
+        response = await client.post("/api/bots/main/files/rename", json={"path": "a.txt", "new_name": "x/y"})
+        assert (await response.json())["error"]["code"] == "invalid_filename"
+
+        # Deleting the folder that holds the browse directory returns browsing to the root.
+        connection.delete_path.return_value = {"path": "/srv/project/src", "deleted_type": "directory"}
+        response = await client.post("/api/bots/main/files/delete", json={"path": "/srv/project/src"})
+        assert (await response.json())["data"]["working_dir"] == CONFIG["root"]
+        await client.get("/api/bots/main/ls")
+        connection.list_directory.assert_called_with(CONFIG["root"] + "/.", root=CONFIG["root"])
+
+        # POSIX names may end in spaces: "build " must never resolve to a sibling "build".
+        connection.delete_path.return_value = {"path": "/srv/project/build ", "deleted_type": "directory"}
+        response = await client.post("/api/bots/main/files/delete", json={"path": "/srv/project/build "})
+        assert response.status == 200
+        connection.delete_path.assert_called_with("/srv/project/build ", root=CONFIG["root"], confirm_readonly=False)
+        await client.post("/api/bots/main/files/move", json={"path": " a.txt", "target_parent_path": "dest "})
+        connection.move_path.assert_called_with("/srv/project/ a.txt", "/srv/project/dest ", root=CONFIG["root"])
+
+        auth.capabilities.remove(CAP_WRITE_FILES)
+        for suffix in ("delete", "rename", "move", "copy"):
+            response = await client.post(f"/api/bots/main/files/{suffix}", json={"path": "/srv/project/x", "new_name": "y"})
+            assert response.status == 403
+    assert connection.delete_path.call_count == 3 and connection.rename_path.call_count == 1
+    assert (Path(server.manager.main_profile.working_dir) / "private.txt").read_text(encoding="utf-8") == "local-only"
+
+
+def test_browse_directory_rebase_carries_only_exact_case_prefixes():
+    dirs = {("main", 1): "/C:/Work/A/sub", ("main", 2): "/C:/work/a/sub", ("main", 3): "/C:/Work/Ab", ("other", 1): "/C:/Work/A"}
+    remote_routes._rebase_browse_dirs(dirs, "main", "/C:/Work/A", "/C:/Work/B", "/C:/Work", "windows")
+    assert dirs == {("main", 1): "/C:/Work/B/sub", ("main", 2): "/C:/Work", ("main", 3): "/C:/Work/Ab", ("other", 1): "/C:/Work/A"}
+    remote_routes._rebase_browse_dirs(dirs, "main", "/C:/Work/B", None, "/C:/Work", "windows")
+    assert dirs[("main", 1)] == "/C:/Work"
+
+
+@pytest.mark.asyncio
+async def test_remote_windows_readonly_delete_asks_before_clearing_read_only(tmp_path, monkeypatch):
+    server, _auth = _server(tmp_path, monkeypatch)
+    config = {**CONFIG, "platform": "windows", "root": "/C:/Projects/demo"}
+    server.manager.main_profile.remote_workspace = config
+    connection = Mock()
+    connection.delete_path.side_effect = [
+        RemoteWorkspaceError(409, "readonly_confirmation_required", "read-only", {"deleted_type": "directory"}),
+        {"path": "/C:/Projects/demo/repo", "deleted_type": "directory"},
+    ]
+    monkeypatch.setattr(remote_routes, "get_remote_workspace_service", lambda: Mock(get=Mock(return_value=connection)))
+    async with TestClient(TestServer(server._build_app())) as client:
+        response = await client.post("/api/bots/main/files/delete", json={"path": r"C:\Projects\demo\repo"})
+        assert response.status == 409
+        error = (await response.json())["error"]
+        assert error["code"] == "readonly_confirmation_required"
+        assert error["message"] == "文件夹 “C:\\Projects\\demo\\repo” 或其中的内容为只读。确定取消只读并删除整个文件夹吗？"
+        response = await client.post("/api/bots/main/files/delete", json={"path": r"C:\Projects\demo\repo", "confirm_readonly": True})
+        assert response.status == 200
+    assert [item.kwargs["confirm_readonly"] for item in connection.delete_path.call_args_list] == [False, True]
+    assert connection.delete_path.call_args.args == ("/C:/Projects/demo/repo",)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("method,suffix,body,operation,args,kwargs", [
     ("GET", "git", None, "overview", (), {}),
     ("GET", "git/diff?path=a%20b.txt&staged=true", None, "diff", ("a b.txt",), {"staged": True}),

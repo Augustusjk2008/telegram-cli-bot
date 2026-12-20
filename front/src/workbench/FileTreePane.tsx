@@ -343,7 +343,8 @@ export function FileTreePane({
     : undefined;
   const canPreviewFiles = !structureOnly;
   const canMutateFiles = canPreviewFiles && canWriteFiles;
-  const canManageFiles = canMutateFiles && !remote;
+  // Compressing and choosing a working directory act on local folders only.
+  const canUseLocalFileActions = canMutateFiles && !remote;
   const canJumpToPath = canBrowseExternalPaths && !structureOnly;
   const { compactFolders, showGitDirectory } = viewOptions;
 
@@ -557,7 +558,7 @@ export function FileTreePane({
   }
 
   async function handleRenameFile() {
-    if (!canManageFiles) {
+    if (!canMutateFiles) {
       setRenameError("无文件写入权限");
       return;
     }
@@ -580,7 +581,7 @@ export function FileTreePane({
   }
 
   async function handleDelete(entry: FileTreeNode) {
-    if (!canManageFiles) {
+    if (!canMutateFiles) {
       setActionError("无文件写入权限");
       return;
     }
@@ -604,7 +605,7 @@ export function FileTreePane({
   }
 
   async function handleCopyFile(path: string) {
-    if (!canManageFiles) {
+    if (!canMutateFiles) {
       setActionError("无文件写入权限");
       return;
     }
@@ -618,7 +619,7 @@ export function FileTreePane({
   }
 
   async function handleCompressDirectory(entry: FileTreeNode) {
-    if (!canManageFiles || !entry.isDir || compressingPath) {
+    if (!canUseLocalFileActions || !entry.isDir || compressingPath) {
       return;
     }
     setCompressingPath(entry.path);
@@ -646,7 +647,7 @@ export function FileTreePane({
   }
 
   async function handleMoveFile(path: string, targetParentPath: string) {
-    if (!canManageFiles) {
+    if (!canMutateFiles) {
       setActionError("无文件写入权限");
       resetInternalDrag();
       return;
@@ -667,7 +668,7 @@ export function FileTreePane({
   }
 
   function handleEntryDragStart(event: DragEvent<HTMLButtonElement>, entry: FileTreeNode) {
-    if (!canManageFiles) {
+    if (!canMutateFiles) {
       event.preventDefault();
       return;
     }
@@ -678,7 +679,7 @@ export function FileTreePane({
   }
 
   function handleDirectoryDragOver(event: DragEvent<HTMLButtonElement>, entry: FileTreeNode) {
-    if (!canManageFiles || !entry.isDir || !hasInternalTreeEntryDrag(event)) {
+    if (!canMutateFiles || !entry.isDir || !hasInternalTreeEntryDrag(event)) {
       return;
     }
     updateTreeAutoScroll(event);
@@ -710,7 +711,7 @@ export function FileTreePane({
       return;
     }
     event.stopPropagation();
-    if (!canManageFiles || !entry.isDir) {
+    if (!canMutateFiles || !entry.isDir) {
       return;
     }
     const sourcePath = event.dataTransfer.getData(INTERNAL_FILE_DRAG_TYPE);
@@ -727,7 +728,7 @@ export function FileTreePane({
   }
 
   function handleRootDragOver(event: DragEvent<HTMLElement>) {
-    if (!canManageFiles || !hasInternalTreeEntryDrag(event)) {
+    if (!canMutateFiles || !hasInternalTreeEntryDrag(event)) {
       return false;
     }
     const sourcePath = internalDragSourcePath(event);
@@ -760,7 +761,7 @@ export function FileTreePane({
     }
     event.preventDefault();
     const sourcePath = internalDragSourcePath(event);
-    if (canManageFiles && canMoveTreeEntryToDirectory(sourcePath, "")) {
+    if (canMutateFiles && canMoveTreeEntryToDirectory(sourcePath, "")) {
       void handleMoveFile(sourcePath, "");
       return true;
     }
@@ -918,7 +919,7 @@ export function FileTreePane({
         {entry.isDir ? (
           <button
             type="button"
-            draggable={canManageFiles}
+            draggable={canMutateFiles}
             aria-label={`${expanded ? "收起" : "展开"} ${entry.path}`}
             aria-expanded={expanded}
             aria-current={selected ? "true" : undefined}
@@ -978,7 +979,7 @@ export function FileTreePane({
         ) : (
           <button
             type="button"
-            draggable={canManageFiles}
+            draggable={canMutateFiles}
             aria-label={`打开 ${entry.path}`}
             aria-current={selected ? "true" : undefined}
             title={absolutePath}
@@ -1421,7 +1422,7 @@ export function FileTreePane({
                 >
                   复制路径
                 </button>
-                {canManageFiles ? (
+                {canUseLocalFileActions ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -1433,7 +1434,7 @@ export function FileTreePane({
                     设为工作目录
                   </button>
                 ) : null}
-                {canManageFiles ? (
+                {canMutateFiles ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -1445,7 +1446,7 @@ export function FileTreePane({
                     改名
                   </button>
                 ) : null}
-                {canManageFiles ? (
+                {canUseLocalFileActions ? (
                   <button
                     type="button"
                     disabled={Boolean(compressingPath)}
@@ -1496,7 +1497,7 @@ export function FileTreePane({
                     Diff
                   </button>
                 ) : null}
-                {canManageFiles ? (
+                {canMutateFiles ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -1519,7 +1520,7 @@ export function FileTreePane({
                 >
                   复制路径
                 </button>
-                {canManageFiles ? (
+                {canMutateFiles ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -1544,7 +1545,7 @@ export function FileTreePane({
                 </button>
               </>
             )}
-            {canManageFiles ? (
+            {canMutateFiles ? (
               <button
                 type="button"
                 onClick={() => {
@@ -1592,7 +1593,7 @@ export function FileTreePane({
         />
       ) : null}
 
-      {canManageFiles && showRenameDialog ? (
+      {canMutateFiles && showRenameDialog ? (
         <FileNameDialog
           title="重命名文件或文件夹"
           label="名称"

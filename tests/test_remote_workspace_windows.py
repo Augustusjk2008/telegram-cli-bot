@@ -171,3 +171,36 @@ def test_windows_reparse_ancestors_cannot_escape_workspace(powershell, tmp_path)
         assert result.returncode == 1 and b"ORBIT:forbidden_path" in result.stderr
     finally:
         os.rmdir(link)  # Remove only the junction, never its target.
+
+
+def test_windows_delete_confirms_readonly_and_never_enters_junctions(powershell, tmp_path):
+    import stat
+
+    folder, outside = tmp_path / "folder", tmp_path / "outside"
+    (folder / "nested").mkdir(parents=True)
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    locked = folder / "nested" / "object"
+    locked.write_text("git object")
+    os.chmod(locked, stat.S_IREAD)
+    setup = powershell("New-Item -ItemType Junction -Path " + windows.literal(str(folder / "link")) + " -Target " + windows.literal(str(outside)))
+    assert setup.returncode == 0, setup.stderr
+    paths = [remote_path(tmp_path), remote_path(folder)]
+    result = powershell(windows.file_script(paths, action="delete"))
+    assert result.returncode == 1 and b"ORBIT:readonly_confirmation_required" in result.stderr
+    assert locked.exists() and (folder / "link").exists()
+    result = powershell(windows.file_script(paths, action="delete", confirm_readonly=True))
+    assert result.returncode == 0, result.stderr
+    assert not folder.exists() and (outside / "keep.txt").read_text() == "keep"
+
+
+def test_windows_copy_never_overwrites(powershell, tmp_path):
+    source, target = tmp_path / "a.txt", tmp_path / "a 副本.txt"
+    source.write_bytes(b"data")
+    paths = [remote_path(tmp_path), remote_path(source)]
+    result = powershell(windows.file_script(paths, action="copy", destination=remote_path(target)))
+    assert result.returncode == 0, result.stderr
+    source.write_bytes(b"changed")
+    result = powershell(windows.file_script(paths, action="copy", destination=remote_path(target)))
+    assert result.returncode == 1 and b"ORBIT:path_exists" in result.stderr
+    assert target.read_bytes() == b"data"

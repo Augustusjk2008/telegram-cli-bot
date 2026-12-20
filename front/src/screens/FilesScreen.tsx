@@ -332,7 +332,8 @@ export function FilesScreen({
   const editorDocumentScopeRef = useRef<EditorDocumentScopeBinding | null>(null);
   const canPreviewFiles = !structureOnly;
   const canMutateFiles = canPreviewFiles && canWriteFiles;
-  const canManageFiles = canMutateFiles && !remoteWorkspace;
+  // Folder compression acts on local folders only.
+  const canCompressFiles = canMutateFiles && !remoteWorkspace;
   const languageService = useLanguageServerStatus(client, botAlias, remoteWorkspace ? "" : editorPath);
   const canNavigateImplementation = languageService.status?.implementationSupported === true;
 
@@ -633,7 +634,10 @@ export function FilesScreen({
     setError("");
     setStatusText("");
     try {
-      if (!await deletePathWithReadonlyConfirmation((options) => client.deletePath(botAlias, file.name, options))) {
+      // A remote name resolves against the host's shared browse directory, which another
+      // page may have changed since this listing loaded, so name the listed folder.
+      const target = remoteWorkspace ? joinRemotePath(currentPath, file.name, remoteWorkspace.platform) : file.name;
+      if (!await deletePathWithReadonlyConfirmation((options) => client.deletePath(botAlias, target, options))) {
         return;
       }
       await loadListing();
@@ -644,7 +648,7 @@ export function FilesScreen({
   };
 
   const handleCompressEntry = async (file: FileEntry) => {
-    if (!canManageFiles || !file.isDir || isVirtualRoot || compressingName) {
+    if (!canCompressFiles || !file.isDir || isVirtualRoot || compressingName) {
       return;
     }
     const requestSeq = listingRequestSeqRef.current;
@@ -1118,7 +1122,11 @@ export function FilesScreen({
           return;
         }
       }
-      const result = await client.renamePath(botAlias, oldPath, newName);
+      const renamed = await client.renamePath(
+        botAlias, remoteWorkspace ? joinRemotePath(currentPath, oldPath, remoteWorkspace.platform) : oldPath, newName,
+      );
+      // Remote requests name the listed folder (see handleDeleteEntry); keep the listing's relative names.
+      const result = remoteWorkspace ? { oldPath, path: newName } : renamed;
       if (binding) {
         binding.scope.history.delete(result.oldPath);
         binding.scope.active.delete(result.oldPath);
@@ -1325,12 +1333,12 @@ export function FilesScreen({
               onDirClick={(name) => void handleDirClick(name)}
               onFileClick={handleFileClick}
               onEdit={canMutateFiles ? (file) => void handleOpenEditor(file.name) : undefined}
-              onRename={canManageFiles ? (file) => void handleOpenRenameDialog(file.name, file.isDir) : undefined}
-              onCompress={canManageFiles && !isVirtualRoot ? (file) => void handleCompressEntry(file) : undefined}
+              onRename={canMutateFiles ? (file) => void handleOpenRenameDialog(file.name, file.isDir) : undefined}
+              onCompress={canCompressFiles && !isVirtualRoot ? (file) => void handleCompressEntry(file) : undefined}
               compressing={Boolean(compressingName)}
               onDownload={canPreviewFiles ? (file) => void handleDownloadEntry(file) : undefined}
-              onDelete={canManageFiles ? (file) => void handleDeleteEntry(file) : undefined}
-              allowDelete={canManageFiles && !isVirtualRoot}
+              onDelete={canMutateFiles ? (file) => void handleDeleteEntry(file) : undefined}
+              allowDelete={canMutateFiles && !isVirtualRoot}
             />
           )}
         </section>

@@ -1,6 +1,7 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import { App } from './app/App.tsx';
+import { installBrowserSaveShortcutGuard } from './app/browserSaveShortcut';
 import './index.css';
 import './theme/illustrations.css';
 import { applyResolvedAppearance } from './theme/appearanceRuntime';
@@ -19,6 +20,8 @@ window.addEventListener('vite:preloadError', (event) => {
   event.preventDefault();
   window.location.reload();
 });
+
+installBrowserSaveShortcutGuard();
 
 readStoredUiTheme();
 applyResolvedAppearance(resolveAppearance(BUILTIN_THEME));

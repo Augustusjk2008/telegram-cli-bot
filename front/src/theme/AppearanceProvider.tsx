@@ -232,10 +232,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   return <AppearanceContext.Provider value={value}>
     {children}
     {value.managerOpen && <dialog ref={dialogRef} className="theme-manager-overlay" aria-label="主题管理" onCancel={(event) => { event.preventDefault(); requestThemeManagerLeave(value.closeManager); }}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") event.preventDefault();
-      }}>
+      onKeyDown={(event) => event.stopPropagation()}>
       <Suspense fallback={<p className="p-6">正在加载主题管理…</p>}><ThemeManagerScreen onClose={value.closeManager} /></Suspense>
     </dialog>}
   </AppearanceContext.Provider>;

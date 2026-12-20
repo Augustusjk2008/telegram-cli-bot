@@ -31,6 +31,7 @@ import {
   getFilePreviewStatusText,
 } from "../utils/filePreview";
 import { getErrorMessage } from "../utils/errorMessage";
+import { isAbsolutePathInput } from "../utils/pathInput";
 import { WORKSPACE_DELETED_EVENT, isWorkspaceDeletedEvent } from "../utils/workspaceEvents";
 import { inferFileEditorLanguageId, inferLanguageServerProviderId } from "../utils/fileEditorLanguage";
 import { ChatPane } from "./ChatPane";
@@ -899,8 +900,26 @@ export function DesktopWorkbench({
     }
   }
 
+  // The text preview cannot read video, PDF, Office files or archives, so a chat link to a file type a
+  // plugin claims opens that plugin, as the file tree and the portrait preview do. HTML keeps its page
+  // preview. Plugins only read the local workspace, which a relative link names.
+  async function previewChatLink(path: string) {
+    const scopeIdentity = previewScopeIdentityRef.current;
+    if (!remoteWorkspace && !isAbsolutePathInput(path) && !isHtmlPreviewPath(path)) {
+      const target = await client.resolveFileOpenTarget(botAlias, path).catch(() => null);
+      if (previewScopeIdentityRef.current !== scopeIdentity) return;
+      if (target?.kind === "plugin_view") {
+        await tabs.openPluginView(target);
+        return;
+      }
+    }
+    await loadPreview(path, "preview");
+  }
+
   const handleRequestPreview = (path: string) => {
-    void loadPreview(path, "preview");
+    if (!canPreviewFiles) return;
+    showEditor();
+    void previewChatLink(path);
   };
   // Opens the file like the file tree does, but leaves the tree's expansion and selection alone:
   // a chat attachment is not a navigation inside the workspace.

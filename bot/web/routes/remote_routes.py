@@ -5,6 +5,7 @@ import asyncio
 import json
 import mimetypes
 import posixpath
+import re
 from contextlib import suppress
 from typing import Any
 from urllib.parse import quote
@@ -12,7 +13,9 @@ from urllib.parse import quote
 from aiohttp import web
 
 from bot.platform.terminal import PtyWrapper
-from bot.remote_workspace.transport import RemoteWorkspaceError, get_remote_workspace_service, join_remote_path
+from bot.remote_workspace.transport import (
+    RemoteWorkspaceError, get_remote_workspace_service, join_remote_path, same_or_below,
+)
 from bot.remote_workspace.tools import resolve_remote_directory
 from bot.web.api_common import WebApiError, _require_capability, get_profile_or_raise
 from bot.web.auth_store import (
@@ -34,6 +37,90 @@ def _response(data: dict[str, Any]) -> web.Response:
 def _relative_target(path: Any, current: str, platform: str = "posix") -> str:
     text = str(path or "").strip()
     return join_remote_path(current, text, platform)
+
+
+def _is_absolute_request(path: str, platform: str = "posix") -> bool:
+    text = path
+    if platform == "windows":
+        text = text.replace("\\", "/")
+        return text.startswith("/") or bool(re.match(r"[A-Za-z]:/", text))
+    return text.startswith("/")
+
+
+def _entry_name(value: Any, platform: str = "posix") -> str:
+    name = str(value or "").strip()
+    if not name or name in {".", ".."} or "/" in name or "\x00" in name or (platform == "windows" and "\\" in name):
+        raise WebApiError(400, "invalid_filename", "请输入有效的文件或文件夹名称")
+    return name
+
+
+def _rebase_browse_dirs(browse_dirs: dict, alias: str, old: str, new: str | None, root: str, platform: str) -> None:
+    """Keep browse directories valid after their folder, or a parent folder, moved or was deleted."""
+    for key, directory in list(browse_dirs.items()):
+        if key[0] != alias or not same_or_below(directory, old, platform):
+            continue
+        # Only an exact-case prefix can be carried over; any other match returns to the root.
+        browse_dirs[key] = new + directory[len(old):] if new is not None and same_or_below(directory, old) else root
+
+
+_ENTRY_PATH_ERRORS = {
+    "files/delete": ("invalid_delete_path", "缺少待删除路径"),
+    "files/rename": ("invalid_rename_path", "缺少待重命名路径"),
+    "files/move": ("invalid_move_path", "缺少待移动路径"),
+    "files/copy": ("invalid_copy_path", "缺少待复制路径"),
+}
+
+
+async def _manage_entry(connection, suffix: str, body: dict, *, alias: str, key: tuple, root: str,
+                        current: str, platform: str, browse_dirs: dict) -> dict[str, Any]:
+    """Delete, rename, move or copy one entry; paths follow the local file API contract.
+
+    Relative paths resolve against the browse directory like local requests. A client
+    whose view differs from it (the desktop tree) sends absolute remote paths and gets
+    absolute result paths back.
+    """
+    requested = body.get("path")
+    if not isinstance(requested, str) or not requested.strip():
+        raise WebApiError(400, *_ENTRY_PATH_ERRORS[suffix])
+    # Never trim: POSIX names may end in spaces, and "build " must not resolve to "build".
+    source = join_remote_path(current, requested, platform)
+
+    def shown(path: str) -> str:
+        return path if _is_absolute_request(requested, platform) else posixpath.relpath(path, current)
+
+    if suffix == "files/delete":
+        try:
+            data = await asyncio.to_thread(
+                connection.delete_path, source, root=root, confirm_readonly=body.get("confirm_readonly") is True,
+            )
+        except RemoteWorkspaceError as exc:
+            if exc.code != "readonly_confirmation_required":
+                raise
+            message = (
+                f"文件夹 “{requested}” 或其中的内容为只读。确定取消只读并删除整个文件夹吗？"
+                if exc.data.get("deleted_type") == "directory"
+                else f"文件 “{requested}” 为只读文件。确定取消只读并删除吗？"
+            )
+            raise WebApiError(409, exc.code, message) from exc
+        _rebase_browse_dirs(browse_dirs, alias, data["path"], None, root, platform)
+        return {"path": requested, "deleted_type": data["deleted_type"], "working_dir": browse_dirs.get(key, root)}
+    if suffix == "files/copy":
+        data = await asyncio.to_thread(connection.copy_file, source, root=root)
+        return {
+            "source_path": requested, "path": shown(data["path"]),
+            "file_size_bytes": data["file_size_bytes"], "last_modified_ns": data["last_modified_ns"],
+        }
+    if suffix == "files/rename":
+        data = await asyncio.to_thread(connection.rename_path, source, _entry_name(body.get("new_name"), platform), root=root)
+    else:
+        target_parent = body.get("target_parent_path") or ""
+        if not isinstance(target_parent, str):
+            raise WebApiError(400, "invalid_move_target", "目标文件夹无效")
+        data = await asyncio.to_thread(
+            connection.move_path, source, join_remote_path(current, target_parent, platform), root=root,
+        )
+    _rebase_browse_dirs(browse_dirs, alias, data["old_path"], data["path"], root, platform)
+    return {"old_path": requested, "path": shown(data["path"])}
 
 
 async def prepare_create(server, auth, value: Any) -> dict[str, Any]:
@@ -122,6 +209,10 @@ async def _workspace_request(server, request, profile, suffix, browse_dirs):
         ("POST", "files/create"): CAP_WRITE_FILES,
         ("POST", "files/mkdir"): CAP_WRITE_FILES,
         ("POST", "files/upload"): CAP_WRITE_FILES,
+        ("POST", "files/rename"): CAP_WRITE_FILES,
+        ("POST", "files/move"): CAP_WRITE_FILES,
+        ("POST", "files/copy"): CAP_WRITE_FILES,
+        ("POST", "files/delete"): CAP_WRITE_FILES,
         ("POST", "exec"): CAP_TERMINAL_EXEC,
     }
     capability = operations.get((request.method, suffix))
@@ -232,10 +323,13 @@ async def _workspace_request(server, request, profile, suffix, browse_dirs):
             expected_mtime_ns=body.get("expected_mtime_ns"),
             encoding=body.get("encoding") or "utf-8",
         ))
+    if suffix in _ENTRY_PATH_ERRORS:
+        return _response(await _manage_entry(
+            connection, suffix, body, alias=profile.alias, key=key, root=root, current=current,
+            platform=platform, browse_dirs=browse_dirs,
+        ))
     if suffix in {"files/create", "files/mkdir"}:
-        name = str(body.get("filename" if suffix == "files/create" else "name") or "").strip()
-        if not name or name in {".", ".."} or "/" in name or "\x00" in name or (platform == "windows" and "\\" in name):
-            raise WebApiError(400, "invalid_filename", "请输入有效的文件或文件夹名称")
+        name = _entry_name(body.get("filename" if suffix == "files/create" else "name"), platform)
         parent = _relative_target(body.get("parent_path"), current, platform)
         path = join_remote_path(parent, name, platform)
         if suffix == "files/mkdir":
