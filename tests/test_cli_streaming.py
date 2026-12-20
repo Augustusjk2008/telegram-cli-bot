@@ -1539,6 +1539,7 @@ def test_cluster_child_params_add_no_cluster_server_and_block_delegation(monkeyp
 
 def test_deepseek_model_schema_keeps_own_options_and_saved_custom_model(usage_manager, monkeypatch):
     monkeypatch.setattr(api_service, "CLI_MODEL_OPTIONS", ["gpt-host-model"])
+    monkeypatch.setattr(api_service, "_deepseek_catalog_invocation", lambda *_: (None, ""))
     usage_manager.main_profile.cli_type = "deepseek"
     usage_manager.main_profile.cli_params.set_param("deepseek", "model", "my-deepseek-model")
     payload = get_cli_params_payload(usage_manager, "main")

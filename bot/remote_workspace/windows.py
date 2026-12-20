@@ -90,26 +90,34 @@ function Assert-OrbitPath([string]$path, [bool]$missing) {
 """
 
 
-# Reparse points inside a deleted folder are removed as links: the read-only
-# scan does not enter them and .NET Framework's recursive Directory.Delete never
-# recurses through them (PowerShell 5.1 Remove-Item -Recurse can follow them).
+# Remove directory links explicitly to avoid .NET Framework's recursive
+# deletion treating junctions as volume mount points.
 _DELETE = """$target = {target}
 $attributes = [IO.File]::GetAttributes($target)
 $readonly = New-Object 'System.Collections.Generic.List[string]'
+$directoryLinks = New-Object 'System.Collections.Generic.List[string]'
 $pending = New-Object 'System.Collections.Generic.Stack[string]'
 $pending.Push($target)
 while ($pending.Count -gt 0) {{
     $current = $pending.Pop()
     $currentAttributes = [IO.File]::GetAttributes($current)
     if (($currentAttributes -band [IO.FileAttributes]::ReadOnly) -ne 0) {{ $readonly.Add($current) }}
-    if ((($currentAttributes -band [IO.FileAttributes]::Directory) -ne 0) -and (($currentAttributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)) {{
-        foreach ($child in [IO.Directory]::GetFileSystemEntries($current)) {{ $pending.Push($child) }}
+    if (($currentAttributes -band [IO.FileAttributes]::Directory) -ne 0) {{
+        if (($currentAttributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {{
+            $directoryLinks.Add($current)
+        }} else {{
+            foreach ($child in [IO.Directory]::GetFileSystemEntries($current)) {{ $pending.Push($child) }}
+        }}
     }}
 }}
 if (($readonly.Count -gt 0) -and -not ${confirm}) {{ throw 'readonly_confirmation_required' }}
 foreach ($item in $readonly) {{
     $writable = [int]([IO.File]::GetAttributes($item)) -band (-bnot [int]([IO.FileAttributes]::ReadOnly))
     [IO.File]::SetAttributes($item, [IO.FileAttributes]$writable)
+}}
+foreach ($link in $directoryLinks) {{
+    Assert-OrbitPath ([IO.Path]::GetDirectoryName($link)) $false
+    [IO.Directory]::Delete($link, $false)
 }}
 if (($attributes -band [IO.FileAttributes]::Directory) -ne 0) {{
     [IO.Directory]::Delete($target, $true)
