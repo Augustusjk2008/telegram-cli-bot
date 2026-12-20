@@ -906,9 +906,13 @@ def _build_claude_args(
     if task_mode == "plan":
         cmd.extend(["--permission-mode", "bypassPermissions" if params.get("yolo") else "default"])
     
-    # 从 stdin 读取提示
+    # 从 stdin 读取提示。Variadic options such as --mcp-config, --add-dir and
+    # --allowedTools take every following non-option value, so end option
+    # parsing first; otherwise a trailing one reads "-" as another value.
+    if "--" not in cmd[len(cli_invocation):]:
+        cmd.append("--")
     cmd.append("-")
-    
+
     return cmd, True
 
 

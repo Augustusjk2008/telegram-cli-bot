@@ -175,6 +175,24 @@ class TestBuildCliCommand:
         assert resumed[resume_index + 1:] == ["saved-thread", "-"]
         assert use_stdin
 
+    def test_claude_stdin_marker_follows_trailing_variadic_option(self):
+        # Remote workspaces append `--mcp-config <json>`; Claude's variadic option
+        # would otherwise read the stdin marker as a config file named "-".
+        params_config = CliParamsConfig()
+        mcp_json = json.dumps({"mcpServers": {"tcb-remote": {"command": "python"}}})
+        params_config.claude["extra_args"] = ["--mcp-config", mcp_json]
+
+        cmd, use_stdin = build_cli_command(
+            cli_type="claude",
+            resolved_cli="claude",
+            user_text="hello",
+            env={},
+            params_config=params_config,
+        )
+
+        assert cmd[-4:] == ["--mcp-config", mcp_json, "--", "-"]
+        assert use_stdin
+
     def test_claude_plan_mode_overrides_native_plan_permission_mode(self):
         params_config = CliParamsConfig()
         params_config.claude["extra_args"] = [
