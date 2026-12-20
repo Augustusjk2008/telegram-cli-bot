@@ -36,6 +36,8 @@ placed as one block. Edge labels are placed beside their own line, clear of othe
 
 Without Graphviz, the plugin falls back to a simple layered layout when
 `allowSimpleLayoutFallback` is on. It reports that it was used and ignores subgraph directions.
+A link whose straight line would cross another node or an unrelated subgraph is drawn as a
+right-angle detour around them.
 
 ## Markdown
 

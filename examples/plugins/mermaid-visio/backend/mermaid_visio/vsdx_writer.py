@@ -14,7 +14,10 @@ from .shape_geometry import fmt as _num
 from .shape_geometry import geometry_xml, outline
 from .structure import child_groups, ungrouped_nodes
 
-CORE_NS = "http://schemas.microsoft.com/office/visio/2011/1/core"
+# The namespace Visio 2013+ reads and writes. The published full schema ([MS-VSDX] and the
+# "Schema map" page) still names http://schemas.microsoft.com/office/visio/2011/1/core, a
+# pre-release namespace that Visio reports as a corrupt file.
+CORE_NS = "http://schemas.microsoft.com/office/visio/2012/main"
 REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 OFFICE_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 DEFAULT_FONT = "Microsoft YaHei"

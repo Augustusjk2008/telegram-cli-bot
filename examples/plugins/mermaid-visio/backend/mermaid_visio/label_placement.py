@@ -51,7 +51,7 @@ def place_label(route: list[Point], size: tuple[float, float], routes: list[list
             candidates = [(mid_x, mid_y + offset), (mid_x, mid_y - offset)]
         for candidate in candidates:
             box = label_box(candidate, size)
-            if not any(_overlaps(box, other) for other in occupied) and not any(_crosses(box, a, b) for a, b in lines):
+            if not any(_overlaps(box, other) for other in occupied) and not any(segment_crosses_box(box, a, b) for a, b in lines):
                 return candidate
     (x0, y0), (x1, y1) = segments[0]
     return (x0 + x1) / 2, (y0 + y1) / 2
@@ -70,7 +70,7 @@ def _overlaps(a: Box, b: Box) -> bool:
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
-def _crosses(box: Box, a: Point, b: Point) -> bool:
+def segment_crosses_box(box: Box, a: Point, b: Point) -> bool:
     """Liang-Barsky test: does segment a-b pass through `box`?"""
     min_x, min_y, max_x, max_y = box
     (x0, y0), (x1, y1) = a, b

@@ -11,7 +11,8 @@ from xml.etree import ElementTree as ET
 
 REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 CONTENT_TYPES_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
-VISIO_NS = "http://schemas.microsoft.com/office/visio/2011/1/core"
+# Visio opens only this namespace; the published schema's 2011/1/core is reported as corrupt.
+VISIO_NS = "http://schemas.microsoft.com/office/visio/2012/main"
 
 NS = {
     "rel": REL_NS,
@@ -33,6 +34,12 @@ REQUIRED_CONTENT_TYPE_OVERRIDES = {
     "/visio/document.xml",
     "/visio/pages/pages.xml",
     "/visio/pages/page1.xml",
+}
+
+VISIO_ROOTS = {
+    "visio/document.xml": f"{{{VISIO_NS}}}VisioDocument",
+    "visio/pages/pages.xml": f"{{{VISIO_NS}}}Pages",
+    "visio/pages/page1.xml": f"{{{VISIO_NS}}}PageContents",
 }
 
 
@@ -64,6 +71,8 @@ def assert_vsdx_package(vsdx: bytes | str | Path | BinaryIO, *, min_shapes: int 
         parts = {name: archive.read(name) for name in names if not name.endswith("/")}
 
     xml_roots = _parse_xml_parts(parts)
+    for name, tag in VISIO_ROOTS.items():
+        assert xml_roots[name].tag == tag, f"{name} root must be {tag}, found {xml_roots[name].tag}"
     _assert_content_type_overrides(xml_roots["[Content_Types].xml"])
     _assert_relationship_targets(xml_roots, set(parts))
     _assert_pages_xml(xml_roots["visio/pages/pages.xml"])

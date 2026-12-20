@@ -11,13 +11,19 @@ import pytest
 from mermaid_visio.dot_layout import LayoutMismatch, _direction_blocks, parse_json_layout, run_graphviz_layout
 from mermaid_visio.flowchart_parser import parse_flowchart
 from mermaid_visio.graphviz_runtime import vendor_dot_path
-from mermaid_visio.label_placement import label_box, label_size, place_label
+from mermaid_visio.label_placement import label_box, label_size, place_label, segment_crosses_box
 from mermaid_visio.models import PluginConfig
 from mermaid_visio.normalizer import normalize_ir
+from mermaid_visio.simple_layout import simple_layout
 from mermaid_visio.source_extractor import extract_diagrams
 from mermaid_visio.vsdx_writer import edge_label_positions
 
 SAMPLES_ROOT = Path(__file__).resolve().parents[3] / "mermaid-visio-samples"
+ORACLE_CASES = Path(__file__).resolve().parent / "mermaid_oracle" / "cases"
+FALLBACK_SOURCES = sorted(
+    [path for path in SAMPLES_ROOT.iterdir() if path.suffix in {".md", ".mmd", ".mermaid"} and path.name != "README.md"]
+    + [path for path in ORACLE_CASES.glob("*.mmd") if not path.name.startswith("error_")]
+)
 APPROVAL = "\n".join(
     [
         "flowchart TD",
@@ -124,6 +130,28 @@ def test_labels_on_close_parallel_lines_are_placed_on_the_outer_sides() -> None:
     assert centers["需要"][0] < 1.0 < 1.17 < centers["驳回"][0]
     for box in occupied:
         assert not (box[0] < 1.0 < box[2] or box[0] < 1.17 < box[2]), "a label must not cover any line"
+
+
+@pytest.mark.parametrize("path", FALLBACK_SOURCES, ids=lambda path: path.name)
+def test_simple_layout_keeps_links_and_labels_off_other_nodes(path: Path) -> None:
+    for source in extract_diagrams(path.name, path.read_text(encoding="utf-8")):
+        ir = normalize_ir(parse_flowchart(source.code), PluginConfig())
+        layout = simple_layout(ir)
+        boxes = {
+            node_id: label_box((node.x, node.y), (node.width - 0.02, node.height - 0.02))
+            for node_id, node in layout.nodes.items()
+        }
+        for edge in ir.edges:
+            route = layout.edges[edge.id].points
+            for node_id, box in boxes.items():
+                if edge.kind != "invisible" and node_id not in (edge.source, edge.target):
+                    crossed = any(segment_crosses_box(box, a, b) for a, b in zip(route, route[1:]))
+                    assert not crossed, f"{source.title}: {edge.id} runs through {node_id}"
+        for edge_id, (center, size) in edge_label_positions(ir, layout).items():
+            x0, y0, x1, y1 = label_box(center, size)
+            for node_id, (bx0, by0, bx1, by1) in boxes.items():
+                covered = x0 < bx1 and bx0 < x1 and y0 < by1 and by0 < y1
+                assert not covered, f"{source.title}: label of {edge_id} covers {node_id}"
 
 
 def _available_dot() -> str | None:
