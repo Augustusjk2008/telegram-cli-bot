@@ -34,6 +34,7 @@ def register(app: web.Application, server) -> None:
         app.router.add_post(base + "/conversations", server.post_conversation_view)
         app.router.add_delete(base + "/conversations", server.delete_conversations_view)
         app.router.add_post(base + "/conversations/{conversation_id}/select", server.post_conversation_select_view)
+        app.router.add_get(base + "/conversations/{conversation_id}/export", server.get_conversation_export_view)
         app.router.add_post(base + "/conversations/{conversation_id}/archive", server.post_conversation_archive_view)
         app.router.add_delete(base + "/conversations/{conversation_id}", server.delete_conversation_view)
         app.router.add_post(base + "/plans/execute", server.post_plan_execute_view)

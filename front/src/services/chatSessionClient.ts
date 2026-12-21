@@ -7,7 +7,7 @@ const chatMethods = new Set<keyof WebBotClient>([
   "enqueueChatMessage", "cancelQueuedChatMessage", "retryQueuedChatMessage",
   "listMessages", "listMessageDelta", "getMessageTrace", "getMessageTraceEvent",
   "retryAnswerTranslation", "skipInputTranslation", "retryInputTranslation", "executePlan", "listFavoriteAnswers", "favoriteAnswer",
-  "deleteFavoriteAnswer", "listConversations", "createConversation", "selectConversation",
+  "deleteFavoriteAnswer", "listConversations", "createConversation", "selectConversation", "exportConversation",
   "deleteConversation", "archiveConversation", "deleteAllConversations",
 ]);
 

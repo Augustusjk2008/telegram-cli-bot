@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ClipboardList, Columns2, History, LoaderCircle, Maximize2, Minimize2, Network, RotateCcw, Search, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronDown, ClipboardList, Columns2, FileDown, History, LoaderCircle, Maximize2, Minimize2, Network, RotateCcw, Search, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { ChatComposerModelOption } from "./ChatComposer";
 import { ChatSessionSelector, chatSessionTitle, type ChatSessionSelectorProps } from "./ChatSessionSelector";
 import { cliTypeLabel } from "../utils/cliType";
@@ -28,6 +28,10 @@ type Props = {
   inSessionSearchOpen?: boolean;
   onToggleInSessionSearch?: () => void;
   onOpenHistoryPanel: () => void;
+  /** Downloads the whole conversation (questions and final answers) as a Markdown file. */
+  onDownloadConversation?: () => void;
+  downloadConversationDisabled?: boolean;
+  conversationDownloading?: boolean;
   chatZoomPercent?: number;
   onChatZoomChange?: (percent: number) => void;
   onResetChatZoom?: () => void;
@@ -153,6 +157,9 @@ export function ChatActionBar({
   inSessionSearchOpen = false,
   onToggleInSessionSearch,
   onOpenHistoryPanel,
+  onDownloadConversation,
+  downloadConversationDisabled = false,
+  conversationDownloading = false,
   chatZoomPercent = 100,
   onChatZoomChange,
   onResetChatZoom,
@@ -194,6 +201,11 @@ export function ChatActionBar({
       {clusterSaving ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Network className="h-4 w-4" />}
     </button>
   ) : null;
+  const downloadLabel = conversationDownloading ? "正在准备对话文件" : "下载对话";
+  const downloadTitle = conversationDownloading ? "正在准备对话文件…" : "下载对话（提问与最终回答，Markdown）";
+  const downloadIcon = conversationDownloading
+    ? <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
+    : <FileDown aria-hidden="true" className="h-4 w-4" />;
   function closeOptions() {
     setMobileOptionsOpen(false);
     optionsTriggerRef.current?.focus();
@@ -358,6 +370,21 @@ export function ChatActionBar({
                 </div>
               </div>
             ) : null}
+            {onDownloadConversation ? (
+              <button
+                type="button"
+                title={downloadTitle}
+                onClick={() => {
+                  closeOptions();
+                  onDownloadConversation();
+                }}
+                disabled={downloadConversationDisabled || conversationDownloading}
+                className="mb-2 flex h-8 w-full items-center gap-2 rounded-md border border-[var(--border)] px-2 text-xs text-[var(--text)] hover:bg-[var(--workbench-hover-bg)] disabled:opacity-60"
+              >
+                {downloadIcon}
+                {downloadLabel}
+              </button>
+            ) : null}
             {clusterButton}
           </div>
         ) : null}
@@ -409,6 +436,18 @@ export function ChatActionBar({
           >
             <History className="h-4 w-4" />
           </button>
+          {onDownloadConversation ? (
+            <button
+              type="button"
+              aria-label={downloadLabel}
+              title={downloadTitle}
+              onClick={onDownloadConversation}
+              disabled={downloadConversationDisabled || conversationDownloading}
+              className={iconButtonClassName}
+            >
+              {downloadIcon}
+            </button>
+          ) : null}
           {onChatZoomChange && onResetChatZoom ? <ChatZoomControl percent={chatZoomPercent} onChange={onChatZoomChange} onReset={onResetChatZoom} /> : null}
           {embedded && onToggleFocus ? (
             <button

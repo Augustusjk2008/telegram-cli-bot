@@ -3986,6 +3986,30 @@ def get_history_delta(
 
 
 @with_chat_target
+def export_conversation(
+    manager: MultiBotManager,
+    alias: str,
+    user_id: int,
+    conversation_id: str,
+    agent_id: str = "main",
+    execution_mode: str = "",
+    *,
+    target: ChatTarget | None = None,
+) -> dict[str, Any]:
+    """The whole stored conversation for a download: messages only, no traces and no history window."""
+    profile, _agent, session = target or get_chat_session_for_alias(manager, alias, user_id, agent_id)
+    resolved_execution_mode = _resolve_requested_execution_mode(execution_mode, profile)
+    normalized_id = str(conversation_id or "").strip()
+    # A named chat's child view only ever shows the child conversation it is pinned to.
+    if isinstance(target, ClusterChildView) and normalized_id != str(session.active_conversation_id or "").strip():
+        _raise(404, "conversation_not_found", "未找到会话")
+    data = _history_service_for_execution_mode(session, resolved_execution_mode).export_conversation(session, normalized_id)
+    if data is None:
+        _raise(404, "conversation_not_found", "未找到会话")
+    return data
+
+
+@with_chat_target
 def get_history_trace(
     manager: MultiBotManager,
     alias: str,

@@ -90,6 +90,18 @@ describe("named Web chat client", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("exports a named chat's conversation on that chat's route", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(ok({
+      conversation: { id: "conv/1", title: "Review" },
+      items: [{ id: "u1", role: "user", content: "Question", created_at: "2026-12-20T00:00:00Z", state: "done" }],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const exported = await new RealWebBotClient().forChatSession("bot", "review").exportConversation!("bot", "conv/1");
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/bots/bot/sessions/review/conversations/conv%2F1/export");
+    expect(exported.conversation.title).toBe("Review");
+    expect(exported.items.map((item) => [item.role, item.text])).toEqual([["user", "Question"]]);
+  });
+
   it("preserves the API status and error code when chat admission fails before streaming", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({
       ok: false, error: { code: "session_busy", message: "正在执行任务" },

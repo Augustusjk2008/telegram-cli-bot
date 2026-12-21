@@ -66,6 +66,7 @@ import type {
   PlanExecuteInput,
   PlanExecuteResult,
   ConversationSelectResult,
+  ConversationExport,
   ConversationSummary,
   RemoveBotOptions,
   RemoveBotResult,
@@ -5924,6 +5925,24 @@ export class MockWebBotClient implements WebBotClient {
     }
     this.activeConversationByBot.set(key, conversationId);
     return { conversation, messages: this.getAgentMessages(botAlias, agentId) };
+  }
+
+  async exportConversation(botAlias: string, conversationId: string, options: AgentScopedOptions = {}): Promise<ConversationExport> {
+    const agentId = options.agentId || "main";
+    const conversation = this.ensureConversations(botAlias, agentId).find((item) => item.id === conversationId);
+    if (!conversation) {
+      throw new WebApiClientError("未找到会话", { status: 404, code: "conversation_not_found" });
+    }
+    return {
+      conversation: {
+        id: conversation.id,
+        title: conversation.title,
+        createdAt: conversation.createdAt,
+        updatedAt: conversation.updatedAt,
+      },
+      items: this.getConversationMessagesForSearch(botAlias, agentId, conversationId)
+        .map(({ meta, ...item }) => (meta?.completionState ? { ...item, meta: { completionState: meta.completionState } } : item)),
+    };
   }
 
   async listFavoriteAnswers(botAlias: string, query = "", options: AgentScopedOptions = {}): Promise<FavoriteAnswerListResult> {
