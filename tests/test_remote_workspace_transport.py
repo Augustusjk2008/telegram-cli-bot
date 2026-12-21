@@ -688,18 +688,48 @@ def test_read_ranges_utf8_and_size_limit(ssh, monkeypatch):
         connection.write_file("file.txt", "big", ROOT)
 
 
-def test_binary_download_streams_without_text_decoding(ssh, monkeypatch):
+def test_binary_download_streams_a_range_in_bounded_chunks(ssh, monkeypatch):
     raw = b"\x00\xff\x10remote-bytes"
     ssh.nodes[ROOT + "/archive.bin"] = {"mode": stat.S_IFREG | 0o640, "data": raw, "mtime": 100}
     _, connection = connected(ssh)
     monkeypatch.setattr(remote, "READ_CHUNK_BYTES", 3)
-
     metadata = connection.file_metadata("archive.bin", ROOT)
-    chunks = []
-    connection.stream_file("archive.bin", ROOT, chunks.append, expected_size=metadata["size"])
+    assert (metadata["size"], metadata["mtime"]) == (len(raw), 100)
 
-    assert metadata["size"] == len(raw)
-    assert b"".join(chunks) == raw
+    def drain(**window):
+        download = connection.open_download(
+            "archive.bin", ROOT, expected_size=metadata["size"], expected_mtime=metadata["mtime"], **window,
+        )
+        chunks = []
+        while chunk := download.read():
+            chunks.append(chunk)
+        download.close()
+        return chunks
+
+    assert b"".join(drain()) == raw
+    window = drain(offset=4, length=7)
+    assert b"".join(window) == raw[4:11]
+    assert max(map(len, window)) <= 3
+
+
+def test_download_leaves_the_connection_free_and_withholds_the_last_chunk_of_a_changed_file(ssh, monkeypatch):
+    node = {"mode": stat.S_IFREG | 0o640, "data": b"abcdefghij", "mtime": 100}
+    ssh.nodes[ROOT + "/build.log"] = node
+    _, connection = connected(ssh)
+    monkeypatch.setattr(remote, "READ_CHUNK_BYTES", 4)
+    download = connection.open_download("build.log", ROOT, expected_size=10, expected_mtime=100)
+    assert download.read() == b"abcd"
+    # Browsing and agent tools on the same connection proceed while the download is open.
+    with ThreadPoolExecutor(1) as pool:
+        assert pool.submit(connection.file_metadata, "build.log", ROOT).result(timeout=2)["size"] == 10
+
+    node["mtime"] = 101
+    assert download.read() == b"efgh"
+    with error_code("file_version_conflict"):
+        download.read()
+    download.close()
+    with error_code("file_version_conflict"):
+        connection.open_download("build.log", ROOT, expected_size=10, expected_mtime=100)
 
 
 def test_partial_read_stops_after_requested_lines_in_bounded_chunks(ssh):

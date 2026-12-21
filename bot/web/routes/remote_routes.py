@@ -6,10 +6,9 @@ import json
 import mimetypes
 import posixpath
 import re
-from contextlib import suppress
 from typing import Any
 
-from aiohttp import web
+from aiohttp import hdrs, web
 
 from bot.platform.terminal import PtyWrapper
 from bot.remote_workspace.transport import (
@@ -21,7 +20,7 @@ from bot.web.auth_store import (
     CAP_MANAGE_BOTS, CAP_MUTATE_BROWSE_STATE, CAP_READ_FILE_CONTENT,
     CAP_TERMINAL_EXEC, CAP_VIEW_FILE_TREE, CAP_WRITE_FILES,
 )
-from bot.web.file_downloads import content_disposition, download_name
+from bot.web.file_downloads import abort_transport, content_disposition, download_name, plan_download, version_headers
 from bot.web.files_service import (
     is_remote_chat_attachment_path,
     resolve_chat_attachment_path, sanitize_uploaded_filename,
@@ -275,38 +274,7 @@ async def _workspace_request(server, request, profile, suffix, browse_dirs):
         return _response(data)
     if suffix == "files/download":
         filename = str(request.query.get("filename") or "")
-        target = _relative_target(filename, current, platform)
-        metadata = await asyncio.to_thread(connection.file_metadata, target, root=root)
-        response = web.StreamResponse(headers={
-            "Content-Type": mimetypes.guess_type(download_name(filename))[0] or "application/octet-stream",
-            "Content-Disposition": content_disposition(filename),
-        })
-        response.content_length = int(metadata["size"])
-        await response.prepare(request)
-        if request.method == "HEAD":
-            await response.write_eof()
-            return response
-        loop = asyncio.get_running_loop()
-
-        def write_chunk(chunk: bytes) -> None:
-            asyncio.run_coroutine_threadsafe(response.write(chunk), loop).result()
-
-        try:
-            await asyncio.to_thread(
-                connection.stream_file,
-                target,
-                root=root,
-                write_chunk=write_chunk,
-                expected_size=int(metadata["size"]),
-            )
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            with suppress(Exception):
-                await response.write_eof()
-            raise
-        await response.write_eof()
-        return response
+        return await _download(request, connection, _relative_target(filename, current, platform), root, filename)
     body = await server._parse_json(request)
     if suffix == "cd":
         directory = await asyncio.to_thread(resolve_remote_directory, connection, _relative_target(body.get("path"), current, platform), root, platform)
@@ -342,6 +310,47 @@ async def _workspace_request(server, request, profile, suffix, browse_dirs):
             raise WebApiError(400, "empty_command", "命令不能为空")
         return _response(await asyncio.to_thread(connection.execute, command, root=root))
     return None
+
+
+async def _download(request: web.Request, connection, target: str, root: str, filename: str) -> web.StreamResponse:
+    """Serve a remote file to the browser's download manager, which resumes it with Range."""
+    metadata = await asyncio.to_thread(connection.file_metadata, target, root=root)
+    size, mtime = int(metadata["size"]), metadata.get("mtime")
+    validators = version_headers(mtime, size)
+    plan = plan_download(request, size=size, etag=validators.get("ETag"), mtime=mtime)
+    if plan.status in {412, 416}:
+        return web.Response(status=plan.status, headers=plan.headers)
+    response = web.StreamResponse(status=plan.status, headers={
+        hdrs.CONTENT_TYPE: mimetypes.guess_type(download_name(filename))[0] or "application/octet-stream",
+        hdrs.CONTENT_DISPOSITION: content_disposition(filename),
+        hdrs.ACCEPT_RANGES: "bytes",
+        **validators,
+        **plan.headers,
+    })
+    response.content_length = plan.length
+    if request.method == "HEAD":
+        await response.prepare(request)
+        await response.write_eof()
+        return response
+    # Opening first lets a file that changed since the metadata read still answer with an error.
+    download = await asyncio.to_thread(
+        connection.open_download, target, root=root,
+        expected_size=size, expected_mtime=mtime, offset=plan.start, length=plan.length,
+    )
+    try:
+        await response.prepare(request)
+        while chunk := await asyncio.to_thread(download.read):
+            await response.write(chunk)
+    except ConnectionError:
+        return response  # The browser cancelled, paused or dropped a parallel slice.
+    except BaseException:
+        if response.prepared:
+            abort_transport(request)
+        raise
+    finally:
+        await asyncio.to_thread(download.close)
+    await response.write_eof()
+    return response
 
 
 def _reveal(connection, root: str, current: str, path: Any, platform: str = "posix") -> dict[str, Any]:

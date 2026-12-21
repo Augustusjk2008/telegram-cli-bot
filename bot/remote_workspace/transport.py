@@ -24,7 +24,7 @@ import socket
 import stat
 import threading
 import time
-from typing import Any, Callable, Iterator
+from typing import Any, Iterator
 import uuid
 
 import paramiko
@@ -271,6 +271,41 @@ def join_remote_path(root: str, path: str, platform: str = "posix") -> str:
     result = posixpath.join(root, path or ".")
     _absolute(result)
     return result
+
+
+class RemoteDownload:
+    """An open remote file read one chunk at a time.
+
+    The connection lock is held only while a chunk is read, so browsing, previews and agent
+    tools keep working during a long download, and parallel range requests interleave.
+    """
+
+    def __init__(self, lock, handle, attrs, start: int, end: int) -> None:
+        self._lock = lock
+        self._handle = handle
+        self._attrs = attrs
+        self._position = start
+        self._end = end
+
+    def read(self) -> bytes:
+        """The next chunk, or ``b""`` once the range is complete.
+
+        The last chunk is returned only while the open file still matches the version the
+        download started from, so a file that changed mid-transfer never arrives looking complete.
+        """
+        if self._position >= self._end:
+            return b""
+        with self._lock, _remote_errors():
+            chunk = self._handle.read(min(READ_CHUNK_BYTES, self._end - self._position))
+            last = self._position + len(chunk) >= self._end
+            if not chunk or (last and _signature(self._handle.stat()) != _signature(self._attrs)):
+                raise RemoteWorkspaceError(409, "file_version_conflict", "File changed while downloading")
+        self._position += len(chunk)
+        return chunk
+
+    def close(self) -> None:
+        with self._lock, suppress(Exception):
+            self._handle.close()
 
 
 class RemoteConnection:
@@ -588,31 +623,47 @@ class RemoteConnection:
             attrs = sftp.stat(resolved)
             if not stat.S_ISREG(attrs.st_mode):
                 raise RemoteWorkspaceError(400, "not_a_file", "Path is not a regular file")
-            return {"path": resolved, "size": attrs.st_size, "file_size_bytes": attrs.st_size}
+            # SFTP reports whole-second times only; None when the server sends no times.
+            return {"path": resolved, "size": attrs.st_size, "file_size_bytes": attrs.st_size, "mtime": attrs.st_mtime}
 
-    def stream_file(
+    def open_download(
         self,
         path: str,
         root: str,
-        write_chunk: Callable[[bytes], None],
         *,
         expected_size: int | None = None,
-    ) -> None:
+        expected_mtime: int | None = None,
+        offset: int = 0,
+        length: int | None = None,
+    ) -> RemoteDownload:
+        """Open bytes ``[offset, offset + length)`` of a file, to its end by default.
+
+        ``expected_size`` and ``expected_mtime`` describe the version the response headers
+        announce; any other file raises file_version_conflict before a byte is sent.
+        """
         with self._operation() as sftp:
             resolved = self._resolve(path, root)
             attrs = sftp.stat(resolved)
             if not stat.S_ISREG(attrs.st_mode):
                 raise RemoteWorkspaceError(400, "not_a_file", "Path is not a regular file")
-            if expected_size is not None and attrs.st_size != expected_size:
+            if (expected_size is not None and attrs.st_size != expected_size) or (
+                expected_mtime is not None and attrs.st_mtime != expected_mtime
+            ):
                 raise RemoteWorkspaceError(409, "file_version_conflict", "File changed before downloading")
-            remaining = attrs.st_size
-            with sftp.open(resolved, "rb") as handle:
-                while remaining:
-                    chunk = handle.read(min(READ_CHUNK_BYTES, remaining))
-                    if not chunk:
-                        raise RemoteWorkspaceError(409, "file_version_conflict", "File changed while downloading")
-                    write_chunk(chunk)
-                    remaining -= len(chunk)
+            end = attrs.st_size if length is None else offset + length
+            if not 0 <= offset <= end <= attrs.st_size:
+                raise RemoteWorkspaceError(416, "range_not_satisfiable", "The requested range is outside the file")
+            handle = sftp.open(resolved, "rb")
+            try:
+                # The path may have been replaced between the stat and the open.
+                if _signature(handle.stat()) != _signature(attrs):
+                    raise RemoteWorkspaceError(409, "file_version_conflict", "File changed before downloading")
+                handle.seek(offset)
+            except BaseException:
+                with suppress(Exception):
+                    handle.close()
+                raise
+        return RemoteDownload(self._lock, handle, attrs, offset, end)
 
     def _file_version(self, path: str, attrs) -> str:
         """Hash the current file immediately before replacement, without decoding it."""

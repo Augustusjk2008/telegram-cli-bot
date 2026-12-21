@@ -7,13 +7,13 @@ import os
 from pathlib import Path
 
 import pytest
-from aiohttp.test_utils import TestClient, TestServer
+from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 
 from bot.manager import MultiBotManager
 from bot.models import BotProfile
 from bot.web.api_common import AuthContext
 from bot.web.auth_store import CAP_READ_FILE_CONTENT, CAP_VIEW_FILE_TREE
-from bot.web.file_downloads import content_disposition, file_etag
+from bot.web.file_downloads import content_disposition, file_etag, plan_download, version_headers
 from bot.web.server import WebApiServer
 
 DOWNLOAD = "/api/bots/main/files/download"
@@ -42,6 +42,43 @@ def test_content_disposition_names_the_last_segment_with_an_ascii_fallback():
     )
     assert content_disposition('notes/a"b\r\n.txt', inline=True) == "inline; filename=\"ab.txt\"; filename*=UTF-8''ab.txt"
     assert content_disposition("") == "attachment; filename=\"download\"; filename*=UTF-8''download"
+
+
+MTIME = 1_800_000_000
+VERSION = version_headers(MTIME, 100)
+ETAG = VERSION["ETag"]
+
+
+@pytest.mark.parametrize(("method", "headers", "expected"), [
+    ("GET", {}, (200, 0, 100, None)),
+    ("GET", {"Range": "bytes=60-", "If-Range": ETAG}, (206, 60, 40, "bytes 60-99/100")),
+    ("GET", {"Range": "bytes=-10"}, (206, 90, 10, "bytes 90-99/100")),
+    ("GET", {"Range": "bytes=90-500"}, (206, 90, 10, "bytes 90-99/100")),
+    # A changed version, a date (whole seconds) or no tag at all keeps the whole file.
+    ("GET", {"Range": "bytes=60-", "If-Range": '"6b49d1ff-64"'}, (200, 0, 100, None)),
+    ("GET", {"Range": "bytes=60-", "If-Range": VERSION["Last-Modified"]}, (200, 0, 100, None)),
+    ("HEAD", {"Range": "bytes=60-"}, (200, 0, 100, None)),
+    ("GET", {"Range": "bytes=100-"}, (416, 0, 0, "bytes */100")),
+    ("GET", {"Range": "bytes=0-9,20-29"}, (416, 0, 0, "bytes */100")),
+    # Parallel slices check the version with If-Match; only a strong match or * passes.
+    ("GET", {"Range": "bytes=0-9", "If-Match": ETAG}, (206, 0, 10, "bytes 0-9/100")),
+    ("GET", {"If-Match": "*"}, (200, 0, 100, None)),
+    ("GET", {"If-Match": '"6b49d1ff-64"'}, (412, 0, 0, None)),
+    ("GET", {"If-Match": f"W/{ETAG}"}, (412, 0, 0, None)),
+    ("GET", {"If-Unmodified-Since": "Fri, 15 Jan 2027 07:59:59 GMT"}, (412, 0, 0, None)),
+    ("GET", {"If-Unmodified-Since": VERSION["Last-Modified"]}, (200, 0, 100, None)),
+])
+def test_plan_download_applies_preconditions_and_ranges_to_a_remote_version(method, headers, expected):
+    plan = plan_download(make_mocked_request(method, "/download", headers=headers), size=100, etag=ETAG, mtime=MTIME)
+    assert (plan.status, plan.start, plan.length, plan.headers.get("Content-Range")) == expected
+
+
+def test_plan_download_without_a_modification_time_never_resumes():
+    assert version_headers(None, 100) == {}
+    resumed = make_mocked_request("GET", "/download", headers={"Range": "bytes=60-", "If-Range": ETAG})
+    assert plan_download(resumed, size=100, etag=None, mtime=None).status == 200
+    checked = make_mocked_request("GET", "/download", headers={"If-Match": ETAG})
+    assert plan_download(checked, size=100, etag=None, mtime=None).status == 412
 
 
 @pytest.mark.asyncio

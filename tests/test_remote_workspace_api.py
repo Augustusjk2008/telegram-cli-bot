@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -7,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from aiohttp import FormData
+from aiohttp import ClientPayloadError, FormData
 from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 
 from bot.manager import MultiBotManager
@@ -152,20 +153,28 @@ async def test_remote_files_use_ssh_root_and_enforce_file_permissions(tmp_path, 
         assert (await response.json())["error"]["code"] == "remote_feature_unavailable"
 
 
+class _Download:
+    """The requested slice of ``data`` in two chunks, as ``RemoteDownload.read`` returns it."""
+
+    def __init__(self, data, *, offset=0, length=None, **_version):
+        window = data[offset:len(data) if length is None else offset + length]
+        self.chunks = [window[:5], window[5:]]
+        self.closed = False
+
+    def read(self):
+        return self.chunks.pop(0) if self.chunks else b""
+
+    def close(self):
+        self.closed = True
+
+
 @pytest.mark.asyncio
 async def test_remote_file_download_streams_sftp_bytes(tmp_path, monkeypatch):
     server, _auth = _server(tmp_path, monkeypatch)
     connection = Mock()
     payload = b"\x00\xffremote archive"
     connection.file_metadata.return_value = {"size": len(payload)}
-
-    def stream_file(_path, *, root, write_chunk, expected_size):
-        assert root == CONFIG["root"]
-        assert expected_size == len(payload)
-        write_chunk(payload[:5])
-        write_chunk(payload[5:])
-
-    connection.stream_file.side_effect = stream_file
+    connection.open_download.side_effect = lambda _path, **kwargs: _Download(payload, **kwargs)
     service = Mock()
     service.get.return_value = connection
     monkeypatch.setattr(remote_routes, "get_remote_workspace_service", lambda: service)
@@ -181,7 +190,80 @@ async def test_remote_file_download_streams_sftp_bytes(tmp_path, monkeypatch):
     connection.file_metadata.assert_called_once_with(
         "/srv/project/archive.bin", root=CONFIG["root"],
     )
-    connection.stream_file.assert_called_once()
+    connection.open_download.assert_called_once_with(
+        "/srv/project/archive.bin", root=CONFIG["root"],
+        expected_size=len(payload), expected_mtime=None, offset=0, length=len(payload),
+    )
+
+
+@pytest.mark.asyncio
+async def test_remote_file_download_resumes_only_the_version_the_client_holds(tmp_path, monkeypatch):
+    server, _auth = _server(tmp_path, monkeypatch)
+    payload = bytes(range(100))
+    connection = Mock()
+    connection.file_metadata.return_value = {"size": 100, "mtime": 1_800_000_000}
+    opened = []
+
+    def open_download(_path, **kwargs):
+        opened.append(kwargs)
+        return _Download(payload, **kwargs)
+
+    connection.open_download.side_effect = open_download
+    service = Mock()
+    service.get.return_value = connection
+    monkeypatch.setattr(remote_routes, "get_remote_workspace_service", lambda: service)
+    url = "/api/bots/main/files/download?filename=big.bin"
+
+    async with TestClient(TestServer(server._build_app())) as client:
+        head = await client.head(url)
+        assert head.status == 200
+        assert head.headers["Accept-Ranges"] == "bytes"
+        assert head.headers["Last-Modified"] == "Fri, 15 Jan 2027 08:00:00 GMT"
+        etag = head.headers["ETag"]
+
+        resumed = await client.get(url, headers={"Range": "bytes=60-", "If-Range": etag})
+        assert resumed.status == 206
+        assert resumed.headers["Content-Range"] == "bytes 60-99/100"
+        assert await resumed.read() == payload[60:]
+        # A tag from an earlier version restarts with the whole file.
+        restarted = await client.get(url, headers={"Range": "bytes=60-", "If-Range": '"6b49d1ff-64"'})
+        assert restarted.status == 200
+        assert await restarted.read() == payload
+        # Chrome checks the parallel slices of a download with If-Match.
+        changed = await client.get(url, headers={"Range": "bytes=10-19", "If-Match": '"6b49d1ff-64"'})
+        assert changed.status == 412
+
+    assert [(item["offset"], item["length"]) for item in opened] == [(60, 40), (0, 100)]
+    assert {(item["expected_size"], item["expected_mtime"]) for item in opened} == {(100, 1_800_000_000)}
+
+
+@pytest.mark.asyncio
+async def test_remote_file_download_failing_midway_ends_the_connection(tmp_path, monkeypatch):
+    server, _auth = _server(tmp_path, monkeypatch)
+    download = _Download(b"0123456789")
+    download.chunks[1:] = []
+    reads = download.read
+
+    def read():
+        if not download.chunks:
+            raise RemoteWorkspaceError(409, "file_version_conflict", "File changed while downloading")
+        return reads()
+
+    download.read = read
+    connection = Mock()
+    connection.file_metadata.return_value = {"size": 10, "mtime": 1_800_000_000}
+    connection.open_download.return_value = download
+    service = Mock()
+    service.get.return_value = connection
+    monkeypatch.setattr(remote_routes, "get_remote_workspace_service", lambda: service)
+
+    async with TestClient(TestServer(server._build_app())) as client:
+        response = await client.get("/api/bots/main/files/download?filename=a.bin")
+        assert response.status == 200
+        # The browser must see an interrupted transfer it can resume, not wait for the rest.
+        with pytest.raises(ClientPayloadError):
+            await asyncio.wait_for(response.read(), 5)
+    assert download.closed
 
 
 @pytest.mark.asyncio
