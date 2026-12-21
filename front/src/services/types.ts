@@ -1615,6 +1615,12 @@ export type ConversationSelectResult = {
   messages: ChatMessage[];
 };
 
+/** Every stored message of one conversation, oldest first, without traces. */
+export type ConversationExport = {
+  conversation: { id: string; title: string; createdAt: string; updatedAt: string };
+  items: ChatMessage[];
+};
+
 export type ConversationDeleteResult = {
   deletedConversationId: string;
   deletedFavoriteCount?: number;

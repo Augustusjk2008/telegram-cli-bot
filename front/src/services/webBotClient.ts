@@ -149,6 +149,7 @@ import type {
   PlanExecuteInput,
   PlanExecuteResult,
   ConversationSelectResult,
+  ConversationExport,
   HistoryDeltaOptions,
   HistoryDeltaResult,
   HistorySnapshotResult,
@@ -331,6 +332,8 @@ export interface WebBotClient {
   searchConversations?(botAlias: string, query: string, options?: ConversationSearchOptions): Promise<ConversationSearchResult>;
   createConversation(botAlias: string, title?: string, options?: AgentScopedOptions): Promise<ConversationSelectResult>;
   selectConversation(botAlias: string, conversationId: string, options?: AgentScopedOptions): Promise<ConversationSelectResult>;
+  /** The whole conversation, beyond the latest-messages window that the chat history loads. */
+  exportConversation?(botAlias: string, conversationId: string, options?: AgentScopedOptions): Promise<ConversationExport>;
   listFavoriteAnswers(botAlias: string, query?: string, options?: AgentScopedOptions): Promise<FavoriteAnswerListResult>;
   favoriteAnswer(botAlias: string, input: FavoriteAnswerInput, options?: AgentScopedOptions): Promise<FavoriteAnswerItem>;
   deleteFavoriteAnswer(botAlias: string, favoriteId: string, options?: AgentScopedOptions): Promise<{ deleted: boolean; favoriteId: string }>;

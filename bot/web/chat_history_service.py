@@ -954,6 +954,17 @@ class ChatHistoryService:
             limit=limit,
         )
 
+    def export_conversation(self, session: UserSession, conversation_id: str) -> dict[str, Any] | None:
+        return self.store.export_conversation(
+            conversation_id=conversation_id,
+            bot_id=session.bot_id,
+            user_id=session.user_id,
+            agent_id=session.storage_scope,
+            working_dir=session.working_dir,
+            native_provider=self.native_provider_filter,
+            native_provider_exclude=self.native_provider_exclude,
+        )
+
     def get_message_trace(
         self,
         profile: BotProfile,

@@ -257,6 +257,7 @@ from .api_service import (
     delete_path,
     dispose_plugin_view,
     execute_shell_command,
+    export_conversation,
     get_plugin_artifact,
     get_plugin_view_window,
     install_plugin_runtime,
@@ -4600,6 +4601,22 @@ class WebApiServer:
             execution_mode=execution_mode,
         )
         return _json({"ok": True, "data": data})
+
+    async def get_conversation_export_view(self, request: web.Request) -> web.Response:
+        auth = await self._with_capability(request, CAP_VIEW_CHAT_HISTORY)
+        alias = self._manager_alias(request)
+        scope = await self._chat_request_scope(request, alias, auth, child_view=True)
+        execution_mode = self._request_execution_mode(request, include_body=False)
+        data = await run_chat_store_io(
+            export_conversation,
+            self.manager,
+            alias,
+            self._chat_user_id(auth),
+            request.match_info["conversation_id"],
+            **scope,
+            execution_mode=execution_mode,
+        )
+        return _json({"ok": True, "data": self._decorate_chat_authors(data, auth)})
 
     async def get_conversations_search_view(self, request: web.Request) -> web.Response:
         auth = await self._with_capability(request, CAP_VIEW_CHAT_HISTORY)

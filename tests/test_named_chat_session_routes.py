@@ -528,6 +528,48 @@ async def test_retry_translation_and_trace_require_message_in_selected_session(a
 
 
 @pytest.mark.asyncio
+async def test_export_returns_every_message_of_the_selected_session_without_traces(api):
+    item = await data(api, "POST", SESSIONS, body={"title": "Owner"})
+    sibling = await data(api, "POST", SESSIONS, body={"title": "Sibling"})
+    base = f"{SESSIONS}/{item['id']}"
+    conversation_id = (await data(api, "POST", base + "/conversations", body={"title": "Long talk"}))["conversation"]["id"]
+    profile, _, session = chat_targets.resolve_named_chat_target(api.server.manager, "main", 101, item["id"])
+    store = ChatStore(session.working_dir)
+    turns = []
+    for index in range(30):
+        turn = store.begin_turn(
+            bot_id=session.bot_id, bot_alias="main", user_id=session.user_id, agent_id=session.storage_scope,
+            cli_type=profile.cli_type, working_dir=session.working_dir, session_epoch=session.session_epoch,
+            user_text=f"Question {index}", native_provider="codex", conversation_id=conversation_id,
+            actor={"user_id": 101, "username": "sender"},
+        )
+        store.append_trace_events(turn.turn_id, [{"kind": "tool_call", "summary": f"step {index}"}])
+        store.complete_turn(turn, content=f"Answer {index}", completion_state="completed")
+        turns.append(turn)
+    digest = hashlib.sha256(b"Answer 0").hexdigest()
+    assert store.update_message_translation(
+        turns[0].assistant_message_id, source_digest=digest,
+        translation={"source_digest": digest, "status": "completed", "target_language": "zh-Hans", "text": "回答 0"},
+    )
+
+    assert len((await data(api, "GET", base + "/history"))["items"]) == 50
+    export = base + f"/conversations/{conversation_id}/export"
+    exported = await data(api, "GET", export, token="reader")
+    assert exported["conversation"]["title"] == "Long talk"
+    items = exported["items"]
+    assert [(row["role"], row["content"]) for row in items[:2]] == [("user", "Question 0"), ("assistant", "Answer 0")]
+    assert len(items) == 60 and items[-1]["content"] == "Answer 29"
+    assert items[1]["translation"]["text"] == "回答 0"
+    assert items[1]["meta"] == {"completion_state": "completed"}
+    assert items[0]["author"]["username"] == "sender" and items[0]["author"]["is_current_user"] is False
+    assert not any("trace" in row for row in items)
+    for other in (BOT, f"{SESSIONS}/{sibling['id']}"):
+        response = await dispatch(api, "GET", other + f"/conversations/{conversation_id}/export")
+        assert (response.status, json.loads(response.text)["error"]["code"]) == (404, "conversation_not_found")
+    assert (await dispatch(api, "GET", export, token="outsider")).status == 403
+
+
+@pytest.mark.asyncio
 async def test_named_route_reads_but_never_changes_a_child_agent(api):
     profile = api.server.manager.main_profile
     profile.cluster = replace(profile.cluster, enabled=True, max_parallel_agents=1)
@@ -537,6 +579,9 @@ async def test_named_route_reads_but_never_changes_a_child_agent(api):
     base = f"{SESSIONS}/{item['id']}"
     for suffix in ("", "/history", "/history/delta", "/conversations", "/favorites"):
         assert (await dispatch(api, "GET", f"{base}{suffix}?agent_id={slot}", token="reader")).status == 200
+    # Without a child conversation on the slot, the pinned view has nothing to export.
+    response = await dispatch(api, "GET", f"{base}/conversations/cluster-child-none/export?agent_id={slot}", token="reader")
+    assert (response.status, json.loads(response.text)["error"]["code"]) == (404, "conversation_not_found")
     overview = await data(api, "GET", f"{base}?agent_id={slot}")
     assert (overview["active_agent_id"], [agent["id"] for agent in overview["agents"]]) == (slot, [slot])
     for method, path, body in (

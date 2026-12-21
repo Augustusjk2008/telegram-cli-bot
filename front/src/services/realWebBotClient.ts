@@ -182,6 +182,7 @@ import type {
   PlanExecuteInput,
   PlanExecuteResult,
   ConversationSelectResult,
+  ConversationExport,
   ConversationSummary,
   CreateBotInput,
   RemoveBotOptions,
@@ -6736,6 +6737,25 @@ export class RealWebBotClient implements WebBotClient {
     return {
       conversation: mapConversationSummary(data.conversation),
       messages: data.messages.map((item, index) => mapChatMessage(item, index)),
+    };
+  }
+
+  async exportConversation(botAlias: string, conversationId: string, options: AgentScopedOptions = {}): Promise<ConversationExport> {
+    const params = new URLSearchParams();
+    appendAgentParam(params, options.agentId);
+    const suffix = params.toString() ? `?${params.toString()}` : "";
+    const data = await this.requestJson<{
+      conversation?: { id?: string; title?: string; created_at?: string; updated_at?: string };
+      items?: RawHistoryItem[];
+    }>(`${this.chatBasePath(botAlias)}/conversations/${encodeURIComponent(conversationId)}/export${suffix}`);
+    return {
+      conversation: {
+        id: String(data.conversation?.id || conversationId),
+        title: String(data.conversation?.title || ""),
+        createdAt: String(data.conversation?.created_at || ""),
+        updatedAt: String(data.conversation?.updated_at || ""),
+      },
+      items: (data.items || []).map((item, index) => mapChatMessage(item, index)),
     };
   }
 

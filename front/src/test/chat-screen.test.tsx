@@ -1999,3 +1999,58 @@ test("follows a conversation selected by a saved CLI switch and refreshes CLI pa
   await waitFor(() => expect(screen.queryByText("旧 CLI 的回答")).not.toBeInTheDocument());
   await waitFor(() => expect(getCliParams).toHaveBeenLastCalledWith("main", "claude"));
 });
+
+test("downloads the whole conversation, including turns the chat has not loaded", async () => {
+  const user = userEvent.setup();
+  const turn = (id: string, question: string, answer: string): ChatMessage[] => [
+    { id: `${id}-u`, conversationId: "conv-1", role: "user", text: question, createdAt: "2026-12-20T01:00:00Z", state: "done" },
+    { id: `${id}-a`, conversationId: "conv-1", role: "assistant", text: answer, createdAt: "2026-12-20T01:01:00Z", state: "done" },
+  ];
+  const exportConversation = vi.fn<NonNullable<WebBotClient["exportConversation"]>>(async () => ({
+    conversation: { id: "conv-1", title: "长对话", createdAt: "", updatedAt: "" },
+    items: [...turn("old", "最早的问题", "最早的回答"), ...turn("new", "最新问题", "最新回答")],
+  }));
+  const client = createClient({ exportConversation, listMessages: async () => ({ items: turn("new", "最新问题", "最新回答") }) });
+  const createObjectURL = vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:conversation");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  const downloads: string[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    downloads.push(this.download);
+  });
+
+  render(<ChatScreen botAlias="main" client={client} />);
+  expect(await screen.findByText("最新回答")).toBeInTheDocument();
+  expect(screen.queryByText("最早的问题")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "下载对话" }));
+
+  await waitFor(() => expect(downloads).toHaveLength(1));
+  expect(exportConversation).toHaveBeenCalledWith("main", "conv-1");
+  expect(downloads[0]).toMatch(/^长对话-\d{8}-\d{4}\.md$/);
+  const text = await (createObjectURL.mock.calls[0][0] as Blob).text();
+  expect(text.indexOf("最早的问题")).toBeGreaterThan(0);
+  expect(text.indexOf("最早的回答")).toBeLessThan(text.indexOf("最新问题"));
+});
+
+test("asks the host for the active conversation when the shown turns do not name one yet", async () => {
+  const user = userEvent.setup();
+  const exportConversation = vi.fn<NonNullable<WebBotClient["exportConversation"]>>(async () => ({
+    conversation: { id: "conv-new", title: "新会话", createdAt: "", updatedAt: "" },
+    items: [],
+  }));
+  const listConversations = vi.fn<WebBotClient["listConversations"]>()
+    .mockResolvedValueOnce({ activeConversationId: "", items: [] })
+    .mockResolvedValue({ activeConversationId: "conv-new", items: [] });
+  const client = createClient({
+    exportConversation,
+    listConversations,
+    listMessages: async () => ({ items: [{ id: "u1", role: "user", text: "刚发出的问题", createdAt: "2026-12-20T01:00:00Z", state: "done" }] }),
+  });
+  vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:conversation");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+
+  render(<ChatScreen botAlias="main" client={client} />);
+  await screen.findByText("刚发出的问题");
+  await user.click(screen.getByRole("button", { name: "下载对话" }));
+  await waitFor(() => expect(exportConversation).toHaveBeenCalledWith("main", "conv-new"));
+});

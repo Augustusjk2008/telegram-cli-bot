@@ -4,6 +4,7 @@ import type { HtmlPreviewHandle } from "../utils/filePreview";
 import { ChatTranslationControl } from "../components/ChatTranslationControl";
 import { buildDisplayContextUsage } from "../chat/displayContextUsage";
 import { applyUserTranslationUpdate, mergeMessageTranslation, translatedMessageText } from "../utils/chatTranslation";
+import { parseUserMessageDisplay } from "../utils/chatUserMessage";
 import {
   forwardRef,
   memo,
@@ -85,6 +86,8 @@ import type { WebBotClient } from "../services/webBotClient";
 import { delightMotion, resolveMotionProps } from "../motion/premiumMotion";
 import { resolvePreviewFilePath } from "../utils/fileLinks";
 import { copyText } from "../utils/clipboard";
+import { botDisplayName } from "../utils/botDisplayName";
+import { buildConversationMarkdown, conversationExportFilename, downloadTextFile } from "../utils/conversationExport";
 import { CONVERSATION_CREATED_EVENT, isConversationCreatedEvent, type ConversationCreatedDetail } from "../utils/conversationEvents";
 import { isAbortError } from "../utils/errorMessage";
 import { confirmLargeFileUploads } from "../utils/fileUploadConfirmation";
@@ -195,11 +198,6 @@ type ActiveTurnBinding = {
   streamStartedAtMs: number;
 };
 
-type ParsedUserAttachment = {
-  filename: string;
-  savedPath: string;
-};
-
 type TraceLoadEntry = { loading: boolean; error?: string };
 
 type ChatMessageRowModel = {
@@ -258,7 +256,6 @@ const TRACE_EVENT_DETAIL_RETRIES = 2;
 const TRACE_EVENT_DETAIL_RETRY_DELAY_MS = 700;
 const TRACE_EVENT_DETAIL_CACHE_MAX_ENTRIES = 40;
 const TRACE_EVENT_DETAIL_CACHE_MAX_CHARS = 8_000_000;
-const CHAT_ATTACHMENT_LINE_RE = /^(?:Attachment path:|附件路径为[:：])\s*(.+?)\s*$/;
 const MODEL_OPTION_NONE = "none";
 const REVEAL_SCROLL_MAX_FRAMES = 6;
 const REVEAL_SCROLL_BOTTOM_THRESHOLD_PX = 8;
@@ -603,38 +600,6 @@ function buildComposedMessageText(text: string, attachments: PendingChatAttachme
     return `${trimmedText}\n\n${attachmentBlock}`;
   }
   return trimmedText || attachmentBlock;
-}
-
-function isAbsoluteAttachmentPath(path: string) {
-  return /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("/") || path.startsWith("\\\\");
-}
-
-function getAttachmentFilename(savedPath: string) {
-  const parts = savedPath.split(/[\\/]+/).filter(Boolean);
-  return parts[parts.length - 1] || savedPath;
-}
-
-function parseUserMessageDisplay(text: string) {
-  const attachments: ParsedUserAttachment[] = [];
-  const visibleLines: string[] = [];
-
-  for (const line of text.split(/\r?\n/)) {
-    const matched = line.match(CHAT_ATTACHMENT_LINE_RE);
-    const savedPath = matched?.[1]?.trim() || "";
-    if (savedPath && isAbsoluteAttachmentPath(savedPath)) {
-      attachments.push({
-        filename: getAttachmentFilename(savedPath),
-        savedPath,
-      });
-      continue;
-    }
-    visibleLines.push(line);
-  }
-
-  return {
-    visibleText: visibleLines.join("\n").trim(),
-    attachments,
-  };
 }
 
 function previewLongUserMessage(text: string) {
@@ -5881,6 +5846,44 @@ function ChatScreenView({
     visibleItems,
   ]);
 
+  const [conversationExporting, setConversationExporting] = useState(false);
+  const canDownloadConversation = typeof client.exportConversation === "function";
+  // The chat shows only the latest history window, so the download reads the whole conversation from the host.
+  const handleDownloadConversation = useCallback(async () => {
+    if (!client.exportConversation) return;
+    const shown = itemsRef.current;
+    setConversationExporting(true);
+    try {
+      let conversationId = shown.find((item) => item.conversationId)?.conversationId
+        || resolveActiveConversationId(conversations, shown);
+      if (!conversationId) {
+        // A first turn sent from this page creates its conversation after the list was loaded.
+        const listed = await listScopedConversations(client, botAlias, "", activeAgentIdRef.current, executionModeRef.current);
+        conversationId = listed.activeConversationId || listed.items.find((item) => item.active)?.id || "";
+      }
+      if (!conversationId) {
+        throw new Error("当前没有可下载的对话");
+      }
+      const options = agentOptions(activeAgentIdRef.current, executionModeRef.current);
+      const result = options
+        ? await client.exportConversation(botAlias, conversationId, options)
+        : await client.exportConversation(botAlias, conversationId);
+      const exportedAt = new Date();
+      const title = result.conversation.title || conversations.find((item) => item.id === conversationId)?.title || "";
+      downloadTextFile(conversationExportFilename(title, exportedAt), buildConversationMarkdown({
+        title,
+        botName: botDisplayName(botOverview, botAlias),
+        assistantName,
+        items: result.items,
+        exportedAt,
+      }));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? `下载对话失败：${err.message}` : "下载对话失败");
+    } finally {
+      setConversationExporting(false);
+    }
+  }, [assistantName, botAlias, botOverview, client, conversations]);
+
   const handleToggleInSessionSearch = useCallback(() => {
     setInSessionSearchOpen((prev) => {
       const next = !prev;
@@ -6182,6 +6185,9 @@ function ChatScreenView({
           inSessionSearchOpen={inSessionSearchOpen}
           onToggleInSessionSearch={handleToggleInSessionSearch}
           onOpenHistoryPanel={() => void handleOpenHistoryPanel("history")}
+          onDownloadConversation={canDownloadConversation ? () => void handleDownloadConversation() : undefined}
+          downloadConversationDisabled={loading || conversationLoading || items.length === 0}
+          conversationDownloading={conversationExporting}
           chatZoomPercent={chatZoomPercent}
           onChatZoomChange={setChatZoomPercent}
           onResetChatZoom={() => setChatZoomPercent(100)}

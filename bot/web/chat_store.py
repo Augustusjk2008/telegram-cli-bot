@@ -5299,6 +5299,68 @@ class ChatStore:
         )
         return items
 
+    def export_conversation(
+        self,
+        *,
+        conversation_id: str,
+        bot_id: int,
+        user_id: int,
+        working_dir: str,
+        agent_id: str = "main",
+        native_provider: str | None = None,
+        native_provider_exclude: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Every message of one scoped conversation, oldest first, without traces or trace statistics."""
+        normalized_id = str(conversation_id or "").strip()
+        if not normalized_id:
+            return None
+        conn = self._connect(create=False)
+        if conn is None:
+            return None
+        with closing(conn):
+            with conn:
+                resolved_id = self._get_scoped_conversation_id(
+                    conn,
+                    conversation_id=normalized_id,
+                    bot_id=bot_id,
+                    user_id=user_id,
+                    agent_id=agent_id,
+                    working_dir=working_dir,
+                    session_epoch=0,
+                    native_provider=native_provider,
+                    native_provider_exclude=native_provider_exclude,
+                )
+                if resolved_id is None:
+                    return None
+                conversation_row = conn.execute(
+                    "SELECT id, title, created_at, updated_at FROM conversations WHERE id = ?",
+                    (resolved_id,),
+                ).fetchone()
+                items = []
+                for row in self._list_message_rows(conn, resolved_id):
+                    # Empty trace statistics keep the per-row mapping from querying traces.
+                    message = self._message_from_row(conn, row, {})
+                    items.append({
+                        **{
+                            key: message[key]
+                            for key in (
+                                "id", "turn_id", "conversation_id", "role", "content", "translation",
+                                "state", "created_at", "updated_at", "author",
+                            )
+                            if key in message
+                        },
+                        "meta": {"completion_state": message["meta"].get("completion_state")},
+                    })
+        return {
+            "conversation": {
+                "id": str(conversation_row["id"]),
+                "title": str(conversation_row["title"] or ""),
+                "created_at": str(conversation_row["created_at"] or ""),
+                "updated_at": str(conversation_row["updated_at"] or ""),
+            },
+            "items": items,
+        }
+
     def _count_history_conn(self, conn: sqlite3.Connection, conversation_id: str) -> int:
         row = conn.execute(
             """
