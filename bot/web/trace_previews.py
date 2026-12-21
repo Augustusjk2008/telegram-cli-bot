@@ -247,11 +247,16 @@ def externalize_stored_images(
     when no rows remain), the number of rows rewritten and the bytes taken out of them.
     A row is rewritten only when restoring its markers gives the original text back.
     """
+    # SQLite 3.43+ gets column byte lengths without reading the body.
+    if sqlite3.sqlite_version_info >= (3, 43, 0):
+        size_filter = "octet_length(payload_json) >= ? OR octet_length(summary) >= ?"
+    else:
+        size_filter = "length(CAST(payload_json AS BLOB)) >= ? OR length(CAST(summary AS BLOB)) >= ?"
     rows = conn.execute(
         f"""
         SELECT rowid, turn_id, {BODY_COLUMNS} FROM trace_events
         WHERE rowid > ? AND typeof(payload_json) <> 'blob'
-          AND (octet_length(payload_json) >= ? OR octet_length(summary) >= ?)
+          AND ({size_filter})
         ORDER BY rowid LIMIT ?
         """,
         (after_rowid, MIN_IMAGE_BASE64_CHARS, MIN_IMAGE_BASE64_CHARS, max_rows),
