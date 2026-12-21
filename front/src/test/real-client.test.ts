@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { RealWebBotClient } from "../services/realWebBotClient";
 import { WebApiClientError } from "../services/types";
 import { buildFileDownloadUrl } from "../utils/fileLinks";
@@ -51,7 +51,7 @@ describe("RealWebBotClient", () => {
     await client.writeFile("main", "config.json", "edited", "10", "utf-8", options);
     await client.createHtmlPreview("main", "config.html", options);
     fetchMock.mockResolvedValueOnce({ ok: false });
-    await expect(client.downloadFile("main", "config.json", undefined, undefined, options)).rejects.toThrow();
+    await expect(client.downloadFile("main", "config.json", undefined, options)).rejects.toThrow();
     const urls = fetchMock.mock.calls.map(([url]) => new URL(url, window.location.origin));
     expect(urls.map(url => url.pathname.split("/").pop())).toEqual(["read", "read", "write", "html-preview", "download"]);
     for (const url of urls) expect(url.searchParams.get("expected_directory")).toBe(options.expectedDirectory);
@@ -60,6 +60,36 @@ describe("RealWebBotClient", () => {
     });
     await client.writeFile("main", "one/config.json", "anchored", "11", "utf-8", { workspaceRelative: true });
     expect(fetchMock.mock.lastCall![0]).toBe("/api/bots/main/files/write?base=workspace");
+  });
+
+  test("hands a checked download to the browser instead of reading it into the page", async () => {
+    const client = new RealWebBotClient();
+    const clicked: Array<{ href: string | null; download: string }> = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push({ href: this.getAttribute("href"), download: this.download });
+    });
+    onTestFinished(() => click.mockRestore());
+    const head = (disposition?: string) => ({
+      ok: true, status: 200, headers: new Headers(disposition ? { "Content-Disposition": disposition } : {}),
+    });
+    fetchMock.mockResolvedValueOnce(head("attachment; filename=\"a b.log\""));
+    await client.downloadFile("main", "logs/a b.log", undefined, { workspaceRelative: true });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(new URL(url, window.location.origin).searchParams.get("base")).toBe("workspace");
+    expect(init).toMatchObject({ method: "HEAD", credentials: "same-origin" });
+    expect(clicked).toEqual([{ href: expect.stringMatching(/&_=\w+$/), download: "a b.log" }]);
+    expect(clicked[0].href!.startsWith(`${url}&_=`)).toBe(true);
+
+    // A tunnel or proxy page can answer 200 as well; only the download route marks an attachment.
+    fetchMock.mockResolvedValueOnce(head());
+    await expect(client.downloadFile("main", "a.log")).rejects.toThrow("下载失败");
+    const controller = new AbortController();
+    fetchMock.mockImplementationOnce(async () => {
+      controller.abort();
+      return head("attachment");
+    });
+    await expect(client.downloadFile("main", "a.log", controller.signal)).rejects.toSatisfy(isAbortError);
+    expect(clicked).toHaveLength(1);
   });
 
   test("maps persisted update jobs and check failures without dropping legacy fields", async () => {

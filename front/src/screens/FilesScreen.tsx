@@ -11,7 +11,6 @@ import { TransferProgressBar } from "../components/TransferProgressBar";
 import type {
   CodeLocation,
   CodeNavigationIntent,
-  FileDownloadProgress,
   DirectoryListing,
   FileEntry,
   FileReadOptions,
@@ -218,10 +217,6 @@ function getParentBrowserPath(path: string) {
   return parts.slice(0, -1).join("/");
 }
 
-type ActiveDownload = FileDownloadProgress & {
-  filename: string;
-};
-
 type ActiveUpload = FileUploadProgress & {
   filename: string;
 };
@@ -318,7 +313,6 @@ export function FilesScreen({
   const [renameValue, setRenameValue] = useState("");
   const [renameBusy, setRenameBusy] = useState(false);
   const [renameError, setRenameError] = useState("");
-  const [downloadProgress, setDownloadProgress] = useState<ActiveDownload | null>(null);
   const [uploadProgress, setUploadProgress] = useState<ActiveUpload | null>(null);
   const [statusText, setStatusText] = useState("");
   const [compressingName, setCompressingName] = useState("");
@@ -375,7 +369,6 @@ export function FilesScreen({
   };
 
   useEffect(() => {
-    setDownloadProgress(null);
     setUploadProgress(null);
     return () => {
       listingRequestSeqRef.current += 1;
@@ -677,25 +670,14 @@ export function FilesScreen({
     if (!canPreviewFiles) {
       return;
     }
+    // Only the check before the browser takes over is aborted, by a newer download or leaving.
     const controller = new AbortController();
     downloadAbortControllerRef.current?.abort();
     downloadAbortControllerRef.current = controller;
     try {
       setError("");
       setStatusText("");
-      setDownloadProgress({
-        filename: file.name,
-        downloadedBytes: 0,
-        ...(typeof file.size === "number" ? { totalBytes: file.size, percent: 0 } : {}),
-      });
-      await client.downloadFile(botAlias, file.name, (progress) => {
-        if (downloadAbortControllerRef.current === controller && !controller.signal.aborted) {
-          setDownloadProgress({
-            filename: file.name,
-            ...progress,
-          });
-        }
-      }, controller.signal);
+      await client.downloadFile(botAlias, file.name, controller.signal);
     } catch (err) {
       if (!isAbortError(err) && downloadAbortControllerRef.current === controller) {
         setError(err instanceof Error ? err.message : "下载文件失败");
@@ -704,18 +686,8 @@ export function FilesScreen({
     } finally {
       if (downloadAbortControllerRef.current === controller) {
         downloadAbortControllerRef.current = null;
-        setDownloadProgress(null);
       }
     }
-  };
-
-  const handleCancelDownload = () => {
-    const controller = downloadAbortControllerRef.current;
-    if (!controller) {
-      return;
-    }
-    controller.abort();
-    setDownloadProgress(null);
   };
 
   const handleUploadEntry = async (file: File) => {
@@ -1313,16 +1285,6 @@ export function FilesScreen({
               percent={uploadProgress.percent}
               awaitingServer={uploadProgress.percent === 100}
               onCancel={handleCancelUpload}
-            />
-          ) : null}
-          {downloadProgress ? (
-            <TransferProgressPanel
-              verb="下载"
-              filename={downloadProgress.filename}
-              transferredBytes={downloadProgress.downloadedBytes}
-              totalBytes={downloadProgress.totalBytes}
-              percent={downloadProgress.percent}
-              onCancel={handleCancelDownload}
             />
           ) : null}
           {loading ? (

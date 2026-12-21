@@ -2,7 +2,6 @@ import type { HtmlPreviewHandle } from "../utils/filePreview";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { FileReadResult, RemoteWorkspace } from "../services/types";
 import { FilePreviewSurface } from "./FilePreviewSurface";
-import { TransferProgressBar } from "./TransferProgressBar";
 import { isFilePreviewFullyLoaded } from "../utils/filePreview";
 
 type DesktopAnchorRect = {
@@ -24,14 +23,11 @@ type Props = {
   error?: string;
   onRetry?: () => void;
   statusText?: string;
-  downloadProgressText?: string;
-  downloadPercent?: number;
   readOnly?: boolean;
   onClose: () => void;
   onLoadFull?: () => void;
   onEdit?: () => void;
   onDownload?: () => void;
-  onCancelDownload?: () => void;
   onFileLinkClick?: (href: string) => void;
 };
 
@@ -58,18 +54,14 @@ export function FilePreviewDialog({
   error,
   onRetry,
   statusText = "",
-  downloadProgressText = "",
-  downloadPercent,
   readOnly = false,
   onClose,
   onLoadFull,
   onEdit,
   onDownload,
-  onCancelDownload,
   onFileLinkClick,
 }: Props) {
   const [desktopOffset, setDesktopOffset] = useState({ x: 0, y: 0 });
-  const isDownloading = Boolean(downloadProgressText);
   const dragStateRef = useRef<{
     pointerId: number;
     startX: number;
@@ -173,32 +165,6 @@ export function FilePreviewDialog({
     event.preventDefault();
   }
 
-  function renderDownloadProgress() {
-    if (!downloadProgressText) {
-      return null;
-    }
-    return (
-      <div className="flex min-w-[12rem] items-center gap-2 text-xs text-[var(--muted)]">
-        <div className="min-w-0 flex-1">
-          <div className="mb-1 flex items-center justify-between gap-2">
-            <span className="truncate">{downloadProgressText}</span>
-            {typeof downloadPercent === "number" ? <span className="font-mono">{downloadPercent}%</span> : null}
-          </div>
-          <TransferProgressBar label={`${title} 下载进度`} percent={downloadPercent} className="h-1.5" />
-        </div>
-        {onCancelDownload ? (
-          <button
-            type="button"
-            onClick={onCancelDownload}
-            className="shrink-0 rounded-lg border border-[var(--workbench-hairline)] px-3 py-2 text-sm text-[var(--danger)] hover:bg-[var(--workbench-hover-bg)]"
-          >
-            取消下载
-          </button>
-        ) : null}
-      </div>
-    );
-  }
-
   if (variant === "desktop" && desktopFrame) {
     return (
       <div
@@ -255,7 +221,6 @@ export function FilePreviewDialog({
               {statusText}
             </div>
             <div className="flex justify-end gap-2">
-              {renderDownloadProgress()}
               {!readOnly && !htmlPreview && !isFilePreviewFullyLoaded(result) && onLoadFull ? (
                 <button
                   type="button"
@@ -275,14 +240,13 @@ export function FilePreviewDialog({
                   在编辑器中打开
                 </button>
               ) : null}
-              {onDownload && (!isDownloading || !onCancelDownload) ? (
+              {onDownload ? (
                 <button
                   type="button"
                   onClick={onDownload}
-                  disabled={isDownloading}
-                  className="rounded-lg bg-[var(--accent)] px-4 py-2 text-[var(--accent-foreground)] disabled:opacity-60"
+                  className="rounded-lg bg-[var(--accent)] px-4 py-2 text-[var(--accent-foreground)]"
                 >
-                  {isDownloading ? "下载中..." : "下载"}
+                  下载
                 </button>
               ) : null}
             </div>
@@ -326,7 +290,6 @@ export function FilePreviewDialog({
             {statusText}
           </div>
           <div className="flex justify-end gap-2">
-            {renderDownloadProgress()}
             {!readOnly && !htmlPreview && !isFilePreviewFullyLoaded(result) && onLoadFull ? (
               <button
                 type="button"
@@ -346,14 +309,13 @@ export function FilePreviewDialog({
                 在编辑器中打开
               </button>
             ) : null}
-            {onDownload && (!isDownloading || !onCancelDownload) ? (
+            {onDownload ? (
               <button
                 type="button"
                 onClick={onDownload}
-                disabled={isDownloading}
-                className="rounded-lg bg-[var(--accent)] px-4 py-2 text-[var(--accent-foreground)] disabled:opacity-60"
+                className="rounded-lg bg-[var(--accent)] px-4 py-2 text-[var(--accent-foreground)]"
               >
-                {isDownloading ? "下载中..." : "下载"}
+                下载
               </button>
             ) : null}
           </div>

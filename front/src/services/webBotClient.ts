@@ -75,7 +75,6 @@ import type {
   FileCompressResult,
   FileCreateResult,
   FileDeleteOptions,
-  FileDownloadProgress,
   FileUploadProgress,
   FileMoveResult,
   FileReadOptions,
@@ -482,10 +481,10 @@ export interface WebBotClient {
     signal?: AbortSignal,
     parentPath?: string,
   ): Promise<void>;
+  /** Resolves once the browser's download manager has taken the file over; it owns progress and resume. */
   downloadFile(
     botAlias: string,
     filename: string,
-    onProgress?: (progress: FileDownloadProgress) => void,
     signal?: AbortSignal,
     options?: FileReadOptions,
   ): Promise<void>;

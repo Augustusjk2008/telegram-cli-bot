@@ -1,12 +1,10 @@
 import { lazy, Suspense, useLayoutEffect, useRef } from "react";
 import { ArrowLeft, Download, Pencil } from "lucide-react";
 import { FilePreviewPane } from "../components/FilePreviewPane";
-import { TransferProgressBar } from "../components/TransferProgressBar";
 import type { MobileFilePreviewController } from "../hooks/useMobileFilePreview";
 import type { RemoteWorkspace } from "../services/types";
 import { getFilePreviewStatusText, isFilePreviewFullyLoaded, isFilePreviewTooLarge } from "../utils/filePreview";
 import { buildFileDownloadUrl } from "../utils/fileLinks";
-import { formatTransferDetail } from "../utils/transferProgress";
 
 const PluginViewSurface = lazy(() => import("../components/plugin-renderers/PluginViewSurface")
   .then(module => ({ default: module.PluginViewSurface })));
@@ -27,7 +25,7 @@ export function MobileFilePreviewScreen({ controller, foreground, remote, canWri
     if (foreground) back.current?.focus({ preventScroll: true });
   }, [foreground, preview?.id]);
   if (!preview) return null;
-  const { request, data, download, view, choices, operation, error, loading } = preview;
+  const { request, data, view, choices, operation, error, loading } = preview;
   const title = preview.path.split("/").pop() || preview.path;
   const result = data?.result ?? null;
   const canEdit = canWrite && request.onEdit && operation.kind === "file" && data && result?.previewKind !== "image";
@@ -51,25 +49,14 @@ export function MobileFilePreviewScreen({ controller, foreground, remote, canWri
               <Pencil size={15} aria-hidden="true" />编辑
             </button>
           ) : null}
-          {download ? (
-            <button type="button" className="mobile-preview-control" onClick={controller.cancelDownload}>取消下载</button>
-          ) : (
-            <button type="button" className="mobile-preview-control" onClick={() => void controller.download()}>
-              <Download size={15} aria-hidden="true" />下载
-            </button>
-          )}
+          <button type="button" className="mobile-preview-control" onClick={() => void controller.download()}>
+            <Download size={15} aria-hidden="true" />下载
+          </button>
         </div>
         <p className="basis-full overflow-x-auto whitespace-nowrap text-xs text-[var(--muted)]" title={preview.path}>
           {preview.path}
         </p>
       </header>
-      {download ? (
-        <div role="status" aria-label="下载进度" className="shrink-0 px-3 py-1 text-xs text-[var(--muted)]">
-          {formatTransferDetail(download.downloadedBytes, download.totalBytes)}
-          {typeof download.percent === "number" ? ` · ${download.percent}%` : ""}
-          <TransferProgressBar label="文件下载进度" className="mt-1 h-1" percent={download.percent} />
-        </div>
-      ) : null}
       {choices ? (
         <div className="min-h-0 flex-1 overflow-auto p-3">
           <h3 className="mb-2 text-sm font-medium">选择打开方式</h3>

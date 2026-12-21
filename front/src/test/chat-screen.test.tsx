@@ -467,7 +467,7 @@ test.each([
     await waitFor(() => expect(full).toHaveBeenCalledWith("main", previewPath));
     expect(read).toHaveBeenCalledWith("main", previewPath);
     await user.click(within(dialog).getByRole("button", { name: "下载" }));
-    await waitFor(() => expect(download).toHaveBeenCalledWith("main", previewPath, expect.any(Function), expect.any(AbortSignal)));
+    await waitFor(() => expect(download).toHaveBeenCalledWith("main", previewPath, expect.any(AbortSignal)));
     await user.click(within(dialog).getByRole("button", { name: "关闭" }));
   }
   expect(htmlSession).not.toHaveBeenCalled();

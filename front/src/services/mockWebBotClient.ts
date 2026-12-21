@@ -128,7 +128,6 @@ import type {
   FileCopyResult,
   FileCompressResult,
   FileCreateResult,
-  FileDownloadProgress,
   FileUploadProgress,
   FileEntry,
   FileEntryChainLink,
@@ -7898,15 +7897,11 @@ export class MockWebBotClient implements WebBotClient {
   async downloadFile(
     botAlias: string,
     filename: string,
-    onProgress?: (progress: FileDownloadProgress) => void,
     signal?: AbortSignal,
     options: FileReadOptions = {},
   ): Promise<void> {
     signal?.throwIfAborted();
     this.getFileDirectory(botAlias, options);
-    onProgress?.({ downloadedBytes: 0, totalBytes: 1, percent: 0 });
-    onProgress?.({ downloadedBytes: 1, totalBytes: 1, percent: 100 });
-    return;
   }
 
   async resetSession(botAlias: string): Promise<void> {

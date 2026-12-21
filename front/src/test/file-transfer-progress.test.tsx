@@ -95,16 +95,13 @@ test.each(["picker", "drop"])("desktop upload via %s saves in the selected neste
   expect(changeDirectory).not.toHaveBeenCalled();
 });
 
-test("desktop status bar shows progress bars for file-tree downloads and uploads", async () => {
+test("desktop status bar shows file-tree upload progress and leaves downloads to the browser", async () => {
   const client = new MockWebBotClient();
   vi.spyOn(client, "listFiles").mockResolvedValue({
     workingDir: "C:\\workspace",
     entries: [{ name: "large.bin", isDir: false, size: 4096 }],
   });
-  vi.spyOn(client, "downloadFile").mockImplementation(((_botAlias, _filename, onProgress, signal) => {
-    onProgress?.({ downloadedBytes: 1024, totalBytes: 4096, percent: 25 });
-    return pendingUntilAborted(signal);
-  }) as typeof client.downloadFile);
+  const download = vi.spyOn(client, "downloadFile").mockResolvedValue(undefined);
   let uploadSignal: AbortSignal | undefined;
   vi.spyOn(client, "uploadFile").mockImplementation(((_botAlias, _file, onProgress, signal) => {
     uploadSignal = signal;
@@ -120,7 +117,8 @@ test("desktop status bar shows progress bars for file-tree downloads and uploads
 
   fireEvent.contextMenu(await screen.findByRole("button", { name: "打开 large.bin" }));
   fireEvent.click(screen.getByRole("button", { name: "下载" }));
-  expect(await within(statusBar).findByRole("progressbar", { name: "large.bin 下载进度" })).toHaveAttribute("aria-valuenow", "25");
+  await waitFor(() => expect(download).toHaveBeenCalledWith("main", "large.bin", expect.any(AbortSignal)));
+  expect(within(statusBar).queryByRole("progressbar")).not.toBeInTheDocument();
 
   fireEvent.drop(screen.getByTestId("desktop-file-tree-dropzone"), {
     dataTransfer: { files: [new File(["x"], "report.txt")], types: ["Files"] },
@@ -130,7 +128,4 @@ test("desktop status bar shows progress bars for file-tree downloads and uploads
   fireEvent.click(within(statusBar).getByRole("button", { name: "取消上传" }));
   await waitFor(() => expect(within(statusBar).queryByRole("status", { name: "上传进度" })).not.toBeInTheDocument());
   expect(uploadSignal?.aborted).toBe(true);
-
-  fireEvent.click(within(statusBar).getByRole("button", { name: "取消下载" }));
-  await waitFor(() => expect(within(statusBar).queryByRole("progressbar")).not.toBeInTheDocument());
 });

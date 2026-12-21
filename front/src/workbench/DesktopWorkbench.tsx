@@ -2020,16 +2020,6 @@ export function DesktopWorkbench({
                 onCancel={fileTree.cancelUpload}
               />
             ) : null}
-            {fileTree.downloadProgress ? (
-              <WorkbenchTransferStatus
-                verb="下载"
-                target={fileTree.downloadProgress.path}
-                transferredBytes={fileTree.downloadProgress.downloadedBytes}
-                totalBytes={fileTree.downloadProgress.totalBytes}
-                percent={fileTree.downloadProgress.percent}
-                onCancel={fileTree.cancelDownload}
-              />
-            ) : null}
             {lanChatDock}
           </div>
         )}

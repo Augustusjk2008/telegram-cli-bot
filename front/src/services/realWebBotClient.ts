@@ -213,7 +213,6 @@ import type {
   FileCompressResult,
   FileCreateResult,
   FileDeleteOptions,
-  FileDownloadProgress,
   FileUploadProgress,
   FileEntry,
   FileEntryChainLink,
@@ -4583,63 +4582,6 @@ function mapCodexUsageStats(raw: RawCodexUsageStats): CodexUsageStats {
   };
 }
 
-function calculateDownloadPercent(downloadedBytes: number, totalBytes?: number) {
-  if (!totalBytes || totalBytes <= 0) {
-    return undefined;
-  }
-  return Math.min(100, Math.round((downloadedBytes / totalBytes) * 100));
-}
-
-function emitFileDownloadProgress(
-  onProgress: ((progress: FileDownloadProgress) => void) | undefined,
-  downloadedBytes: number,
-  totalBytes?: number,
-) {
-  if (!onProgress) {
-    return;
-  }
-  const percent = calculateDownloadPercent(downloadedBytes, totalBytes);
-  onProgress({
-    downloadedBytes,
-    ...(typeof totalBytes === "number" ? { totalBytes } : {}),
-    ...(typeof percent === "number" ? { percent } : {}),
-  });
-}
-
-async function readDownloadBlobWithProgress(
-  response: Response,
-  onProgress?: (progress: FileDownloadProgress) => void,
-): Promise<Blob> {
-  const totalValue = Number(response.headers.get("content-length") || 0);
-  const totalBytes = Number.isFinite(totalValue) && totalValue > 0 ? totalValue : undefined;
-  emitFileDownloadProgress(onProgress, 0, totalBytes);
-
-  if (!response.body) {
-    const blob = await response.blob();
-    emitFileDownloadProgress(onProgress, blob.size, totalBytes || blob.size || undefined);
-    return blob;
-  }
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let downloadedBytes = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-    if (!value) {
-      continue;
-    }
-    chunks.push(value);
-    downloadedBytes += value.byteLength;
-    emitFileDownloadProgress(onProgress, downloadedBytes, totalBytes);
-  }
-
-  const contentType = response.headers.get("content-type") || "application/octet-stream";
-  return new Blob(chunks, { type: contentType });
-}
-
 function createUploadAbortError() {
   return new DOMException("上传已取消", "AbortError");
 }
@@ -8113,35 +8055,40 @@ export class RealWebBotClient implements WebBotClient {
     );
   }
 
+  /**
+   * Hands the file to the browser's downloads, which show progress, keep going without this page
+   * and resume an interrupted transfer with Range. A HEAD request first checks access and the file,
+   * so failures still reach the page; the navigation itself authenticates with the session cookie.
+   */
   async downloadFile(
     botAlias: string,
     filename: string,
-    onProgress?: (progress: FileDownloadProgress) => void,
     signal?: AbortSignal,
     options: FileReadOptions = {},
   ): Promise<void> {
     const params = new URLSearchParams({ filename });
     appendFileLocation(params, options);
-    const response = await fetch(withApiBase(`/api/bots/${encodeURIComponent(botAlias)}/files/download?${params.toString()}`), {
-      // Workspace files change in place; also bypass copies cached before the host sent no-store.
+    const url = withApiBase(`/api/bots/${encodeURIComponent(botAlias)}/files/download?${params.toString()}`);
+    const response = await fetch(url, {
+      method: "HEAD",
       cache: "no-store",
       credentials: "same-origin",
       headers: this.headers(),
       signal,
     });
-    if (!response.ok) {
-      throw new Error("下载失败");
+    // A proxy or tunnel page can answer 200 too; only the download route marks an attachment.
+    if (!response.ok || !/^attachment\b/i.test(response.headers.get("content-disposition") || "")) {
+      throw new WebApiClientError("下载失败", { status: response.status });
     }
-    const blob = await readDownloadBlobWithProgress(response as Response, onProgress);
     signal?.throwIfAborted();
-    const downloadUrl = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.href = downloadUrl;
+    // A navigation cannot opt out of the HTTP cache, so a unique URL keeps it away from copies
+    // browsers cached before the host sent no-store. A resume repeats this same URL.
+    link.href = `${url}&_=${Date.now().toString(36)}`;
     link.download = filename.split(/[\\/]/).pop() || filename;
     document.body.appendChild(link);
     link.click();
     link.remove();
-    URL.revokeObjectURL(downloadUrl);
   }
 
   async resetSession(botAlias: string): Promise<void> {

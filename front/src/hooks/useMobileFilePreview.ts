@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { WebBotClient } from "../services/webBotClient";
-import type { FileDownloadProgress, FileReadOptions, HostEffect, PluginOpenTarget, PluginRenderResult, RemoteWorkspace } from "../services/types";
+import type { FileReadOptions, HostEffect, PluginOpenTarget, PluginRenderResult, RemoteWorkspace } from "../services/types";
 import { applyPluginUtilityEffect, pluginViewTabPath } from "../components/plugins/pluginActions";
 import { absoluteWorkspacePath, workspaceRelativePath } from "../services/workspacePath";
 import { normalizeRemotePath } from "../services/remoteWorkspace";
@@ -49,7 +49,6 @@ type Preview = {
   view?: PluginRenderResult;
   loading: boolean;
   error: string;
-  download?: FileDownloadProgress;
   editing?: boolean;
 };
 type Owner = {
@@ -57,6 +56,7 @@ type Owner = {
   scope: MobilePreviewScope;
   identity: string;
   attempt: number;
+  /** The access check of a download that the browser has not taken over yet. */
   download?: AbortController;
   opener: HTMLElement | null;
 };
@@ -313,18 +313,12 @@ export function useMobileFilePreview(scope: MobilePreviewScope, showTab: (tab: M
     const controller = new AbortController();
     active.download = controller;
     const isCurrent = () => owner.current === active && active.download === controller && !controller.signal.aborted;
-    update(active, { download: { downloadedBytes: 0 } });
     try {
-      await request.client.downloadFile(request.botAlias, filename, progress => {
-        if (isCurrent()) update(active, { download: progress });
-      }, controller.signal, fileOptions);
+      await request.client.downloadFile(request.botAlias, filename, controller.signal, fileOptions);
     } catch (error) {
       if (isCurrent()) setNotice(error instanceof Error ? error.message : "下载文件失败");
     } finally {
-      if (active.download === controller) {
-        active.download = undefined;
-        update(active, { download: undefined });
-      }
+      if (active.download === controller) active.download = undefined;
     }
   }
 
@@ -348,12 +342,6 @@ export function useMobileFilePreview(scope: MobilePreviewScope, showTab: (tab: M
 
   return {
     preview, open, notice, close: () => close(), edit, download, requestLink, applyHostEffects, reopenPlugin,
-    cancelDownload() {
-      if (!slot?.download || owner.current !== slot) return;
-      slot.download.abort();
-      slot.download = undefined;
-      update(slot, { download: undefined });
-    },
     retry() { if (preview) loadCurrent(preview.operation); },
     readFile(mode: "preview" | "full") { loadCurrent({ kind: "file", mode }); },
     choosePlugin(target: PluginOpenTarget) {

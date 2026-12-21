@@ -107,45 +107,38 @@ test("a compression finishing in the previous workspace cannot replace the curre
   expect(result.current.selectedPath).toBe("");
 });
 
-test("an active file-tree download can be cancelled without surfacing an error", async () => {
+test("a newer file-tree download drops the pending one without surfacing an error", async () => {
   const client = new MockWebBotClient();
   vi.spyOn(client, "listFiles").mockResolvedValue({
     workingDir: "C:\\workspace",
     entries: [{ name: "large.bin", isDir: false, size: 1024 }],
   });
-  let capturedSignal: AbortSignal | undefined;
-  vi.spyOn(client, "downloadFile").mockImplementation(((_botAlias, _filename, onProgress, signal) => {
-    capturedSignal = signal;
-    onProgress?.({ downloadedBytes: 128, totalBytes: 1024, percent: 13 });
-    return new Promise<void>((resolve, reject) => {
+  const signals: Array<AbortSignal | undefined> = [];
+  vi.spyOn(client, "downloadFile").mockImplementation(((_botAlias, _filename, signal) => {
+    signals.push(signal);
+    if (signals.length > 1) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((_resolve, reject) => {
       signal?.addEventListener("abort", () => {
         reject(new DOMException("下载已取消", "AbortError"));
       }, { once: true });
-      if (signal?.aborted) {
-        reject(new DOMException("下载已取消", "AbortError"));
-      }
-      void resolve;
     });
   }) as typeof client.downloadFile);
 
   const { result } = renderHook(() => useFileTree("main", client));
   await waitFor(() => expect(result.current.rootPath).toBe("C:\\workspace"));
 
-  let downloadPromise!: Promise<void>;
+  let first!: Promise<void>;
   act(() => {
-    downloadPromise = result.current.downloadFile("large.bin");
-  });
-  await waitFor(() => expect(result.current.downloadProgress?.percent).toBe(13));
-
-  act(() => {
-    (result.current as typeof result.current & { cancelDownload: () => void }).cancelDownload();
+    first = result.current.downloadFile("large.bin");
   });
   await act(async () => {
-    await downloadPromise;
+    await result.current.downloadFile("large.bin");
+    await first;
   });
 
-  expect(capturedSignal?.aborted).toBe(true);
-  expect(result.current.downloadProgress).toBeNull();
+  expect(signals.map((signal) => signal?.aborted)).toEqual([true, false]);
   expect(result.current.error).toBe("");
 });
 
@@ -153,7 +146,7 @@ test("unmounting the file tree aborts its active download", async () => {
   const client = new MockWebBotClient();
   vi.spyOn(client, "listFiles").mockResolvedValue({ workingDir: "C:\\workspace", entries: [] });
   let capturedSignal: AbortSignal | undefined;
-  vi.spyOn(client, "downloadFile").mockImplementation(((_botAlias, _filename, _onProgress, signal) => {
+  vi.spyOn(client, "downloadFile").mockImplementation(((_botAlias, _filename, signal) => {
     capturedSignal = signal;
     return new Promise<void>((_resolve, reject) => {
       signal?.addEventListener("abort", () => {
@@ -168,7 +161,7 @@ test("unmounting the file tree aborts its active download", async () => {
   act(() => {
     void result.current.downloadFile("large.bin");
   });
-  await waitFor(() => expect(result.current.downloadProgress?.path).toBe("large.bin"));
+  await waitFor(() => expect(capturedSignal).toBeDefined());
   unmount();
 
   expect(capturedSignal?.aborted).toBe(true);

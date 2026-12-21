@@ -288,12 +288,12 @@ test.each([false, true])("nested Files reads, downloads and edits use the origin
   await act(async () => result.current.readFile("full"));
   expect(client.readFileFull.mock.calls).toEqual(client.readFile.mock.calls);
   await act(async () => result.current.download());
-  expect(client.downloadFile).toHaveBeenCalledWith("dev", filename, expect.any(Function), expect.any(AbortSignal), options);
+  expect(client.downloadFile).toHaveBeenCalledWith("dev", filename, expect.any(AbortSignal), options);
   await act(async () => result.current.edit(() => true));
   expect(onEdit).toHaveBeenCalledWith(filename, expect.any(Function), options);
 });
 
-test("full reads and downloads stay anchored to the captured directory, and closing aborts the active download", async () => {
+test("full reads and downloads stay anchored to the captured directory, and closing aborts a pending download", async () => {
   const { result, file, client } = setup({ canUsePlugins: false });
   const pending = deferred<void>();
   client.downloadFile.mockReturnValueOnce(pending.promise);
@@ -301,23 +301,18 @@ test("full reads and downloads stay anchored to the captured directory, and clos
   await act(async () => result.current.readFile("full"));
   expect(client.readFileFull.mock.calls).toEqual([["dev", "sub/a.md", { workspaceRelative: true }]]);
   expect(client.resolveFileOpenTarget).not.toHaveBeenCalled();
-  const id = result.current.preview!.id;
   let downloading!: Promise<void>;
   act(() => { downloading = result.current.download(); });
-  const [alias, path, progress, signal, options] = client.downloadFile.mock.calls[0];
+  const [alias, path, signal, options] = client.downloadFile.mock.calls[0];
   expect([alias, path, options]).toEqual(["dev", "sub/a.md", { workspaceRelative: true }]);
-  act(() => progress!({ downloadedBytes: 12, totalBytes: 50 }));
-  expect(result.current.preview).toMatchObject({ id, download: { downloadedBytes: 12 } });
   act(() => result.current.close());
   expect(signal!.aborted).toBe(true);
   await act(async () => result.current.open(file("b.md")));
   await act(async () => {
-    progress!({ downloadedBytes: 50, totalBytes: 50 });
     pending.reject(new Error("cancelled"));
     await downloading;
   });
   expect(result.current.preview?.path).toBe("/work/b.md");
-  expect(result.current.preview?.download).toBeUndefined();
   expect(result.current.notice).toBe("");
 });
 

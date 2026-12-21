@@ -74,7 +74,6 @@ import type {
   ConversationSelectResult,
   ConversationSummary,
   FavoriteAnswerItem,
-  FileDownloadProgress,
   FileReadResult,
   HistorySnapshotResult,
   CliType,
@@ -216,23 +215,6 @@ type ChatMessageRowModel = {
 };
 
 const EMPTY_ATTACHMENT_STATE: Record<string, boolean> = {};
-
-function formatBytes(value: number) {
-  if (value >= 1024 * 1024) {
-    return `${(value / 1024 / 1024).toFixed(1)} MB`;
-  }
-  if (value >= 1024) {
-    return `${(value / 1024).toFixed(1)} KB`;
-  }
-  return `${value} B`;
-}
-
-function formatDownloadProgress(progress: FileDownloadProgress) {
-  if (typeof progress.totalBytes === "number" && progress.totalBytes > 0) {
-    return `${formatBytes(progress.downloadedBytes)} / ${formatBytes(progress.totalBytes)}`;
-  }
-  return formatBytes(progress.downloadedBytes);
-}
 
 const ACTIVE_CHAT_POLL_INTERVAL_MS = 1000;
 const INITIAL_IDLE_CHAT_POLL_DELAY_MS = 5000;
@@ -1921,7 +1903,6 @@ function ChatScreenView({
   const [previewResult, setPreviewResult] = useState<FileReadResult | null>(null);
   const [htmlPreview, setHtmlPreview] = useState<HtmlPreviewHandle | null>(null);
   const [previewError, setPreviewError] = useState("");
-  const [previewDownloadProgress, setPreviewDownloadProgress] = useState<FileDownloadProgress | null>(null);
   const previewDownloadAbortControllerRef = useRef<AbortController | null>(null);
   const previewRequestSeqRef = useRef(0);
   const [botOverview, setBotOverview] = useState<BotOverview | null>(null);
@@ -3409,17 +3390,13 @@ function ChatScreenView({
     }
   }, [previewLoader]);
 
+  // Closing the preview drops a download whose check has not handed it to the browser yet.
   const cancelPreviewDownload = useCallback(() => {
-    const controller = previewDownloadAbortControllerRef.current;
-    if (!controller) {
-      return;
-    }
-    controller.abort();
-    setPreviewDownloadProgress(null);
+    previewDownloadAbortControllerRef.current?.abort();
+    previewDownloadAbortControllerRef.current = null;
   }, []);
 
   useEffect(() => {
-    setPreviewDownloadProgress(null);
     return () => {
       previewDownloadAbortControllerRef.current?.abort();
       previewDownloadAbortControllerRef.current = null;
@@ -3433,14 +3410,9 @@ function ChatScreenView({
     const controller = new AbortController();
     previewDownloadAbortControllerRef.current?.abort();
     previewDownloadAbortControllerRef.current = controller;
-    setPreviewDownloadProgress({ downloadedBytes: 0 });
     setError("");
     try {
-      await client.downloadFile(botAlias, previewName, (progress) => {
-        if (previewDownloadAbortControllerRef.current === controller && !controller.signal.aborted) {
-          setPreviewDownloadProgress(progress);
-        }
-      }, controller.signal);
+      await client.downloadFile(botAlias, previewName, controller.signal);
     } catch (err) {
       if (!isAbortError(err) && previewDownloadAbortControllerRef.current === controller) {
         setError(err instanceof Error ? err.message : "下载文件失败");
@@ -3448,7 +3420,6 @@ function ChatScreenView({
     } finally {
       if (previewDownloadAbortControllerRef.current === controller) {
         previewDownloadAbortControllerRef.current = null;
-        setPreviewDownloadProgress(null);
       }
     }
   }, [botAlias, client, previewName]);
@@ -6556,9 +6527,6 @@ function ChatScreenView({
           }}
           onLoadFull={canLoadFull ? () => void loadPreview(previewName, "full") : undefined}
           onDownload={() => void downloadPreview()}
-          onCancelDownload={previewDownloadProgress ? cancelPreviewDownload : undefined}
-          downloadProgressText={previewDownloadProgress ? formatDownloadProgress(previewDownloadProgress) : ""}
-          downloadPercent={previewDownloadProgress?.percent}
         />
       ) : null}
     </main>

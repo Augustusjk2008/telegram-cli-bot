@@ -184,6 +184,28 @@ async def test_remote_file_download_streams_sftp_bytes(tmp_path, monkeypatch):
     connection.stream_file.assert_called_once()
 
 
+@pytest.mark.asyncio
+async def test_remote_file_download_head_checks_the_file_without_streaming(tmp_path, monkeypatch):
+    server, _auth = _server(tmp_path, monkeypatch)
+    connection = Mock()
+    connection.file_metadata.return_value = {"size": 2048}
+    service = Mock()
+    service.get.return_value = connection
+    monkeypatch.setattr(remote_routes, "get_remote_workspace_service", lambda: service)
+
+    async with TestClient(TestServer(server._build_app())) as client:
+        response = await client.head("/api/bots/main/files/download", params={"filename": "out/报告.pdf"})
+        assert response.status == 200
+        assert response.headers["Content-Length"] == "2048"
+        assert response.headers["Content-Type"] == "application/pdf"
+        assert response.headers["Content-Disposition"] == (
+            "attachment; filename=\"download\"; filename*=UTF-8''%E6%8A%A5%E5%91%8A.pdf"
+        )
+
+    connection.file_metadata.assert_called_once_with("/srv/project/out/报告.pdf", root=CONFIG["root"])
+    connection.stream_file.assert_not_called()
+
+
 def _forbid_local_git(monkeypatch):
     monkeypatch.setattr("bot.web.git_service._run_git", Mock(side_effect=AssertionError("local Git executed")))
 

@@ -1886,12 +1886,6 @@ export type FileEntry = {
 
 export type FileReadOptions = { workspaceRelative?: boolean; expectedDirectory?: string };
 
-export type FileDownloadProgress = {
-  downloadedBytes: number;
-  totalBytes?: number;
-  percent?: number;
-};
-
 export type FileUploadProgress = {
   uploadedBytes: number;
   totalBytes?: number;

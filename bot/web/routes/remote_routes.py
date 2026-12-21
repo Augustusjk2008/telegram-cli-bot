@@ -8,7 +8,6 @@ import posixpath
 import re
 from contextlib import suppress
 from typing import Any
-from urllib.parse import quote
 
 from aiohttp import web
 
@@ -22,6 +21,7 @@ from bot.web.auth_store import (
     CAP_MANAGE_BOTS, CAP_MUTATE_BROWSE_STATE, CAP_READ_FILE_CONTENT,
     CAP_TERMINAL_EXEC, CAP_VIEW_FILE_TREE, CAP_WRITE_FILES,
 )
+from bot.web.file_downloads import content_disposition, download_name
 from bot.web.files_service import (
     is_remote_chat_attachment_path,
     resolve_chat_attachment_path, sanitize_uploaded_filename,
@@ -205,6 +205,8 @@ async def _workspace_request(server, request, profile, suffix, browse_dirs):
         ("POST", "files/reveal"): CAP_VIEW_FILE_TREE,
         ("GET", "files/read"): CAP_READ_FILE_CONTENT,
         ("GET", "files/download"): CAP_READ_FILE_CONTENT,
+        # The page checks a download with HEAD before handing its URL to the browser.
+        ("HEAD", "files/download"): CAP_READ_FILE_CONTENT,
         ("POST", "files/write"): CAP_WRITE_FILES,
         ("POST", "files/create"): CAP_WRITE_FILES,
         ("POST", "files/mkdir"): CAP_WRITE_FILES,
@@ -275,18 +277,15 @@ async def _workspace_request(server, request, profile, suffix, browse_dirs):
         filename = str(request.query.get("filename") or "")
         target = _relative_target(filename, current, platform)
         metadata = await asyncio.to_thread(connection.file_metadata, target, root=root)
-        download_name = filename.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] or "download"
-        download_name = download_name.replace("\r", "").replace("\n", "").replace('"', "") or "download"
-        ascii_name = download_name if all(ord(char) < 128 for char in download_name) else "download"
-        content_type = mimetypes.guess_type(download_name)[0] or "application/octet-stream"
         response = web.StreamResponse(headers={
-            "Content-Type": content_type,
-            "Content-Disposition": (
-                f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(download_name, safe="")} '
-            ).rstrip(),
+            "Content-Type": mimetypes.guess_type(download_name(filename))[0] or "application/octet-stream",
+            "Content-Disposition": content_disposition(filename),
         })
         response.content_length = int(metadata["size"])
         await response.prepare(request)
+        if request.method == "HEAD":
+            await response.write_eof()
+            return response
         loop = asyncio.get_running_loop()
 
         def write_chunk(chunk: bytes) -> None:

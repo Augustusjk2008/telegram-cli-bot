@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FileCompressResult, FileCopyResult, FileCreateResult, FileDeleteOptions, FileDownloadProgress, FileEntry, FileEntryChainLink, FileMoveResult, FileRenameResult, FileUploadProgress, RemoteWorkspace } from "../services/types";
+import type { FileCompressResult, FileCopyResult, FileCreateResult, FileDeleteOptions, FileEntry, FileEntryChainLink, FileMoveResult, FileRenameResult, FileUploadProgress, RemoteWorkspace } from "../services/types";
 import { joinRemotePath, relativeRemotePath } from "../services/remoteWorkspace";
 import type { WebBotClient } from "../services/webBotClient";
 import { getErrorMessage, isAbortError } from "../utils/errorMessage";
@@ -42,10 +42,6 @@ type InFlightBranchLoad = {
   promise: Promise<FileTreeBranchState>;
 };
 
-export type FileTreeDownloadProgress = FileDownloadProgress & {
-  path: string;
-};
-
 export type FileTreeUploadProgress = FileUploadProgress & {
   filename: string;
   fileIndex: number;
@@ -63,7 +59,6 @@ export type UseFileTreeResult = {
   expandedPaths: string[];
   highlightedPath: string;
   selectedPath: string;
-  downloadProgress: FileTreeDownloadProgress | null;
   uploadProgress: FileTreeUploadProgress | null;
   selectPath: (path: string) => void;
   clearSelection: () => void;
@@ -81,8 +76,8 @@ export type UseFileTreeResult = {
   compressDirectory: (path: string) => Promise<FileCompressResult>;
   moveFile: (path: string, targetParentPath: string) => Promise<FileMoveResult>;
   deletePath: (path: string, options?: FileDeleteOptions) => Promise<void>;
+  /** Hands the file to the browser's downloads; a failure is reported through `error`. */
   downloadFile: (path: string) => Promise<void>;
-  cancelDownload: () => void;
   /** Resolves false when the batch stopped being tracked because the bot or client changed. */
   uploadFiles: (files: File[], parentPath?: string) => Promise<boolean>;
   cancelUpload: () => void;
@@ -185,7 +180,6 @@ export function useFileTree(botAlias: string, client: WebBotClient, options?: {
   const [branches, setBranches] = useState<Record<string, FileTreeBranchState>>({});
   const [highlightedPath, setHighlightedPath] = useState("");
   const [selectedPath, setSelectedPath] = useState("");
-  const [downloadProgress, setDownloadProgress] = useState<FileTreeDownloadProgress | null>(null);
   const [uploadProgress, setUploadProgress] = useState<FileTreeUploadProgress | null>(null);
   const expandedPathsRef = useRef<string[]>([]);
   const branchesRef = useRef<Record<string, FileTreeBranchState>>({});
@@ -739,39 +733,23 @@ export function useFileTree(botAlias: string, client: WebBotClient, options?: {
   }
 
   async function downloadFile(path: string) {
+    // Only the access check before the hand-over can be aborted: a newer request or leaving the
+    // bot drops it, so at most one download starts.
     const controller = new AbortController();
     downloadAbortControllerRef.current?.abort();
     downloadAbortControllerRef.current = controller;
     setError("");
-    setDownloadProgress({ path, downloadedBytes: 0 });
     try {
-      await client.downloadFile(botAlias, path, (progress) => {
-        if (downloadAbortControllerRef.current === controller && !controller.signal.aborted) {
-          setDownloadProgress({ path, ...progress });
-        }
-      }, controller.signal);
+      await client.downloadFile(botAlias, path, controller.signal);
     } catch (nextError) {
-      if (!isAbortError(nextError)) {
-        if (downloadAbortControllerRef.current === controller) {
-          setError(getErrorMessage(nextError, "下载文件失败"));
-        }
-        throw nextError;
+      if (!isAbortError(nextError) && downloadAbortControllerRef.current === controller) {
+        setError(getErrorMessage(nextError, "下载文件失败"));
       }
     } finally {
       if (downloadAbortControllerRef.current === controller) {
         downloadAbortControllerRef.current = null;
-        setDownloadProgress(null);
       }
     }
-  }
-
-  function cancelDownload() {
-    const controller = downloadAbortControllerRef.current;
-    if (!controller) {
-      return;
-    }
-    controller.abort();
-    setDownloadProgress(null);
   }
 
   async function uploadFiles(files: File[], parentPath = "") {
@@ -843,7 +821,6 @@ export function useFileTree(botAlias: string, client: WebBotClient, options?: {
     expandedPaths,
     highlightedPath,
     selectedPath,
-    downloadProgress,
     uploadProgress,
     selectPath,
     clearSelection,
@@ -862,7 +839,6 @@ export function useFileTree(botAlias: string, client: WebBotClient, options?: {
     moveFile,
     deletePath,
     downloadFile,
-    cancelDownload,
     uploadFiles,
     cancelUpload,
   };

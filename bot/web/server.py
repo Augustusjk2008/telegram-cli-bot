@@ -115,6 +115,7 @@ from .theme_store import ThemeStore
 from .trace_compaction import compact_trace_event
 from .async_chat_store import ChatStoreOverloadedError, chat_store_executor_diagnostics, run_chat_store_io
 from .cli_error_stats import collect_cli_error_stats
+from .file_downloads import DownloadFileResponse, content_disposition
 from .translation_failures import get_translation_failure_log
 from .diagnostics import diag_enabled, diag_log_event, diag_log_slow, diag_loop_lag_ms
 from .runtime_diagnostics import EventLoopStallWatchdog, LoopLagTracker, RuntimeDiagnosticsRegistry
@@ -5572,7 +5573,7 @@ class WebApiServer:
         )
         return _json({"ok": True, "data": data})
 
-    async def download_file(self, request: web.Request) -> web.Response:
+    async def download_file(self, request: web.Request) -> web.StreamResponse:
         auth = await self._with_capability(request, CAP_READ_FILE_CONTENT)
         alias = self._manager_alias(request)
         filename = request.query.get("filename", "")
@@ -5587,12 +5588,13 @@ class WebApiServer:
             expected_directory=request.query.get("expected_directory"),
         )
         content_type = str(metadata.get("content_type") or "application/octet-stream")
-        disposition = "inline" if request.query.get("inline") == "1" and content_type.startswith(("audio/", "video/")) else "attachment"
-        return web.FileResponse(
-            path=metadata["path"],
+        inline = request.query.get("inline") == "1" and content_type.startswith(("audio/", "video/"))
+        # The browser's download manager fetches this URL itself and resumes it with Range.
+        return DownloadFileResponse(
+            metadata["path"],
             headers={
                 "Content-Type": content_type,
-                "Content-Disposition": f'{disposition}; filename="{metadata["filename"]}"',
+                "Content-Disposition": content_disposition(str(metadata["filename"]), inline=inline),
             },
         )
 

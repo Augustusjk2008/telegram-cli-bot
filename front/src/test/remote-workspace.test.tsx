@@ -308,7 +308,7 @@ test("shared mobile files screen edits, downloads and deletes remote entries wit
   await waitFor(() => expect(remove).toHaveBeenCalledWith("remote", "/home/dev/build", undefined));
   fireEvent.click(screen.getByRole("button", { name: "更多操作 Case\\Name.txt" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "下载 Case\\Name.txt" }));
-  await waitFor(() => expect(download).toHaveBeenCalledWith("remote", "Case\\Name.txt", expect.any(Function), expect.any(AbortSignal)));
+  await waitFor(() => expect(download).toHaveBeenCalledWith("remote", "Case\\Name.txt", expect.any(AbortSignal)));
   expect(screen.getByLabelText("上传文件")).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "更多操作 Case\\Name.txt" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "编辑 Case\\Name.txt" }));
