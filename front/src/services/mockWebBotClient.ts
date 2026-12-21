@@ -4367,6 +4367,10 @@ export class MockWebBotClient implements WebBotClient {
     }
   }
 
+  async setCurrentBot(alias: string): Promise<void> {
+    if (this.session.role !== "guest") this.session = { ...this.session, currentBotAlias: alias };
+  }
+
   async getChatReadState(): Promise<ChatReadState> {
     this.assertChatReadStateAvailable();
     return { initialized: this.chatReadState.initialized, reads: { ...this.chatReadState.reads } };

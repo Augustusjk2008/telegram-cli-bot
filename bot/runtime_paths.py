@@ -335,6 +335,10 @@ def get_chat_reads_path() -> Path:
     return get_app_data_root() / "chat_reads" / "reads.json"
 
 
+def get_current_bots_path() -> Path:
+    return get_app_data_root() / "current_bots" / "accounts.json"
+
+
 def get_scheduler_db_path() -> Path:
     return get_app_data_root() / "scheduler" / "scheduler.sqlite3"
 

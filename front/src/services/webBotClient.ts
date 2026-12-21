@@ -218,6 +218,8 @@ export interface WebBotClient {
   updateUiTheme(id: string, input: ThemeUpdateInput): Promise<ThemeLibrary>;
   deleteUiTheme(id: string, expectedRevision: number): Promise<ThemeLibrary>;
   selectUiTheme(id: string, expectedRevision: number, known?: ThemeLibrary): Promise<ThemeLibrary>;
+  /** Records the Bot this account opened; the session's `currentBotAlias` reopens it after a reload or sign-in. */
+  setCurrentBot?(alias: string): Promise<void>;
   /** Absent on clients without host-side read state; the browser then keeps it locally. */
   getChatReadState?(): Promise<ChatReadState>;
   /** Advances the account's Bot read watermarks; older values never move them back. */

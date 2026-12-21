@@ -110,6 +110,7 @@ from bot.update_service import get_update_service, UpdateServiceError, ACTIVE_PH
 from bot.update_state import UpdateConflict
 from .announcement_store import AnnouncementStore
 from .chat_read_store import ChatReadStore
+from .current_bot_store import CurrentBotStore
 from .theme_store import ThemeStore
 from .trace_compaction import compact_trace_event
 from .async_chat_store import ChatStoreOverloadedError, chat_store_executor_diagnostics, run_chat_store_io
@@ -651,14 +652,14 @@ def _is_loopback_request(request: web.Request) -> bool:
     return _is_loopback_value(peername)
 
 
-def _serialize_auth_context(auth: AuthContext, *, token: str = "") -> dict[str, Any]:
+def _serialize_auth_context(auth: AuthContext, *, token: str = "", current_bot_alias: str = "") -> dict[str, Any]:
     payload = {
         "user_id": auth.user_id,
         "account_id": auth.account_id,
         "username": auth.username,
         "role": auth.role,
         "capabilities": sorted(auth.capabilities),
-        "current_bot_alias": "",
+        "current_bot_alias": current_bot_alias,
         "current_path": "",
         "is_logged_in": True,
         "allowed_user_ids": ALLOWED_USER_IDS,
@@ -846,9 +847,7 @@ def _iter_field_chunks(field, *, chunk_size: int = 64 * 1024):
 
     return iterator()
 
-def _serialize_auth_session(
-    session: WebAuthSession, *, include_token: bool = False, active_aliases: set[str] | None = None,
-) -> dict[str, Any]:
+def _auth_context_for_session(session: WebAuthSession, *, active_aliases: set[str] | None = None) -> AuthContext:
     auth = AuthContext(
         user_id=_session_user_id_for_account(session.account.account_id, session.account.session_user_id),
         token_used=True,
@@ -863,7 +862,7 @@ def _serialize_auth_session(
     if active_aliases is not None:
         auth.allowed_bot_aliases &= active_aliases
         auth.owned_bot_aliases &= active_aliases
-    return _serialize_auth_context(auth, token=session.token if include_token else "")
+    return auth
 
 
 def _parse_optional_int(value: object, *, field_name: str) -> int | None:
@@ -1331,6 +1330,7 @@ class WebApiServer:
         )
         self.announcement_store = _ANNOUNCEMENT_STORE
         self.chat_read_store = ChatReadStore()
+        self.current_bot_store = CurrentBotStore()
         self.theme_store = ThemeStore()
         self.lan_chat_service = LanChatService(
             repo_root=_REPO_ROOT,
@@ -2031,7 +2031,7 @@ class WebApiServer:
         auth = await self._with_auth(request)
         token_info = _extract_auth_token_info(request)
         include_token = auth.token_used and token_info.source in {AUTH_TOKEN_SOURCE_AUTHORIZATION, AUTH_TOKEN_SOURCE_X_API_TOKEN}
-        response = _json({"ok": True, "data": _serialize_auth_context(auth, token=token_info.token if include_token else "")})
+        response = _json({"ok": True, "data": await self._auth_payload(auth, token=token_info.token if include_token else "")})
         if include_token and _WEB_AUTH_STORE.get_session(token_info.token) is not None:
             _set_auth_cookie(request, response, token_info.token, remember=False)
         return response
@@ -2039,7 +2039,7 @@ class WebApiServer:
     async def auth_login(self, request: web.Request) -> web.Response:
         _require_auth_cookie_issue_origin(request)
         if _is_loopback_auto_auth_allowed(request):
-            return _json({"ok": True, "data": _serialize_auth_context(self._local_admin_auth_context())})
+            return _json({"ok": True, "data": await self._auth_payload(self._local_admin_auth_context())})
         body = await self._parse_json(request)
         try:
             session = _WEB_AUTH_STORE.login_member(
@@ -2048,9 +2048,9 @@ class WebApiServer:
             )
         except AuthStoreError as exc:
             raise _auth_error(exc) from exc
-        response = _json({"ok": True, "data": _serialize_auth_session(
+        response = _json({"ok": True, "data": await self._auth_payload(_auth_context_for_session(
             session, active_aliases={self.manager.main_profile.alias, *self.manager.managed_profiles},
-        )})
+        ))})
         _set_auth_cookie(request, response, session.token, remember=bool(body.get("remember")))
         return response
 
@@ -2074,20 +2074,42 @@ class WebApiServer:
             )
         except AuthStoreError as exc:
             raise _auth_error(exc) from exc
-        response = _json({"ok": True, "data": _serialize_auth_session(
+        response = _json({"ok": True, "data": await self._auth_payload(_auth_context_for_session(
             session, active_aliases={self.manager.main_profile.alias, *self.manager.managed_profiles},
-        )})
+        ))})
         _set_auth_cookie(request, response, session.token, remember=bool(body.get("remember")))
         return response
 
     async def auth_guest(self, request: web.Request) -> web.Response:
         _require_auth_cookie_issue_origin(request)
         session = _WEB_AUTH_STORE.create_guest_session()
-        response = _json({"ok": True, "data": _serialize_auth_session(
+        response = _json({"ok": True, "data": await self._auth_payload(_auth_context_for_session(
             session, active_aliases={self.manager.main_profile.alias, *self.manager.managed_profiles},
-        )})
+        ))})
         _set_auth_cookie(request, response, session.token, remember=False)
         return response
+
+    async def _auth_payload(self, auth: AuthContext, *, token: str = "") -> dict[str, Any]:
+        current_bot_alias = ""
+        # Every guest shares one account ID, so guests have no last opened Bot.
+        if auth.role != ROLE_GUEST:
+            stored = await asyncio.to_thread(self.current_bot_store.get, auth.account_id)
+            if stored in self._authorized_bot_aliases(auth):
+                current_bot_alias = stored
+        return _serialize_auth_context(auth, token=token, current_bot_alias=current_bot_alias)
+
+    async def auth_set_current_bot(self, request: web.Request) -> web.Response:
+        auth = await self._with_auth(request)
+        if auth.role == ROLE_GUEST:
+            raise WebApiError(403, "current_bot_unavailable", "访客不保存上次打开的 Bot")
+        body = await self._parse_json(request)
+        alias = self._normalize_bot_alias(str(body.get("alias") or ""))
+        if not alias:
+            raise WebApiError(400, "invalid_bot_alias", "Bot 不能为空")
+        if alias not in self._authorized_bot_aliases(auth):
+            raise WebApiError(403, "bot_forbidden", "无权访问该 Bot")
+        await asyncio.to_thread(self.current_bot_store.set, auth.account_id, alias)
+        return _json({"ok": True, "data": {"current_bot_alias": alias}})
 
     async def auth_logout(self, request: web.Request) -> web.Response:
         auth = await self._with_auth(request)

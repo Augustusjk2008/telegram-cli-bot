@@ -5678,6 +5678,14 @@ export class RealWebBotClient implements WebBotClient {
     });
   }
 
+  async setCurrentBot(alias: string): Promise<void> {
+    await this.requestJson<Record<string, unknown>>("/api/auth/current-bot", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ alias }),
+    });
+  }
+
   async getChatReadState(): Promise<ChatReadState> {
     return mapChatReadState(await this.requestJson<Record<string, unknown>>("/api/chat/read-state", {}, async () => {
       // An older host serves its page here; the browser then keeps the read state itself.

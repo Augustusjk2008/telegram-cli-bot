@@ -792,6 +792,13 @@ function AppContent() {
     setMountedChatBots((prev) => updateMountedChatBots(prev, currentBot, accountKey));
   }, [accountKey, currentBot]);
 
+  const sessionIsGuest = isGuest(session);
+  useEffect(() => {
+    // The host keeps the account's last opened Bot; guests share one account and keep none.
+    if (!isLoggedIn || sessionIsGuest || !currentBot) return;
+    void client.setCurrentBot?.(currentBot).catch(() => undefined);
+  }, [client, currentBot, isLoggedIn, sessionIsGuest]);
+
   useEffect(() => {
     // Until the host's read state arrives, a new browser cannot tell which Bots were read.
     if (!isLoggedIn || !accountKey || chatReadSyncMode === "pending") {

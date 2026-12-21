@@ -496,6 +496,27 @@ test("a stored session shows a splash instead of the login form and never asks f
   expect(hostInfo).not.toHaveBeenCalled();
 });
 
+test("a reload reopens the Bot the host recorded for the account and records each switch", async () => {
+  const user = userEvent.setup();
+  sessionStorage.setItem("web-session-token", "stored-token");
+  const originalRestore = MockWebBotClient.prototype.restoreSession;
+  vi.spyOn(MockWebBotClient.prototype, "restoreSession").mockImplementation(async function (this: MockWebBotClient) {
+    return { ...(await originalRestore.call(this)), currentBotAlias: "team2" };
+  });
+  const record = vi.spyOn(MockWebBotClient.prototype, "setCurrentBot");
+  render(<App />);
+
+  const switcherButton = await screen.findByRole("button", { name: "team2" });
+  const closeAnnouncement = screen.queryByRole("button", { name: "关闭公告" });
+  if (closeAnnouncement) {
+    await user.click(closeAnnouncement);
+  }
+  await user.click(switcherButton);
+  const switcher = await screen.findByRole("dialog", { name: "智能体切换" });
+  await user.click(within(switcher).getByRole("button", { name: /main/ }));
+  await waitFor(() => expect(record).toHaveBeenLastCalledWith("main"));
+});
+
 test("a failed restore falls back to the login page, which reads host details once", async () => {
   sessionStorage.setItem("web-session-token", "expired-token");
   const hostInfo = vi.spyOn(MockWebBotClient.prototype, "getPublicHostInfo");
