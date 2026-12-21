@@ -233,9 +233,11 @@ Tokens are encrypted with an installation key under the application data `github
 
 ### Portrait file previews
 
-Files and Chat share one full-page preview in portrait layout. The first tap reserves it immediately, including while it loads or displays an error. Tapping the same file returns to that preview. To open another file, close the preview and tap the new file again. You can visit other tabs and return to the preview. **Back**, including browser Back, takes you to the original folder or chat with its scroll position and draft.
+Files, Chat and Plugins share one full-page preview in portrait layout. The first tap reserves it immediately, including while it loads or displays an error. Tapping the same file returns to that preview. To open another file or plugin view, close the preview and tap the new target again. You can visit other tabs and return to the preview. **Back**, including browser Back, takes you to the original folder, chat or Plugins page with its scroll position and draft.
 
 Local files use the installed viewer when your account can run plugins. If several viewers apply, choose one before loading the file. HTML offers the interactive preview alongside a matching conversion plugin. SSH workspaces use the built-in viewer and display HTML as a static page.
+
+The **插件** (Plugins) tab in the portrait navigation offers the same features as the landscape Plugins sidebar: search, enable, configure, uninstall and install plugins from a folder, plus the plugin market. Actions on a plugin card, such as Repo Outline's folder outline, open the plugin view in the full-page preview. The page is read-only for accounts without the `run_plugins` capability, and SSH workspaces do not show it.
 
 ### Local HTML Preview
 

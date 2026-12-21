@@ -431,6 +431,7 @@ test("mobile remote workspace exposes Files and Git with the remote Git request 
   if (closeAnnouncement) await user.click(closeAnnouncement);
   await screen.findByRole("button", { name: "SSH 连接" });
   expect(screen.getByRole("button", { name: "文件" })).toBeInTheDocument();
+  expect(within(screen.getByLabelText("主导航")).queryByText("插件")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Git" }));
   expect(await screen.findByRole("heading", { name: "提交图" })).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "最近提交" })).not.toBeInTheDocument();
@@ -438,6 +439,40 @@ test("mobile remote workspace exposes Files and Git with the remote Git request 
   expect(graph).toHaveBeenCalledWith("main", expect.objectContaining({ scope: "all" }));
   await user.click(screen.getByRole("button", { name: "文件" }));
   expect(await screen.findByRole("button", { name: "Home" })).toBeInTheDocument();
+});
+
+test.each([true, false])("portrait Plugins tab opens catalog views full-page, or is read-only without run_plugins (%s)", async (canRun) => {
+  localStorage.setItem("web-view-mode", "mobile");
+  vi.spyOn(window.history, "pushState").mockImplementation(() => undefined);
+  const originalLogin = MockWebBotClient.prototype.login;
+  vi.spyOn(MockWebBotClient.prototype, "login").mockImplementation(
+    async function (this: MockWebBotClient, input: { username: string; password: string } | string) {
+      const session = await originalLogin.call(this, input);
+      return canRun ? session : { ...session, capabilities: session.capabilities.filter((capability) => capability !== "run_plugins") };
+    },
+  );
+  const user = userEvent.setup();
+  render(<App />);
+  await user.type(screen.getByLabelText("访问口令"), "member");
+  await user.type(screen.getByLabelText("密码"), "password");
+  await user.click(screen.getByRole("button", { name: "登录" }));
+  const closeAnnouncement = screen.queryByRole("button", { name: "关闭公告" });
+  if (closeAnnouncement) await user.click(closeAnnouncement);
+
+  await user.click(within(await screen.findByRole("navigation", { name: "主导航" })).getByRole("button", { name: "插件" }));
+  const timing = within(await screen.findByTestId("plugin-catalog-item-rtl-hierarchy")).getByRole("button", { name: "打开 Timing" });
+  if (!canRun) {
+    expect(screen.getByText(/· 只读$/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "安装插件" })).toBeDisabled();
+    expect(timing).toBeDisabled();
+    return;
+  }
+  await user.click(timing);
+  const view = await screen.findByRole("region", { name: "插件视图 timing.rpt" });
+  expect(screen.getByTestId("plugins-catalog").closest("[inert]")).not.toBeNull();
+  await user.click(within(view).getByRole("button", { name: "返回" }));
+  expect(screen.queryByRole("region", { name: "插件视图 timing.rpt" })).not.toBeInTheDocument();
+  expect(screen.getByTestId("plugins-catalog").closest("[inert]")).toBeNull();
 });
 
 test("without unsafe CLI permission, create form disables bypass and submits false", async () => {

@@ -19,6 +19,8 @@ type Props = {
   emptyText?: string;
   showUsageHint?: boolean;
   updatingPluginId?: string;
+  /** False when this account cannot run plugins on the Bot; actions are then shown disabled. */
+  canRunActions?: boolean;
   onUpdatePlugin?: (pluginId: string, input: PluginUpdateInput) => void;
   onApplyHostEffects?: (effects: HostEffect[], pluginId?: string) => Promise<void> | void;
   onOpenPluginView?: (target: {
@@ -152,6 +154,7 @@ export function PluginCatalog({
   emptyText = "未检测到插件",
   showUsageHint = false,
   updatingPluginId = "",
+  canRunActions = true,
   onUpdatePlugin,
   onApplyHostEffects,
   onOpenPluginView,
@@ -407,7 +410,7 @@ export function PluginCatalog({
                   {primaryAction ? (
                     <button
                       type="button"
-                      disabled={!pluginEnabled}
+                      disabled={!pluginEnabled || !canRunActions}
                       onClick={() => runCatalogAction(plugin, primaryAction)}
                       className={toolbarButtonClass("primary", "sm", "min-w-0")}
                     >
@@ -434,7 +437,7 @@ export function PluginCatalog({
                   <div className="border-t border-[var(--workbench-hairline)] px-3 pb-3 pt-3">
                     {client && botAlias && extraActions.length > 0 ? (
                       <div className="mb-3 overflow-hidden rounded-md border border-[var(--workbench-hairline)]">
-                        <PluginActionBar actions={extraActions} onRunAction={(action) => runCatalogAction(plugin, action)} />
+                        <PluginActionBar actions={extraActions} onRunAction={canRunActions ? (action) => runCatalogAction(plugin, action) : undefined} />
                       </div>
                     ) : null}
 

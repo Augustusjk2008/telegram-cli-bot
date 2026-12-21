@@ -1039,7 +1039,10 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
           "点击「安装插件」并选择插件父目录后，会递归查找并安装其中的 `plugin.json`。",
           "切换到「插件市场」标签可以浏览官方插件，并一键安装或更新；安装在主机上执行，页面显示下载与依赖安装进度。",
         ],
-        points: ["远程工作区不提供插件。"],
+        points: [
+          "竖屏版在底部导航的「插件」里提供同样的功能，插件卡片上的操作以整页打开插件视图。",
+          "远程工作区不提供插件。",
+        ],
         shot: "plugins",
         hotspot: "plugins",
         zoom: 1.3,

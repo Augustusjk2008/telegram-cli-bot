@@ -25,8 +25,8 @@ export function MobileFilePreviewScreen({ controller, foreground, remote, canWri
     if (foreground) back.current?.focus({ preventScroll: true });
   }, [foreground, preview?.id]);
   if (!preview) return null;
-  const { request, data, view, choices, operation, error, loading } = preview;
-  const title = preview.path.split("/").pop() || preview.path;
+  const { request, data, view, choices, operation, error, loading, pluginTarget } = preview;
+  const title = pluginTarget ? pluginTarget.title || pluginTarget.pluginId : preview.path.split("/").pop() || preview.path;
   const result = data?.result ?? null;
   const canEdit = canWrite && request.onEdit && operation.kind === "file" && data && result?.previewKind !== "image";
   const canReadFull = result && !isFilePreviewFullyLoaded(result) && !isFilePreviewTooLarge(result);
@@ -34,7 +34,7 @@ export function MobileFilePreviewScreen({ controller, foreground, remote, canWri
 
   return (
     <section
-      data-testid="mobile-file-preview" aria-label={`文件预览 ${title}`}
+      data-testid="mobile-file-preview" aria-label={`${pluginTarget ? "插件视图" : "文件预览"} ${title}`}
       aria-hidden={!foreground} inert={!foreground}
       className={`mobile-file-preview absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-hidden ${foreground ? "" : "invisible"}`}
     >
@@ -43,19 +43,23 @@ export function MobileFilePreviewScreen({ controller, foreground, remote, canWri
           <ArrowLeft size={16} aria-hidden="true" />返回
         </button>
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={title}>{title}</h2>
-        <div className="flex flex-wrap gap-1">
-          {canEdit ? (
-            <button type="button" className="mobile-preview-control" disabled={preview.editing} aria-label="在编辑器中打开" onClick={() => void controller.edit(() => visible.current)}>
-              <Pencil size={15} aria-hidden="true" />编辑
+        {pluginTarget ? null : (
+          <div className="flex flex-wrap gap-1">
+            {canEdit ? (
+              <button type="button" className="mobile-preview-control" disabled={preview.editing} aria-label="在编辑器中打开" onClick={() => void controller.edit(() => visible.current)}>
+                <Pencil size={15} aria-hidden="true" />编辑
+              </button>
+            ) : null}
+            <button type="button" className="mobile-preview-control" onClick={() => void controller.download()}>
+              <Download size={15} aria-hidden="true" />下载
             </button>
-          ) : null}
-          <button type="button" className="mobile-preview-control" onClick={() => void controller.download()}>
-            <Download size={15} aria-hidden="true" />下载
-          </button>
-        </div>
-        <p className="basis-full overflow-x-auto whitespace-nowrap text-xs text-[var(--muted)]" title={preview.path}>
-          {preview.path}
-        </p>
+          </div>
+        )}
+        {preview.path ? (
+          <p className="basis-full overflow-x-auto whitespace-nowrap text-xs text-[var(--muted)]" title={preview.path}>
+            {preview.path}
+          </p>
+        ) : null}
       </header>
       {choices ? (
         <div className="min-h-0 flex-1 overflow-auto p-3">
@@ -75,7 +79,7 @@ export function MobileFilePreviewScreen({ controller, foreground, remote, canWri
             <Suspense fallback={<p role="status" className="p-3 text-sm">加载预览...</p>}>
               <PluginViewSurface
                 client={request.client} botAlias={request.botAlias} view={view} inputPayload={operation.target.input}
-                mediaUrl={view.renderer === "media" ? buildFileDownloadUrl(request.botAlias, preview.filename, true, preview.fileOptions) : undefined}
+                mediaUrl={view.renderer === "media" && !pluginTarget ? buildFileDownloadUrl(request.botAlias, preview.filename, true, preview.fileOptions) : undefined}
                 onApplyHostEffects={controller.applyHostEffects} onNotice={controller.pluginNotice}
                 onClosePluginSession={controller.closePlugin}
                 onRefreshPluginSession={controller.retry} onReopenPluginView={controller.reopenPlugin}

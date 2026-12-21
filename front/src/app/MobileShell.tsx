@@ -7,11 +7,17 @@ import {
   GitBranch,
   MessageSquare,
   MonitorSmartphone,
+  Puzzle,
   Settings,
   SquareTerminal,
   type LucideIcon,
 } from "lucide-react";
-import { useMobileFilePreview, type MobileFilePreviewRequest, type MobilePreviewScope } from "../hooks/useMobileFilePreview";
+import {
+  useMobileFilePreview,
+  type MobileFilePreviewRequest,
+  type MobilePluginPageActions,
+  type MobilePreviewScope,
+} from "../hooks/useMobileFilePreview";
 import { MobileFilePreviewScreen } from "../screens/MobileFilePreviewScreen";
 import type { ViewMode } from "./layoutMode";
 import type { SessionState } from "../services/types";
@@ -20,7 +26,7 @@ import { AppLogo } from "../components/AppLogo";
 import { ThemeIllustrationLayer } from "../theme/ThemeIllustrationLayer";
 import "../styles/mobile-shell.css";
 
-export type AppTab = "chat" | "files" | "debug" | "terminal" | "git" | "settings";
+export type AppTab = "chat" | "files" | "debug" | "terminal" | "git" | "plugins" | "settings";
 
 const VIEW_MODE_OPTIONS: Array<{ value: ViewMode; label: string }> = [
   { value: "auto", label: "自动" },
@@ -39,6 +45,7 @@ type Props = {
   previewScope: MobilePreviewScope;
   renderFiles: (open: (request: MobileFilePreviewRequest) => void) => ReactNode;
   renderChat: (open: (request: MobileFilePreviewRequest) => void, previewOpen: boolean) => ReactNode;
+  renderPlugins?: (actions: MobilePluginPageActions) => ReactNode;
   viewMode: ViewMode;
   hasUnreadOtherBots?: boolean;
   clearUnreadAction?: ReactNode;
@@ -60,6 +67,7 @@ export function MobileShell({
   previewScope,
   renderFiles,
   renderChat,
+  renderPlugins,
   viewMode,
   hasUnreadOtherBots = false,
   clearUnreadAction,
@@ -102,6 +110,7 @@ export function MobileShell({
     { tab: "debug", label: "调试", Icon: Bug },
     { tab: "terminal", label: "终端", Icon: SquareTerminal },
     { tab: "git", label: "Git", Icon: GitBranch },
+    { tab: "plugins", label: "插件", Icon: Puzzle },
     { tab: "settings", label: "设置", Icon: Settings },
   ];
   const navItems = isGuest(session)
@@ -186,12 +195,14 @@ export function MobileShell({
       ) : null}
 
       <div className="mobile-shell-stage">
-        {(["chat", "files"] as const).map(tab => {
+        {(["chat", "files", "plugins"] as const).map(tab => {
           if (tab !== currentTab && tab !== origin) return null;
           const hidden = tab !== currentTab || foreground;
           return (
             <div key={tab} className={`absolute inset-0 ${hidden ? "invisible" : ""}`} inert={hidden} aria-hidden={hidden}>
-              {tab === "chat" ? renderChat(controller.open, origin === "chat") : renderFiles(controller.open)}
+              {tab === "chat"
+                ? renderChat(controller.open, origin === "chat")
+                : tab === "files" ? renderFiles(controller.open) : renderPlugins?.(controller.pluginPage)}
             </div>
           );
         })}

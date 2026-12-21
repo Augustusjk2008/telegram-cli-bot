@@ -8,7 +8,7 @@ import { RemoteSshMenu } from "../components/RemoteSshMenu";
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ChatComposerHandle } from "../components/ChatComposer";
 import { clsx } from "clsx";
-import type { MobileFilePreviewRequest } from "../hooks/useMobileFilePreview";
+import type { MobileFilePreviewRequest, MobilePluginPageActions } from "../hooks/useMobileFilePreview";
 import { MobileShell, type AppTab } from "./MobileShell";
 import { NotificationCenter } from "./NotificationCenter";
 import { useChatReadSync } from "./useChatReadSync";
@@ -64,6 +64,7 @@ import {
   LazyFilesScreen as FilesScreen,
   LazyGitScreen as GitScreen,
   LazyMobileDebugScreen as MobileDebugScreen,
+  LazyPluginsScreen as PluginsScreen,
   LazySettingsScreen as SettingsScreen,
   LazyTerminalScreen as TerminalScreen,
   preloadDesktopWorkbench,
@@ -317,6 +318,8 @@ function AppContent() {
   const canUseTerminal = hasCapability(session, "terminal_exec");
   const canUseDebug = hasCapability(session, "debug_exec");
   const canUseGit = hasCapability(session, "git_ops");
+  const canViewPlugins = hasCapability(session, "view_plugins");
+  const canRunPlugins = hasCapability(session, "run_plugins");
   const canUseInlineCompletion = hasCapability(session, "inline_completion");
   const canUseHostSettings = hasCapability(session, "admin_ops");
   const canManageBots = hasCapability(session, "manage_bots") || hasCapability(session, "admin_ops");
@@ -510,11 +513,15 @@ function AppContent() {
     if (canUseGit) {
       nextTabs.push("git");
     }
+    // Plugins read the local workspace only, as in the landscape activity bar.
+    if (canViewPlugins && !remoteWorkspace) {
+      nextTabs.push("plugins");
+    }
     if (canUseSettings) {
       nextTabs.push("settings");
     }
     return nextTabs;
-  }, [canUseDebug, canUseGit, canUseSettings, canUseTerminal, remoteWorkspace]);
+  }, [canUseDebug, canUseGit, canUseSettings, canUseTerminal, canViewPlugins, remoteWorkspace]);
 
   useEffect(() => {
     if (!isLoggedIn) {
@@ -1153,6 +1160,22 @@ function AppContent() {
     );
   }
 
+  function renderMobilePlugins(actions: MobilePluginPageActions) {
+    if (!currentBot || !canViewPlugins || remoteWorkspace) return null;
+    return (
+      <div className="absolute inset-0">
+        <PluginsScreen
+          key={`plugins-${currentBot}`}
+          client={client}
+          botAlias={currentBot}
+          canOperate={canOperateCurrentBot && canRunPlugins}
+          onApplyHostEffects={actions.applyHostEffects}
+          onOpenPluginView={actions.openPluginView}
+        />
+      </div>
+    );
+  }
+
   if (currentTab === "debug" && canUseDebug && !remoteWorkspace) {
     activeScreen = (
       <div className="absolute inset-0">
@@ -1339,6 +1362,7 @@ function AppContent() {
           activeScreen={<Suspense fallback={lazyFallback}>{activeScreen}</Suspense>}
           renderChat={renderMobileChat}
           renderFiles={(open) => <Suspense fallback={lazyFallback}>{renderMobileFiles(open)}</Suspense>}
+          renderPlugins={(actions) => <Suspense fallback={lazyFallback}>{renderMobilePlugins(actions)}</Suspense>}
           previewScope={{
             client,
             accountId: accountKey,
@@ -1347,7 +1371,7 @@ function AppContent() {
             remote: remoteWorkspace,
             canRead: Boolean(currentBotSummary) && canReadCurrentBotFiles,
             canWrite: canWriteCurrentBotFiles,
-            canUsePlugins: hasCapability(session, "view_plugins") && hasCapability(session, "run_plugins"),
+            canUsePlugins: canViewPlugins && canRunPlugins,
             canReadAbsolute: hasCapability(session, "admin_ops"),
           }}
           viewMode={viewMode}

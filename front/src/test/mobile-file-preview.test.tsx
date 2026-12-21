@@ -326,3 +326,54 @@ test("a local chat attachment outside the workspace opens with its plugin view",
   expect(client.openPluginView.mock.calls).toEqual([["dev", "docx", "document", { path }, { isolatedSession: true }]]);
   expect(client.readFile).not.toHaveBeenCalled();
 });
+
+test("a view from the Plugins page opens without a file, holds the one preview and is released with its scope", async () => {
+  const { result, client, file, showTab, rerender, scope } = setup();
+  const outline = { pluginId: "csv", viewId: "table", title: "文件夹大纲", input: { path: "/work/src" } };
+  await act(async () => result.current.pluginPage.openPluginView(outline));
+  expect(client.resolveFileOpenTarget).not.toHaveBeenCalled();
+  expect(client.openPluginView.mock.calls).toEqual([["dev", "csv", "table", { path: "/work/src" }, { isolatedSession: true }]]);
+  expect(showTab).toHaveBeenLastCalledWith("plugins");
+  expect(result.current.preview).toMatchObject({ request: { origin: "plugins" }, pluginTarget: outline, view: session("first") });
+
+  act(() => result.current.open(file("notes.md")));
+  expect(result.current.notice).toBe(occupied);
+  act(() => result.current.pluginPage.openPluginView({ ...outline, input: { path: "src" } }));
+  expect(result.current.notice).toBe("");
+  await act(() => result.current.applyHostEffects([{ type: "open_file", path: "src/a.ts" }]));
+  expect(result.current.notice).toBe(occupied);
+  expect(client.openPluginView).toHaveBeenCalledTimes(1);
+  expect(client.readFile).not.toHaveBeenCalled();
+
+  rerender({ ...scope, canUsePlugins: false });
+  expect(result.current.preview).toBeNull();
+  expect(client.disposePluginViewSession.mock.calls).toEqual([["dev", "csv", "first"]]);
+});
+
+test.each([
+  ["plugin permission", { canUsePlugins: false }],
+  ["file permission", { canRead: false }],
+  ["SSH workspace", { remote: { platform: "posix" as const, connectionId: "ssh-1", host: "test", port: 22, username: "dev", hostKeyFingerprint: "fp", root: "/work" } }],
+])("without %s the Plugins page opens no view", (_label, change) => {
+  const { result, client } = setup(change);
+  act(() => result.current.pluginPage.openPluginView({ pluginId: "csv", viewId: "table", title: "Table", input: {} }));
+  expect(result.current.preview).toBeNull();
+  expect(result.current.notice).toBe("无权运行插件");
+  expect(client.openPluginView).not.toHaveBeenCalled();
+});
+
+test("effects of a Plugins page action open workspace files there and run utilities only in their own scope", async () => {
+  const { result, client, rerender, scope } = setup();
+  const effects = result.current.pluginPage.applyHostEffects;
+  await act(() => effects([{ type: "download_artifact", artifactId: "report", filename: "report.csv" }], "timing"));
+  expect(client.downloadPluginArtifact.mock.calls).toEqual([["dev", "report", "report.csv"]]);
+  await act(() => effects([{ type: "open_file", path: "reports/timing.rpt", line: 3 }], "timing"));
+  expect(result.current.preview).toMatchObject({ request: { origin: "plugins" }, path: "/work/reports/timing.rpt" });
+  expect(client.readFile.mock.calls).toEqual([["dev", "reports/timing.rpt", { workspaceRelative: true }]]);
+  act(() => result.current.close());
+
+  rerender({ ...scope, botAlias: "other" });
+  await act(() => effects([{ type: "download_artifact", artifactId: "stale", filename: "x.csv" }, { type: "open_file", path: "a.md" }], "timing"));
+  expect(client.downloadPluginArtifact).toHaveBeenCalledTimes(1);
+  expect(result.current.preview).toBeNull();
+});

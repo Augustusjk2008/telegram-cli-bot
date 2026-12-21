@@ -9,7 +9,7 @@ import { useMobilePreviewHistory } from "./useMobilePreviewHistory";
 import { resolvePreviewFilePath } from "../utils/fileLinks";
 
 export type MobileFilePreviewRequest = {
-  origin: "files" | "chat";
+  origin: "files" | "chat" | "plugins";
   botAlias: string;
   path: string;
   directory: string;
@@ -35,6 +35,12 @@ export type MobilePreviewScope = {
   canReadAbsolute: boolean;
 };
 
+/** What the portrait Plugins page hands to its catalog: open a view, and apply effects that no view owns. */
+export type MobilePluginPageActions = {
+  openPluginView: (target: PluginOpenTarget) => void;
+  applyHostEffects: (effects: HostEffect[], pluginId?: string) => Promise<void>;
+};
+
 type Operation = { kind: "resolve" } | { kind: "file"; mode: "preview" | "full" } | { kind: "plugin"; target: PluginOpenTarget };
 type Preview = {
   id: number;
@@ -43,6 +49,8 @@ type Preview = {
   filename: string;
   pluginEligible: boolean;
   fileOptions?: FileReadOptions;
+  /** Set when the Plugins page opened this view directly; there is no file to read, edit or download. */
+  pluginTarget?: PluginOpenTarget;
   operation: Operation;
   choices?: PluginOpenTarget[];
   data?: FilePreviewData;
@@ -82,7 +90,8 @@ function locateFile(request: MobileFilePreviewRequest, scope: MobilePreviewScope
   const relative = !scope.remote && !request.hostAttachment ? workspaceRelativePath(path, directory, scope.workspace, windows) : null;
   let filename = path;
   let fileOptions: FileReadOptions | undefined;
-  if (relative !== null && (request.origin === "chat" || request.supportsWorkspaceFileBase === true)) {
+  // Chat links and plugin effects name workspace files; only a Files row depends on its listing.
+  if (relative !== null && (request.origin !== "files" || request.supportsWorkspaceFileBase === true)) {
     filename = relative;
     fileOptions = { workspaceRelative: true };
   } else if (!scope.remote && !scope.canReadAbsolute) {
@@ -93,6 +102,13 @@ function locateFile(request: MobileFilePreviewRequest, scope: MobilePreviewScope
   const identity = JSON.stringify([Boolean(request.hostAttachment), windows ? path.toLowerCase() : path]);
   const pluginEligible = relative !== null || (request.chatAttachment === true && !scope.remote);
   return { path, filename, pluginEligible, fileOptions, identity };
+}
+
+/** Views of one plugin on the same source, compared case-insensitively on Windows. */
+function pluginTargetKey(target: PluginOpenTarget, workspace: string) {
+  if (typeof target.input.path !== "string") return pluginViewTabPath(target);
+  const path = absolutePath(target.input.path, workspace);
+  return pluginViewTabPath({ ...target, input: { ...target.input, path: windowsPath(path) ? path.toLowerCase() : path } });
 }
 
 function disposeView(request: MobileFilePreviewRequest, view?: PluginRenderResult) {
@@ -154,10 +170,10 @@ export function useMobileFilePreview(scope: MobilePreviewScope, showTab: (tab: M
     latestScope.current = scope;
     const slot = owner.current;
     if (!slot) return;
-    const { fileOptions, choices, operation } = slot.page;
+    const { fileOptions, choices, operation, pluginTarget } = slot.page;
     const usesPlugin = operation.kind === "plugin" || Boolean(choices)
       || (operation.kind === "resolve" && slot.page.pluginEligible && slot.scope.canUsePlugins);
-    const usesAbsoluteAccess = !slot.scope.remote && !fileOptions && slot.scope.canReadAbsolute;
+    const usesAbsoluteAccess = !pluginTarget && !slot.scope.remote && !fileOptions && slot.scope.canReadAbsolute;
     if (!scope.canRead || (usesPlugin && !scope.canUsePlugins) || (usesAbsoluteAccess && !scope.canReadAbsolute)) close();
   }, [scope, close]);
 
@@ -210,6 +226,35 @@ export function useMobileFilePreview(scope: MobilePreviewScope, showTab: (tab: M
     }
   }
 
+  /** Reserves the one preview for a new page, or returns to the page already showing the same content. */
+  function reserve(
+    context: MobilePreviewScope,
+    pageIdentity: string,
+    page: Pick<Preview, "request" | "path" | "filename" | "pluginEligible" | "fileOptions" | "pluginTarget" | "operation">,
+  ) {
+    const active = owner.current;
+    if (active) {
+      if (active.identity === pageIdentity) {
+        setNotice("");
+        showTab(active.page.request.origin);
+        return true;
+      }
+      setNotice(occupiedMessage);
+      return false;
+    }
+    const slot: Owner = {
+      page: { ...page, id: ++nextId, loading: true, error: "" }, scope: context, identity: pageIdentity, attempt: 0,
+      opener: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+    };
+    owner.current = slot;
+    setPreview(slot.page);
+    setNotice("");
+    pushHistory(slot.page.id);
+    showTab(page.request.origin);
+    void load(slot, page.operation);
+    return true;
+  }
+
   function open(request: MobileFilePreviewRequest) {
     if (liveIdentity.current !== identity) return false;
     const context = latestScope.current;
@@ -218,30 +263,47 @@ export function useMobileFilePreview(scope: MobilePreviewScope, showTab: (tab: M
       return false;
     }
     const { identity: fileIdentity, ...location } = locateFile(request, context);
-    const active = owner.current;
-    if (active) {
-      if (active.identity === fileIdentity) {
-        setNotice("");
-        showTab(active.page.request.origin);
-        return true;
-      }
-      setNotice(occupiedMessage);
-      return false;
+    return reserve(context, fileIdentity, { ...location, request, operation: { kind: "resolve" } });
+  }
+
+  /** Opens a view from the Plugins page itself, such as a folder outline, without a file to resolve. */
+  function openPluginView({ pluginId, viewId, title, input }: PluginOpenTarget) {
+    if (liveIdentity.current !== identity) return;
+    const context = latestScope.current;
+    // Plugins read the local workspace only.
+    if (context.remote || !context.canRead || !context.canUsePlugins) {
+      setNotice("无权运行插件");
+      return;
     }
-    const page: Preview = {
-      ...location, id: ++nextId, request, operation: { kind: "resolve" }, loading: true, error: "",
+    const target: PluginOpenTarget = { pluginId, viewId, title, input };
+    const source = typeof input.path === "string" ? input.path : "";
+    const request: MobileFilePreviewRequest = {
+      origin: "plugins", botAlias: context.botAlias, client: context.client, directory: context.workspace, path: source,
     };
-    const slot: Owner = {
-      page, scope: context, identity: fileIdentity, attempt: 0,
-      opener: document.activeElement instanceof HTMLElement ? document.activeElement : null,
-    };
-    owner.current = slot;
-    setPreview(page);
-    setNotice("");
-    pushHistory(page.id);
-    showTab(request.origin);
-    void load(slot, page.operation);
-    return true;
+    reserve(context, JSON.stringify(["plugin", pluginTargetKey(target, context.workspace)]), {
+      request, path: source && absolutePath(source, context.workspace), filename: source, pluginEligible: true,
+      pluginTarget: target, operation: { kind: "plugin", target },
+    });
+  }
+
+  /** Effects of a Plugins page action that has no view of its own, such as a catalog export. */
+  async function applyPluginPageEffects(effects: HostEffect[], pluginId = "") {
+    for (const effect of effects) {
+      if (liveIdentity.current !== identity) return;
+      const context = latestScope.current;
+      if (effect.type === "open_file" || effect.type === "reveal_in_files") {
+        open({ origin: "plugins", botAlias: context.botAlias, client: context.client, directory: context.workspace, path: effect.path });
+      } else if (effect.type === "open_plugin_view") {
+        openPluginView(effect);
+      } else {
+        try {
+          await applyPluginUtilityEffect(effect, context.client, context.botAlias, pluginId);
+        } catch (error) {
+          if (liveIdentity.current === identity) setNotice(error instanceof Error ? error.message : "插件操作失败");
+          return;
+        }
+      }
+    }
   }
 
   // All callbacks handed to a viewer belong to that opening and that version of its content.
@@ -264,12 +326,7 @@ export function useMobileFilePreview(scope: MobilePreviewScope, showTab: (tab: M
   }
 
   function samePluginTarget(current: PluginOpenTarget, requested: PluginOpenTarget) {
-    const identity = (target: PluginOpenTarget) => {
-      if (typeof target.input.path !== "string") return pluginViewTabPath(target);
-      const path = absolutePath(target.input.path, scope.workspace);
-      return pluginViewTabPath({ ...target, input: { ...target.input, path: windowsPath(path) ? path.toLowerCase() : path } });
-    };
-    return identity(current) === identity(requested);
+    return pluginTargetKey(current, scope.workspace) === pluginTargetKey(requested, scope.workspace);
   }
 
   function reopenPlugin(target: PluginOpenTarget) {
@@ -340,8 +397,10 @@ export function useMobileFilePreview(scope: MobilePreviewScope, showTab: (tab: M
     }
   }
 
+  const pluginPage: MobilePluginPageActions = { openPluginView, applyHostEffects: applyPluginPageEffects };
+
   return {
-    preview, open, notice, close: () => close(), edit, download, requestLink, applyHostEffects, reopenPlugin,
+    preview, open, notice, close: () => close(), edit, download, requestLink, applyHostEffects, reopenPlugin, pluginPage,
     retry() { if (preview) loadCurrent(preview.operation); },
     readFile(mode: "preview" | "full") { loadCurrent({ kind: "file", mode }); },
     choosePlugin(target: PluginOpenTarget) {
