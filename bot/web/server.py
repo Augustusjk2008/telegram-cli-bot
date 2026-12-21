@@ -339,6 +339,7 @@ from .api_service import (
 from bot.migrations.runner import migration_diagnostics
 from .api_common import ensure_bot_rename_ready, web_api_error_from_remote
 from .git_backend import resolve_git_backend
+from .frontend_rebuild import FrontendRebuildError, FrontendRebuildService
 from .git_operations import GIT_OPERATION_KINDS, GIT_OPERATION_NOTICES, GIT_SYNC_OPERATIONS, GitOperationRegistry
 from .github_service import get_github_service
 from .git_service import git_service_diagnostics
@@ -1338,6 +1339,10 @@ class WebApiServer:
             messages_path=get_lan_chat_messages_path(),
         )
         self.env_config_service = EnvConfigService(_REPO_ROOT)
+        self._frontend_rebuild = FrontendRebuildService(
+            _REPO_ROOT / "front",
+            environment=lambda: config.project_env_for_restart(self.env_config_service.env_path),
+        )
         self.weixin_onboarding = WeixinOnboardingService(env_service=self.env_config_service, repo_root=_REPO_ROOT)
         if language_server_catalog is not None:
             self.language_server_catalog = language_server_catalog
@@ -5932,6 +5937,9 @@ class WebApiServer:
         plugin_market_service = getattr(self, "_plugin_market_service", None)
         if plugin_market_service is not None and plugin_market_service.is_busy():
             return "插件市场仍有安装任务"
+        frontend_rebuild = getattr(self, "_frontend_rebuild", None)
+        if frontend_rebuild is not None and frontend_rebuild.is_busy():
+            return "前端正在重新构建"
         if config.RESTART_REQUESTED:
             return "宿主正在重启"
         return ""
@@ -6264,6 +6272,23 @@ class WebApiServer:
         await self._with_capability(request, CAP_ADMIN_OPS)
         self._schedule_restart_request()
         return _json({"ok": True, "data": {"restart_requested": True}})
+
+    async def admin_frontend_rebuild(self, request: web.Request) -> web.Response:
+        await self._with_capability(request, CAP_ADMIN_OPS)
+        return _json({"ok": True, "data": self._frontend_rebuild.snapshot()})
+
+    async def admin_frontend_rebuild_start(self, request: web.Request) -> web.Response:
+        """Rebuild front/dist, then request an ordinary restart; poll the GET route for the outcome."""
+        await self._with_capability(request, CAP_ADMIN_OPS)
+        if not self._frontend_rebuild.is_busy():
+            refusal = self.host_restart_refusal() or ("宿主正在重启" if config.RESTART_REQUESTED else "")
+            if refusal:
+                raise WebApiError(409, "restart_unavailable", refusal)
+        try:
+            data = self._frontend_rebuild.start(self.request_host_restart)
+        except FrontendRebuildError as exc:
+            raise WebApiError(exc.status, exc.code, exc.message) from exc
+        return _json({"ok": True, "data": data}, status=202)
 
     async def admin_tunnel(self, request: web.Request) -> web.Response:
         await self._with_capability(request, CAP_ADMIN_OPS)
@@ -6767,6 +6792,9 @@ class WebApiServer:
         plugin_market_service = getattr(self, "_plugin_market_service", None)
         if plugin_market_service is not None:
             await plugin_market_service.shutdown()
+        frontend_rebuild = getattr(self, "_frontend_rebuild", None)
+        if frontend_rebuild is not None:
+            await frontend_rebuild.shutdown()
         await self._stop_loop_stall_watchdog()
         if self._loop_lag_task is not None:
             self._loop_lag_task.cancel()

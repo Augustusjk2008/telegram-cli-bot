@@ -11,7 +11,7 @@ import { ChatTranslationSettingsPanel } from "../components/ChatTranslationSetti
 import { ChatConfirmDialog } from "../components/ChatConfirmDialog";
 import { GlobalPromptPresetsPanel } from "../components/GlobalPromptPresetsPanel";
 import { GlobalUiSettingsPanel } from "../components/GlobalUiSettingsPanel";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowLeft, Bell, Copy, Eye, EyeOff, RefreshCw, RotateCcw, Save, Trash2 } from "lucide-react";
 import { AiInlineCompletionSettingsPanel } from "../components/AiInlineCompletionSettingsPanel";
 import { WeixinGatewayPanel } from "../components/admin/WeixinGatewayPanel";
@@ -42,6 +42,7 @@ import type {
   EnvConfigPatchValue,
   EnvConfigSnapshot,
   EnvConfigValue,
+  FrontendRebuildStatus,
   LanChatConfig,
   LanChatConfigInput,
   RegisterCodeCreateResult,
@@ -142,6 +143,10 @@ const ENV_CATEGORY_LABELS: Record<string, string> = {
   advanced: "高级",
   frontend: "前端构建项",
 };
+
+const FRONTEND_REBUILD_POLL_MS = 1000;
+// About a minute of consecutive failed polls before giving up on the build status.
+const FRONTEND_REBUILD_MAX_POLL_FAILURES = 60;
 
 const ENV_CATEGORY_ORDER = [
   "basic",
@@ -379,6 +384,8 @@ export function AdminCenterScreen({
   const [envReloading, setEnvReloading] = useState(false);
   const [envSystemReloading, setEnvSystemReloading] = useState(false);
   const [serviceRestarting, setServiceRestarting] = useState(false);
+  const [frontendRebuilding, setFrontendRebuilding] = useState(false);
+  const mountedRef = useRef(true);
   const [restartConfirmTarget, setRestartConfirmTarget] = useState<"service" | null>(null);
   const [loadedTabs, setLoadedTabs] = useState<Record<AdminCenterTab, boolean>>({
     users: false,
@@ -1170,6 +1177,46 @@ export function AdminCenterScreen({
     }
   };
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const requestFrontendRebuildRestart = async () => {
+    setFrontendRebuilding(true);
+    setError("");
+    setNotice("");
+    try {
+      let status: FrontendRebuildStatus = await client.rebuildFrontendAndRestart();
+      let failures = 0;
+      while (status.status === "running" && mountedRef.current) {
+        await new Promise((resolve) => window.setTimeout(resolve, FRONTEND_REBUILD_POLL_MS));
+        try {
+          status = await client.getFrontendRebuildStatus();
+          failures = 0;
+        } catch (pollError) {
+          failures += 1;
+          if (failures >= FRONTEND_REBUILD_MAX_POLL_FAILURES) {
+            throw pollError;
+          }
+        }
+      }
+      if (!mountedRef.current) return;
+      if (status.status === "failed" || status.error) {
+        setError(status.error || "重新构建前端失败");
+      } else {
+        // "idle" comes from the restarted host when the restart landed between two polls.
+        setNotice("前端已重新构建，已请求重启后端；后端恢复后刷新页面即可加载新前端");
+      }
+    } catch (nextError) {
+      if (mountedRef.current) setError(getErrorMessage(nextError, "重新构建前端失败"));
+    } finally {
+      if (mountedRef.current) setFrontendRebuilding(false);
+    }
+  };
+
   const requestServiceRestart = async () => {
     setServiceRestarting(true);
     setError("");
@@ -1278,11 +1325,11 @@ export function AdminCenterScreen({
             <button
               type="button"
               onClick={() => setRestartConfirmTarget("service")}
-              disabled={serviceRestarting}
+              disabled={serviceRestarting || frontendRebuilding}
               className="orbit-btn admin-btn--warning"
             >
-              <RefreshCw className={`h-4 w-4${serviceRestarting ? " animate-spin" : ""}`} />
-              {serviceRestarting ? "请求中..." : "重启后端"}
+              <RefreshCw className={`h-4 w-4${serviceRestarting || frontendRebuilding ? " animate-spin" : ""}`} />
+              {frontendRebuilding ? "构建前端中..." : serviceRestarting ? "请求中..." : "重启后端"}
             </button>
             <button type="button" onClick={onClose} className="orbit-btn orbit-btn--secondary">
               <ArrowLeft className="h-4 w-4" />
@@ -2539,9 +2586,14 @@ export function AdminCenterScreen({
         <ChatConfirmDialog
           label="确认重启后端"
           title="确认重启后端？"
-          description="重启会中断正在运行的智能体任务，Web 和 Telegram 将暂时断开连接。确认现在重启后端吗？"
+          description="重启会中断正在运行的智能体任务，Web 和 Telegram 将暂时断开连接。“重启并重建前端”会先在后端运行 npm run build，构建成功后才重启；构建失败则不重启。确认现在重启后端吗？"
           confirmLabel="确认重启"
           tone="danger"
+          alternateLabel="重启并重建前端"
+          onAlternate={() => {
+            setRestartConfirmTarget(null);
+            void requestFrontendRebuildRestart();
+          }}
           onConfirm={() => {
             setRestartConfirmTarget(null);
             void requestServiceRestart();

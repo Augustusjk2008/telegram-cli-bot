@@ -32,7 +32,7 @@ Do not assume that `venv/` in the repository is usable on all machines. Prefer t
 
 Use Node.js 22.13+ for the locked frontend dependencies and installer checks.
 
-- Source launchers `start.bat`, `start.ps1` and `start.sh` use the existing `front/dist` assets; after frontend changes, run `cd front && npm run build` explicitly before restarting the host. Admin Center can request a backend restart, while an AI agent must not trigger that restart proactively.
+- Source launchers `start.bat`, `start.ps1` and `start.sh` use the existing `front/dist` assets; after frontend changes, run `cd front && npm run build` explicitly before restarting the host. Admin Center can request a backend restart, optionally after a host-side frontend rebuild (`POST /api/admin/frontend-rebuild`: `npm run build` into `front/.dist-rebuild` with `.env` re-read from the file, swapped into `front/dist` and followed by the restart only on success), while an AI agent must not trigger either proactively.
 
 ### Local Browser Tests
 

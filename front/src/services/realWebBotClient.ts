@@ -48,6 +48,7 @@ import type {
   AppUpdatePackageKind,
   AppUpdateStatus,
   Capability,
+  FrontendRebuildStatus,
   AgentListResult,
   AgentScopedOptions,
   ChatSessionList,
@@ -1609,6 +1610,14 @@ type RawGitHubOwner = {
   login?: string;
   type?: string;
   avatar_url?: string;
+};
+
+type RawFrontendRebuildStatus = {
+  status?: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  error?: string;
+  restart_requested?: boolean;
 };
 
 type RawAppUpdateStatus = {
@@ -4091,6 +4100,19 @@ function mapUpdateLauncher(raw?: Partial<AppUpdateLauncher>): AppUpdateLauncher 
     protocol: raw?.protocol ?? 0,
     command: raw?.command || "",
     reason: raw?.reason || "",
+  };
+}
+
+const FRONTEND_REBUILD_PHASES = new Set<FrontendRebuildStatus["status"]>(["idle", "running", "succeeded", "failed"]);
+
+function mapFrontendRebuildStatus(raw: RawFrontendRebuildStatus): FrontendRebuildStatus {
+  const status = raw?.status as FrontendRebuildStatus["status"];
+  return {
+    status: FRONTEND_REBUILD_PHASES.has(status) ? status : "idle",
+    startedAt: raw?.started_at || "",
+    finishedAt: raw?.finished_at || "",
+    error: raw?.error || "",
+    restartRequested: raw?.restart_requested === true,
   };
 }
 
@@ -8173,6 +8195,16 @@ export class RealWebBotClient implements WebBotClient {
         window.clearTimeout(timeoutId);
       }
     }
+  }
+
+  async rebuildFrontendAndRestart(): Promise<FrontendRebuildStatus> {
+    return mapFrontendRebuildStatus(
+      await this.requestJson<RawFrontendRebuildStatus>("/api/admin/frontend-rebuild", { method: "POST" }),
+    );
+  }
+
+  async getFrontendRebuildStatus(): Promise<FrontendRebuildStatus> {
+    return mapFrontendRebuildStatus(await this.requestJson<RawFrontendRebuildStatus>("/api/admin/frontend-rebuild"));
   }
 
   async getUpdateStatus(): Promise<AppUpdateStatus> {

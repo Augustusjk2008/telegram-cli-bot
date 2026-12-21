@@ -9,6 +9,9 @@ type Props = {
   confirmLabel: string;
   cancelLabel?: string;
   tone?: "accent" | "danger";
+  /** Optional second confirming action shown between cancel and the primary button. */
+  alternateLabel?: string;
+  onAlternate?: () => void;
   onConfirm: () => void;
   onCancel: () => void;
 };
@@ -24,6 +27,8 @@ export function ChatConfirmDialog({
   confirmLabel,
   cancelLabel = "取消",
   tone = "accent",
+  alternateLabel,
+  onAlternate,
   onConfirm,
   onCancel,
 }: Props) {
@@ -51,6 +56,9 @@ export function ChatConfirmDialog({
   const confirmClassName = tone === "danger"
     ? "inline-flex h-8 items-center rounded-md border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3 text-xs font-medium text-[var(--status-danger)] hover:opacity-90"
     : "inline-flex h-8 items-center rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-foreground)] hover:opacity-90";
+  const alternateClassName = tone === "danger"
+    ? "inline-flex h-8 items-center rounded-md border border-[var(--status-danger-border)] px-3 text-xs font-medium text-[var(--status-danger)] hover:bg-[var(--status-danger-bg)]"
+    : "inline-flex h-8 items-center rounded-md border border-[var(--accent)] px-3 text-xs font-medium text-[var(--accent)] hover:bg-[var(--surface-strong)]";
 
   const dialog = (
     <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-[var(--overlay-backdrop-35)] px-4">
@@ -62,7 +70,7 @@ export function ChatConfirmDialog({
       >
         <h2 className="text-sm font-semibold text-[var(--text)]">{title}</h2>
         <p className="mt-2 text-sm text-[var(--muted)]">{description}</p>
-        <div className="mt-4 flex justify-end gap-2">
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
           <button
             type="button"
             onClick={onCancel}
@@ -70,6 +78,11 @@ export function ChatConfirmDialog({
           >
             {cancelLabel}
           </button>
+          {alternateLabel && onAlternate ? (
+            <button type="button" onClick={onAlternate} className={alternateClassName}>
+              {alternateLabel}
+            </button>
+          ) : null}
           <button ref={confirmButtonRef} type="button" onClick={onConfirm} className={confirmClassName}>
             {confirmLabel}
           </button>

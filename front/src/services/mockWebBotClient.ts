@@ -41,6 +41,7 @@ import type {
   AppUpdateDownloadProgress,
   AppUpdatePackageKind,
   AppUpdateStatus,
+  FrontendRebuildStatus,
   AgentListResult,
   AgentScopedOptions,
   ChatSessionList,
@@ -7901,6 +7902,15 @@ export class MockWebBotClient implements WebBotClient {
 
   async restartService(): Promise<void> {
     return;
+  }
+
+  async rebuildFrontendAndRestart(): Promise<FrontendRebuildStatus> {
+    return { status: "running", startedAt: new Date().toISOString(), finishedAt: "", error: "", restartRequested: false };
+  }
+
+  async getFrontendRebuildStatus(): Promise<FrontendRebuildStatus> {
+    const now = new Date().toISOString();
+    return { status: "succeeded", startedAt: now, finishedAt: now, error: "", restartRequested: true };
   }
 
   async getCliErrorStats(filters: CliErrorStatsFilters = {}): Promise<CliErrorStatsResult> {

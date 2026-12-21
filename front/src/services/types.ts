@@ -3764,6 +3764,15 @@ export type AppUpdateJob = {
   requiresPreparation?: boolean;
 };
 
+/** Host-side `npm run build` that precedes an Admin Center restart. */
+export type FrontendRebuildStatus = {
+  status: "idle" | "running" | "succeeded" | "failed";
+  startedAt: string;
+  finishedAt: string;
+  error: string;
+  restartRequested: boolean;
+};
+
 export type AppUpdateStatus = {
   revision: number;
   job: AppUpdateJob | null;

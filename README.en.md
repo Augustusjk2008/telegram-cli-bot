@@ -119,7 +119,7 @@ bash start.sh
 
 Linux and macOS source installations require Python 3.10+, Git, and Node.js 22.13+. Installers check these runtime versions.
 
-The source launchers `start.bat`, `start.ps1`, and `start.sh` use the existing frontend assets and do not rebuild them during startup. After changing the frontend, run `npm run build` manually in `front`, then restart the service.
+The source launchers `start.bat`, `start.ps1`, and `start.sh` use the existing frontend assets and do not rebuild them during startup. After changing the frontend, run `npm run build` manually in `front`, then restart the service, or choose "重启并重建前端" (restart and rebuild frontend) in the Admin Center restart confirmation so the host builds first and restarts only after the build succeeds.
 
 
 ### Interactive and background service modes
@@ -313,7 +313,7 @@ Ordinary WeChat groups, images, video, voice, files, cards, and message editing 
 
 ### Administration and Extensions
 
-- Admin Center manages user permissions, invite codes, announcements, updates, and runtime status. Editing a code's permissions affects only later registrations. A code can never grant the invite/user management capability, and a non-admin holding that capability can only grant capabilities and Bots it holds itself and cannot edit the admin account or account roles.
+- Admin Center manages user permissions, invite codes, announcements, updates, and runtime status, and can request a backend restart. Its "restart and rebuild frontend" option first runs `npm run build` on the host (frontend dependencies and Node.js 22.13+ required) into a staging directory, replaces `front/dist` and restarts only when the build succeeds, and otherwise keeps the current frontend without restarting. Editing a code's permissions affects only later registrations. A code can never grant the invite/user management capability, and a non-admin holding that capability can only grant capabilities and Bots it holds itself and cannot edit the admin account or account roles.
 - Administrators publish notices to their own users from the Announcements tab in Admin Center. New deployments start with an empty list. The active TCB app data directory stores content and read state under `announcements/`. Project release notes are available in the Update Center.
 - The release ships eight preset themes: Steel Core, Apollo Plan, Mint Citrus, K-On, Cyberpunk, Deepseek, Mist Paper, and Ink Brass. Each preset defines its colors, material (corner shape, glass, light and shadow) and illustrations. Every account, including administrators, can only choose and apply these presets; editing, importing, deleting, and uploading theme resources are disabled. Signed-in accounts save their selected theme independently, while the login page keeps its preview choice in the current browser.
 - A theme `appearance` may include an `illustrations` object for workbench, chat, topbar, and management decoration. For example: `{"setId":"forest-grove","opacity":0.12,"surfaces":{"workbench":true,"chat":true,"topbar":true,"management":false}}`. `setId` uses the release package's built-in `none`, `forest-grove`, `tidal-grove`, `desert-dusk`, `alpine-fog`, `moonlit-garden`, `armor-core-hud`, `apollo-plan`, `mint-citrus`, `cyberpunk-2077`, `deepseek-big-fish`, or `k-on-light-music` resources, and opacity is limited to `0` through `0.25`.

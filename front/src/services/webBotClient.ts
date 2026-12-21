@@ -85,6 +85,7 @@ import type {
   FileWriteResult,
   AppUpdateDownloadProgress,
   AppUpdateStatus,
+  FrontendRebuildStatus,
   OfflineUpdatePackageList,
   GitActionResult,
   GitBranchResetResult,
@@ -488,6 +489,9 @@ export interface WebBotClient {
   resetSession(botAlias: string): Promise<void>;
   killTask(botAlias: string, options?: AgentScopedOptions): Promise<{ killed: boolean; message: string }>;
   restartService(): Promise<void>;
+  /** Start rebuilding the frontend; the host restarts itself once the build succeeds. */
+  rebuildFrontendAndRestart(): Promise<FrontendRebuildStatus>;
+  getFrontendRebuildStatus(): Promise<FrontendRebuildStatus>;
   getUpdateStatus(): Promise<AppUpdateStatus>;
   getCurrentUpdateJob(): Promise<AppUpdateStatus>;
   applyUpdateJob(jobId: string, revision: number): Promise<AppUpdateStatus>;

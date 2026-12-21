@@ -47,6 +47,8 @@ def register(app: web.Application, server) -> None:
     app.router.add_post("/api/admin/env/reload", server.admin_env_reload)
     app.router.add_post("/api/admin/env/reload-system", server.admin_env_reload_system)
     app.router.add_post("/api/admin/restart", server.admin_restart)
+    app.router.add_get("/api/admin/frontend-rebuild", server.admin_frontend_rebuild)
+    app.router.add_post("/api/admin/frontend-rebuild", server.admin_frontend_rebuild_start)
     app.router.add_get("/api/admin/tunnel", server.admin_tunnel)
     app.router.add_post("/api/admin/tunnel/start", server.admin_tunnel_start)
     app.router.add_post("/api/admin/tunnel/stop", server.admin_tunnel_stop)

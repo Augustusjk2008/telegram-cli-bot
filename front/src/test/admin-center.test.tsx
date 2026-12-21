@@ -53,6 +53,34 @@ test("管理中心重启后端必须确认，取消或 Escape 不会请求重启
   expect(await screen.findByText("已请求重启后端")).toBeInTheDocument();
 });
 
+test("确认框中的重启并重建前端会先等待后端构建结果，失败时显示原因且不单独请求重启", async () => {
+  const user = userEvent.setup();
+  const client = createAdminClient();
+  const restart = vi.spyOn(client, "restartService");
+  const rebuild = vi.spyOn(client, "rebuildFrontendAndRestart");
+  const status = vi.spyOn(client, "getFrontendRebuildStatus").mockResolvedValueOnce({
+    status: "failed", startedAt: "", finishedAt: "", restartRequested: false,
+    error: "前端构建失败（退出码 1）：error during build",
+  });
+  render(<AdminCenterScreen client={client} onClose={() => undefined} initialBots={[]} />);
+
+  await screen.findByText("用户权限");
+  await user.click(screen.getByRole("button", { name: "重启后端" }));
+  await user.click(within(screen.getByRole("dialog", { name: "确认重启后端" })).getByRole("button", { name: "重启并重建前端" }));
+
+  expect(rebuild).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("dialog", { name: "确认重启后端" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "构建前端中..." })).toBeDisabled();
+  expect(await screen.findByText(/error during build/, {}, { timeout: 3000 })).toBeInTheDocument();
+  expect(status).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "重启后端" })).toBeEnabled();
+
+  await user.click(screen.getByRole("button", { name: "重启后端" }));
+  await user.click(screen.getByRole("button", { name: "重启并重建前端" }));
+  expect(await screen.findByText(/前端已重新构建，已请求重启后端/, {}, { timeout: 3000 })).toBeInTheDocument();
+  expect(restart).not.toHaveBeenCalled();
+});
+
 test("环境配置区分重加载 .env、重启和重新 build，保存后不显示额外重启提示", async () => {
   const user = userEvent.setup();
   const client = createAdminClient();

@@ -505,6 +505,30 @@ def reload_project_env(
     return {"changed_keys": sorted(changed_keys)}
 
 
+def project_env_for_restart(env_path: str | os.PathLike[str] | None = None) -> dict[str, str]:
+    """Return this process's environment with `.env` values re-read from the file.
+
+    Saving `.env` leaves the running environment alone, but the host started by the
+    next restart reads the file afresh. Build steps that must agree with that host,
+    such as a frontend rebuild, use this instead of `os.environ`. Launcher-provided
+    values stay authoritative, as in `reload_project_env`.
+    """
+    environment = dict(os.environ)
+    if dotenv_values is None:
+        return environment
+    path = os.fspath(env_path) if env_path is not None else None
+    parsed_values = {key: value for key, value in dotenv_values(path).items() if value is not None}
+    names = {key.casefold(): key for key in environment} if os.name == "nt" else {}
+    for key in set(_DOTENV_VALUES) | set(parsed_values):
+        folded = key.casefold()
+        if folded in _INITIAL_PROCESS_ENV_KEYS or folded in _RUNTIME_SYSTEM_ENV_NAMES:
+            continue
+        environment.pop(names.get(folded, key), None)
+        if key in parsed_values:
+            environment[key] = str(parsed_values[key])
+    return environment
+
+
 def reload_system_environment(env_path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     """Reload Windows user/system environment values into this process."""
     global _RUNTIME_SYSTEM_ENV_NAMES
