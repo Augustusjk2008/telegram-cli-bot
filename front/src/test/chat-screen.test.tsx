@@ -1732,6 +1732,10 @@ test("opens child conversations from the dynamic cluster team and returns to mai
   expect(screen.queryByRole("combobox", { name: "当前 agent" })).not.toBeInTheDocument();
   expect(screen.queryByText("旧固定角色")).not.toBeInTheDocument();
   expect(onDraftTargetChange).toHaveBeenLastCalledWith(expect.objectContaining({ setDraft: expect.any(Function) }));
+  getClusterTaskStatus.mockResolvedValue({
+    ...clusterTaskStatus,
+    tasks: [{ ...clusterTaskStatus.tasks[0], status: "failed" }],
+  });
   await user.click(screen.getByRole("button", { name: "查看动态审查员对话" }));
 
   await waitFor(() => {
@@ -1740,7 +1744,9 @@ test("opens child conversations from the dynamic cluster team and returns to mai
   expect(await screen.findByText("reviewer-history")).toBeInTheDocument();
   const childTeamDock = screen.getByTestId("cluster-team-dock");
   const childTeamPanel = within(childTeamDock).getByTestId("cluster-team-panel");
-  expect(within(childTeamPanel).getByText("动态审查员")).toBeInTheDocument();
+  // A child's overview names no cluster run, yet its view keeps following the team.
+  await waitFor(() => expect(within(childTeamPanel).getByRole("button", { name: "查看动态审查员对话" }))
+    .toHaveAttribute("data-state", "failed"));
   const readOnlyStatus = "会话只读 · 模型：gpt-5.6-pro · 思考深度：xhigh";
   expect(screen.getAllByText(readOnlyStatus)).toHaveLength(1);
   expect(onDraftTargetChange).toHaveBeenLastCalledWith(null);
@@ -1755,8 +1761,10 @@ test("opens child conversations from the dynamic cluster team and returns to mai
   });
   await user.click(screen.getByRole("button", { name: "返回主 Agent" }));
   await waitFor(() => expect(listMessages).toHaveBeenLastCalledWith("main"));
-  await user.click(within(screen.getByTestId("cluster-team-panel")).getByRole("button", { name: "展开集群编组" }));
-  expect(await screen.findByText("动态测试员")).toBeInTheDocument();
+  expect(await screen.findByRole("textbox")).toBeInTheDocument();
+  // The team panel stays open on the way there and back.
+  expect(screen.getByRole("button", { name: "收起集群编组" })).toBeInTheDocument();
+  expect(screen.getByText("动态测试员")).toBeInTheDocument();
 });
 
 test("DeepSeek selects provider, model, and thinking atomically while retaining CLI boundaries", async () => {

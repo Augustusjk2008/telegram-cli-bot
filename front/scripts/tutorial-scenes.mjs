@@ -91,6 +91,25 @@ const DEMO_CLUSTER_TEAM = {
   ],
 };
 
+// One role at work, one waiting for its slot and one done.
+const DEMO_CLUSTER_TASKS = [
+  ["implementer", "running", "high"],
+  ["tester", "queued", "medium"],
+  ["reviewer", "completed", "medium"],
+].map(([agentId, status, modelTier]) => ({
+  taskId: `demo-${agentId}`,
+  agentId,
+  assignmentRevision: 1,
+  status,
+  modelTier,
+  cliType: "codex",
+  allowWrite: false,
+  createdAt: FIXED_TIME.toISOString(),
+  startedAt: "",
+  completedAt: "",
+  error: "",
+}));
+
 const DEMO_PRESETS = [
   { title: "代码审查", content: "审查当前改动，按严重程度列出问题，并给出修改建议。" },
   { title: "补充测试", content: "为刚才的改动补充单元测试，运行并报告结果。" },
@@ -153,6 +172,17 @@ async function sendDemoQuestion(page) {
   }, DEMO_CHAT_SCRIPT);
   await fillDemoQuestion(page);
   await chatPane(page).getByRole("button", { name: "发送", exact: true }).click();
+}
+
+/** Starts a conversation whose team is at work: the mock reports it for conversations created while the script is set. */
+async function openDemoTeam(page) {
+  await page.evaluate((script) => {
+    window.__ORBIT_MOCK_CHAT_SCRIPT__ = script;
+  }, { ...DEMO_CHAT_SCRIPT, clusterTeam: DEMO_CLUSTER_TEAM, clusterTasks: DEMO_CLUSTER_TASKS });
+  await exact(page, "历史会话").click();
+  await exact(page, "新会话").first().click();
+  await exact(page, "展开集群编组").click();
+  await page.locator('[data-testid="cluster-orbit-agent"][data-state="running"]').waitFor();
 }
 
 const lastAssistantRow = (page) => chatPane(page).getByTestId("chat-message-row").last();
@@ -807,16 +837,7 @@ export const SCENES = [
   {
     chapter: "cluster",
     shot: "team",
-    async run(page) {
-      // The mock reports this team for conversations created while the script is set.
-      await page.evaluate((script) => {
-        window.__ORBIT_MOCK_CHAT_SCRIPT__ = script;
-      }, { ...DEMO_CHAT_SCRIPT, clusterTeam: DEMO_CLUSTER_TEAM });
-      await exact(page, "历史会话").click();
-      await exact(page, "新会话").first().click();
-      await exact(page, "展开集群编组").click();
-      await page.getByTestId("cluster-team-assignment").first().waitFor();
-    },
+    run: openDemoTeam,
     hotspots: {
       team: (page) => page.getByTestId("cluster-team-panel"),
     },
@@ -910,16 +931,10 @@ export const SCENES = [
     shot: "cluster",
     fresh: true,
     async run(page) {
-      await page.evaluate((script) => {
-        window.__ORBIT_MOCK_CHAT_SCRIPT__ = script;
-      }, { ...DEMO_CHAT_SCRIPT, clusterTeam: DEMO_CLUSTER_TEAM });
       await exact(page, "开启集群模式").click();
       await exact(page, "关闭集群模式").waitFor();
       await chatPane(page).getByRole("button", { name: "计划模式", exact: true }).click();
-      await exact(page, "历史会话").click();
-      await exact(page, "新会话").first().click();
-      await exact(page, "展开集群编组").click();
-      await page.getByTestId("cluster-team-assignment").first().waitFor();
+      await openDemoTeam(page);
     },
     hotspots: {
       team: (page) => page.getByTestId("cluster-team-panel"),

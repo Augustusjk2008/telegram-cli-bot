@@ -683,12 +683,14 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         title: "查看编组",
         body: [
           "主 Agent 组建团队后，输入框上方出现「集群编组」，显示已分配的角色数和集群规模。",
-          "展开后可以看到每个角色是「处理中」还是「待命」，以及它的模型档位；点击「查看」进入该子 Agent 的对话，那里只能查看。",
+          "展开后，子 Agent 像行星一样围着主 Agent：处理中的沿轨道运行，排队中的带虚线环停在外圈，完成、失败或待命的也停在外圈。",
+          "指向一个子 Agent 会暂停轨道，并显示它的状态、模型档位和执行 CLI；点击后打开它的对话，那里只能查看，点击中间的主 Agent 返回。",
         ],
+        points: ["面板右上角的「切换为列表」把轨道换成列表，浏览器会记住这个选择。"],
         shot: "team",
         hotspot: "team",
         zoom: 1.5,
-        alt: "集群编组展开后列出实现、测试、审查三个角色，各有状态、模型档位和查看按钮",
+        alt: "展开的集群编组：实现沿轨道围绕主 Agent 运行，测试带虚线环排队，审查已完成并停在外圈，下方是各状态的数量",
       },
       {
         id: "settings",
@@ -816,7 +818,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         shot: "cluster",
         hotspot: "team",
         zoom: 1.5,
-        alt: "计划和集群都已开启，集群编组列出实现、测试、审查三个角色",
+        alt: "计划和集群都已开启，集群编组里实现、测试、审查三个子 Agent 围着主 Agent",
       },
       {
         id: "context",

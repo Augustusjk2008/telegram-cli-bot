@@ -1,6 +1,6 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ClusterTeamPanel } from "../components/ClusterTeamPanel";
 import type { ClusterAgentTask } from "../services/types";
 
@@ -42,6 +42,13 @@ const team = {
     },
   ],
 };
+
+beforeEach(() => window.localStorage.clear());
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 test("hides an empty team", () => {
   render(
@@ -95,6 +102,9 @@ test("keeps assignments collapsed until the cluster toggle is opened", async () 
 
   const collapseToggle = within(panel).getByRole("button", { name: "收起集群编组" });
   expect(collapseToggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByTestId("cluster-orbit")).toBeInTheDocument();
+  await user.click(within(panel).getByRole("button", { name: "切换为列表" }));
+  expect(screen.queryByTestId("cluster-orbit")).not.toBeInTheDocument();
   const rows = screen.getAllByTestId("cluster-team-assignment");
   expect(rows).toHaveLength(2);
   expect(within(rows[0]).getByText("前端审查")).toBeInTheDocument();
@@ -114,7 +124,9 @@ test("keeps assignments collapsed until the cluster toggle is opened", async () 
   expect(screen.queryAllByTestId("cluster-team-assignment")).toHaveLength(0);
 });
 
-test("shows only the current child Agent and offers a return to main", async () => {
+test("lists only the current child Agent and offers a return to main", async () => {
+  // Chosen on an earlier visit.
+  window.localStorage.setItem("web-cluster-team-view", "list");
   const user = userEvent.setup();
   const onSelectAgent = vi.fn();
   render(
@@ -138,4 +150,98 @@ test("shows only the current child Agent and offers a return to main", async () 
 
   await user.click(screen.getByRole("button", { name: "返回主 Agent" }));
   expect(onSelectAgent).toHaveBeenCalledWith("main");
+});
+
+test("orbit shows what every agent is doing and opens the clicked one", async () => {
+  const user = userEvent.setup();
+  const onSelectAgent = vi.fn();
+  const names = ["实现", "测试", "审查", "构建", "调研", "文档"];
+  render(
+    <ClusterTeamPanel
+      capacity={6}
+      team={{
+        version: 1,
+        assignments: names.map((name, index) => ({
+          agentId: `cluster-slot-${index + 1}`, name, responsibility: "", assignmentRevision: 1,
+        })),
+      }}
+      activeAgentId="main"
+      onSelectAgent={onSelectAgent}
+      tasks={[
+        task("task-1", "cluster-slot-1", "running", 1, "high"),
+        task("task-2", "cluster-slot-1", "completed", 1, "high"),
+        task("task-3", "cluster-slot-2", "completed", 1),
+        task("task-4", "cluster-slot-2", "queued", 1),
+        task("task-5", "cluster-slot-3", "failed", 1),
+        task("task-6", "cluster-slot-3", "completed", 1),
+        task("task-7", "cluster-slot-4", "failed", 1),
+        task("task-8", "cluster-slot-5", "cancelled", 1),
+        task("task-9", "cluster-slot-6", "failed", 0),
+      ]}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: "展开集群编组" }));
+
+  expect(screen.getAllByTestId("cluster-orbit-agent").map((agent) => agent.dataset.state))
+    .toEqual(["running", "queued", "completed", "failed", "cancelled", "idle"]);
+  const running = screen.getByRole("button", { name: "查看实现对话" });
+  expect(running).toHaveAccessibleDescription("处理中 · 已完成 · 模型档位：high");
+  expect(screen.getByRole("img", { name: "主 Agent" })).toBeInTheDocument();
+
+  await user.click(running);
+  expect(onSelectAgent).toHaveBeenCalledExactlyOnceWith("cluster-slot-1");
+});
+
+test("orbit keeps the team and the main agent one click away in a child conversation", async () => {
+  const user = userEvent.setup();
+  const onSelectAgent = vi.fn();
+  render(<ClusterTeamPanel capacity={4} team={team} activeAgentId="cluster-slot-2" onSelectAgent={onSelectAgent} />);
+  await user.click(screen.getByRole("button", { name: "展开集群编组" }));
+
+  const current = screen.getByRole("button", { name: "查看后端验证对话" });
+  expect(current).toHaveAttribute("aria-current", "true");
+  await user.click(current);
+  expect(onSelectAgent).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("button", { name: "查看前端审查对话" }));
+  await user.click(screen.getByRole("button", { name: "查看主 Agent 对话" }));
+  expect(onSelectAgent.mock.calls).toEqual([["cluster-slot-1"], ["main"]]);
+});
+
+test("orbit draws frames only while an agent is under way in sight", () => {
+  vi.useFakeTimers();
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(360);
+  const requestFrame = vi.spyOn(window, "requestAnimationFrame");
+  const panel = (status?: ClusterAgentTask["status"], visible = true) => (
+    <ClusterTeamPanel
+      capacity={4}
+      team={team}
+      activeAgentId="main"
+      visible={visible}
+      onSelectAgent={() => undefined}
+      tasks={status ? [task("task-1", "cluster-slot-1", status, 2)] : []}
+    />
+  );
+  const framesAndMovement = () => {
+    // Long enough for every change of place to finish.
+    act(() => { vi.advanceTimersByTime(5000); });
+    requestFrame.mockClear();
+    const agent = screen.getByRole("button", { name: "查看前端审查对话" });
+    const before = agent.style.transform;
+    act(() => { vi.advanceTimersByTime(1000); });
+    return { drawing: requestFrame.mock.calls.length > 0, moved: agent.style.transform !== before };
+  };
+  const { rerender } = render(panel());
+  fireEvent.click(screen.getByRole("button", { name: "展开集群编组" }));
+  expect(framesAndMovement()).toEqual({ drawing: false, moved: false });
+
+  rerender(panel("running"));
+  expect(framesAndMovement()).toEqual({ drawing: true, moved: true });
+  rerender(panel("running", false));
+  expect(framesAndMovement()).toEqual({ drawing: false, moved: false });
+  rerender(panel("running"));
+  expect(framesAndMovement()).toEqual({ drawing: true, moved: true });
+
+  rerender(panel("completed"));
+  expect(framesAndMovement()).toEqual({ drawing: false, moved: false });
 });

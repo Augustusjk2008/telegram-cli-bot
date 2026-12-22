@@ -2066,6 +2066,8 @@ function ChatScreenView({
   const historyPrependAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
   const touchStartYRef = useRef<number | null>(null);
   const clusterRunIdRef = useRef("");
+  // The run a child view's team dock was opened from; the child's own overview names none.
+  const clusterTeamRunIdRef = useRef("");
   const assistantSendVersionRef = useRef(0);
   const activeTurnBindingRef = useRef<ActiveTurnBinding | null>(null);
   const hasActivatedRef = useRef(false);
@@ -2193,6 +2195,7 @@ function ChatScreenView({
     setClusterTaskStatus(null);
     setClusterTaskError("");
     clusterRunIdRef.current = "";
+    clusterTeamRunIdRef.current = "";
     queueRevisionRef.current = 0;
     setQueuedMessage(null);
     queuedMessageRef.current = null;
@@ -2430,6 +2433,8 @@ function ChatScreenView({
       }
       if (isMissingClusterRunError(err)) {
         clearClusterTaskState();
+        clusterTeamRunIdRef.current = "";
+        setClusterTeamSnapshot((current) => current && { ...current, tasks: [] });
         return;
       }
       setClusterTaskError(err instanceof Error ? err.message : "集群任务状态获取失败");
@@ -2444,18 +2449,19 @@ function ChatScreenView({
   }, [botAlias, clearClusterTaskState, client, stopClusterTaskPoll]);
 
   const restoreClusterRunFromOverview = useCallback((overview: BotOverview) => {
-    const activeRun = overview.activeClusterRun;
-    if (!activeRun?.runId || activeAgentIdRef.current !== "main") {
+    const activeRun = activeAgentIdRef.current === "main" ? overview.activeClusterRun : undefined;
+    const runId = activeAgentIdRef.current === "main" ? activeRun?.runId : clusterTeamRunIdRef.current;
+    if (!runId) {
       return;
     }
-    if (clusterRunIdRef.current !== activeRun.runId) {
-      clusterRunIdRef.current = activeRun.runId;
-      setClusterRunId(activeRun.runId);
+    if (clusterRunIdRef.current !== runId) {
+      clusterRunIdRef.current = runId;
+      setClusterRunId(runId);
     }
-    if (activeRun.tasks) {
+    if (activeRun?.tasks) {
       setClusterTaskStatus(activeRun.tasks);
     }
-    if (activeRun.team) {
+    if (activeRun?.team) {
       setConversations((current) => current.map((conversation) => (
         conversation.active
           ? { ...conversation, clusterTeam: activeRun.team, clusterTeamRevision: activeRun.teamRevision }
@@ -4310,6 +4316,7 @@ function ChatScreenView({
     activeAgentIdRef.current = normalized;
     setActiveAgentId(normalized);
     window.localStorage.setItem(activeAgentStorageKey(botAlias, storageScope), normalized);
+    clusterTeamRunIdRef.current = normalized === "main" ? "" : clusterRunIdRef.current || clusterTeamRunIdRef.current;
     cancelInactiveChatTransport();
     loadingRef.current = true;
     setLoading(true);
@@ -4349,6 +4356,9 @@ function ChatScreenView({
         }
         applyChatQueue(overview.chatQueue);
         const { shouldPoll } = applyHistoryView(snapshot.items, overview);
+        if (normalized === "main") {
+          setClusterTeamSnapshot(null);
+        }
         loadingRef.current = false;
         setLoading(false);
         if (!shouldPoll && hasWaitingQueuedMessage(overview.chatQueue)) {
@@ -5516,9 +5526,9 @@ function ChatScreenView({
     tasks: clusterTaskStatus?.tasks || botOverview?.activeClusterRun?.tasks?.tasks,
     slots: botOverview?.activeClusterRun?.slots,
   } : null;
-  const clusterTeamView = activeAgentId === "main"
-    ? liveClusterTeamView
-    : liveClusterTeamView || clusterTeamSnapshot;
+  // The snapshot stands in while a child agent is shown and until the main chat has reloaded after it.
+  const clusterTeamView = liveClusterTeamView
+    || (activeAgentId !== "main" || loading ? clusterTeamSnapshot : null);
   const activeClusterAssignment = clusterTeamView?.team.assignments.find(
     (assignment) => assignment.agentId === activeAgentId,
   );
@@ -6290,14 +6300,14 @@ function ChatScreenView({
               tasks={clusterTaskStatus?.tasks || clusterTeamView.tasks}
               slots={clusterTeamView.slots}
               activeAgentId={activeAgentId}
+              mainWorking={activeAgentId === "main" && isStreaming}
               navigationDisabled={loading}
+              visible={isVisible && !mobilePreviewOpen}
               onSelectAgent={(agentId) => {
-                if (agentId !== "main") {
-                  setClusterTeamSnapshot({
-                    ...clusterTeamView,
-                    tasks: clusterTaskStatus?.tasks || clusterTeamView.tasks,
-                  });
-                }
+                setClusterTeamSnapshot({
+                  ...clusterTeamView,
+                  tasks: clusterTaskStatus?.tasks || clusterTeamView.tasks,
+                });
                 handleSelectAgent(agentId);
               }}
               mobileLayout={mobileLayout}

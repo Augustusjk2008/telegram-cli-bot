@@ -5476,13 +5476,19 @@ export class MockWebBotClient implements WebBotClient {
     _runId: string,
     _options?: { includeOutput?: boolean },
   ): Promise<ClusterTaskStatus> {
+    return this.mockClusterTaskStatus();
+  }
+
+  private mockClusterTaskStatus(): ClusterTaskStatus {
+    const tasks = readMockChatScript()?.clusterTasks || [];
+    const count = (status: string) => tasks.filter((task) => task.status === status).length;
     return {
-      tasks: [],
-      queuedCount: 0,
-      runningCount: 0,
-      completedCount: 0,
-      failedCount: 0,
-      pendingCount: 0,
+      tasks,
+      queuedCount: count("queued"),
+      runningCount: count("running"),
+      completedCount: count("completed"),
+      failedCount: count("failed"),
+      pendingCount: count("queued") + count("running"),
     };
   }
 
@@ -5571,8 +5577,12 @@ export class MockWebBotClient implements WebBotClient {
     const bot = this.getChatBotSummary(botAlias);
     const agentId = options.agentId || "main";
     const messages = this.getAgentMessages(bot.alias, agentId);
+    const script = readMockChatScript();
     return {
       ...bot,
+      ...(agentId === "main" && script?.clusterTeam && script.clusterTasks ? {
+        activeClusterRun: { runId: "clr_mock", status: "running", team: script.clusterTeam, tasks: this.mockClusterTaskStatus() },
+      } : {}),
       enabled: bot.enabled,
       isMain: bot.isMain,
       messageCount: messages.length,

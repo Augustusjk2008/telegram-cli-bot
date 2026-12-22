@@ -1,10 +1,13 @@
 import { useId, useState } from "react";
-import type {
-  ClusterAgentTask,
-  ClusterSlotStatus,
-  ClusterTeam,
-  ClusterTeamAssignment,
-} from "../services/types";
+import { List, Orbit } from "lucide-react";
+import type { ClusterAgentTask, ClusterSlotStatus, ClusterTeam } from "../services/types";
+import {
+  CLUSTER_MEMBER_STATE_LABELS,
+  clusterCompletedText,
+  isClusterMemberBusy,
+  resolveClusterMembers,
+} from "../utils/clusterTeam";
+import { ClusterOrbitView } from "./ClusterOrbitView";
 import { toolbarButtonClass } from "./ToolbarButton";
 
 type Props = {
@@ -13,33 +16,23 @@ type Props = {
   tasks?: ClusterAgentTask[];
   slots?: ClusterSlotStatus[];
   activeAgentId: string;
+  mainWorking?: boolean;
   navigationDisabled?: boolean;
+  visible?: boolean;
   onSelectAgent: (agentId: string) => void;
   mobileLayout?: boolean;
 };
 
-function tasksForAssignment(
-  assignment: ClusterTeamAssignment,
-  tasks: ClusterAgentTask[],
-) {
-  return tasks.filter((task) => (
-    task.agentId === assignment.agentId
-    && (
-      typeof task.assignmentRevision !== "number"
-      || task.assignmentRevision === assignment.assignmentRevision
-    )
-  ));
-}
+type TeamView = "orbit" | "list";
 
-function cliLabel(cliType: string) {
-  return {
-    codex: "Codex",
-    codex_server: "Codex Server",
-    claude: "Claude",
-    antigravity: "Antigravity",
-    deepseek: "DeepSeek",
-    opencode: "OpenCode",
-  }[cliType] || cliType;
+const TEAM_VIEW_STORAGE_KEY = "web-cluster-team-view";
+
+function readTeamView(): TeamView {
+  try {
+    return window.localStorage.getItem(TEAM_VIEW_STORAGE_KEY) === "list" ? "list" : "orbit";
+  } catch {
+    return "orbit";
+  }
 }
 
 export function ClusterTeamPanel({
@@ -48,29 +41,40 @@ export function ClusterTeamPanel({
   tasks,
   slots = [],
   activeAgentId,
+  mainWorking = false,
   navigationDisabled = false,
+  visible = true,
   onSelectAgent,
   mobileLayout = false,
 }: Props) {
   const [expanded, setExpanded] = useState(false);
+  const [view, setView] = useState<TeamView>(readTeamView);
   const assignmentsId = useId();
-  const assignments = team?.assignments || [];
-  if (assignments.length === 0) {
+  const members = resolveClusterMembers(team, tasks, slots);
+  if (members.length === 0) {
     return null;
   }
 
   const viewingChild = activeAgentId !== "main";
-  const visibleAssignments = viewingChild
-    ? assignments.filter((assignment) => assignment.agentId === activeAgentId)
-    : assignments;
-  const safeCapacity = Math.max(capacity, assignments.length);
-  const isProcessing = (assignment: ClusterTeamAssignment) => tasks !== undefined
-    ? tasksForAssignment(assignment, tasks).some((task) => task.status === "queued" || task.status === "running")
-    : slots.some((slot) => slot.agentId === assignment.agentId && (slot.status === "queued" || slot.status === "running"));
-  const runningCount = assignments.filter(isProcessing).length;
+  const listedMembers = viewingChild
+    ? members.filter((member) => member.agentId === activeAgentId)
+    : members;
+  const safeCapacity = Math.max(capacity, members.length);
+  const runningCount = members.filter(isClusterMemberBusy).length;
   const activeAgentName = viewingChild
-    ? assignments.find((assignment) => assignment.agentId === activeAgentId)?.name || activeAgentId
+    ? members.find((member) => member.agentId === activeAgentId)?.name || activeAgentId
     : "主 Agent";
+  const nextView: TeamView = view === "orbit" ? "list" : "orbit";
+  const nextViewLabel = nextView === "list" ? "切换为列表" : "切换为轨道视图";
+
+  const switchView = () => {
+    setView(nextView);
+    try {
+      window.localStorage.setItem(TEAM_VIEW_STORAGE_KEY, nextView);
+    } catch {
+      // The choice then lasts until the page is reloaded.
+    }
+  };
 
   return (
     <section
@@ -79,7 +83,7 @@ export function ClusterTeamPanel({
     >
       <div className={mobileLayout ? "flex min-h-7 min-w-0 items-center justify-between gap-1" : "flex flex-wrap items-center justify-between gap-2"}>
         <span className={mobileLayout ? "min-w-0 truncate text-xs font-medium" : "font-medium"}>
-          {mobileLayout ? `集群 ${assignments.length}/${safeCapacity} · ${runningCount ? `${runningCount} 个运行中` : "待命"} · ${activeAgentName}` : "集群编组"}
+          {mobileLayout ? `集群 ${members.length}/${safeCapacity} · ${runningCount ? `${runningCount} 个运行中` : "待命"} · ${activeAgentName}` : "集群编组"}
         </span>
         <div className="flex shrink-0 items-center gap-1">
           {viewingChild ? (
@@ -93,7 +97,20 @@ export function ClusterTeamPanel({
               {mobileLayout ? "主 Agent" : "返回主 Agent"}
             </button>
           ) : !mobileLayout ? (
-            <span className="text-xs text-[var(--muted)]">已分配 {assignments.length} / 集群规模 {safeCapacity}</span>
+            <span className="text-xs text-[var(--muted)]">已分配 {members.length} / 集群规模 {safeCapacity}</span>
+          ) : null}
+          {expanded ? (
+            <button
+              type="button"
+              aria-label={nextViewLabel}
+              title={nextViewLabel}
+              onClick={switchView}
+              className={toolbarButtonClass("ghost", "icon", "h-7 w-7 rounded-md")}
+            >
+              {nextView === "list"
+                ? <List className="h-4 w-4" aria-hidden="true" />
+                : <Orbit className="h-4 w-4" aria-hidden="true" />}
+            </button>
           ) : null}
           <button
             type="button"
@@ -107,53 +124,52 @@ export function ClusterTeamPanel({
           </button>
         </div>
       </div>
-      {expanded ? <div id={assignmentsId} className={`mt-1 ${mobileLayout ? "max-h-40 overflow-y-auto" : ""}`}>
-        {visibleAssignments.map((assignment) => {
-          const matchingTasks = tasksForAssignment(assignment, tasks || []);
-          const completedCount = matchingTasks.filter((task) => task.status === "completed").length;
-          const processing = isProcessing(assignment);
-          const name = assignment.name || assignment.agentId;
-          const modelTier = [...matchingTasks]
-            .reverse()
-            .find((task) => String(task.modelTier || "").trim())?.modelTier || "medium";
-          const cliType = [...matchingTasks]
-            .reverse()
-            .find((task) => String(task.cliType || "").trim())?.cliType;
-          return (
-            <div
-              key={`${assignment.agentId}:${assignment.assignmentRevision}`}
-              data-testid="cluster-team-assignment"
-              className={`flex items-start gap-3 border-t border-[var(--workbench-hairline)] ${mobileLayout ? "py-1" : "py-2"}`}
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="font-medium">{name}</span>
-                  {completedCount > 0 ? (
-                    <span className="text-xs text-[var(--muted)]">
-                      {completedCount === 1 ? "已完成" : `已完成x${completedCount}`}
-                    </span>
-                  ) : null}
-                  <span className={processing ? "text-xs font-medium text-[var(--accent)]" : "text-xs text-[var(--muted)]"}>
-                    {processing ? "处理中" : "待命"}
-                  </span>
-                  <span className="text-xs text-[var(--muted)]">模型档位：{modelTier}</span>
-                  {cliType ? <span className="text-xs text-[var(--muted)]">执行 CLI：{cliLabel(String(cliType))}</span> : null}
-                </div>
+      {expanded && view === "orbit" ? (
+        <div id={assignmentsId}>
+          <ClusterOrbitView
+            members={members}
+            activeAgentId={activeAgentId}
+            mainWorking={mainWorking}
+            navigationDisabled={navigationDisabled}
+            visible={visible}
+            compact={mobileLayout}
+            onSelectAgent={onSelectAgent}
+          />
+        </div>
+      ) : null}
+      {expanded && view === "list" ? <div id={assignmentsId} className={`mt-1 ${mobileLayout ? "max-h-40 overflow-y-auto" : ""}`}>
+        {listedMembers.map((member) => (
+          <div
+            key={`${member.agentId}:${member.assignmentRevision}`}
+            data-testid="cluster-team-assignment"
+            className={`flex items-start gap-3 border-t border-[var(--workbench-hairline)] ${mobileLayout ? "py-1" : "py-2"}`}
+          >
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="font-medium">{member.name}</span>
+                {member.completedCount > 0 ? (
+                  <span className="text-xs text-[var(--muted)]">{clusterCompletedText(member.completedCount)}</span>
+                ) : null}
+                <span className={isClusterMemberBusy(member) ? "text-xs font-medium text-[var(--accent)]" : "text-xs text-[var(--muted)]"}>
+                  {CLUSTER_MEMBER_STATE_LABELS[member.state === "completed" ? "idle" : member.state]}
+                </span>
+                <span className="text-xs text-[var(--muted)]">模型档位：{member.modelTier}</span>
+                {member.cliLabel ? <span className="text-xs text-[var(--muted)]">执行 CLI：{member.cliLabel}</span> : null}
               </div>
-              {!viewingChild ? (
-                <button
-                  type="button"
-                  aria-label={`查看${name}对话`}
-                  disabled={navigationDisabled}
-                  onClick={() => onSelectAgent(assignment.agentId)}
-                  className="inline-flex h-4 shrink-0 items-center justify-center rounded px-1.5 text-xs font-medium leading-4 text-[var(--muted)] transition-colors hover:bg-[var(--workbench-hover-bg)] hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)] disabled:pointer-events-none disabled:opacity-55"
-                >
-                  查看
-                </button>
-              ) : null}
             </div>
-          );
-        })}
+            {!viewingChild ? (
+              <button
+                type="button"
+                aria-label={`查看${member.name}对话`}
+                disabled={navigationDisabled}
+                onClick={() => onSelectAgent(member.agentId)}
+                className="inline-flex h-4 shrink-0 items-center justify-center rounded px-1.5 text-xs font-medium leading-4 text-[var(--muted)] transition-colors hover:bg-[var(--workbench-hover-bg)] hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)] disabled:pointer-events-none disabled:opacity-55"
+              >
+                查看
+              </button>
+            ) : null}
+          </div>
+        ))}
       </div> : null}
     </section>
   );

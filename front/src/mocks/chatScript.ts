@@ -1,4 +1,4 @@
-import type { ChatMessageContextUsage, ChatTraceEvent, ClusterTeam } from "../services/types";
+import type { ChatMessageContextUsage, ChatTraceEvent, ClusterAgentTask, ClusterTeam } from "../services/types";
 
 /**
  * Optional scripted reply for the mock client. Nothing sets it by default, so the stock mock reply is
@@ -11,6 +11,8 @@ export type MockChatScript = {
   contextUsage?: ChatMessageContextUsage;
   /** Team reported for main conversations created while the script is set. */
   clusterTeam?: ClusterTeam;
+  /** Tasks of that team; with them the mock also reports a cluster run in progress. */
+  clusterTasks?: ClusterAgentTask[];
 };
 
 export function readMockChatScript(): MockChatScript | null {
