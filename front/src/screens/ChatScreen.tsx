@@ -5760,7 +5760,12 @@ function ChatScreenView({
     }
     for (let index = visibleItems.length - 1; index >= 0; index -= 1) {
       const item = visibleItems[index];
-      if (item.role === "assistant" && (item.state === "done" || item.state === "error") && item.text.trim()) {
+      if (
+        item.role === "assistant"
+        && (item.state === "done" || item.state === "error")
+        // A turn stopped before its first reply keeps an empty body and can still be continued.
+        && (item.text.trim() || isCancelledChatCompletion(item))
+      ) {
         return getMessageClientStateKey(item);
       }
     }

@@ -318,6 +318,49 @@ test("sends Continue from the Continue button without input translation", async 
   expect(sendMessage.mock.calls[0][5]).toMatchObject({ skipInputTranslation: true });
 });
 
+test("continues a turn stopped before its first reply instead of the older answer", async () => {
+  const sendMessage = vi.fn<WebBotClient["sendMessage"]>(async () => ({
+    id: "assistant-continued",
+    role: "assistant",
+    text: "继续后的回答",
+    createdAt: "2026-12-22T00:00:03Z",
+    state: "done",
+  }));
+  const client = createClient({
+    listMessages: async () => ({ items: [{
+      id: "assistant-older",
+      role: "assistant",
+      text: "更早的回答",
+      createdAt: "2026-12-22T00:00:00Z",
+      state: "done",
+    }, {
+      id: "user-stopped",
+      role: "user",
+      text: "停止这个任务",
+      createdAt: "2026-12-22T00:00:01Z",
+      state: "done",
+    }, {
+      id: "assistant-stopped",
+      role: "assistant",
+      text: "",
+      createdAt: "2026-12-22T00:00:02Z",
+      state: "error",
+      meta: { completionState: "cancelled" },
+    }] }),
+    sendMessage,
+  });
+
+  render(<ChatScreen botAlias="main" client={client} />);
+
+  await screen.findByText("更早的回答");
+  const rows = screen.getAllByTestId("chat-message-row");
+  expect(within(rows[0]).queryByRole("button", { name: "继续" })).not.toBeInTheDocument();
+  fireEvent.click(within(rows[2]).getByRole("button", { name: "继续" }));
+
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+  expect(sendMessage.mock.calls[0][1]).toBe("Continue");
+});
+
 test("restores backend endless mode after the chat screen is rebuilt", async () => {
   const client = createClient({
     getBotOverview: async () => ({
