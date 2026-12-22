@@ -151,6 +151,7 @@ import type {
   ConversationExport,
   HistoryDeltaOptions,
   HistoryDeltaResult,
+  HistoryRequestOptions,
   HistorySnapshotResult,
   SteerMessageResult,
   PublicHostInfo,
@@ -351,7 +352,7 @@ export interface WebBotClient {
     options?: AgentScopedOptions & { deleteNativeSession?: boolean },
   ): Promise<ConversationBulkDeleteResult>;
   executePlan(botAlias: string, input: PlanExecuteInput): Promise<PlanExecuteResult>;
-  listMessages(botAlias: string, options?: AgentScopedOptions): Promise<HistorySnapshotResult>;
+  listMessages(botAlias: string, options?: HistoryRequestOptions): Promise<HistorySnapshotResult>;
   listMessageDelta(botAlias: string, afterId: string, limit?: number, options?: HistoryDeltaOptions): Promise<HistoryDeltaResult>;
   retryAnswerTranslation(botAlias: string, messageId: string, options?: AgentScopedOptions): Promise<ChatTranslation>;
   /** Stops waiting for the pending prompt translation of `messageId` so the turn runs with the original text. */

@@ -9,6 +9,7 @@ import {
   forwardRef,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useImperativeHandle,
@@ -115,6 +116,7 @@ import {
   type ChatStreamInputEvent,
   type ChatStreamRenderEvent,
 } from "../stream/chatStreamBatch";
+import { ChatMarksContext, type ChatTranscript } from "../chat/chatHost";
 import { HistoryRevisionState } from "../chat/historyDeltaState";
 import { resolveMessageVirtualKey } from "../chat/messageVirtualKey";
 import {
@@ -150,6 +152,8 @@ type Props = {
   onBotActivityChange?: (botAlias: string, activity: BotActivityChange) => void;
   onWorkbenchStatusChange?: (status: ChatWorkbenchStatus) => void;
   onInitialLoadSettled?: () => void;
+  /** Follows the visible chat's messages, including the execution details of a running turn. */
+  onTranscriptChange?: (transcript: ChatTranscript) => void;
   onRequestDesktopPreview?: (path: string) => void;
   /** Opens a file the way the workbench file tree does; chat attachments use it. */
   onRequestDesktopOpenFile?: (path: string) => void;
@@ -1281,6 +1285,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   mobileLayout,
 }: ChatMessageRowProps) {
   const reduceMotion = useReducedMotion();
+  const marks = useContext(ChatMarksContext);
   const displayText = translatedMessageText(item);
   const [copiedQuestion, setCopiedQuestion] = useState(false);
   const [userMessageExpanded, setUserMessageExpanded] = useState(false);
@@ -1400,6 +1405,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
                       : "min-w-0 overflow-hidden rounded-lg border border-[var(--workbench-hairline)] bg-transparent px-3 py-2 text-[var(--text)] shadow-[var(--shadow-surface)]",
                 ].join(" ")}
           >
+            {isUser ? marks.userMessage?.(item) : null}
             {hasTranscript ? (
               <CliTranscript
                 key={mobileLayout ? messageClientStateKey : `${messageClientStateKey}:${item.state || ""}`}
@@ -1855,6 +1861,7 @@ function ChatScreenView({
   onBotActivityChange,
   onWorkbenchStatusChange,
   onInitialLoadSettled,
+  onTranscriptChange,
   onRequestDesktopPreview,
   onRequestDesktopOpenFile,
   onRequestMobilePreview,
@@ -2908,6 +2915,11 @@ function ChatScreenView({
   useEffect(() => {
     if (isVisible && !loadingRef.current) onInitialLoadSettled?.();
   }, [isVisible, loading, onInitialLoadSettled]);
+
+  useEffect(() => {
+    if (!isVisible) return;
+    onTranscriptChange?.({ client, sessionId, agentId: activeAgentId, messages: items, streaming: isStreaming, loading });
+  }, [activeAgentId, client, isStreaming, isVisible, items, loading, onTranscriptChange, sessionId]);
 
   useEffect(() => {
     onWorkbenchStatusChange?.({

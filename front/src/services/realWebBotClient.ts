@@ -278,6 +278,7 @@ import type {
   WorkdirChangeConflict,
   HistoryDeltaResult,
   HistoryDeltaOptions,
+  HistoryRequestOptions,
   HistorySnapshotResult,
   SteerMessageResult,
   VoiceTaskBinding,
@@ -6443,9 +6444,10 @@ export class RealWebBotClient implements WebBotClient {
     };
   }
 
-  async listMessages(botAlias: string, options: AgentScopedOptions = {}): Promise<HistorySnapshotResult> {
+  async listMessages(botAlias: string, options: HistoryRequestOptions = {}): Promise<HistorySnapshotResult> {
     const params = new URLSearchParams();
     appendAgentParam(params, options.agentId);
+    if (options.limit) params.set("limit", String(options.limit));
     const suffix = params.toString() ? `?${params.toString()}` : "";
     const data = await this.requestJson<{
       items: RawHistoryItem[];

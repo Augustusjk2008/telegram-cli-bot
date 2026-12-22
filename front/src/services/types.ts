@@ -1070,6 +1070,11 @@ export type AgentScopedOptions = {
   executionMode?: ChatExecutionMode;
 };
 
+export type HistoryRequestOptions = AgentScopedOptions & {
+  /** Only the latest messages; the host sends 50 without it. */
+  limit?: number;
+};
+
 export type ChatTraceRequestOptions = AgentScopedOptions & {
   /** Read every payload in full instead of capped previews (used when copying a whole transcript). */
   fullPayload?: boolean;

@@ -208,6 +208,7 @@ import type {
   PersistentTerminalSnapshot,
   FileWriteResult,
   HistoryDeltaResult,
+  HistoryRequestOptions,
   HistorySnapshotResult,
   PublicHostInfo,
   RegisterCodeCreateResult,
@@ -6098,8 +6099,9 @@ export class MockWebBotClient implements WebBotClient {
     };
   }
 
-  async listMessages(botAlias: string, options: AgentScopedOptions = {}): Promise<HistorySnapshotResult> {
-    return { items: this.getAgentMessages(botAlias, options.agentId || "main") };
+  async listMessages(botAlias: string, options: HistoryRequestOptions = {}): Promise<HistorySnapshotResult> {
+    const items = this.getAgentMessages(botAlias, options.agentId || "main");
+    return { items: options.limit ? items.slice(-options.limit) : items };
   }
 
   async steerMessage(
