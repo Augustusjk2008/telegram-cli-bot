@@ -17,7 +17,7 @@ An agent's work is a sequence of steps on a set of files. Cloth is made the same
 | Torn band | A step that failed |
 | Red pricks across a whole row | A change, so that edits can be found in a long cloth |
 | Notes on the pale edge | Lines changed, `断纬` for a failure, and every tenth step number |
-| Bare warps and a moving shuttle | A turn that is still running |
+| Bare warps and a moving shuttle | A turn that is still running. In a room the shuttle carries the yarn of the current step, and undyed yarn between two steps. |
 
 | Step | Weave | Colour |
 | --- | --- | --- |
@@ -33,18 +33,19 @@ The weaves differ in structure as well as in colour, so the cloth can be read wi
 
 ## The rooms
 
-- **The wall** shows all agents as hanging banners, the most recent on the left. The length of a banner is the work of its last turn, and the dye bleaches with the days since the last answer. A red tag means unread, a shuttle means busy. The plate below the rail describes the banner that is pointed at.
+- **The wall** shows all agents as hanging banners, the most recent on the left. The length of a banner is the work of its last turn, and the dye bleaches with the days since the last answer. A red tag means unread, a shuttle means busy. The plate below the rail describes the banner that is pointed at, and otherwise only counts the agents. The wall carries no instructions.
 - **The room** has the cloth of one agent next to the usual tools: chat, files, Git, terminal, plugins and settings. Pressing a band opens a slit with the diff or the command and its output. The cloth follows the turn that is being read in the chat, and the edge between the two can be dragged.
 - **On a phone** the cloth is a strip above the chat. It shows the name when the agent rests and the current step when it works. A tap opens the whole cloth.
 - **Messages are punched cards**, the program of a loom. The holes are the UTF-8 bytes of the text, and the composer punches its strip while you type.
 
 ## Visual rules
 
-- The cloth is the only thing with a texture. Everything next to it is flat, square and quiet: no glass, glow or rounded corners.
+- The cloth and its shuttle are the only things with a material. Everything next to them is flat, square and quiet: no glass, glow or rounded corners.
 - Woven names are the only display type. All other text is the system's interface font at ordinary sizes.
 - Colour comes from the dyes and yarns in `dyes.ts`. Status, diff and syntax colours keep their meaning from the built-in themes, and `loomTheme.ts` keeps every text at the contrast its token asks for.
 - By day the cloth hangs in cool daylight. At night a warm lamp lights it from above.
 - Three things move: a banner coming down, the cloth travelling between wall and room, and the shuttle of a running turn. At rest the page draws no frames. With reduced motion everything changes at once.
+- The shuttle is rosewood with brass tips (`shuttle.svg`), lit from the upper left like the cloth. In a room it flies between the warps, one in five of them in front of it. It lays a thread, and the thread is beaten up to the cloth before the shuttle comes back. Only transforms and opacity are animated, so the page itself has nothing to do.
 - Threads are whole device pixels wide, otherwise they shimmer. `devicePitch` is the only place that decides this.
 
 ## What was given up

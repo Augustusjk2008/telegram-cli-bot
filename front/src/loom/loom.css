@@ -2,7 +2,7 @@
  * The loom interface. This file is only loaded at /loom, and the few rules that reach the classic
  * screens inside a room go through `.loom-side`.
  *
- * Square corners, flat colours, no glass and no glow: the cloth is the only thing with a texture.
+ * Square corners, flat colours, no glass and no glow: only the cloth and its shuttle look like things.
  */
 
 html[data-ui="loom"] {
@@ -220,8 +220,6 @@ html[data-ui="loom"] #root {
 /* A tag on a string: something here has not been read. */
 .loom-tag {
   position: absolute;
-  /* Pinned to the front of the cloth: the shuttle passes behind it. */
-  z-index: 2;
   bottom: -14px;
   left: 50%;
   width: 24px;
@@ -235,6 +233,11 @@ html[data-ui="loom"] #root {
   text-align: center;
   transform: translateX(-50%) rotate(4deg);
   transform-origin: 50% 0;
+}
+
+/* While the agent works, the tag hangs clear of the shuttle. */
+.loom-banner-sheet:has(.loom-shed) .loom-tag {
+  bottom: 1px;
 }
 
 .loom-tag::before {
@@ -324,49 +327,151 @@ html[data-ui="loom"] #root {
 
 /* ------------------------------------------------------------ the shuttle */
 
-.loom-shuttle {
+/*
+ * A pass to the right, the thread is beaten up to the cloth, and a pass back: that is one cycle, and
+ * only transforms and opacity move in it. Lengths are in the units of `shuttle.svg`, which is 130 by
+ * 27; the shuttle itself lies between 4 and 124.
+ */
+.loom-shed {
+  --loom-tall: 1;
+  --loom-axis: calc(var(--loom-drop) + 10 * var(--loom-unit) * var(--loom-tall));
+  --loom-delay: calc(var(--loom-start) * var(--loom-cycle));
   position: absolute;
   z-index: 1;
+  right: 0;
   left: 0;
-  width: 46px;
-  height: 11px;
-  background: #b98a4e;
-  clip-path: path("M0 5.5C12 0 34 0 46 5.5C34 11 12 11 0 5.5Z");
+  height: calc(var(--loom-drop) + 27 * var(--loom-unit) * var(--loom-tall));
   pointer-events: none;
 }
 
+/* On a banner it turns round in sight, before it reaches the neighbour. */
+.loom-banner .loom-shed {
+  --loom-unit: calc(min(72cqw, 84px) / 120);
+  --loom-tall: 1.45;
+  --loom-drop: 3px;
+  --loom-thread: 1.34px;
+  --loom-from: calc(-8px - 4 * var(--loom-unit));
+  --loom-to: calc(100cqw + 8px - 124 * var(--loom-unit));
+  --loom-cycle: 3.6s;
+  --loom-throw: cubic-bezier(0.45, 0.05, 0.3, 1);
+  top: 100%;
+}
+
+/* On the loom it leaves the cloth. One warp in five is raised in front of it; a warp fills the middle of its pitch. */
+.loom-cloth .loom-shed {
+  --loom-unit: min(1.1px, 0.2cqw);
+  --loom-drop: 6px;
+  --loom-thread: 2px;
+  --loom-from: calc(-128 * var(--loom-unit));
+  --loom-to: 100cqw;
+  --loom-cycle: 4.8s;
+  --loom-throw: cubic-bezier(0.32, 0.28, 0.62, 0.82);
+  top: 0;
+  mask: repeating-linear-gradient(90deg,
+    #000 0 calc(var(--loom-pitch) / 6),
+    transparent calc(var(--loom-pitch) / 6) calc(var(--loom-pitch) * 5 / 6),
+    #000 calc(var(--loom-pitch) * 5 / 6) calc(var(--loom-pitch) * 5));
+}
+
+/* The spool is an opening in the drawing, and the yarn is the colour behind it. */
+.loom-shuttle {
+  position: absolute;
+  top: var(--loom-drop);
+  left: 0;
+  box-sizing: border-box;
+  width: calc(130 * var(--loom-unit));
+  height: calc(27 * var(--loom-unit) * var(--loom-tall));
+  padding: calc(5 * var(--loom-unit) * var(--loom-tall)) calc(38 * var(--loom-unit)) calc(12 * var(--loom-unit) * var(--loom-tall)) calc(36 * var(--loom-unit));
+  background: url("./shuttle.svg") 0 0 / 100% 100% no-repeat border-box, var(--loom-yarn) content-box;
+  transform: translateX(calc(50cqw - 64 * var(--loom-unit)));
+}
+
+/* The lamp stays where it is, so its reflection moves against the shuttle. */
 .loom-shuttle::before {
   position: absolute;
-  inset: 4px 14px;
-  background: #e6a92c;
+  top: calc(2.7 * var(--loom-unit) * var(--loom-tall));
+  left: calc(44 * var(--loom-unit));
+  width: calc(40 * var(--loom-unit));
+  height: calc(1.9 * var(--loom-unit) * var(--loom-tall));
+  background: radial-gradient(closest-side, #fff, rgb(255 244 224 / 0.5) 45%, transparent);
   content: "";
 }
 
-.loom-cloth .loom-shuttle {
-  width: 76px;
-  height: 17px;
-  margin-top: 2px;
-  clip-path: path("M0 8.5C20 0 56 0 76 8.5C56 17 20 17 0 8.5Z");
+/* The thread is as long as the cloth is wide, and the shuttle pulls it in. */
+.loom-weft {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
 }
 
-.loom-cloth .loom-shuttle::before {
-  inset: 6px 23px;
+.loom-weft::before,
+.loom-weft::after {
+  position: absolute;
+  top: calc(var(--loom-axis) - var(--loom-thread) / 2);
+  left: 0;
+  width: 100%;
+  height: var(--loom-thread);
+  background: var(--loom-yarn);
+  box-shadow: 0 1px 1px rgb(0 0 0 / 0.4);
+  content: "";
+  transform: translateX(calc(-50cqw - 59 * var(--loom-unit)));
+}
+
+/* The one for the way back is its mirror image, half a cycle later. */
+.loom-weft::after {
+  opacity: 0;
+  scale: -1 1;
+}
+
+html[data-ui="loom"][data-loom-scheme="night"] :is(.loom-shuttle, .loom-weft) {
+  filter: brightness(0.86);
+}
+
+@keyframes loom-throw {
+  0%, 93%, 100% { transform: translateX(var(--loom-from)); }
+  43%, 50% { transform: translateX(var(--loom-to)); }
+}
+
+@keyframes loom-glint {
+  0%, 93%, 100% { transform: translateX(calc(18 * var(--loom-unit))); }
+  43%, 50% { transform: translateX(calc(-18 * var(--loom-unit))); }
+}
+
+@keyframes loom-lay {
+  0% { opacity: 1; transform: translateX(calc(var(--loom-from) + 5 * var(--loom-unit) - 100cqw)); }
+  43% {
+    opacity: 1;
+    transform: translateX(calc(var(--loom-to) + 5 * var(--loom-unit) - 100cqw));
+    animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.4);
+  }
+  48% { opacity: 1; transform: translate(calc(var(--loom-to) + 5 * var(--loom-unit) - 100cqw), calc(var(--loom-thread) / 2 - var(--loom-axis))); }
+  66%, 100% { opacity: 0; transform: translate(calc(var(--loom-to) + 5 * var(--loom-unit) - 100cqw), calc(var(--loom-thread) / 2 - var(--loom-axis))); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .loom-shuttle {
+    animation: loom-throw var(--loom-cycle) var(--loom-throw) var(--loom-delay) infinite;
+    transition: background-color 300ms;
+  }
+
+  .loom-shuttle::before {
+    animation: loom-glint var(--loom-cycle) var(--loom-throw) var(--loom-delay) infinite;
+  }
+
+  .loom-weft::before,
+  .loom-weft::after {
+    animation: loom-lay var(--loom-cycle) var(--loom-throw) var(--loom-delay) infinite;
+    transition: background-color 300ms;
+  }
+
+  .loom-weft::after {
+    animation-delay: calc(var(--loom-delay) - var(--loom-cycle) / 2);
+  }
 }
 
 .loom-banner-sheet,
 .loom-cloth {
   container-type: inline-size;
-}
-
-@keyframes loom-throw {
-  0%, 14% { transform: translateX(-60%); }
-  86%, 100% { transform: translateX(calc(100cqw - 40%)); }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .loom-shuttle {
-    animation: loom-throw 1.7s cubic-bezier(0.55, 0.05, 0.4, 1) infinite alternate;
-  }
 }
 
 /* --------------------------------------------------------------- the house */
@@ -769,7 +874,7 @@ html[data-ui="loom"] #root {
 
 .loom-now {
   position: absolute;
-  top: 25px;
+  top: 40px;
   left: 18px;
   display: flex;
   max-width: min(34rem, calc(100% - var(--loom-selvedge) - 34px));
@@ -1339,8 +1444,12 @@ html[data-ui="loom"] .loom-side .chat-answer-action:not(:hover) {
     white-space: nowrap;
   }
 
+  .loom-cloth .loom-shed {
+    --loom-drop: 4px;
+  }
+
   .loom-now {
-    top: 17px;
+    top: 23px;
     left: 12px;
   }
 

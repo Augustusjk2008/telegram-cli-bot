@@ -6,6 +6,7 @@ import { cliTypeLabel } from "../utils/cliType";
 import { clothColors, type Dye } from "./dyes";
 import { fadeFor, prefersReducedMotion, SchemeContext, timeAgo, useDevicePixelRatio } from "./environment";
 import { answerTime, type BannerPattern } from "./patterns";
+import { Shuttle } from "./Shuttle";
 import { StepLegend, totalSteps } from "./Swatch";
 import { weaveBanner } from "./weave/compose";
 import { devicePitch, renderCloth } from "./weave/renderer";
@@ -145,7 +146,7 @@ function Banner({ agent, index, cut, maxHeight, open, moving, tabbable, onPoint 
               style={{ width, height, marginTop: -SPARE, viewTransitionName: moving ? "loom-cloth" : undefined } as CSSProperties}
             >
               <canvas ref={canvas} style={{ width, height: height + FRINGE }} aria-hidden="true" />
-              {busy ? <span className="loom-shuttle" style={{ top: height - 5 }} aria-hidden="true" /> : null}
+              {busy ? <Shuttle start={(seed % 10) / 10} /> : null}
               {unread ? <span className="loom-tag" aria-hidden="true">新</span> : null}
             </span>
             <span className="loom-banner-state" data-busy={busy || undefined} data-unread={unread || undefined}>{state}</span>
@@ -156,7 +157,7 @@ function Banner({ agent, index, cut, maxHeight, open, moving, tabbable, onPoint 
   );
 }
 
-/** The label beside the work, as in a gallery: what one banner is, or how to read the wall. */
+/** The label beside the work, as in a gallery: what one banner is, or how many hang here. */
 function Plate({ agent, agents }: { agent: WallAgent | undefined; agents: readonly WallAgent[] }) {
   if (!agent) {
     const busy = agents.filter((item) => item.busy).length;
@@ -164,7 +165,6 @@ function Plate({ agent, agents }: { agent: WallAgent | undefined; agents: readon
     return (
       <div className="loom-plate">
         <h2>{[`${agents.length} 个智能体`, busy ? `${busy} 个正在工作` : "", unread ? `${unread} 个有新回复` : ""].filter(Boolean).join("，")}</h2>
-        <p>点一匹布，进去和它对话。越靠左，最近一次回复越新；布越长，上一轮做的事越多；颜色越淡，越久没有动静。</p>
       </div>
     );
   }

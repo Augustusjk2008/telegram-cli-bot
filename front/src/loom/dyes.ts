@@ -24,7 +24,7 @@ export const DYES: readonly Dye[] = [
 
 const UNDYED = "#e9e4d6";
 
-const YARNS: Record<Exclude<WeftYarn, "ground">, string> = {
+export const YARNS: Record<Exclude<WeftYarn, "ground">, string> = {
   read: "#c3d9e0",
   run: "#e6a92c",
   edit: "#e2492b",

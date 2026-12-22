@@ -8,6 +8,7 @@ import { clothColors, STEP_NAMES } from "./dyes";
 import { prefersReducedMotion, SchemeContext, useDevicePixelRatio } from "./environment";
 import { useLineCounts } from "./lineCounts";
 import { StepDetail } from "./StepDetail";
+import { Shuttle } from "./Shuttle";
 import { countSteps, StepLegend, totalSteps } from "./Swatch";
 import { formatSeconds, listTurns, turnSeconds, useTurnTrace, type Feed, type Turn } from "./turns";
 import { weaveHeading, weaveTurn, type StepBand } from "./weave/compose";
@@ -424,7 +425,7 @@ export function ClothPane({ alias, name, dye, feed, reading, allowTrace, cut: cu
           if (!motion.current.frame) draw();
         }}
       >
-        <div className="loom-cloth-space" style={{ height: clothHeight + tail + target.gap, "--loom-selvedge": `${SELVEDGE * pitch}px` } as CSSProperties}>
+        <div className="loom-cloth-space" style={{ height: clothHeight + tail + target.gap, "--loom-pitch": `${pitch}px`, "--loom-selvedge": `${SELVEDGE * pitch}px` } as CSSProperties}>
           {pinned ? null : label}
           <div role="group" aria-label="这一轮的步骤">
             <Bands {...bandProps} from={0} to={split} />
@@ -444,7 +445,7 @@ export function ClothPane({ alias, name, dye, feed, reading, allowTrace, cut: cu
           </div>
           {running ? (
             <div ref={fell} className="loom-fell">
-              <span className="loom-shuttle" aria-hidden="true" />
+              <Shuttle kind={active?.kind} />
               <p className="loom-now" data-kind={active?.kind}>
                 <b>{active ? `正在${STEP_NAMES[active.kind]}` : total > 0 ? "正在想下一步" : "刚上机，还没有动手"}</b>
                 {active ? <span>{active.headline}</span> : null}

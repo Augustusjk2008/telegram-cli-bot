@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-64 -10 130 27" preserveAspectRatio="none">
+  <!-- A boat shuttle from above, lit from the upper left. The spool is an opening: the yarn behind it is painted by loom.css. -->
+  <defs>
+    <linearGradient id="wood" x2="0" y1="-7.5" y2="7.5" gradientUnits="userSpaceOnUse"><stop stop-color="#f0b482"/><stop offset=".07" stop-color="#cd7647"/><stop offset=".25" stop-color="#a84f2c"/><stop offset=".5" stop-color="#82351c"/><stop offset=".78" stop-color="#581e0f"/><stop offset=".93" stop-color="#3c1208"/><stop offset="1" stop-color="#8a4629"/></linearGradient>
+    <linearGradient id="brass" x2="0" y1="-2.9" y2="2.9" gradientUnits="userSpaceOnUse"><stop stop-color="#c9973f"/><stop offset=".2" stop-color="#fff7d6"/><stop offset=".42" stop-color="#eec468"/><stop offset=".68" stop-color="#a97526"/><stop offset="1" stop-color="#543609"/></linearGradient>
+    <linearGradient id="polish"><stop stop-color="#fff" stop-opacity="0"/><stop offset=".28" stop-color="#fff1dc" stop-opacity=".9"/><stop offset=".72" stop-color="#ffe6c8" stop-opacity=".75"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="round" x2="0" y2="1"><stop stop-opacity=".12"/><stop offset=".2" stop-color="#fff" stop-opacity=".12"/><stop offset=".32" stop-color="#fff" stop-opacity=".42"/><stop offset=".46" stop-color="#fff" stop-opacity="0"/><stop offset=".62" stop-opacity="0"/><stop offset="1" stop-opacity=".38"/></linearGradient>
+    <linearGradient id="bevel" x2="0" y2="1"><stop stop-color="#1a0602" stop-opacity=".9"/><stop offset=".55" stop-color="#1a0602" stop-opacity=".5"/><stop offset="1" stop-color="#f3b98c" stop-opacity=".85"/></linearGradient>
+    <pattern id="turns" width="2.7" height="9" patternUnits="userSpaceOnUse" patternTransform="skewX(-20)"><path d="M.5 0V9" stroke="#1c0a00" stroke-width=".8" opacity=".3"/><path d="M1.6 0V9" stroke="#fff" stroke-width=".8" opacity=".14"/></pattern>
+    <filter id="soft" x="-.2" y="-.8" width="1.4" height="2.8"><feGaussianBlur stdDeviation="2.2 1.6"/></filter>
+    <filter id="sheen" x="-.1" y="-2" width="1.2" height="5"><feGaussianBlur stdDeviation="1.4 .8"/></filter>
+    <path id="hull" d="M-60 0C-56.5-.75-53.5-1.75-49-2.9-38-5.1-22-7.5 0-7.5S38-5.1 49-2.9C53.5-1.75 56.5-.75 60 0 56.5.75 53.5 1.75 49 2.9 38 5.1 22 7.5 0 7.5S-38 5.1-49 2.9C-53.5 1.75-56.5.75-60 0Z"/>
+    <path id="spool" d="M-23 0C-23-2.2-20.5-3.6-17-3.6H14C18.5-3.6 22-2.5 23.5 0 22 2.5 18.5 3.6 14 3.6H-17C-20.5 3.6-23 2.2-23 0Z"/>
+    <mask id="opening"><path fill="#fff" d="M-64-10H66V17H-64Z"/><use href="#spool"/></mask>
+    <g id="tip"><path fill="url(#brass)" d="M49.4-2.8C53.5-1.75 56.5-.75 60 0 56.5.75 53.5 1.75 49.4 2.8Z"/><path stroke="#2b1204" stroke-width=".45" d="M48.9-2.9V2.9M47.4-3.3V3.3"/><path fill="url(#brass)" d="M47.6-3.2H48.7V3.2H47.6Z"/></g>
+  </defs>
+  <g mask="url(#opening)">
+    <use href="#hull" transform="matrix(.97 0 0 .9 2.4 5.2)" opacity=".52" filter="url(#soft)"/>
+    <use href="#hull" fill="url(#wood)"/>
+    <path fill="none" stroke="#ffcf9e" stroke-width="2.2" opacity=".42" filter="url(#sheen)" d="M-42-2.6C-34-4-20-4.9 0-4.9S34-4 42-2.6"/>
+    <rect x="-29" y="-4.3" width="58" height="8.6" rx="4.3" fill="#120503"/>
+    <path fill="url(#brass)" d="M-29-.7H29V.7H-29Z"/>
+  </g>
+  <use href="#spool" fill="url(#turns)"/>
+  <use href="#spool" fill="url(#round)"/>
+  <rect x="-29" y="-4.3" width="58" height="8.6" rx="4.3" fill="none" stroke="url(#bevel)" stroke-width=".55"/>
+  <use href="#tip"/><use href="#tip" transform="scale(-1 1)"/>
+  <path fill="none" stroke="url(#polish)" stroke-width=".8" d="M-45-3.4C-34-5.2-20-6.35 0-6.35S34-5.2 45-3.4"/>
+  <use href="#hull" fill="none" stroke="#160502" stroke-width=".4" opacity=".7"/>
+</svg>
