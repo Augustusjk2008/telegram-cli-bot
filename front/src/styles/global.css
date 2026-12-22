@@ -99,11 +99,17 @@ select {
   font: inherit;
 }
 
-/* Let each desktop control's Tailwind typography survive the unlayered reset. */
-:root[data-style-profile="paper"] :is(.desktop-workbench-root, .desktop-workbench-popover) :where(button, select, input) {
+/* Let each desktop control's Tailwind typography survive the unlayered reset. Pages shown in both shells
+   opt in with .utility-controls; they must keep text fields at 16px on touch screens, where iOS zooms into smaller ones. */
+:root[data-style-profile="paper"] :is(.desktop-workbench-root, .desktop-workbench-popover, .utility-controls) :where(button, select, input) {
   font-size: revert-layer;
   font-weight: revert-layer;
   line-height: revert-layer;
+}
+
+/* Those pages keep the utility colours of their buttons too; classes such as .tcb-solid-accent still win. */
+:where(.utility-controls) button {
+  color: revert-layer;
 }
 
 button {
@@ -546,6 +552,15 @@ select:disabled {
 .settings-switch:checked::after {
   background: var(--accent-foreground);
   transform: translateX(0.75rem);
+}
+
+/* For long lists where most items are on: solid switches would outshine the content. */
+.settings-switch.is-quiet:checked {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.settings-switch.is-quiet:checked::after {
+  background: var(--accent);
 }
 
 .settings-switch:focus-visible {

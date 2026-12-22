@@ -9,7 +9,7 @@ afterEach(() => {
 });
 
 async function openMarket(client: MockWebBotClient) {
-  render(<PluginsScreen client={client} embedded />);
+  render(<PluginsScreen client={client} />);
   fireEvent.click(screen.getByRole("tab", { name: "插件市场" }));
   return screen.findByRole("list", { name: "插件市场列表" });
 }
@@ -48,14 +48,16 @@ test("the market tab lists installed, updatable, current and incompatible plugin
 
   expect(screen.getByRole("tab", { name: "插件市场" })).toHaveAccessibleDescription("1 个插件可更新");
   const waveform = marketRow(list, "Vivado Waveform");
-  expect(within(waveform).getByText("已安装 v0.1.0")).toBeInTheDocument();
-  expect(within(waveform).getByText("可更新")).toBeInTheDocument();
+  expect(within(waveform).getByText("v0.1.0 → v0.2.0")).toBeInTheDocument();
   expect(within(waveform).getByRole("button", { name: "更新到 v0.2.0" })).toBeEnabled();
   expect(within(marketRow(list, "CSV Preview")).getByRole("button", { name: "安装" })).toBeEnabled();
-  expect(within(marketRow(list, "Timing Report")).getByRole("button", { name: "已是最新" })).toBeDisabled();
-  const incompatible = within(marketRow(list, "CUDA Profiler")).getByRole("button", { name: "不兼容" });
-  expect(incompatible).toBeDisabled();
-  expect(incompatible).toHaveAttribute("title", "需要 Windows x86-64 主机，当前主机为 linux-x86_64");
+  // Rows with nothing to install show their state as text, so the details toggle is their only button.
+  const current = within(marketRow(list, "Timing Report"));
+  expect(current.getByText("已安装")).toBeInTheDocument();
+  expect(current.getAllByRole("button")).toHaveLength(1);
+  const incompatible = within(marketRow(list, "CUDA Profiler"));
+  expect(incompatible.getByTitle("需要 Windows x86-64 主机，当前主机为 linux-x86_64")).toHaveTextContent("不兼容");
+  expect(incompatible.getAllByRole("button")).toHaveLength(1);
 });
 
 test("installing a plugin polls the host operation to success and reloads the installed list", async () => {

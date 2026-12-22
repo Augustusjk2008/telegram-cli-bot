@@ -1,14 +1,14 @@
 import { clsx } from "clsx";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { Puzzle, Trash2 } from "lucide-react";
+import { LoaderCircle, PackagePlus, Puzzle, RefreshCw, X } from "lucide-react";
 import { DirectoryPickerDialog } from "../components/DirectoryPickerDialog";
 import { PluginCatalog } from "../components/PluginCatalog";
 import { PluginInstallResultDialog } from "../components/plugins/PluginInstallResultDialog";
+import { PluginStrip, pluginButtonClass } from "../components/plugins/PluginListParts";
 import { PluginMarketPanel } from "../components/plugins/PluginMarketPanel";
-import { SectionHeader } from "../components/SectionHeader";
+import { SettingsNotice } from "../components/SettingsSection";
 import { SurfacePanel } from "../components/SurfacePanel";
-import { ToolbarButton, toolbarButtonClass } from "../components/ToolbarButton";
 import type { HostEffect, PluginInstallBatchResult, PluginSummary } from "../services/types";
 import type { WebBotClient } from "../services/webBotClient";
 
@@ -16,7 +16,6 @@ type Props = {
   client: WebBotClient;
   botAlias?: string;
   canOperate?: boolean;
-  embedded?: boolean;
   onApplyHostEffects?: (effects: HostEffect[], pluginId?: string) => Promise<void> | void;
   onOpenPluginView?: (target: {
     pluginId: string;
@@ -26,17 +25,7 @@ type Props = {
   }) => Promise<void> | void;
 };
 
-function sectionStackClass(extra = "") {
-  return clsx("min-w-0 space-y-3 bg-[var(--workbench-titlebar-bg)]", extra);
-}
-
-function sectionBodyClass(extra = "") {
-  return clsx("px-3", extra);
-}
-
-function buttonClass(extra = "") {
-  return toolbarButtonClass("plain", "sm", extra);
-}
+const NOTICE_VISIBLE_MS = 4000;
 
 type PluginsTab = "installed" | "market";
 
@@ -49,7 +38,6 @@ export function PluginsScreen({
   client,
   botAlias = "main",
   canOperate = true,
-  embedded = false,
   onApplyHostEffects,
   onOpenPluginView,
 }: Props) {
@@ -64,6 +52,7 @@ export function PluginsScreen({
   const [installResult, setInstallResult] = useState<PluginInstallBatchResult | null>(null);
   const [activeTab, setActiveTab] = useState<PluginsTab>("installed");
   const [marketUpdates, setMarketUpdates] = useState(0);
+  const [marketActionsSlot, setMarketActionsSlot] = useState<HTMLElement | null>(null);
   const requestIdRef = useRef(0);
   const tabIdPrefix = useId();
 
@@ -102,6 +91,14 @@ export function PluginsScreen({
       requestIdRef.current += 1;
     };
   }, [client]);
+
+  useEffect(() => {
+    if (!notice) {
+      return;
+    }
+    const timer = window.setTimeout(() => setNotice(""), NOTICE_VISIBLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   function updatePlugin(pluginId: string, input: Parameters<WebBotClient["updatePlugin"]>[1]) {
     if (!canOperate) {
@@ -163,25 +160,6 @@ export function PluginsScreen({
       });
   }
 
-  const headerActions = (
-    <div className="flex shrink-0 items-center gap-1.5">
-      <ToolbarButton
-        type="button"
-        onClick={() => setInstallPickerOpen(true)}
-        disabled={!canOperate || loading || installingPlugin}
-      >
-        {installingPlugin ? "安装中..." : "安装插件"}
-      </ToolbarButton>
-      <ToolbarButton
-        type="button"
-        onClick={() => loadData(true)}
-        disabled={loading}
-      >
-        刷新
-      </ToolbarButton>
-    </div>
-  );
-
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const delta = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     if (!delta) {
@@ -193,11 +171,13 @@ export function PluginsScreen({
     document.getElementById(`${tabIdPrefix}-tab-${next.id}`)?.focus();
   }
 
+  const installedTabActive = activeTab === "installed";
   const tabList = (
-    <div role="tablist" aria-label="插件视图" className={clsx("flex min-w-0 items-center gap-1", embedded ? "px-3 pt-2" : "mx-auto w-full max-w-3xl px-2 pb-2")}>
+    <div role="tablist" aria-label="插件视图" className="flex h-full min-w-0 items-stretch gap-3 overflow-x-auto [scrollbar-width:none]">
       {PLUGINS_TABS.map((tab, index) => {
         const selected = activeTab === tab.id;
-        const badge = tab.id === "market" && marketUpdates > 0 ? marketUpdates : 0;
+        const count = tab.id === "market" ? marketUpdates : plugins.length;
+        const countText = tab.id === "market" ? `${count} 个插件可更新` : `已安装 ${count} 个插件`;
         return (
           <button
             key={tab.id}
@@ -207,28 +187,31 @@ export function PluginsScreen({
             aria-selected={selected}
             aria-controls={`${tabIdPrefix}-panel-${tab.id}`}
             aria-label={tab.label}
-            aria-describedby={badge ? `${tabIdPrefix}-tab-${tab.id}-badge` : undefined}
+            aria-describedby={count ? `${tabIdPrefix}-tab-${tab.id}-count` : undefined}
             tabIndex={selected ? 0 : -1}
             onClick={() => setActiveTab(tab.id)}
             onKeyDown={(event) => handleTabKeyDown(event, index)}
             className={clsx(
-              "inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)]",
+              "relative inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[13px] font-semibold transition-colors focus-visible:outline-offset-[-2px]!",
               selected
-                ? "border-[var(--workbench-hover-border)] bg-[var(--workbench-hover-bg)] text-[var(--text)]"
-                : "border-transparent text-[var(--muted)] hover:bg-[var(--workbench-hover-bg)] hover:text-[var(--text)]",
+                ? "text-[var(--text)] after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-[var(--accent)]"
+                : "text-[var(--muted)] hover:text-[var(--text)]",
             )}
           >
-            {tab.label}
-            {badge ? (
+            {tab.id === "market" ? <span><span className="@max-[22rem]:hidden">插件</span>市场</span> : tab.label}
+            {count ? (
               <>
                 <span
                   aria-hidden="true"
-                  title={`${badge} 个插件可更新`}
-                  className="inline-flex min-w-[1.25rem] items-center justify-center rounded-full border border-[var(--status-info-border)] bg-[var(--status-info-bg)] px-1 text-[10.5px] font-semibold tabular-nums text-[var(--status-info)]"
+                  title={countText}
+                  className={clsx(
+                    "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums",
+                    tab.id === "market" ? "bg-[var(--status-info-bg)] text-[var(--status-info)]" : "bg-[var(--fill-subtle)] text-[var(--muted)] @max-[14rem]:hidden",
+                  )}
                 >
-                  {badge}
+                  {count}
                 </span>
-                <span id={`${tabIdPrefix}-tab-${tab.id}-badge`} hidden>{`${badge} 个插件可更新`}</span>
+                <span id={`${tabIdPrefix}-tab-${tab.id}-count`} hidden>{countText}</span>
               </>
             ) : null}
           </button>
@@ -236,16 +219,16 @@ export function PluginsScreen({
       })}
     </div>
   );
-  const installedTabActive = activeTab === "installed";
 
+  const pendingUninstallName = plugins.find((plugin) => plugin.id === pendingUninstallPlugin)?.name || pendingUninstallPlugin;
   const uninstallDialog = pendingUninstallPlugin ? (
     <div role="dialog" aria-modal="true" aria-labelledby="plugin-uninstall-title" className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay-backdrop-50)] p-4">
-      <SurfacePanel className="w-full max-w-md p-4">
+      <SurfacePanel className="utility-controls w-full max-w-md p-4">
         <h2 id="plugin-uninstall-title" className="text-base font-semibold text-[var(--text)]">卸载插件</h2>
-        <p className="mt-2 text-sm text-[var(--muted)]">卸载后会停止插件运行时并清理视图缓存。</p>
+        <p className="mt-2 text-sm text-[var(--muted)]">卸载 <span className="font-medium text-[var(--text)]">{pendingUninstallName}</span> 后会停止插件运行时并清理视图缓存。</p>
         <div className="mt-4 flex justify-end gap-2">
-          <button type="button" onClick={() => setPendingUninstallPlugin("")} className={buttonClass()}>取消</button>
-          <button type="button" disabled={!canOperate || updatingPluginId === pendingUninstallPlugin} onClick={() => uninstallPlugin(pendingUninstallPlugin)} className={buttonClass("border-[var(--feedback-error-border-light)] text-[var(--feedback-error-text-deep)] hover:bg-[var(--feedback-error-background-subtle)]")}>确认卸载</button>
+          <button type="button" onClick={() => setPendingUninstallPlugin("")} className={clsx(pluginButtonClass(), "px-2.5")}>取消</button>
+          <button type="button" disabled={!canOperate || updatingPluginId === pendingUninstallPlugin} onClick={() => uninstallPlugin(pendingUninstallPlugin)} className={clsx(pluginButtonClass("solid-danger"), "px-2.5")}>确认卸载</button>
         </div>
       </SurfacePanel>
     </div>
@@ -263,121 +246,111 @@ export function PluginsScreen({
     />
   ) : null;
 
-  const tabPanels = (
-    <>
-      <div
-        id={`${tabIdPrefix}-panel-installed`}
-        role="tabpanel"
-        aria-labelledby={`${tabIdPrefix}-tab-installed`}
-        hidden={!installedTabActive}
-        className="min-w-0 space-y-3"
-      >
-        <PluginCatalog
-          plugins={plugins}
-          botAlias={botAlias}
-          client={client}
-          loading={loading}
-          error={error}
-          updatingPluginId={updatingPluginId}
-          canRunActions={canOperate}
-          onUpdatePlugin={canOperate ? updatePlugin : undefined}
-          onApplyHostEffects={onApplyHostEffects}
-          onOpenPluginView={onOpenPluginView}
-          onNotice={setNotice}
-          renderPluginActions={(plugin) => (
-            <button
-              type="button"
-              onClick={() => setPendingUninstallPlugin(plugin.id)}
-              disabled={!canOperate || updatingPluginId === plugin.id}
-              aria-label={`卸载 ${plugin.name}`}
-              title="卸载"
-              className={toolbarButtonClass("ghost", "icon", "h-7 w-7 hover:bg-[var(--feedback-error-background-subtle)] hover:text-[var(--feedback-error-text-deep)]")}
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          )}
-        />
-        {notice ? (
-          <SurfacePanel className="border-[var(--status-success-border)] bg-[var(--status-success-bg)] shadow-[var(--shadow-surface)]">
-            <div className={sectionBodyClass("py-2 text-sm text-[var(--status-success)]")}>{notice}</div>
-          </SurfacePanel>
-        ) : null}
-      </div>
-      <div
-        id={`${tabIdPrefix}-panel-market`}
-        role="tabpanel"
-        aria-labelledby={`${tabIdPrefix}-tab-market`}
-        hidden={installedTabActive}
-        className="min-w-0"
-      >
-        <PluginMarketPanel
-          client={client}
-          canOperate={canOperate}
-          onInstalledChange={() => loadData(true)}
-          onUpdatesAvailableChange={setMarketUpdates}
-        />
-      </div>
-    </>
-  );
+  // A failed first load is shown in the empty list; anything later floats over it, so rows never move.
+  const floatingError = plugins.length > 0 ? error : "";
 
   return (
     <>
-      {embedded ? (
-        <main data-ui-density="compact" className="flex h-full min-h-0 flex-col bg-[var(--workbench-titlebar-bg)]">
-          <section
-            data-testid="plugins-scroll-region"
-            className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto bg-[var(--workbench-titlebar-bg)] py-0.5"
-          >
-            <div className={sectionStackClass("mx-auto w-full max-w-6xl")}>
-              <SurfacePanel data-testid="plugins-overview-panel">
-                <div data-testid="plugins-overview-header">
-                  <SectionHeader
-                    title="插件"
-                    icon={<Puzzle className="h-4 w-4" aria-hidden="true" />}
-                    actions={installedTabActive ? headerActions : null}
-                    className="gap-3"
-                  />
-                </div>
-                {tabList}
-                <div className={sectionBodyClass("py-2")}>
-                  <p className="text-sm text-[var(--muted)]">
-                    {installedTabActive ? "选择插件父目录后会递归查找并安装其中的 plugin.json。" : "从官方插件市场浏览并安装、更新插件，安装在主机上执行。"}
-                  </p>
-                  {!canOperate ? <p className="mt-1 text-xs text-[var(--muted)]">只读模式</p> : null}
-                </div>
-              </SurfacePanel>
-              {tabPanels}
-            </div>
-          </section>
-        </main>
-      ) : (
-        // The portrait page follows the other portrait tabs: a compact title bar over a centred column.
-        <main data-ui-density="compact" className="flex h-full min-h-0 flex-col bg-[var(--workbench-panel-bg)] text-[var(--text)]">
-          <header className="shrink-0 border-b border-[var(--workbench-hairline)] bg-[var(--workbench-titlebar-bg)]">
-            <div className="mx-auto flex h-11 w-full min-w-0 max-w-3xl items-center gap-2 px-2">
-              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--workbench-active-bg)] text-[var(--accent)]">
-                <Puzzle className="h-4 w-4" aria-hidden="true" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <h1 className="truncate text-xs font-semibold leading-4">插件</h1>
-                <p className="truncate text-[11px] leading-4 text-[var(--muted)]">
-                  {installedTabActive
-                    ? loading ? "正在检测插件..." : `已安装 ${plugins.length} 个`
-                    : "官方插件市场，安装在主机上执行"}
-                  {canOperate ? "" : " · 只读"}
-                </p>
-              </div>
-              {installedTabActive ? headerActions : null}
-            </div>
-            {tabList}
-          </header>
-          <section data-testid="plugins-scroll-region" className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
-            <div className="mx-auto w-full min-w-0 max-w-3xl space-y-3 p-3">
-              {tabPanels}
-            </div>
-          </section>
-        </main>
-      )}
+      <main
+        data-ui-density="compact"
+        className="utility-controls @container relative flex h-full min-h-0 flex-col bg-[var(--workbench-titlebar-bg)] text-[var(--text)]"
+      >
+        <header className="flex h-11 shrink-0 items-center gap-2.5 border-b border-[var(--workbench-hairline)] px-2.5">
+          <span aria-hidden="true" className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--workbench-active-bg)] text-[var(--accent)] @min-[16rem]:inline-flex">
+            <Puzzle className="h-4 w-4" />
+          </span>
+          <h1 className="sr-only">插件</h1>
+          {tabList}
+          <div className="ml-auto flex shrink-0 items-center gap-0.5">
+            {installedTabActive ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setInstallPickerOpen(true)}
+                  disabled={!canOperate || loading || installingPlugin}
+                  title="安装插件：选择插件目录，递归查找并安装其中的 plugin.json"
+                  className={pluginButtonClass("ghost")}
+                >
+                  {installingPlugin
+                    ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    : <PackagePlus className="h-4 w-4" aria-hidden="true" />}
+                  <span className="@max-[22rem]:sr-only">{installingPlugin ? "安装中..." : "安装插件"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => loadData(true)}
+                  disabled={loading}
+                  aria-label="刷新"
+                  title="刷新插件列表"
+                  className={pluginButtonClass("ghost")}
+                >
+                  <RefreshCw className={clsx("h-4 w-4", loading && "animate-spin")} aria-hidden="true" />
+                </button>
+              </>
+            ) : null}
+            <div ref={setMarketActionsSlot} className="contents" />
+          </div>
+        </header>
+        {!canOperate ? <PluginStrip tone="neutral">只读：当前账号不能安装、配置或运行插件</PluginStrip> : null}
+
+        <div
+          id={`${tabIdPrefix}-panel-installed`}
+          role="tabpanel"
+          aria-labelledby={`${tabIdPrefix}-tab-installed`}
+          hidden={!installedTabActive}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <PluginCatalog
+            plugins={plugins}
+            botAlias={botAlias}
+            client={client}
+            loading={loading}
+            error={error}
+            updatingPluginId={updatingPluginId}
+            canRunActions={canOperate}
+            onUpdatePlugin={canOperate ? updatePlugin : undefined}
+            onUninstallPlugin={canOperate ? setPendingUninstallPlugin : undefined}
+            onApplyHostEffects={onApplyHostEffects}
+            onOpenPluginView={onOpenPluginView}
+            onNotice={setNotice}
+            onActionError={setError}
+          />
+        </div>
+        <div
+          id={`${tabIdPrefix}-panel-market`}
+          role="tabpanel"
+          aria-labelledby={`${tabIdPrefix}-tab-market`}
+          hidden={installedTabActive}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <PluginMarketPanel
+            client={client}
+            canOperate={canOperate}
+            actionsSlot={installedTabActive ? null : marketActionsSlot}
+            onInstalledChange={() => loadData(true)}
+            onUpdatesAvailableChange={setMarketUpdates}
+          />
+        </div>
+
+        {floatingError || notice ? (
+          <div className="absolute inset-x-2.5 bottom-2.5 z-10 mx-auto w-fit max-w-[calc(100%-1.25rem)] rounded-[var(--radius-control)] bg-[var(--island-solid)] shadow-[var(--shadow-raised)]">
+            <SettingsNotice tone={floatingError ? "danger" : "success"} role={floatingError ? "alert" : "status"} className="flex items-start gap-2">
+              <span className="min-w-0 flex-1">{floatingError || notice}</span>
+              <button
+                type="button"
+                aria-label="关闭提示"
+                onClick={() => {
+                  setError("");
+                  setNotice("");
+                }}
+                className="-mr-1 rounded p-0.5 opacity-70 hover:opacity-100"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </SettingsNotice>
+          </div>
+        ) : null}
+      </main>
       {installPickerDialog}
       {renderedUninstallDialog}
       {installResult ? <PluginInstallResultDialog result={installResult} onClose={() => setInstallResult(null)} /> : null}

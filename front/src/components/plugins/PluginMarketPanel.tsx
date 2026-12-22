@@ -1,11 +1,13 @@
 import { clsx } from "clsx";
-import { ChevronDown, ExternalLink, RefreshCw, Search, Upload } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
+import { Check, ExternalLink, RefreshCw, TriangleAlert, Upload, X } from "lucide-react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { createPortal } from "react-dom";
 import {
   WebApiClientError,
   type PluginInstallOutcome,
   type PluginMarketCatalog,
   type PluginMarketInstallItem,
+  type PluginMarketInstalledSource,
   type PluginMarketOperation,
   type PluginMarketOperationItem,
   type PluginMarketOperationStage,
@@ -15,14 +17,24 @@ import {
 import type { WebBotClient } from "../../services/webBotClient";
 import { formatFileSize } from "../../utils/fileSize";
 import { formatTransferDetail } from "../../utils/transferProgress";
-import { StateBadge } from "../StateBadge";
-import { SurfacePanel } from "../SurfacePanel";
-import { toolbarButtonClass } from "../ToolbarButton";
+import { TransferProgressBar } from "../TransferProgressBar";
 import { PluginIcon } from "./PluginIcon";
+import {
+  PluginFacts,
+  PluginList,
+  PluginListMessage,
+  PluginListRow,
+  PluginListToolbar,
+  PluginStrip,
+  PluginTag,
+  pluginButtonClass,
+} from "./PluginListParts";
 
 type Props = {
   client: WebBotClient;
   canOperate?: boolean;
+  /** Element in the page header that receives the market's own actions; null while the tab is not shown. */
+  actionsSlot?: HTMLElement | null;
   /** Called after a market operation finishes, so the installed list can reload. */
   onInstalledChange?: () => void;
   onUpdatesAvailableChange?: (count: number) => void;
@@ -30,12 +42,6 @@ type Props = {
 };
 
 type MarketFilter = "all" | "installed" | "updates";
-
-const FILTERS: Array<{ value: MarketFilter; label: string }> = [
-  { value: "all", label: "全部" },
-  { value: "installed", label: "已安装" },
-  { value: "updates", label: "可更新" },
-];
 
 const STAGE_LABELS: Record<PluginMarketOperationStage, string> = {
   queued: "排队中",
@@ -53,9 +59,9 @@ const ITEM_STATUS_LABELS: Record<PluginMarketOperationItem["status"], string> = 
   failed: "失败",
 };
 
-const ITEM_STATUS_TONES: Record<PluginMarketOperationItem["status"], ComponentProps<typeof StateBadge>["tone"]> = {
+const ITEM_STATUS_TONES: Record<PluginMarketOperationItem["status"], ComponentProps<typeof PluginTag>["tone"]> = {
   pending: "neutral",
-  running: "accent",
+  running: "info",
   succeeded: "success",
   failed: "danger",
 };
@@ -67,7 +73,8 @@ const PERMISSION_LABELS: Array<[keyof PluginRuntimePermissions, string]> = [
   ["tempArtifacts", "生成临时文件"],
 ];
 
-const SOURCE_LABELS: Record<string, string> = {
+const SOURCE_LABELS: Record<PluginMarketInstalledSource, string> = {
+  market: "插件市场",
   bundled: "内置",
   local: "本地副本",
 };
@@ -113,9 +120,15 @@ function iconSource(plugin: PluginMarketPlugin) {
 }
 
 type PrimaryAction = {
-  label: string;
+  /** What the row's button installs; null shows the label as plain status text. */
   item: PluginMarketInstallItem | null;
+  label: string;
+  /** Accessible name when the visible label is shortened. */
+  name?: string;
   title?: string;
+  /** Installed and current: a check mark is enough in a narrow pane. */
+  done?: boolean;
+  danger?: boolean;
 };
 
 function resolvePrimaryAction(plugin: PluginMarketPlugin): PrimaryAction {
@@ -123,6 +136,7 @@ function resolvePrimaryAction(plugin: PluginMarketPlugin): PrimaryAction {
     label: "不兼容",
     item: null,
     title: plugin.versions[0]?.incompatibleReason || "没有适用于当前主机的版本",
+    danger: true,
   };
   const installed = plugin.installed;
   if (!installed) {
@@ -130,9 +144,10 @@ function resolvePrimaryAction(plugin: PluginMarketPlugin): PrimaryAction {
   }
   if (plugin.updateAvailable && plugin.latestVersion) {
     return {
-      label: `更新到 v${plugin.latestVersion}`,
+      label: "更新",
+      name: `更新到 v${plugin.latestVersion}`,
       item: { pluginId: plugin.id, version: plugin.latestVersion },
-      title: installed.source === "local" ? "当前为本地副本，更新会覆盖它" : undefined,
+      title: installed.source === "local" ? "当前为本地副本，更新会覆盖它" : `更新到 v${plugin.latestVersion}`,
     };
   }
   if (installed.dependenciesStale) {
@@ -145,7 +160,9 @@ function resolvePrimaryAction(plugin: PluginMarketPlugin): PrimaryAction {
   if (!plugin.latestVersion) {
     return incompatible;
   }
-  return { label: "已是最新", item: null };
+  return installed.enabled
+    ? { label: "已安装", item: null, title: "已安装，已是最新版本", done: true }
+    : { label: "已禁用", item: null, title: "已安装，当前已禁用" };
 }
 
 function matchesQuery(plugin: PluginMarketPlugin, query: string) {
@@ -169,6 +186,7 @@ function matchesFilter(plugin: PluginMarketPlugin, filter: MarketFilter) {
 export function PluginMarketPanel({
   client,
   canOperate = true,
+  actionsSlot = null,
   onInstalledChange,
   onUpdatesAvailableChange,
   pollIntervalMs = 1000,
@@ -192,7 +210,6 @@ export function PluginMarketPanel({
   const onUpdatesAvailableChangeRef = useRef(onUpdatesAvailableChange);
   onInstalledChangeRef.current = onInstalledChange;
   onUpdatesAvailableChangeRef.current = onUpdatesAvailableChange;
-  const idPrefix = useId();
 
   function loadCatalog(refresh = false) {
     const requestId = requestIdRef.current + 1;
@@ -333,309 +350,250 @@ export function PluginMarketPanel({
     ));
   }
 
-  const toolbar = (
-    <div className={clsx("flex flex-wrap items-center gap-2 border-b border-[var(--workbench-hairline)] px-3 py-2")}>
-      <label className="relative flex min-w-[10rem] flex-1 items-center">
-        <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--muted)]" aria-hidden="true" />
-        <input
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="搜索名称、ID、简介或扩展名"
-          aria-label="搜索插件市场"
-          className="h-8 w-full rounded-[var(--radius-control)] border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-elevated-bg)] pl-8 pr-2 text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)] focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)]"
-        />
-      </label>
-      <div role="radiogroup" aria-label="市场筛选" className="inline-flex h-8 items-center rounded-[var(--radius-control)] border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-elevated-bg)] p-0.5">
-        {FILTERS.map((item) => (
-          <button
-            key={item.value}
-            type="button"
-            role="radio"
-            aria-checked={filter === item.value}
-            onClick={() => setFilter(item.value)}
-            className={clsx(
-              "h-full rounded-[calc(var(--radius-control)-2px)] px-2.5 text-xs font-medium transition-colors",
-              filter === item.value
-                ? "bg-[var(--workbench-hover-bg)] text-[var(--text)]"
-                : "text-[var(--muted)] hover:text-[var(--text)]",
-            )}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">
+  const headerActions = (
+    <>
+      {catalog?.canUpload ? (
         <button
           type="button"
-          onClick={() => loadCatalog(true)}
-          disabled={loading}
-          className={toolbarButtonClass("plain", "sm", "text-xs")}
+          onClick={() => uploadInputRef.current?.click()}
+          disabled={!canOperate || busy}
+          title="上传离线 .ocp 插件包"
+          className={pluginButtonClass("ghost")}
         >
-          <RefreshCw className={clsx("h-3.5 w-3.5", loading && "animate-spin")} aria-hidden="true" />
-          刷新市场
+          <Upload className="h-4 w-4" aria-hidden="true" />
+          <span className="@max-[22rem]:sr-only">上传插件包</span>
         </button>
-        {bulkUpdates.length > 0 ? (
+      ) : null}
+      <button
+        type="button"
+        onClick={() => loadCatalog(true)}
+        disabled={loading}
+        aria-label="刷新市场"
+        title="刷新市场"
+        className={pluginButtonClass("ghost")}
+      >
+        <RefreshCw className={clsx("h-4 w-4", loading && "animate-spin")} aria-hidden="true" />
+      </button>
+    </>
+  );
+
+  return (
+    <div data-testid="plugin-market-panel" className="flex min-h-0 flex-1 flex-col">
+      {actionsSlot ? createPortal(headerActions, actionsSlot) : null}
+      <input
+        ref={uploadInputRef}
+        type="file"
+        accept=".ocp"
+        hidden
+        data-testid="plugin-market-upload-input"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) {
+            uploadPackage(file);
+          }
+        }}
+      />
+      <PluginListToolbar
+        query={query}
+        onQueryChange={setQuery}
+        searchLabel="搜索插件市场"
+        searchHint="按名称、ID、简介或扩展名搜索"
+        filterLabel="市场筛选"
+        filters={[
+          { value: "all", label: "全部" },
+          { value: "installed", label: "已安装" },
+          { value: "updates", label: "可更新", count: catalog?.updatesAvailable },
+        ]}
+        filter={filter}
+        onFilterChange={setFilter}
+      />
+
+      {catalog?.lastError ? (
+        <PluginStrip tone="danger" role="alert">
+          <span className="min-w-0 flex-1 break-words">获取插件索引失败：{catalog.lastError.message}</span>
+          <button type="button" onClick={() => loadCatalog(true)} disabled={loading} className={clsx(pluginButtonClass(), "px-2")}>重试</button>
+        </PluginStrip>
+      ) : null}
+      {bulkUpdates.length > 0 && !operationRunning ? (
+        <PluginStrip tone="info">
+          <span className="min-w-0 flex-1 truncate" title={bulkUpdates.map((plugin) => plugin.name).join("、")}>
+            可更新：{bulkUpdates.map((plugin) => plugin.name).join("、")}
+          </span>
           <button
             type="button"
             onClick={() => startOperation(bulkUpdates.map((plugin) => ({ pluginId: plugin.id, version: plugin.latestVersion || undefined })))}
             disabled={actionsDisabled}
-            className={toolbarButtonClass("primary", "sm", "text-xs")}
+            className={clsx(pluginButtonClass("solid"), "px-2")}
           >
             全部更新 ({bulkUpdates.length})
           </button>
-        ) : null}
-        {catalog?.canUpload ? (
-          <>
-            <button
-              type="button"
-              onClick={() => uploadInputRef.current?.click()}
-              disabled={!canOperate || busy}
-              className={toolbarButtonClass("plain", "sm", "text-xs")}
-            >
-              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-              上传插件包
-            </button>
-            <input
-              ref={uploadInputRef}
-              type="file"
-              accept=".ocp"
-              hidden
-              data-testid="plugin-market-upload-input"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (file) {
-                  uploadPackage(file);
-                }
-              }}
-            />
-          </>
-        ) : null}
-      </div>
-    </div>
-  );
-
-  const fetchedText = catalog?.fetchedAt ? `上次获取 ${formatEpoch(catalog.fetchedAt)}` : "尚未成功获取";
-  const statusLine = catalog ? (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-1.5 text-[11px] text-[var(--muted)]">
-      <span className="font-medium text-[var(--text)]">{catalog.name || "官方插件市场"}</span>
-      {catalog.url ? <span className="min-w-0 break-all">{catalog.url}</span> : null}
-      <span>{fetchedText}</span>
-      {!catalog.canInstall ? <span>当前账号无安装权限</span> : null}
-    </div>
-  ) : null;
-
-  return (
-    <div data-testid="plugin-market-panel" className="min-w-0 space-y-3">
-      <SurfacePanel>
-        {toolbar}
-        {statusLine}
-        {catalog?.lastError ? (
-          <div role="alert" className="flex flex-wrap items-center gap-2 border-t border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3 py-2 text-xs text-[var(--status-danger)]">
-            <span className="min-w-0 flex-1 break-words">获取插件索引失败：{catalog.lastError.message}</span>
-            <button type="button" onClick={() => loadCatalog(true)} disabled={loading} className={toolbarButtonClass("plain", "sm", "text-xs")}>
-              重试
-            </button>
-          </div>
-        ) : null}
-      </SurfacePanel>
-
+        </PluginStrip>
+      ) : null}
       {operation ? (
         <OperationPanel
           operation={operation}
           onDismiss={operation.status === "running" ? undefined : () => setOperation(null)}
         />
       ) : null}
-      {actionError || pollError ? (
-        <SurfacePanel role="alert" className="border-[var(--status-danger-border)] bg-[var(--status-danger-bg)]">
-          <div className="px-3 py-2 text-sm text-[var(--status-danger)]">{actionError || pollError}</div>
-        </SurfacePanel>
-      ) : null}
+      {actionError || pollError ? <PluginStrip tone="danger" role="alert">{actionError || pollError}</PluginStrip> : null}
 
-      {loadError && !catalog ? (
-        <SurfacePanel>
-          <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm text-[var(--danger)]">
-            <span className="min-w-0 flex-1 break-words">{loadError}</span>
-            <button type="button" onClick={() => loadCatalog()} disabled={loading} className={toolbarButtonClass("plain", "sm", "text-xs")}>重试</button>
+      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+        {loadError && !catalog ? (
+          <PluginListMessage danger>
+            <span className="min-w-0 break-words">{loadError}</span>
+            <button type="button" onClick={() => loadCatalog()} disabled={loading} className={clsx(pluginButtonClass(), "px-2")}>重试</button>
+          </PluginListMessage>
+        ) : null}
+        {loading && !catalog && !loadError ? <PluginListMessage busy>正在加载插件市场...</PluginListMessage> : null}
+        {catalog && !catalog.enabled ? (
+          <PluginListMessage>插件市场未启用，可在管理中心的环境配置中开启 PLUGIN_MARKET_ENABLED。</PluginListMessage>
+        ) : null}
+        {catalog?.enabled && visiblePlugins.length === 0 ? (
+          <PluginListMessage>{plugins.length === 0 ? "插件市场暂无插件" : "没有匹配的插件"}</PluginListMessage>
+        ) : null}
+        {catalog?.enabled && visiblePlugins.length > 0 ? (
+          <PluginList label="插件市场列表">
+            {visiblePlugins.map((plugin) => (
+              <MarketPluginRow
+                key={plugin.id}
+                plugin={plugin}
+                expanded={expandedIds.includes(plugin.id)}
+                actionsDisabled={actionsDisabled}
+                onToggle={() => toggleExpanded(plugin.id)}
+                onInstall={(item) => startOperation([item])}
+              />
+            ))}
+          </PluginList>
+        ) : null}
+        {catalog ? (
+          <div className="px-2.5 py-2 text-[11px] leading-4 text-[var(--muted)]">
+            <p>
+              {[
+                catalog.name || "官方插件市场",
+                catalog.fetchedAt ? `上次获取 ${formatEpoch(catalog.fetchedAt)}` : "尚未成功获取",
+                catalog.canInstall ? "安装在主机上执行" : "当前账号无安装权限",
+              ].join(" · ")}
+            </p>
+            {catalog.url ? <p className="truncate" title={catalog.url}>{catalog.url}</p> : null}
           </div>
-        </SurfacePanel>
-      ) : null}
-
-      {catalog && !catalog.enabled ? (
-        <SurfacePanel>
-          <div className="px-3 py-2 text-sm text-[var(--muted)]">插件市场未启用，可在管理中心的环境配置中开启 PLUGIN_MARKET_ENABLED。</div>
-        </SurfacePanel>
-      ) : null}
-
-      {loading && !catalog && !loadError ? (
-        <SurfacePanel>
-          <div className="px-3 py-2 text-sm text-[var(--muted)]">正在加载插件市场...</div>
-        </SurfacePanel>
-      ) : null}
-
-      {catalog?.enabled ? (
-        <SurfacePanel>
-          {visiblePlugins.length === 0 ? (
-            <div className="px-3 py-6 text-center text-sm text-[var(--muted)]">
-              {plugins.length === 0 ? "插件市场暂无插件" : "没有匹配的插件"}
-            </div>
-          ) : (
-            <ul aria-label="插件市场列表" className="divide-y divide-[var(--workbench-hairline)]">
-              {visiblePlugins.map((plugin) => (
-                <MarketPluginRow
-                  key={plugin.id}
-                  plugin={plugin}
-                  idPrefix={idPrefix}
-                  expanded={expandedIds.includes(plugin.id)}
-                  actionsDisabled={actionsDisabled}
-                  onToggle={() => toggleExpanded(plugin.id)}
-                  onInstall={(item) => startOperation([item])}
-                />
-              ))}
-            </ul>
-          )}
-        </SurfacePanel>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }
 
 type RowProps = {
   plugin: PluginMarketPlugin;
-  idPrefix: string;
   expanded: boolean;
   actionsDisabled: boolean;
   onToggle: () => void;
   onInstall: (item: PluginMarketInstallItem) => void;
 };
 
-function MarketPluginRow({ plugin, idPrefix, expanded, actionsDisabled, onToggle, onInstall }: RowProps) {
-  const nameId = `${idPrefix}-plugin-${plugin.id}-name`;
-  const detailsId = `${idPrefix}-plugin-${plugin.id}-details`;
+function MarketPluginRow({ plugin, expanded, actionsDisabled, onToggle, onInstall }: RowProps) {
   const primary = resolvePrimaryAction(plugin);
   const installed = plugin.installed;
-  const sourceLabel = installed ? SOURCE_LABELS[installed.source] : undefined;
   const newest = plugin.versions[0];
+  const version = installed?.version || plugin.latestVersion;
+  const change = installed && plugin.updateAvailable && plugin.latestVersion ? `v${installed.version} → v${plugin.latestVersion}` : "";
   const permissions = newest ? PERMISSION_LABELS.filter(([key]) => newest.permissions[key]).map(([, label]) => label) : [];
 
   return (
-    <li aria-labelledby={nameId} data-testid={`plugin-market-item-${plugin.id}`} className="min-w-0 px-3 py-2.5">
-      <div className="flex min-w-0 items-start gap-3">
-        <PluginIcon plugin={iconSource(plugin)} muted={!plugin.latestVersion && !installed} />
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <h3 id={nameId} className="min-w-0 break-words text-sm font-semibold text-[var(--text)]">{plugin.name}</h3>
-            {plugin.latestVersion ? <span className="text-[11px] tabular-nums text-[var(--muted)]">v{plugin.latestVersion}</span> : null}
-            {installed ? <StateBadge tone="success">已安装 v{installed.version}</StateBadge> : null}
-            {plugin.updateAvailable ? <StateBadge tone="accent">可更新</StateBadge> : null}
-            {installed?.dependenciesStale ? <StateBadge tone="warning">依赖需修复</StateBadge> : null}
-            {sourceLabel ? <StateBadge>{sourceLabel}</StateBadge> : null}
-            {installed && !installed.enabled ? <StateBadge>已禁用</StateBadge> : null}
-          </div>
-          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] text-[var(--muted)]">
-            {plugin.publisher ? <span>{plugin.publisher}</span> : null}
-            {plugin.publisher ? <span aria-hidden="true">·</span> : null}
-            <span className="font-mono">{plugin.id}</span>
-          </div>
-          {plugin.summary ? <p className="mt-1 text-xs leading-5 text-[var(--muted)]">{plugin.summary}</p> : null}
-          {plugin.fileExtensions.length > 0 ? (
-            <div className="mt-1.5 flex min-w-0 flex-wrap gap-1" aria-label="支持的文件类型">
-              {plugin.fileExtensions.map((extension) => (
-                <span key={extension} className="rounded border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] px-1.5 py-px font-mono text-[10.5px] text-[var(--muted)]">
-                  {extension}
-                </span>
-              ))}
-            </div>
+    <PluginListRow
+      testId={`plugin-market-item-${plugin.id}`}
+      icon={<PluginIcon plugin={iconSource(plugin)} muted={!plugin.latestVersion && !installed} />}
+      name={plugin.name}
+      version={version && !change ? `v${version}` : ""}
+      change={change}
+      tags={(
+        <>
+          {installed?.source === "local" ? <PluginTag title="当前安装的是本地副本">本地</PluginTag> : null}
+          {installed?.dependenciesStale ? (
+            <span role="img" aria-label="依赖需修复" title="依赖需修复" className="shrink-0 text-[var(--status-warning)]">
+              <TriangleAlert className="h-3 w-3" aria-hidden="true" />
+            </span>
           ) : null}
-          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              disabled={actionsDisabled || !primary.item}
-              title={primary.title}
-              onClick={() => primary.item && onInstall(primary.item)}
-              className={toolbarButtonClass(primary.item ? "primary" : "plain", "sm", "text-xs")}
-            >
-              {primary.label}
-            </button>
-            <button
-              type="button"
-              aria-expanded={expanded}
-              aria-controls={expanded ? detailsId : undefined}
-              onClick={onToggle}
-              className={toolbarButtonClass("ghost", "sm", "ml-auto text-xs")}
-            >
-              详情
-              <ChevronDown className={clsx("h-3.5 w-3.5 transition-transform", expanded && "rotate-180")} aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {expanded ? (
-        <div id={detailsId} className="mt-2.5 space-y-2.5 rounded-md border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-elevated-bg)] px-3 py-2.5 text-xs">
-          {plugin.description ? <p className="whitespace-pre-wrap leading-5 text-[var(--text)]">{plugin.description}</p> : null}
-          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5">
-            {plugin.homepage ? (
-              <>
-                <dt className="text-[var(--muted)]">主页</dt>
-                <dd className="min-w-0">
-                  <a href={plugin.homepage} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 break-all text-[var(--accent)] hover:underline">
-                    {plugin.homepage}
-                    <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  </a>
-                </dd>
-              </>
-            ) : null}
-            {plugin.license ? (
-              <>
-                <dt className="text-[var(--muted)]">许可证</dt>
-                <dd className="min-w-0 text-[var(--text)]">{plugin.license}</dd>
-              </>
-            ) : null}
-            <dt className="text-[var(--muted)]">权限</dt>
-            <dd className="min-w-0 text-[var(--text)]">{permissions.length > 0 ? permissions.join("、") : "无"}</dd>
-          </dl>
-          {plugin.versions.length > 0 ? (
-            <ul aria-label={`${plugin.name} 的版本`} className="divide-y divide-[var(--workbench-hairline)] rounded-md border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)]">
-              {plugin.versions.map((version) => {
-                const isInstalled = installed?.version === version.version;
-                const installable = version.compatible && !version.yanked && !isInstalled;
-                return (
-                  <li key={version.version} aria-label={`v${version.version}`} className="min-w-0 px-2.5 py-2">
-                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <span className="font-medium tabular-nums text-[var(--text)]">v{version.version}</span>
-                      {version.channel === "beta" ? <StateBadge tone="warning">Beta</StateBadge> : null}
-                      {isInstalled ? <StateBadge tone="success">当前版本</StateBadge> : null}
-                      {version.yanked ? <StateBadge tone="danger">已撤回</StateBadge> : null}
-                      {!version.compatible ? <StateBadge tone="danger">不兼容</StateBadge> : null}
-                      {version.publishedAt ? <span className="text-[11px] text-[var(--muted)]">{formatPublishedAt(version.publishedAt)}</span> : null}
-                      {version.packageSize !== null ? <span className="text-[11px] text-[var(--muted)]">{formatFileSize(version.packageSize)}</span> : null}
-                      {installable ? (
-                        <button
-                          type="button"
-                          disabled={actionsDisabled}
-                          onClick={() => onInstall({ pluginId: plugin.id, version: version.version })}
-                          className={toolbarButtonClass("plain", "sm", "ml-auto h-7 text-xs")}
-                        >
-                          安装此版本
-                        </button>
-                      ) : null}
-                    </div>
-                    {!version.compatible && version.incompatibleReason ? (
-                      <p className="mt-1 text-[11px] text-[var(--status-danger)]">{version.incompatibleReason}</p>
-                    ) : null}
-                    {version.changelog ? (
-                      <p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--muted)]">{version.changelog}</p>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : null}
-        </div>
+        </>
+      )}
+      summary={plugin.summary}
+      extensions={plugin.fileExtensions}
+      expanded={expanded}
+      onToggle={onToggle}
+      trailing={primary.item ? (
+        <button
+          type="button"
+          disabled={actionsDisabled}
+          aria-label={primary.name}
+          title={primary.title}
+          onClick={() => primary.item && onInstall(primary.item)}
+          className={clsx(pluginButtonClass("soft"), "px-2")}
+        >
+          {primary.label}
+        </button>
+      ) : (
+        <span title={primary.title} className={clsx("inline-flex items-center gap-1 text-[11px]", primary.danger ? "text-[var(--status-danger)]" : "text-[var(--muted)]")}>
+          {primary.done ? <Check className="h-3.5 w-3.5 text-[var(--status-success)]" aria-hidden="true" /> : null}
+          <span className={clsx(primary.done && "@max-[22rem]:sr-only")}>{primary.label}</span>
+        </span>
+      )}
+    >
+      {plugin.description ? <p className="whitespace-pre-wrap leading-[18px] text-[var(--text)]">{plugin.description}</p> : null}
+      <PluginFacts
+        facts={[
+          { label: "插件 ID", value: <span className="font-mono">{plugin.id}</span> },
+          { label: "发布者", value: plugin.publisher },
+          { label: "文件类型", value: plugin.fileExtensions.length > 0 ? <span className="font-mono">{plugin.fileExtensions.join(" ")}</span> : null },
+          { label: "权限", value: permissions.length > 0 ? permissions.join("、") : "无" },
+          { label: "许可证", value: plugin.license },
+          { label: "安装来源", value: installed ? SOURCE_LABELS[installed.source] : null },
+          {
+            label: "主页",
+            value: plugin.homepage ? (
+              <a href={plugin.homepage} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 break-all text-[var(--accent)] hover:underline">
+                {plugin.homepage}
+                <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+              </a>
+            ) : null,
+          },
+        ]}
+      />
+      {plugin.versions.length > 0 ? (
+        <ul aria-label={`${plugin.name} 的版本`}>
+          {plugin.versions.map((version) => {
+            const isInstalled = installed?.version === version.version;
+            const installable = version.compatible && !version.yanked && !isInstalled;
+            return (
+              <li key={version.version} aria-label={`v${version.version}`} className="flex min-w-0 items-start gap-2 border-t border-[var(--workbench-hairline)] py-1.5 last:pb-0">
+                <div className="min-w-0 flex-1 text-[11px] leading-4 text-[var(--muted)]">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                    <span className="text-xs font-medium tabular-nums text-[var(--text)]">v{version.version}</span>
+                    {version.channel === "beta" ? <PluginTag tone="warning">Beta</PluginTag> : null}
+                    {isInstalled ? <PluginTag tone="success">当前版本</PluginTag> : null}
+                    {version.yanked ? <PluginTag tone="danger">已撤回</PluginTag> : null}
+                    {!version.compatible ? <PluginTag tone="danger">不兼容</PluginTag> : null}
+                    {version.publishedAt ? <span className="tabular-nums">{formatPublishedAt(version.publishedAt)}</span> : null}
+                    {version.packageSize !== null ? <span className="tabular-nums">{formatFileSize(version.packageSize)}</span> : null}
+                  </div>
+                  {!version.compatible && version.incompatibleReason ? <p className="text-[var(--status-danger)]">{version.incompatibleReason}</p> : null}
+                  {version.changelog ? <p className="whitespace-pre-wrap">{version.changelog}</p> : null}
+                </div>
+                {installable ? (
+                  <button
+                    type="button"
+                    disabled={actionsDisabled}
+                    onClick={() => onInstall({ pluginId: plugin.id, version: version.version })}
+                    className={clsx(pluginButtonClass(), "px-2")}
+                  >
+                    安装此版本
+                  </button>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
       ) : null}
-    </li>
+    </PluginListRow>
   );
 }
 
@@ -643,79 +601,70 @@ function OperationPanel({ operation, onDismiss }: { operation: PluginMarketOpera
   const running = operation.status === "running";
   const failed = operation.status === "failed";
   const progress = operation.progress;
-  const percent = progress && progress.totalBytes > 0
-    ? Math.min(100, Math.round((progress.downloadedBytes / progress.totalBytes) * 100))
-    : null;
   const succeededItems = operation.items.filter((item) => item.status === "succeeded");
   const title = running
     ? (operation.kind === "upload" ? "正在安装上传的插件包" : "正在安装插件")
     : failed ? "插件安装失败" : "插件安装完成";
 
   return (
-    <SurfacePanel
+    <section
       data-testid="plugin-market-operation"
       aria-label={title}
       className={clsx(
-        !running && !failed && "border-[var(--status-success-border)] bg-[var(--status-success-bg)]",
-        failed && "border-[var(--status-danger-border)] bg-[var(--status-danger-bg)]",
+        "max-h-[45%] shrink-0 space-y-1.5 overflow-y-auto border-b border-[var(--workbench-hairline)] px-2.5 py-2 text-xs leading-4",
+        running ? "bg-[var(--fill-subtle)]" : failed ? "bg-[var(--status-danger-bg)]" : "bg-[var(--status-success-bg)]",
       )}
     >
-      <div className="space-y-2 px-3 py-2 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-semibold text-[var(--text)]">{title}</span>
-          {running ? <StateBadge tone="accent">{STAGE_LABELS[operation.stage]}</StateBadge> : null}
-          {onDismiss ? (
-            <button type="button" onClick={onDismiss} className={toolbarButtonClass("ghost", "sm", "ml-auto h-7 text-xs")}>关闭</button>
-          ) : null}
-        </div>
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="font-semibold text-[var(--text)]">{title}</span>
         {running && progress ? (
-          <div className="space-y-1">
-            <div
-              role="progressbar"
-              aria-label="下载进度"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={percent ?? undefined}
-              className="h-1.5 overflow-hidden rounded-full bg-[var(--workbench-hover-bg)]"
-            >
-              <div className="h-full rounded-full bg-[var(--accent)] transition-[width]" style={{ width: `${percent ?? 0}%` }} />
-            </div>
-            <div className="tabular-nums text-[11px] text-[var(--muted)]">
-              {formatTransferDetail(progress.downloadedBytes, progress.totalBytes)}
-            </div>
-          </div>
+          <span className="ml-auto shrink-0 text-[11px] tabular-nums text-[var(--muted)]">{formatTransferDetail(progress.downloadedBytes, progress.totalBytes)}</span>
+        ) : running ? (
+          <span className="ml-auto shrink-0 text-[11px] text-[var(--muted)]">{STAGE_LABELS[operation.stage]}</span>
         ) : null}
-        {!running && succeededItems.length > 0 ? (
-          <p role="status" className="text-[var(--status-success)]">{succeededItems.map(describeItemOutcome).join("；")}</p>
-        ) : null}
-        {failed && operation.error ? (
-          <p role="alert" className="break-words text-[var(--status-danger)]">{operation.error.message}</p>
-        ) : null}
-        {operation.items.length > 0 ? (
-          <ul aria-label="安装项目" className="space-y-1">
-            {operation.items.map((item) => (
-              <li key={`${item.pluginId}@${item.version}`} className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <span className="min-w-0 break-words text-[var(--text)]">{item.name || item.pluginId}</span>
-                {item.version ? <span className="tabular-nums text-[var(--muted)]">v{item.version}</span> : null}
-                <StateBadge tone={ITEM_STATUS_TONES[item.status]}>
-                  {item.status === "running" ? STAGE_LABELS[operation.stage] : ITEM_STATUS_LABELS[item.status]}
-                </StateBadge>
-                {item.error && item.error.message !== operation.error?.message ? (
-                  <span className="min-w-0 break-words text-[var(--status-danger)]">{item.error.message}</span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {operation.log.length > 0 ? (
-          <details open={failed || undefined}>
-            <summary className="cursor-pointer select-none text-[var(--muted)]">安装日志</summary>
-            <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] p-2 font-mono text-[11px] text-[var(--text)]">
-              {operation.log.join("\n")}
-            </pre>
-          </details>
+        {onDismiss ? (
+          <button type="button" onClick={onDismiss} aria-label="关闭安装结果" title="关闭" className={clsx(pluginButtonClass("ghost"), "-my-1.5 -mr-1.5 ml-auto")}>
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         ) : null}
       </div>
-    </SurfacePanel>
+      {running && progress ? (
+        <TransferProgressBar
+          label="下载进度"
+          percent={progress.totalBytes > 0 ? (progress.downloadedBytes / progress.totalBytes) * 100 : 0}
+          className="h-1"
+        />
+      ) : null}
+      {!running && succeededItems.length > 0 ? (
+        <p role="status" className="text-[var(--status-success)]">{succeededItems.map(describeItemOutcome).join("；")}</p>
+      ) : null}
+      {failed && operation.error ? (
+        <p role="alert" className="break-words text-[var(--status-danger)]">{operation.error.message}</p>
+      ) : null}
+      {(running || failed) && operation.items.length > 0 ? (
+        <ul aria-label="安装项目" className="space-y-1">
+          {operation.items.map((item) => (
+            <li key={`${item.pluginId}@${item.version}`} className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="min-w-0 break-words text-[var(--text)]">{item.name || item.pluginId}</span>
+              {item.version ? <span className="text-[11px] tabular-nums text-[var(--muted)]">v{item.version}</span> : null}
+              <PluginTag tone={ITEM_STATUS_TONES[item.status]}>
+                {item.status === "running" ? STAGE_LABELS[operation.stage] : ITEM_STATUS_LABELS[item.status]}
+              </PluginTag>
+              {item.error && item.error.message !== operation.error?.message ? (
+                <span className="min-w-0 break-words text-[var(--status-danger)]">{item.error.message}</span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {operation.log.length > 0 ? (
+        <details open={failed || undefined}>
+          <summary className="cursor-pointer select-none text-[11px] text-[var(--muted)]">安装日志</summary>
+          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)] p-2 font-mono text-[11px] text-[var(--text)]">
+            {operation.log.join("\n")}
+          </pre>
+        </details>
+      ) : null}
+    </section>
   );
 }

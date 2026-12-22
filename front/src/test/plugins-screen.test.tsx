@@ -37,7 +37,7 @@ test("a directory install ends with a dialog counting new and upgraded plugins",
       installedPlugin({ id: "hex", name: "Hex Preview", installOutcome: "reinstalled", previousVersion: "0.1.0" }),
     ],
   });
-  render(<PluginsScreen client={client} embedded />);
+  render(<PluginsScreen client={client} />);
 
   const installButton = screen.getByRole("button", { name: "安装插件" });
   await waitFor(() => expect(installButton).toBeEnabled());
@@ -59,4 +59,17 @@ test("a directory install ends with a dialog counting new and upgraded plugins",
 
   fireEvent.click(within(result).getByRole("button", { name: "确定" }));
   expect(screen.queryByRole("dialog", { name: "插件安装完成" })).not.toBeInTheDocument();
+});
+
+test("a failed change reports the error without hiding the plugin list", async () => {
+  const client = new MockWebBotClient();
+  vi.spyOn(client, "updatePlugin").mockRejectedValue(new Error("主机拒绝写入插件配置"));
+  render(<PluginsScreen client={client} />);
+
+  const toggle = await screen.findByRole("switch", { name: "启用 Timing Report" });
+  fireEvent.click(toggle);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("主机拒绝写入插件配置");
+  expect(toggle).toBeInTheDocument();
+  expect(toggle).toBeChecked();
 });

@@ -74,12 +74,10 @@ export function resolvePluginGlyph(plugin: PluginIconSource): Glyph {
 
 type Props = {
   plugin: PluginIconSource;
-  size?: "sm" | "md";
   muted?: boolean;
-  className?: string;
 };
 
-export function PluginIcon({ plugin, size = "md", muted = false, className }: Props) {
+export function PluginIcon({ plugin, muted = false }: Props) {
   const [imageFailed, setImageFailed] = useState(false);
   useEffect(() => setImageFailed(false), [plugin.iconUrl]);
 
@@ -97,13 +95,11 @@ export function PluginIcon({ plugin, size = "md", muted = false, className }: Pr
       data-icon-source={showImage ? "manifest" : "generated"}
       style={style}
       className={clsx(
-        "relative inline-flex shrink-0 items-center justify-center overflow-hidden border transition-[filter,opacity]",
-        size === "sm" ? "h-7 w-7 rounded-md" : "h-11 w-11 rounded-[10px]",
+        "inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border transition-[filter,opacity]",
         showImage
           ? "border-[var(--workbench-hairline)] bg-[var(--workbench-panel-bg)]"
           : "border-[color-mix(in_srgb,var(--plugin-hue)_28%,transparent)] bg-[linear-gradient(135deg,color-mix(in_srgb,var(--plugin-hue)_22%,var(--workbench-panel-elevated-bg)),color-mix(in_srgb,var(--plugin-hue)_8%,var(--workbench-panel-elevated-bg)))] text-[var(--plugin-hue)]",
         muted && "opacity-60 grayscale",
-        className,
       )}
     >
       {showImage ? (
@@ -112,10 +108,10 @@ export function PluginIcon({ plugin, size = "md", muted = false, className }: Pr
           alt=""
           draggable={false}
           onError={() => setImageFailed(true)}
-          className={clsx("object-contain", size === "sm" ? "h-5 w-5" : "h-8 w-8")}
+          className="h-6 w-6 object-contain"
         />
       ) : (
-        <Glyph className={size === "sm" ? "h-4 w-4" : "h-[22px] w-[22px]"} strokeWidth={1.75} />
+        <Glyph className="h-[18px] w-[18px]" strokeWidth={1.75} />
       )}
     </span>
   );

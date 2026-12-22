@@ -1567,7 +1567,6 @@ export function DesktopWorkbench({
           client={client}
           botAlias={botAlias}
           canOperate={botCanOperate}
-          embedded
           onApplyHostEffects={runPluginHostEffects}
           onOpenPluginView={openPluginViewTab}
         />

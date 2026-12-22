@@ -462,7 +462,7 @@ test.each([true, false])("portrait Plugins tab opens catalog views full-page, or
   await user.click(within(await screen.findByRole("navigation", { name: "主导航" })).getByRole("button", { name: "插件" }));
   const timing = within(await screen.findByTestId("plugin-catalog-item-rtl-hierarchy")).getByRole("button", { name: "打开 Timing" });
   if (!canRun) {
-    expect(screen.getByText(/· 只读$/)).toBeInTheDocument();
+    expect(screen.getByText(/^只读：/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "安装插件" })).toBeDisabled();
     expect(timing).toBeDisabled();
     return;

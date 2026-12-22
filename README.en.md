@@ -237,7 +237,7 @@ Files, Chat and Plugins share one full-page preview in portrait layout. The firs
 
 Local files use the installed viewer when your account can run plugins. If several viewers apply, choose one before loading the file. HTML offers the interactive preview alongside a matching conversion plugin. SSH workspaces use the built-in viewer and display HTML as a static page.
 
-The **插件** (Plugins) tab in the portrait navigation offers the same features as the landscape Plugins sidebar: search, enable, configure, uninstall and install plugins from a folder, plus the plugin market. Actions on a plugin card, such as Repo Outline's folder outline, open the plugin view in the full-page preview. The page is read-only for accounts without the `run_plugins` capability, and SSH workspaces do not show it.
+The **插件** (Plugins) tab in the portrait navigation offers the same features as the landscape Plugins sidebar: search, enable, configure, uninstall and install plugins from a folder, plus the plugin market. Tap a row to see the plugin's details, change its settings or uninstall it. Row actions, such as Repo Outline's folder outline, open the plugin view in the full-page preview. The page is read-only for accounts without the `run_plugins` capability, and SSH workspaces do not show it.
 
 ### Local HTML Preview
 
