@@ -78,6 +78,26 @@ test("a name typed on the wall opens the room, whose cloth shows the steps of th
   await waitFor(() => expect(screen.getByRole("searchbox", { name: "查找智能体" })).toBeVisible());
 });
 
+test("a long edit gets its number from the full text, never from the preview", async () => {
+  const client = new HouseClient();
+  const write = (id: string, path: string, content: string, payloadChars?: number) => ({
+    id, kind: "tool_call", rawType: "tool_use", toolName: "Write", callId: id, summary: "", payload: { file_path: path, content }, ...(payloadChars ? { payloadChars } : {}),
+  });
+  client.getMessageTrace = vi.fn(async () => ({ trace: [write("s", "short.md", "1"), write("l", "long.md", "1\n2", 9_000)] })) as unknown as MockWebBotClient["getMessageTrace"];
+  let deliver = () => {};
+  client.getMessageTraceEvent = vi.fn(() => new Promise((resolve) => { deliver = () => resolve(write("l", "long.md", "1\n2\n3\n4")); })) as unknown as MockWebBotClient["getMessageTraceEvent"];
+  window.history.replaceState(null, "", "/loom#web");
+  render(<LoomApp createClient={() => client} />);
+
+  const cloth = await screen.findByRole("region", { name: "前端 的布面" });
+  expect(await within(cloth).findByRole("button", { name: "修改 long.md" })).toBeInTheDocument();
+  expect(within(cloth).getByText("至少 +1 −0")).toBeInTheDocument();
+  await act(async () => deliver());
+  expect(within(cloth).getByRole("button", { name: "修改 long.md，增加 4 行，删除 0 行" })).toBeInTheDocument();
+  expect(within(cloth).getByText("+5 −0")).toBeInTheDocument();
+  expect(client.getMessageTraceEvent).toHaveBeenCalledTimes(1);
+});
+
 test("a room with an unsaved file is never dropped", () => {
   expect(keepRooms(["a", "b", "c"], "d", [])).toEqual(["b", "c", "d"]);
   expect(keepRooms(["a", "b", "c"], "d", ["a"])).toEqual(["a", "b", "c", "d"]);

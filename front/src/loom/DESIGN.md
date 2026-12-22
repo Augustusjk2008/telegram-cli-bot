@@ -57,6 +57,8 @@ The wall fits 23 agents side by side in a window 1600 px wide; with more, the ra
 2. `weave/compose.ts` lays the steps out as a draft: one byte per crossing of warp and weft (`weave/draft.ts`). Names are rasterised onto the same grid (`weave/lettering.ts`).
 3. `weave/renderer.ts` lights the draft in WebGL2. All cloths share one context and are copied into plain canvases. Without WebGL2 the draft is drawn flat, one colour per crossing.
 
+The host sends long calls shortened. A number taken from such a preview would be too small, so `lineCounts.ts` reads the full text of a turn's long edits in the background. Until then an edit shows no number, and the total says 至少.
+
 `Wall.tsx`, `Room.tsx` and `ClothPane.tsx` are the three screens, and `loomTheme.ts` re-dyes a built-in theme for the classic screens inside a room.
 
 The shared code knows the loom in four places:

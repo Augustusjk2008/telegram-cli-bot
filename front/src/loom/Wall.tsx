@@ -164,7 +164,7 @@ function Plate({ agent, agents }: { agent: WallAgent | undefined; agents: readon
     return (
       <div className="loom-plate">
         <h2>{[`${agents.length} 个智能体`, busy ? `${busy} 个正在工作` : "", unread ? `${unread} 个有新回复` : ""].filter(Boolean).join("，")}</h2>
-        <p>越靠左，最近一次回复越新。布越长，上一轮做的事越多；颜色越淡，越久没有动静。</p>
+        <p>点一匹布，进去和它对话。越靠左，最近一次回复越新；布越长，上一轮做的事越多；颜色越淡，越久没有动静。</p>
       </div>
     );
   }

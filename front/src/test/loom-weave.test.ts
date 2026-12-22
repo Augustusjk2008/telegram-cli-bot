@@ -45,11 +45,23 @@ test("folds a trace into steps that keep their identity while the turn grows", (
   expect(steps.map(({ kind, target, failed }) => [kind, target, failed])).toEqual([
     ["say", "", false], ["read", "src/a.ts", false], ["edit", "src/a.ts", false], ["run", "npm", true],
   ]);
-  expect(steps[2]).toMatchObject({ added: 2, removed: 1 });
+  expect(steps[2].lines).toEqual({ added: 2, removed: 1 });
 
   const longer = readSteps([...trace, ...call("Bash", { command: "npm run build" })]);
   expect(longer.slice(0, 4).every((step, index) => step === steps[index])).toBe(true);
   expect(longer[4].running).toBe(true);
+});
+
+test("an edit is only counted from its full text, and a failed one changed nothing", () => {
+  const [whole] = call("Write", { file_path: "a.md", content: "1\n2\n3\n" });
+  const [preview] = call("Write", { file_path: "a.md", content: "1\n2" });
+  const failed = call("Write", { file_path: "a.md", content: "1\n2" }, { text: "<tool_use_error>File has not been read yet.</tool_use_error>", exitCode: 1 });
+  const steps = readSteps([whole, { ...preview, payloadChars: 9_000 }, ...failed]);
+  expect(steps.map(({ kind, lines, failed: torn }) => [kind, lines, torn])).toEqual([
+    ["edit", { added: 3, removed: 0 }, false], ["edit", null, false], ["edit", { added: 0, removed: 0 }, true],
+  ]);
+  // Its size is known all the same, so the figure is as wide as the work was.
+  expect(steps[1].weight).toBeGreaterThan(steps[0].weight);
 });
 
 test("a new target never moves the figures that are already woven", () => {

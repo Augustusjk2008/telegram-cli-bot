@@ -3,6 +3,11 @@ import { editNotice, splitPath, toolCallHeadline, toolCallView, toolOutcome } fr
 import { readCommandLine } from "./commandKind";
 import type { StepKind } from "./draft";
 
+/** Lines an edit added and removed. */
+export type LineCount = { added: number; removed: number };
+
+const NO_LINES: LineCount = { added: 0, removed: 0 };
+
 /** One pass of the shuttle: a tool call with its answer, or a sentence the agent said in between. */
 export type WorkStep = {
   id: string;
@@ -14,8 +19,8 @@ export type WorkStep = {
   weight: number;
   failed: boolean;
   running: boolean;
-  added: number;
-  removed: number;
+  /** `null` for a long edit: the host sent its call shortened, and that is no basis for a number. */
+  lines: LineCount | null;
   call: ChatTraceEvent;
   result?: ChatTraceEvent;
 };
@@ -55,6 +60,13 @@ function outputLines(result: ChatTraceEvent | undefined) {
   return Math.max((result.summary.match(/\n/g) || []).length, size / 60);
 }
 
+/** Lines an edit changed, or `null` if this call does not tell. */
+export function countLines(call: ChatTraceEvent): LineCount | null {
+  const view = toolCallView(call);
+  if (view?.kind !== "edit" || call.payloadChars !== undefined) return null;
+  return view.files.reduce((sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }), NO_LINES);
+}
+
 function toolLabel(name: string) {
   return name.replace(/^mcp__/, "").replace(/__/g, " · ").replace(/_/g, " ");
 }
@@ -77,14 +89,13 @@ function describeStep(call: ChatTraceEvent, result: ChatTraceEvent | undefined, 
     id: call.callId || call.id || `step-${call.ordinal ?? index}`,
     running: !result || Boolean(outcome?.stillRunning),
     failed: Boolean(outcome?.failed),
-    added: 0,
-    removed: 0,
+    lines: NO_LINES,
     call,
     ...(result ? { result } : {}),
   };
   if (view?.kind === "edit") {
-    const added = view.files.reduce((sum, file) => sum + file.added, 0);
-    const removed = view.files.reduce((sum, file) => sum + file.removed, 0);
+    const lines = countLines(call);
+    const failed = outcome ? Boolean(editNotice(outcome)?.failed) : false;
     const path = view.files[0]?.path || "";
     return {
       ...base,
@@ -92,10 +103,10 @@ function describeStep(call: ChatTraceEvent, result: ChatTraceEvent | undefined, 
       target: path,
       label: splitPath(path).name + (view.files.length > 1 ? ` 等 ${view.files.length} 个文件` : ""),
       headline: toolCallHeadline(view),
-      weight: widthFor(added + removed),
-      failed: outcome ? Boolean(editNotice(outcome)?.failed) : false,
-      added,
-      removed,
+      weight: widthFor(lines ? lines.added + lines.removed : (call.payloadChars ?? 0) / 60),
+      failed,
+      // An edit that failed changed nothing.
+      lines: failed ? NO_LINES : lines,
     };
   }
   if (view?.kind === "command") {
@@ -140,8 +151,7 @@ function readRemark(event: ChatTraceEvent, index: number): WorkStep {
     weight: 1,
     failed: false,
     running: false,
-    added: 0,
-    removed: 0,
+    lines: NO_LINES,
     call: event,
   };
   known.set(event, step);

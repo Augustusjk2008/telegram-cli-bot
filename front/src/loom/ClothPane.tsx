@@ -6,12 +6,13 @@ import type { ChatTranscript } from "../chat/chatHost";
 import type { TraceEventDetailLoader } from "../components/TraceEventDetail";
 import { clothColors, STEP_NAMES } from "./dyes";
 import { prefersReducedMotion, SchemeContext, useDevicePixelRatio } from "./environment";
+import { useLineCounts } from "./lineCounts";
 import { StepDetail } from "./StepDetail";
 import { countSteps, StepLegend, totalSteps } from "./Swatch";
 import { formatSeconds, listTurns, turnSeconds, useTurnTrace, type Feed, type Turn } from "./turns";
 import { weaveHeading, weaveTurn, type StepBand } from "./weave/compose";
 import { devicePitch, renderCloth } from "./weave/renderer";
-import { readSteps, type WorkStep } from "./weave/steps";
+import { readSteps, type LineCount, type WorkStep } from "./weave/steps";
 
 const SELVEDGE = 11;
 const WARP_GROUPS = 7;
@@ -30,8 +31,8 @@ const CUTS = {
 } satisfies Record<string, Cut>;
 export type ClothCut = keyof typeof CUTS;
 
-function bandText(step: WorkStep) {
-  const change = step.added || step.removed ? `，增加 ${step.added} 行，删除 ${step.removed} 行` : "";
+function bandText(step: WorkStep, lines: LineCount | null) {
+  const change = lines && (lines.added || lines.removed) ? `，增加 ${lines.added} 行，删除 ${lines.removed} 行` : "";
   return `${STEP_NAMES[step.kind]} ${step.headline.slice(0, 160)}${change}${step.failed ? "，失败" : ""}`;
 }
 
@@ -48,24 +49,25 @@ function Elapsed({ turn, running }: { turn: Turn; running: boolean }) {
 }
 
 /** Notes on the selvedge, where mills print them: lines changed, failures and every tenth step. */
-function SelvedgeNote({ step, number }: { step: WorkStep; number: number }) {
+function SelvedgeNote({ step, lines, number }: { step: WorkStep; lines: LineCount | null; number: number }) {
   if (step.failed) return <span className="loom-note" data-failed>断纬</span>;
-  if (step.added || step.removed) {
+  if (lines && (lines.added || lines.removed)) {
     return (
       <span className="loom-note" data-change>
-        {step.added ? <i>+{step.added}</i> : null}
-        {step.removed ? <i>−{step.removed}</i> : null}
+        {lines.added ? <i>+{lines.added}</i> : null}
+        {lines.removed ? <i>−{lines.removed}</i> : null}
       </span>
     );
   }
   return number > 0 && number % 10 === 0 ? <span className="loom-note" data-long={number > 999 || undefined}>{number}</span> : null;
 }
 
-const Bands = memo(function Bands({ bands, from, to, numbers, top, pitch, openId, onOpen }: {
+const Bands = memo(function Bands({ bands, from, to, numbers, linesOf, top, pitch, openId, onOpen }: {
   bands: StepBand[];
   from: number;
   to: number;
   numbers: number[];
+  linesOf: (step: WorkStep) => LineCount | null;
   top: number;
   pitch: number;
   openId: string;
@@ -74,6 +76,7 @@ const Bands = memo(function Bands({ bands, from, to, numbers, top, pitch, openId
   return bands.slice(from, to).map((band, offset) => {
     const { step } = band;
     const index = from + offset;
+    const lines = linesOf(step);
     return (
       <button
         key={`${index}:${step.id}`}
@@ -82,7 +85,7 @@ const Bands = memo(function Bands({ bands, from, to, numbers, top, pitch, openId
         data-kind={step.kind}
         data-step={index}
         tabIndex={index === bands.length - 1 ? 0 : -1}
-        aria-label={bandText(step)}
+        aria-label={bandText(step, lines)}
         aria-expanded={openId === step.id}
         style={{ top: top + band.top * pitch, height: band.rows * pitch }}
         onClick={() => onOpen(step.id)}
@@ -91,7 +94,7 @@ const Bands = memo(function Bands({ bands, from, to, numbers, top, pitch, openId
           <b>{STEP_NAMES[step.kind]}</b>
           <span>{step.kind === "say" ? step.label : step.headline}</span>
         </span>
-        <SelvedgeNote step={step} number={numbers[index]} />
+        <SelvedgeNote step={step} lines={lines} number={numbers[index]} />
       </button>
     );
   });
@@ -343,8 +346,17 @@ export function ClothPane({ alias, name, dye, feed, reading, allowTrace, cut: cu
     ) ?? null
   ), [agentId, alias, client, turnId]);
 
+  const linesOf = useLineCounts(turnId, steps, loadEvent, visible && !folded);
   const counts = useMemo(() => countSteps(steps), [steps]);
-  const changed = steps.reduce((sum, step) => ({ added: sum.added + step.added, removed: sum.removed + step.removed }), { added: 0, removed: 0 });
+  const changed = useMemo(() => {
+    const sum = { added: 0, removed: 0, partial: false };
+    for (const lines of steps.map(linesOf)) {
+      sum.added += lines?.added ?? 0;
+      sum.removed += lines?.removed ?? 0;
+      if (!lines) sum.partial = true;
+    }
+    return sum;
+  }, [linesOf, steps]);
   const total = totalSteps(counts);
   const status = !transcript || transcript.loading ? "正在取布…"
     : !turn ? "还没有对话。它做的每一步都会织在这里。"
@@ -371,7 +383,7 @@ export function ClothPane({ alias, name, dye, feed, reading, allowTrace, cut: cu
       {total > 0 ? (
         <div className="loom-label-work">
           <StepLegend counts={counts} dye={dye} />
-          {changed.added || changed.removed ? <span>+{changed.added} −{changed.removed}</span> : null}
+          {changed.added || changed.removed ? <span>{changed.partial ? "至少 " : ""}+{changed.added} −{changed.removed}</span> : null}
         </div>
       ) : null}
       {turn ? (
@@ -390,7 +402,7 @@ export function ClothPane({ alias, name, dye, feed, reading, allowTrace, cut: cu
     </div>
   );
 
-  const bandProps = { bands: woven.bands, numbers, top: bodyTop, pitch, openId, onOpen: open };
+  const bandProps = { bands: woven.bands, numbers, linesOf, top: bodyTop, pitch, openId, onOpen: open };
   const split = openIndex >= 0 ? openIndex + 1 : woven.bands.length;
   return (
     <section
