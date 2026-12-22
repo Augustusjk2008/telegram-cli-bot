@@ -1,19 +1,29 @@
 import type { WebBotClient } from "./webBotClient";
 
-/** Refresh visible activity lists on turn boundaries, with a fallback for missed socket hints. */
+type WatchOptions = {
+  /** Only hints about this Bot count. */
+  botAlias?: string;
+  /** Keep refreshing on hints while the page is hidden. */
+  whileHidden?: boolean;
+  /** Interval of the fallback for missed socket hints; 0 leaves it to the caller. */
+  pollMs?: number;
+};
+
+/** Refresh activity on turn boundaries, with a fallback for missed socket hints. */
 export function watchChatActivity(
   client: WebBotClient,
   refresh: (initial: boolean) => Promise<unknown>,
-  botAlias?: string,
+  { botAlias, whileHidden = false, pollMs = 15_000 }: WatchOptions = {},
 ) {
   const alias = botAlias?.trim().toLowerCase();
+  const paused = () => !whileHidden && document.visibilityState === "hidden";
   let stopped = false;
   let running = false;
   let pending = false;
   let timer: number | undefined;
 
   function schedule() {
-    if (stopped || document.visibilityState === "hidden") return;
+    if (stopped || paused()) return;
     if (running) {
       pending = true;
     } else if (timer === undefined) {
@@ -23,7 +33,7 @@ export function watchChatActivity(
 
   async function run(initial: boolean) {
     timer = undefined;
-    if (stopped || (!initial && document.visibilityState === "hidden")) return;
+    if (stopped || (!initial && paused())) return;
     running = true;
     try {
       await refresh(initial);
@@ -49,7 +59,7 @@ export function watchChatActivity(
       schedule();
     }
   });
-  const poll = window.setInterval(schedule, 15_000);
+  const poll = pollMs > 0 ? window.setInterval(schedule, pollMs) : undefined;
   window.addEventListener("focus", schedule);
   document.addEventListener("visibilitychange", schedule);
   return () => {

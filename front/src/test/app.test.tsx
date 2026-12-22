@@ -102,7 +102,7 @@ test("bot switcher counts running, stopped and archived bots separately", async 
 
   const switcher = await screen.findByRole("dialog", { name: "智能体切换" });
   expect(await within(switcher).findByText("在线 3 / 离线 1 / 归档 1")).toBeInTheDocument();
-  expect(listBots).toHaveBeenLastCalledWith({ includeArchived: true });
+  expect(listBots).toHaveBeenCalledWith({ includeArchived: true });
   expect(within(switcher).queryByRole("button", { name: /archived/ })).not.toBeInTheDocument();
 });
 
@@ -374,7 +374,8 @@ test("guest session exposes browsing but withholds member and admin entry points
 
   await user.click(screen.getByRole("button", { name: "main" }));
   expect(await screen.findByRole("dialog", { name: "智能体切换" })).toBeInTheDocument();
-  expect(listBots).toHaveBeenLastCalledWith({ includeArchived: false });
+  expect(listBots).toHaveBeenCalledWith({ includeArchived: false });
+  expect(listBots).not.toHaveBeenCalledWith({ includeArchived: true });
   expect(screen.queryByRole("button", { name: "智能体管理" })).not.toBeInTheDocument();
 });
 

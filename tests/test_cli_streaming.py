@@ -1061,6 +1061,55 @@ async def test_codex_exec_turn_after_a_stopped_turn_is_priced_from_its_own_token
 
 
 @pytest.mark.asyncio
+async def test_codex_exec_turn_streams_and_stores_what_changed_in_a_file(
+    usage_manager: MultiBotManager,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from bot.web import codex_file_changes
+
+    rollout = tmp_path / "rollout.jsonl"
+    monkeypatch.setattr(codex_file_changes, "locate_codex_transcript", lambda _session: SimpleNamespace(path=rollout))
+    monkeypatch.setattr(api_service, "_start_codex_rate_limit_capture", AsyncMock(return_value=None))
+    monkeypatch.setattr(api_service, "resolve_cli_executable", lambda *_args: "codex")
+    monkeypatch.setattr(api_service, "build_cli_command", lambda **_kwargs: (["codex"], False))
+    monkeypatch.setattr(api_service, "resolve_cli_context_usage", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(api_service, "_reconcile_native_trace_before_completion", AsyncMock())
+    diff = "@@ -1 +1 @@\n-old\n+new\n"
+
+    def popen(*_args, **_kwargs):
+        rollout.write_text(json.dumps({
+            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "type": "event_msg",
+            "payload": {"type": "item_completed", "item": {
+                "type": "FileChange", "id": "exec-1", "status": "completed", "stdout": "Success.", "stderr": "",
+                "changes": {"/w/a.py": {"type": "update", "unified_diff": diff, "move_path": None}},
+            }},
+        }) + "\n", encoding="utf-8")
+        change = {"id": "item_1", "type": "file_change", "changes": [{"path": "/w/a.py", "kind": "update"}], "status": "completed"}
+        process = _UsageProcess()
+        process.stdout = _StreamingStdout([json.dumps(line) + "\n" for line in (
+            {"type": "thread.started", "thread_id": "edit-session"},
+            {"type": "item.completed", "item": change},
+            {"type": "item.completed", "item": {"type": "assistant_message", "text": "done"}},
+            {"type": "turn.completed"},
+        )])
+        return process
+
+    monkeypatch.setattr(api_service.subprocess, "Popen", popen)
+    events = [event async for event in api_service._stream_cli_chat(usage_manager, "main", 1001, "hello")]
+
+    streamed = [event["event"] for event in events if event["type"] == "trace" and event["event"].get("call_id")]
+    assert [(event["kind"], event["call_id"]) for event in streamed] == [("tool_call", "exec-1"), ("tool_result", "exec-1")]
+    assert streamed[0]["payload"] == {"changes": [{"path": "/w/a.py", "kind": "update", "diff": diff}]}
+    done = next(event for event in events if event["type"] == "done")
+    assert done["message"]["meta"]["tool_call_count"] == 1
+
+
+@pytest.mark.asyncio
 async def test_codex_previous_total_skips_turns_without_a_running_total(
     usage_manager: MultiBotManager,
     monkeypatch: pytest.MonkeyPatch,

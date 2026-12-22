@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { applyFavicon } from "../utils/favicon";
 import { withPublicBase } from "../utils/publicBase";
 import { BUILTIN_THEME, resolveAppearance, THEME_TOKENS } from "./resolveAppearance";
 import { THEME_ILLUSTRATION_SURFACES } from "./illustrationPresets";
@@ -54,7 +55,7 @@ export function applyResolvedAppearance(appearance: ResolvedAppearance) {
       if (!(name in illustrationVariables)) root.style.removeProperty(name);
     }
     for (const [name, value] of Object.entries(illustrationVariables)) root.style.setProperty(name, value);
-    document.querySelector<HTMLLinkElement>("link[data-theme-favicon]")?.setAttribute("href", withPublicBase("/assets/app-logo-classic.svg"));
+    applyFavicon();
   }
   if (currentAppearance.revision === appearance.revision) return;
   currentAppearance = appearance;

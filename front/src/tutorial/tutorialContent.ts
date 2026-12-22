@@ -248,6 +248,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
           "在聊天窗口底部的输入框里写下要做的事，点击「发送」或按 `Enter` 提交。",
           "按 `Shift+Enter` 换行。",
         ],
+        points: ["任务运行时可以先去看别的网页：浏览器标签页的图标和标题会提示正在运行还是已经完成。"],
         tip: "有管理权限的账号可以在管理中心的「全局配置」里关闭「Enter 键发送消息」，之后 `Enter` 只换行；这个设置只保存在当前浏览器。",
         shot: "composer",
         hotspot: "composer",
@@ -271,14 +272,17 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         title: "查看执行过程",
         body: [
           "带有执行过程的回答上方有一行「过程详情」，写明过程条数和工具调用次数，点击展开。",
-          "展开后按顺序列出 Agent 的说明、调用的工具和返回结果。",
-          "回答下方的 `ctx` 标记是上下文窗口的剩余比例，点击可以查看用量明细。",
+          "展开后按顺序列出 Agent 的说明和调用的工具。点开一条命令，会像终端一样显示命令和输出；点开一次文件修改，会用红绿两色标出删除和新增的行。",
+          "回答下方的圆环是上下文窗口的剩余比例，低于 25% 时变红，点击可以查看用量明细。",
         ],
-        points: ["账号没有查看执行过程的权限时，不会显示「过程详情」。"],
+        points: [
+          "点击命令或改动右上角的「原文」，可以查看工具收到和返回的原始内容。",
+          "账号没有查看执行过程的权限时，不会显示「过程详情」。",
+        ],
         shot: "answer",
         hotspot: "answer",
         zoom: 1.6,
-        alt: "一条回答展开了过程详情：两段过程、shell 工具调用及其结果，下方是 ctx 82% 标记",
+        alt: "一条回答展开了过程详情：一条命令和它的输出，README.md 的改动，下方是表示上下文剩余比例的圆环",
       },
       {
         id: "stop",
@@ -307,7 +311,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         shot: "answer",
         hotspot: "continue",
         zoom: 1.8,
-        alt: "回答下方的操作按钮：ctx 标记、朗读回答、收藏回答、继续和复制",
+        alt: "回答下方的操作按钮：上下文圆环、朗读回答、收藏回答、继续和复制",
       },
       {
         id: "history",
@@ -825,12 +829,12 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         title: "一个话题一个会话",
         body: [
           "同一会话里的往来都会占用上下文。换一个不相关的任务时，在「历史会话」里点击「新会话」，旧会话仍可找回。",
-          "回答下方的 `ctx` 是上下文的剩余比例。剩得不多时，先让 Agent 总结进展再开新会话接着做；支持压缩的 CLI 也可以发送 `//compact`。",
+          "回答下方的圆环是上下文的剩余比例。剩得不多时，先让 Agent 总结进展再开新会话接着做；支持压缩的 CLI 也可以发送 `//compact`。",
         ],
         shot: "context",
         hotspot: "ctx",
         zoom: 1.8,
-        alt: "回答下方的 ctx 82% 标记和上下文用量明细",
+        alt: "回答下方的上下文圆环和用量明细",
       },
       {
         id: "memory",

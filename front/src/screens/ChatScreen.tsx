@@ -6620,7 +6620,7 @@ function BotChatSessions(props: Props) {
         }
       });
     }
-    const stop = watchChatActivity(client, refresh, botAlias);
+    const stop = watchChatActivity(client, refresh, { botAlias });
     function refreshAfterCliSwitch(event: Event) {
       if (isConversationCreatedEvent(event) && event.detail.botAlias === botAlias) refresh();
     }

@@ -9,6 +9,7 @@ import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type R
 import type { ChatComposerHandle } from "../components/ChatComposer";
 import { clsx } from "clsx";
 import type { MobileFilePreviewRequest, MobilePluginPageActions } from "../hooks/useMobileFilePreview";
+import { BrowserTabStatus, type BrowserTabPage } from "./BrowserTabStatus";
 import { MobileShell, type AppTab } from "./MobileShell";
 import { NotificationCenter } from "./NotificationCenter";
 import { useChatReadSync } from "./useChatReadSync";
@@ -580,28 +581,13 @@ function AppContent() {
   }, [chatEnterToSend]);
 
   useEffect(() => {
-    if (!isLoggedIn) {
-      document.title = APP_NAME;
-      return;
-    }
-    if (showAdminCenter) {
-      document.title = `管理中心 - ${APP_NAME}`;
-      return;
-    }
-    if (showBotManager || !currentBot) {
-      document.title = `智能体管理 - ${APP_NAME}`;
-      return;
-    }
-    if (currentTab === "terminal") {
-      document.title = `终端 - ${APP_NAME}`;
-      return;
-    }
-    if (currentBot) {
-      document.title = `${currentBotName} - ${APP_NAME}`;
-      return;
-    }
-    document.title = APP_NAME;
-  }, [currentBot, currentBotName, currentTab, isLoggedIn, showAdminCenter, showBotManager]);
+    // Once logged in, BrowserTabStatus keeps the title.
+    if (!isLoggedIn) document.title = APP_NAME;
+  }, [isLoggedIn]);
+  const browserTabPage: BrowserTabPage = showAdminCenter ? { title: "管理中心" }
+    : showBotManager || !currentBot ? { title: "智能体管理" }
+      : currentTab === "terminal" ? { title: "终端" }
+        : { title: currentBotName, botAlias: currentBot };
 
   useEffect(() => {
     if (canOpenAdminCenter || !showAdminCenter) {
@@ -941,15 +927,18 @@ function AppContent() {
     />
   );
   const notificationCenter = (
-    <NotificationCenter
-      client={client}
-      enabled={isLoggedIn}
-      currentBotAlias={currentBot}
-      visibleChatBotAlias={visibleChatBotAlias}
-      onUnreadBot={markBotUnread}
-      onReadBot={markBotRead}
-      onChatRead={chatReadSync.applyRemoteReads}
-    />
+    <>
+      <NotificationCenter
+        client={client}
+        enabled={isLoggedIn}
+        currentBotAlias={currentBot}
+        visibleChatBotAlias={visibleChatBotAlias}
+        onUnreadBot={markBotUnread}
+        onReadBot={markBotRead}
+        onChatRead={chatReadSync.applyRemoteReads}
+      />
+      <BrowserTabStatus key={accountKey} client={client} page={browserTabPage} bots={bots} unreadBots={unreadBots} />
+    </>
   );
 
   if (!isLoggedIn && restoringSession) {

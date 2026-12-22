@@ -248,7 +248,7 @@ export function ChatFinalAnswerActions({
         compact
         preferLeft
         testId="chat-message-context-usage-bottom"
-        className="chat-answer-quietable max-w-full truncate text-[11px]"
+        className="chat-answer-quietable max-w-full truncate"
       />
       {translationControl}
       {readAloudText ? <ChatReadAloudButton text={readAloudText} /> : null}

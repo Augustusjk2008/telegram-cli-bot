@@ -179,6 +179,27 @@ export function formatTextContextUsage(
   };
 }
 
+const RING_RADIUS = 6;
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
+
+/** The part of the context that is left; it runs out clockwise from the top. */
+function ContextRing({ leftPercent }: { leftPercent: number }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.5" className="h-3.5 w-3.5 shrink-0">
+      <circle cx="8" cy="8" r={RING_RADIUS} opacity="0.25" />
+      <circle
+        cx="8"
+        cy="8"
+        r={RING_RADIUS}
+        transform="matrix(0 -1 -1 0 16 16)"
+        strokeDasharray={RING_LENGTH}
+        strokeDashoffset={RING_LENGTH * (1 - leftPercent / 100)}
+        className="motion-safe:transition-[stroke-dashoffset] motion-safe:duration-500"
+      />
+    </svg>
+  );
+}
+
 type Props = {
   contextUsage?: ChatMessageContextUsage;
   endlessContinueCount?: number;
@@ -188,16 +209,23 @@ type Props = {
   preferLeft?: boolean;
 };
 
+/** The context that is left, as a ring; what the CLI reports instead of a share stays text. */
 export function ChatContextUsageBadge({ contextUsage, endlessContinueCount, className = "", compact = false, testId, preferLeft = false }: Props) {
   const textContext = formatTextContextUsage(contextUsage, { compact, preferLeft, endlessContinueCount });
   if (!textContext) {
     return null;
   }
-  const compactionCount = compact ? normalizedCompactionCount(contextUsage?.compactionCount) : 0;
+  const leftPercent = contextLeftPercent(contextUsage);
+  const hasRing = typeof leftPercent === "number";
+  const compactionCount = compact || hasRing ? normalizedCompactionCount(contextUsage?.compactionCount) : 0;
+  const shapeClassName = `inline-flex min-w-0 items-center rounded-md border ${hasRing ? "p-1" : "px-1.5 py-0.5"}`;
   const baseClassName = textContext.isLow
-    ? "inline-flex min-w-0 items-center rounded-md border border-[var(--feedback-error-border-light)] bg-[var(--feedback-error-background-subtle)] px-1.5 py-0.5"
-    : "inline-flex min-w-0 items-center rounded-md border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-elevated-bg)] px-1.5 py-0.5";
+    ? `${shapeClassName} border-[var(--feedback-error-border-light)] bg-[var(--feedback-error-background-subtle)]`
+    : `${shapeClassName} border-[var(--workbench-hairline)] bg-[var(--workbench-panel-elevated-bg)]`;
   const textClassName = textContext.isLow ? "font-medium text-[var(--feedback-error-text-strong)]" : "text-[var(--muted)]";
+  const content = hasRing
+    ? <ContextRing leftPercent={leftPercent} />
+    : compactionCount > 0 ? <span className="min-w-0 truncate">{textContext.text}</span> : textContext.text;
   return (
     <TouchHint content={textContext.title}>
       <button
@@ -206,20 +234,19 @@ export function ChatContextUsageBadge({ contextUsage, endlessContinueCount, clas
         data-testid={testId}
         className={[baseClassName, className, "cursor-help text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)]"].filter(Boolean).join(" ")}
       >
-        <span className={["inline-flex min-w-0 items-center", textClassName].join(" ")}>
+        {/* Buttons outside the workbench reset their own font size. */}
+        <span className={["inline-flex min-w-0 items-center", compact ? "text-[11px]" : "", textClassName].filter(Boolean).join(" ")}>
+          {content}
           {compactionCount > 0 ? (
-            <>
-              <span className="min-w-0 truncate pr-1">{textContext.text}</span>
-              <span
-                aria-label={formatCompactionCount(compactionCount)}
-                className="inline-flex shrink-0 items-center gap-0.5 border-l border-current/20 pl-1"
-                data-testid={testId ? `${testId}-compaction` : undefined}
-              >
-                <ChevronsDownUp aria-hidden="true" className="h-3 w-3" />
-                <span aria-hidden="true">×{compactionCount}</span>
-              </span>
-            </>
-          ) : textContext.text}
+            <span
+              aria-label={formatCompactionCount(compactionCount)}
+              className="ml-1 inline-flex shrink-0 items-center gap-0.5 border-l border-current/20 pl-1 text-[11px] leading-none"
+              data-testid={testId ? `${testId}-compaction` : undefined}
+            >
+              <ChevronsDownUp aria-hidden="true" className="h-3 w-3" />
+              <span aria-hidden="true">×{compactionCount}</span>
+            </span>
+          ) : null}
         </span>
       </button>
     </TouchHint>

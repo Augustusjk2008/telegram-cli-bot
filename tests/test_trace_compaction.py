@@ -117,11 +117,13 @@ def test_payload_preview_is_the_head_of_the_payload_in_document_order() -> None:
         "id": "trace_1",
         "kind": "tool_result",
         "summary": "ok",
-        "payload": {"command": "make test", "aggregated_output": "o" * 50_000, "exit_code": 0, "status": "completed"},
+        "payload": {"command": "make test", "aggregated_output": "o" * 50_000, "exit_code": 2, "status": "failed"},
     })
-    assert list(command["payload"]) == ["command", "aggregated_output"]
+    assert list(command["payload"]) == ["command", "aggregated_output", "exit_code", "status"]
     assert command["payload"]["command"] == "make test"
     assert _is_preview_of(command["payload"]["aggregated_output"], "o" * 50_000)
+    # The outcome follows the output and is short: a cut result can still be told apart as failed.
+    assert (command["payload"]["exit_code"], command["payload"]["status"]) == (2, "failed")
     assert "summary_chars" not in command
 
     # Many small values: whole leading items are kept instead of every item cut to nothing.

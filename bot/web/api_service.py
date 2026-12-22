@@ -205,6 +205,7 @@ from bot.web.cli_context_usage import (
     resolve_cli_context_usage,
 )
 from bot.web.cli_turn_cost import CliTurnCost
+from bot.web.codex_file_changes import CodexFileChanges
 from bot.web.diagnostics import diag_log_event, diag_log_slow
 from bot.web.native_history_adapter import (
     consume_stream_trace_chunk,
@@ -7516,6 +7517,7 @@ async def _stream_cli_chat(
             stderr_output = ""
             quota_capture = None
             turn_cost = CliTurnCost(cli_data_provider(cli_type), turn_model)
+            codex_file_changes = CodexFileChanges() if cli_type == "codex" else None
             if cli_type == "codex_server":
                 from bot.codex_server.runtime import CodexServerRuntimeRequest, get_codex_server_registry
                 # Compare the configured flags before adding the host's own MCP arguments.
@@ -7931,6 +7933,8 @@ async def _stream_cli_chat(
                                 parsed_stream_event,
                                 trace_state,
                             )
+                            if codex_file_changes is not None and not trace_events:
+                                trace_events = await codex_file_changes.trace_events(parsed_stream_event, thread_id)
                         else:
                             trace_events = consume_stream_trace_chunk(
                                 cli_data_provider(cli_type),

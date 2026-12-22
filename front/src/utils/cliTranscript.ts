@@ -1,4 +1,5 @@
 import type { ChatEndlessEvent, ChatTraceEvent } from "../services/types";
+import { toolCallView } from "./toolCallView";
 
 export type CliTranscriptEntry = {
   id: string;
@@ -11,6 +12,8 @@ export type CliTranscriptEntry = {
   trace?: ChatTraceEvent;
   attempt?: number;
   createdAt?: string;
+  /** The answer to this call, once `foldToolResults` has moved it into the call's row. */
+  result?: CliTranscriptEntry;
 };
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -494,6 +497,17 @@ export function traceEntryBody(trace: ChatTraceEvent) {
   return entryKind(trace) === "tool" || trace.kind === "tool_result" ? payloadText(trace) : undefined;
 }
 
+/**
+ * True when the text of an opened entry is a cut preview. A cut summary alone does not count:
+ * the summary line is clipped to one line either way.
+ */
+export function isTraceBodyTruncated(trace: ChatTraceEvent) {
+  if (trace.kind === "reasoning") {
+    return typeof trace.summaryChars === "number" || (!trace.summary.trim() && typeof trace.payloadChars === "number");
+  }
+  return typeof trace.payloadChars === "number" && (trace.kind === "tool_call" || trace.kind === "tool_result");
+}
+
 function traceEntrySummary(trace: ChatTraceEvent) {
   return trace.summary || trace.title || trace.toolName || "";
 }
@@ -658,4 +672,35 @@ export function buildCliTranscriptEntries(input: {
     entries.push(cachedEndlessEntry(event));
   }
   return sortTranscriptEntries(entries);
+}
+
+const foldedEntries = new WeakMap<CliTranscriptEntry, CliTranscriptEntry>();
+
+/**
+ * Moves the answer to a command or a file change into the row of its call; other tools keep two
+ * rows. This is for display only: copied text is built from the entries as they came.
+ */
+export function foldToolResults(entries: CliTranscriptEntry[]): CliTranscriptEntry[] {
+  const answers = new Map<string, CliTranscriptEntry>();
+  for (const entry of entries) {
+    if (entry.trace?.kind === "tool_result" && entry.trace.callId) {
+      answers.set(entry.trace.callId, entry);
+    }
+  }
+  const moved = new Set<CliTranscriptEntry>();
+  const rows = answers.size === 0 ? entries : entries.map((entry) => {
+    const result = entry.trace?.callId && toolCallView(entry.trace) ? answers.get(entry.trace.callId) : undefined;
+    if (!result) {
+      return entry;
+    }
+    moved.add(result);
+    // The same pair keeps the same row object, so memoised rows do not render again.
+    let row = foldedEntries.get(entry);
+    if (row?.result !== result) {
+      row = { ...entry, result };
+      foldedEntries.set(entry, row);
+    }
+    return row as CliTranscriptEntry;
+  });
+  return moved.size === 0 ? entries : rows.filter((entry) => !moved.has(entry));
 }

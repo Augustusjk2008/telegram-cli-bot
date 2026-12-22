@@ -1,22 +1,27 @@
 import type { ReactNode } from "react";
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import { ChatMarkdownMessage } from "./ChatMarkdownMessage";
 import { ChatPlainTextMessage } from "./ChatPlainTextMessage";
 import type { ChatMessage, ChatMessageContextUsage, ChatTraceEvent } from "../services/types";
 import {
+  foldToolResults,
   isTraceContentTruncated,
   restoreTranscriptEntryDetails,
   traceDetailKey,
   traceEntryBody,
   type CliTranscriptEntry,
 } from "../utils/cliTranscript";
+import { toolCallHeadline, toolCallView } from "../utils/toolCallView";
 import { ChatFinalAnswerActions } from "./ChatFinalAnswerActions";
-
-/** Reads the full version of a trace event that arrived as a capped preview. */
-export type TraceEventDetailLoader = (trace: ChatTraceEvent) => Promise<ChatTraceEvent | null>;
-
-const TraceEventDetailContext = createContext<TraceEventDetailLoader | undefined>(undefined);
+import { ToolCallRow, TranscriptStreamingContext } from "./ToolCallRow";
+import {
+  TraceEventBody,
+  TraceEventDetailContext,
+  TraceEventDetailError,
+  useTraceEventDetail,
+  type TraceEventDetailLoader,
+} from "./TraceEventDetail";
 
 type Props = {
   entries: CliTranscriptEntry[];
@@ -87,18 +92,6 @@ export function EndlessTypingLabel({ retryAtMs }: { retryAtMs?: number | null } 
 function compact(value: string, fallback: string) {
   const text = value.trim();
   return text || fallback;
-}
-
-function EntryBody({ body: rawBody }: { body?: string }) {
-  const body = (rawBody || "").trim();
-  if (!body) {
-    return null;
-  }
-  return (
-    <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--workbench-panel-bg)] px-2 py-1.5 text-xs leading-5 text-[var(--text)]">
-      {body}
-    </pre>
-  );
 }
 
 function shouldRenderEntrySummaryAsMarkdown(entry: CliTranscriptEntry) {
@@ -421,7 +414,9 @@ const TranscriptEntryRow = memo(function TranscriptEntryRow({
       </div>
     );
   }
-  return <ToolTranscriptEntryRow entry={entry} rowClassName={rowClassName} />;
+  return entry.trace && toolCallView(entry.trace)
+    ? <ToolCallRow entry={entry} trace={entry.trace} rowClassName={rowClassName} />
+    : <ToolTranscriptEntryRow entry={entry} rowClassName={rowClassName} />;
 });
 
 const ToolTranscriptEntryRow = memo(function ToolTranscriptEntryRow({
@@ -432,55 +427,11 @@ const ToolTranscriptEntryRow = memo(function ToolTranscriptEntryRow({
   rowClassName: string;
 }) {
   const [expanded, setExpanded] = useState(!entry.collapsedByDefault);
-  // A large payload arrives as a preview; the full text is read once the entry is opened
-  // and swapped in place, so the box keeps its size and scroll position.
-  const loadDetail = useContext(TraceEventDetailContext);
-  const trace = entry.trace;
-  const traceRef = useRef(trace);
-  traceRef.current = trace;
-  // Only a capped body changes what this row shows: the summary line is clipped to one
-  // line either way, and kinds whose body already lives in untruncated summary need no fetch.
-  const isBodyTruncated = trace
-    ? trace.kind === "reasoning"
-      ? typeof trace.summaryChars === "number" || (!trace.summary.trim() && typeof trace.payloadChars === "number")
-      : typeof trace.payloadChars === "number" && typeof traceEntryBody(trace) === "string"
-    : false;
-  const detailKey = trace && isBodyTruncated
-    ? traceDetailKey(trace)
-    : "";
-  const [detail, setDetail] = useState<{ key: string; body?: string } | null>(null);
-  const [failedDetailKey, setFailedDetailKey] = useState("");
-  const [detailRetry, setDetailRetry] = useState(0);
-  const loadedDetailKey = detail?.key || "";
-  useEffect(() => {
-    const current = traceRef.current;
-    if (!expanded || !detailKey || !loadDetail || !current || loadedDetailKey === detailKey) {
-      return;
-    }
-    let cancelled = false;
-    setFailedDetailKey("");
-    loadDetail(current).then(
-      (full) => {
-        if (cancelled) {
-          return;
-        }
-        if (full) {
-          setDetail({ key: detailKey, body: traceEntryBody(full) });
-        } else {
-          setFailedDetailKey(detailKey);
-        }
-      },
-      () => {
-        if (!cancelled) {
-          setFailedDetailKey(detailKey);
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [detailKey, detailRetry, expanded, loadDetail, loadedDetailKey]);
-  const body = detail && detail.key === detailKey ? detail.body : entry.body;
+  const { trace, failed, retry } = useTraceEventDetail(entry.trace, expanded);
+  const body = useMemo(
+    () => trace && trace !== entry.trace ? traceEntryBody(trace) : entry.body,
+    [entry, trace],
+  );
   const summaryPreview = stripThinkingBlocks(entry.summary).replace(/\s+/g, " ").trim();
   return (
     <details
@@ -496,19 +447,8 @@ const ToolTranscriptEntryRow = memo(function ToolTranscriptEntryRow({
         <span className="font-medium text-[var(--text)]">{entry.label}</span>
         {summaryPreview ? <span className="ml-2">{summaryPreview}</span> : null}
       </summary>
-      {expanded ? <EntryBody body={body} /> : null}
-      {expanded && detailKey && failedDetailKey === detailKey ? (
-        <div className="mt-1 flex items-center gap-2 text-xs text-[var(--feedback-error-text-deep)]">
-          <span>完整内容加载失败</span>
-          <button
-            type="button"
-            onClick={() => setDetailRetry((value) => value + 1)}
-            className="inline-flex rounded-md border border-[var(--feedback-error-border-light)] px-2 py-0.5 text-xs text-[var(--feedback-error-text-deep)] hover:bg-[var(--feedback-error-background-subtle)]"
-          >
-            重试
-          </button>
-        </div>
-      ) : null}
+      {expanded ? <TraceEventBody body={body} /> : null}
+      {expanded && failed ? <TraceEventDetailError onRetry={retry} /> : null}
     </details>
   );
 });
@@ -757,7 +697,7 @@ export function CliTranscript({
     onLoadTrace();
   }, [isTraceLoading, onLoadTrace, shouldLazyLoadTrace, totalTraceCount, traceExpanded, traceLoadError]);
 
-  const groupedItems = useMemo(() => groupTranscriptEntries(entries), [entries]);
+  const groupedItems = useMemo(() => groupTranscriptEntries(foldToolResults(entries)), [entries]);
   const renderItems = useStableRenderItems(groupedItems);
   const hasContentPreviews = useMemo(
     () => entries.some((entry) => Boolean(entry.trace && isTraceContentTruncated(entry.trace))),
@@ -782,7 +722,7 @@ export function CliTranscript({
   };
   const buildFullAnswerText = () => {
     if (!hasContentPreviews || !onLoadFullTrace) {
-      return formatTranscriptFullAnswer(renderItems, resultText, originalResultText);
+      return formatTranscriptFullAnswer(groupTranscriptEntries(entries), resultText, originalResultText);
     }
     const loaded = fullTraceRef.current;
     if (loaded && loaded.signature === previewSignature) {
@@ -849,9 +789,12 @@ export function CliTranscript({
       break;
     }
   }
-  const progressPreview = stripThinkingBlocks(latestProgress?.summary || visibleResultText).trim();
-  const progressStatus = entries.some((entry) => false)
-    ? "等待授权"
+  const progressView = latestProgress?.trace ? toolCallView(latestProgress.trace) : null;
+  const progressPreview = progressView
+    ? toolCallHeadline(progressView)
+    : stripThinkingBlocks(latestProgress?.summary || visibleResultText).trim();
+  const progressStatus = progressView
+    ? (progressView.kind === "command" ? "执行命令" : "修改文件")
     : latestProgress?.kind === "tool" ? `执行工具：${latestProgress.label}` : "执行中";
   const showFinalResult = state !== "streaming" && Boolean(visibleResultText);
   const showCopyFinalAnswer = state !== "streaming" && Boolean(visibleResultText.trim()) && Boolean(onCopyFinalAnswer);
@@ -866,6 +809,7 @@ export function CliTranscript({
 
   return (
     <TraceEventDetailContext.Provider value={onLoadTraceEventDetail}>
+    <TranscriptStreamingContext.Provider value={state === "streaming"}>
     <div data-testid="cli-transcript" className="min-w-0 text-sm text-[var(--text)]">
       {mobileLayout && state === "streaming" ? (
         <div data-testid="cli-streaming-status" role="status" className="flex min-w-0 items-start gap-1.5 py-1 text-xs text-[var(--muted)]">
@@ -962,6 +906,7 @@ export function CliTranscript({
         </div>
       ) : null}
     </div>
+    </TranscriptStreamingContext.Provider>
     </TraceEventDetailContext.Provider>
   );
 }

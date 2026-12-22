@@ -1,0 +1,181 @@
+/* A command as a small terminal, a file change as a coloured diff (ToolCallRow). */
+
+.tool-card {
+  --card-bg: var(--editor-bg);
+  --card-text: var(--text);
+  --card-danger: var(--feedback-error-text-strong);
+  margin: 4px 0 6px;
+  overflow: hidden;
+  border: 1px solid var(--workbench-hairline);
+  border-radius: var(--radius-card);
+  background: var(--card-bg);
+  color: var(--card-text);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.tool-card[data-kind="command"] {
+  --card-bg: var(--terminal-bg);
+  --card-text: var(--terminal-text);
+  --card-danger: var(--terminal-red);
+}
+
+.tool-card pre {
+  margin: 0;
+  padding: 0 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tool-card-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 26px;
+  padding: 2px 4px 2px 10px;
+  background: color-mix(in srgb, var(--card-text) 7%, var(--card-bg));
+  color: color-mix(in srgb, var(--card-text) 78%, var(--card-bg));
+  font-size: 11px;
+}
+
+.tool-card-bar [data-tone="failed"] {
+  color: var(--card-danger);
+}
+
+.tool-card-source-toggle {
+  flex: none;
+  padding: 2px 6px;
+}
+
+.tool-card-source-toggle:hover,
+.tool-card-source-toggle[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--card-text) 12%, transparent);
+}
+
+.tool-card-source {
+  max-height: 24rem;
+  padding: 6px 0 8px;
+  overflow: auto;
+}
+
+.tool-card-muted {
+  color: color-mix(in srgb, var(--card-text) 62%, var(--card-bg));
+}
+
+/* Terminal */
+
+.tool-terminal-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--terminal-bright-black);
+}
+
+.tool-terminal-dot[data-tone="success"] {
+  background: var(--terminal-green);
+}
+
+.tool-terminal-dot[data-tone="failed"] {
+  background: var(--terminal-red);
+}
+
+.tool-terminal-dot[data-tone="running"] {
+  background: var(--terminal-yellow);
+}
+
+.tool-terminal-command {
+  max-height: 12rem;
+  padding: 6px 0;
+  overflow: auto;
+}
+
+.tool-card .tool-terminal-output {
+  max-height: 22rem;
+  padding: 6px 10px;
+  overflow: auto;
+}
+
+.tool-terminal-command + .tool-terminal-output {
+  padding-top: 0;
+}
+
+.tool-terminal-prompt {
+  padding-left: 10px;
+  color: var(--terminal-green);
+  font-family: var(--default-mono-font-family, monospace);
+  font-weight: 600;
+  user-select: none;
+}
+
+.tool-terminal-prompt + pre {
+  flex: 1;
+  min-width: 0;
+  padding-left: 8px;
+}
+
+.tool-terminal-cursor {
+  display: inline-block;
+  width: 0.6em;
+  height: 1.2em;
+  background: var(--terminal-cursor);
+  vertical-align: text-bottom;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tool-terminal-cursor {
+    animation: tool-terminal-blink 1.1s steps(1) infinite;
+  }
+}
+
+@keyframes tool-terminal-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* Diff */
+
+.tool-diff-body {
+  max-height: 26rem;
+  overflow: auto;
+}
+
+.tool-diff-body .tool-card-bar {
+  position: sticky;
+  top: 0;
+}
+
+.tool-card .tool-diff-run {
+  padding: 0 10px 0 8px;
+  border-left: 2px solid transparent;
+}
+
+.tool-diff-run[data-kind="add"] {
+  border-color: currentColor;
+  background: var(--diff-added-background);
+  color: var(--diff-added-text);
+}
+
+.tool-diff-run[data-kind="delete"] {
+  border-color: currentColor;
+  background: var(--diff-deleted-background);
+  color: var(--diff-deleted-text);
+}
+
+.tool-diff-run[data-kind="note"] {
+  background: var(--diff-hunk-background);
+  color: var(--diff-hunk-text);
+}
+
+.tool-card .tool-diff-notice {
+  max-height: 10rem;
+  padding: 5px 10px;
+  overflow: auto;
+  border-top: 1px solid var(--workbench-hairline);
+}
+
+.tool-diff-notice[data-tone="failed"] {
+  color: var(--card-danger);
+}

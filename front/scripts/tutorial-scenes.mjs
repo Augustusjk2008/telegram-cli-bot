@@ -45,10 +45,10 @@ const DEMO_CHAT_SCRIPT = {
       id: "demo-3",
       sequence: 3,
       kind: "tool_result",
-      summary: "## 快速开始",
+      summary: "安装依赖并启动：",
       callId: "demo-call-1",
       source: "codex",
-      payload: { output: "## 快速开始\n\nbash install.sh\nbash start.sh\npython -m bot" },
+      payload: { output: "安装依赖并启动：\nbash install.sh\nbash start.sh\npython -m bot" },
     },
     { id: "demo-4", sequence: 4, kind: "commentary", summary: "安装步骤没有写 Node.js 版本，补充一行说明。", source: "codex" },
     {
@@ -59,7 +59,17 @@ const DEMO_CHAT_SCRIPT = {
       summary: "更新 README.md",
       callId: "demo-call-2",
       source: "codex",
-      payload: { input: "*** Update File: README.md\n+前端依赖需要 Node.js 22.13+。" },
+      payload: {
+        input: [
+          "*** Begin Patch",
+          "*** Update File: README.md",
+          "@@",
+          "-安装依赖并启动：",
+          "+需要 Node.js 22.13+。安装依赖并启动：",
+          " bash install.sh",
+          "*** End Patch",
+        ].join("\n"),
+      },
     },
     {
       id: "demo-6",
@@ -583,7 +593,10 @@ export const SCENES = [
       // The context badge appears once the turn has finished.
       await chatPane(page).getByRole("button", { name: /^View context details/ }).waitFor();
       await chatPane(page).getByRole("button", { name: "展开过程详情" }).click();
-      await lastAssistantRow(page).getByText("过程 1", { exact: true }).click();
+      // Open the command and the file change, then show the whole answer down to its buttons.
+      await lastAssistantRow(page).getByText("sed -n '60,120p' README.md", { exact: true }).click();
+      await lastAssistantRow(page).getByText("README.md", { exact: true }).click();
+      await lastAssistantRow(page).getByRole("button", { name: "继续", exact: true }).scrollIntoViewIfNeeded();
     },
     hotspots: {
       answer: (page) => lastAssistantRow(page),

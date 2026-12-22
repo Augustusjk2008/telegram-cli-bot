@@ -26,6 +26,10 @@ _TOOL_KINDS = frozenset({"tool_call", "tool_result"})
 # History reads show tool calls with these raw types under another kind
 # (``PROCESS_TRACE_RAW_TYPES`` in chat_store); keep their summaries whole in both forms.
 REMAPPED_PROCESS_RAW_TYPES = frozenset({"file.edited", "file.watcher.updated"})
+# A result reports its outcome after its output. These fields stay in a cut payload, so the
+# transcript can mark a failed call without reading the full event.
+_RESULT_OUTCOME_FIELDS = ("exit_code", "is_error", "status")
+_RESULT_OUTCOME_MAX_CHARS = 32
 # Bounds for work done per event on the event loop.
 _ESTIMATE_NODE_LIMIT = 20_000
 _PREVIEW_MAX_DEPTH = 24
@@ -114,6 +118,15 @@ def _has_tool_call_ref(event: Mapping[str, Any]) -> bool:
     )
 
 
+def _result_outcome(payload: Mapping[str, Any]) -> dict[str, Any]:
+    outcome = {}
+    for field in _RESULT_OUTCOME_FIELDS:
+        value = payload.get(field)
+        if isinstance(value, int) or (isinstance(value, str) and len(value) <= _RESULT_OUTCOME_MAX_CHARS):
+            outcome[field] = value
+    return outcome
+
+
 def _compact(event: Mapping[str, Any], payload_limit: int, summary_limit: int) -> Any:
     compact: dict[str, Any] | None = None
     summary = event.get("summary")
@@ -133,7 +146,10 @@ def _compact(event: Mapping[str, Any], payload_limit: int, summary_limit: int) -
         if payload_chars > payload_limit:
             if compact is None:
                 compact = dict(event)
-            compact["payload"] = _preview(payload, [payload_limit], 0)
+            preview = _preview(payload, [payload_limit], 0)
+            if isinstance(payload, dict) and str(event.get("kind") or "").strip() == "tool_result":
+                preview.update(_result_outcome(payload))
+            compact["payload"] = preview
             compact["payload_chars"] = payload_chars
 
     if compact is None:

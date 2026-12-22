@@ -537,3 +537,98 @@ describe("CliTranscript with capped trace previews", () => {
     expect(mergeChatTraceEvents([[smaller], [preview]])?.[0]).toMatchObject({ summary: "写入文件", payloadChars: 50_000 });
   });
 });
+
+describe("commands and file changes", () => {
+  const bashCall: ChatTraceEvent = {
+    id: "call-row", kind: "tool_call", rawType: "tool_use", toolName: "Bash", callId: "c1", summary: "npm test",
+    payload: { command: "npm test", description: "Run the tests" },
+  };
+  const bashAnswer: ChatTraceEvent = {
+    id: "answer-row", kind: "tool_result", rawType: "tool_result", callId: "c1", summary: "Exit code 1\n1 failed",
+    payload: { content: "Exit code 1\n\u001b[31m1 failed\u001b[39m", is_error: true },
+  };
+  const editCall: ChatTraceEvent = {
+    id: "edit-row", kind: "tool_call", rawType: "tool_use", toolName: "Edit", callId: "c2", summary: "{\"file_path\"…",
+    payload: { file_path: "src/app.ts", old_string: "const a = 1;", new_string: "const a = 2;" },
+  };
+  const editAnswer: ChatTraceEvent = {
+    id: "edit-answer", kind: "tool_result", rawType: "tool_result", callId: "c2",
+    summary: "The file src/app.ts has been updated successfully.",
+    payload: { content: "The file src/app.ts has been updated successfully.", is_error: false },
+  };
+
+  function transcript(trace: ChatTraceEvent[], props: Partial<Parameters<typeof CliTranscript>[0]> = {}) {
+    return (
+      <CliTranscript entries={buildCliTranscriptEntries({ trace })} resultText="" state="streaming" traceLoaded {...props} />
+    );
+  }
+
+  function openRow(id: string) {
+    const row = document.querySelector(`[data-transcript-entry-id="${id}"]`) as HTMLDetailsElement;
+    row.open = true;
+    fireEvent(row, new Event("toggle"));
+    return row;
+  }
+
+  it("shows a command and its answer as one terminal that stays open while the answer arrives", () => {
+    const view = render(transcript([bashCall]));
+    const row = openRow("call-row");
+    expect(within(row).getByText("运行中")).toBeInTheDocument();
+
+    view.rerender(transcript([bashCall, bashAnswer]));
+
+    // Same element, still open, and not moved into a group of its own.
+    expect(row).toBeInTheDocument();
+    expect(row.open).toBe(true);
+    expect(screen.queryByTestId("cli-event-group")).not.toBeInTheDocument();
+    expect(document.querySelectorAll("[data-transcript-entry-id]")).toHaveLength(1);
+    const card = within(row).getByTestId("tool-call-card");
+    expect(card).toHaveTextContent("Run the tests退出码 1原文$npm test1 failed");
+    expect(within(card).getByText("1 failed")).toHaveStyle({ color: "var(--terminal-red)" });
+
+    // The failure is also visible without opening the row.
+    row.open = false;
+    fireEvent(row, new Event("toggle"));
+    expect(row).toHaveTextContent("退出码 1npm test");
+  });
+
+  it("draws a file change only from its complete text", async () => {
+    const cut: ChatTraceEvent = {
+      ...editCall, payload: { file_path: "src/app.ts", old_string: "const a" }, payloadChars: 9_000,
+    };
+    const loadDetail = vi.fn<(trace: ChatTraceEvent) => Promise<ChatTraceEvent | null>>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(editCall);
+    render(transcript([cut, editAnswer], { onLoadTraceEventDetail: loadDetail }));
+    const row = document.querySelector("[data-transcript-entry-id=\"edit-row\"]") as HTMLDetailsElement;
+    expect(row).toHaveTextContent("app.ts");
+    expect(row).not.toHaveTextContent("-1");
+
+    openRow("edit-row");
+    await screen.findByText("完整内容加载失败");
+    // The plain preview, not a diff that would look complete.
+    expect(row.querySelector("[data-kind=\"delete\"]")).toBeNull();
+    expect(row).toHaveTextContent("\"old_string\": \"const a\"");
+
+    fireEvent.click(within(row).getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(row.querySelector("[data-kind=\"add\"]")).toHaveTextContent("+const a = 2;"));
+    expect(row.querySelector("[data-kind=\"delete\"]")).toHaveTextContent("-const a = 1;");
+    expect(row).toHaveTextContent("+1 -1");
+    // The routine confirmation adds nothing to the diff, but the source view still has it.
+    expect(row).not.toHaveTextContent("updated successfully");
+    fireEvent.click(within(row).getByRole("button", { name: "原文" }));
+    expect(row).toHaveTextContent("updated successfully");
+  });
+
+  it("copies calls and answers as separate blocks", async () => {
+    const writeText = vi.fn(async (_text: string) => undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    render(transcript([bashCall, bashAnswer], { resultText: "最终回答", state: "done", onCopyFinalAnswer: () => true }));
+
+    copyFullAnswer();
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0][0]).toMatch(/^\[过程 1\]\n\[工具: Bash\] npm test\n[\s\S]+\n\n\[工具结果\] Exit code 1\n1 failed\n/);
+    vi.unstubAllGlobals();
+  });
+});
