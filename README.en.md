@@ -41,7 +41,7 @@
 ```mermaid
 flowchart LR
     Browser["🖥️ Browser / Mobile"] --> Orbit["Orbit Safe Claw"]
-    Orbit --> Agents["🤖 Codex · Claude · Antigravity · DeepSeek"]
+    Orbit --> Agents["🤖 Codex · Claude · Antigravity · DeepSeek · OpenCode"]
     Orbit --> Workbench["💻 Chat · Files · Git · Terminal · Debug"]
     Orbit --> Cluster["🧭 Sub-agents · Cluster"]
     Orbit --> Extend["🧩 Plugins · Admin"]
@@ -59,7 +59,7 @@ flowchart LR
     <td width="33%" valign="top"><strong>🧭 Sub-agents and Clusters</strong><br><br>Split review, implementation, and verification across sub-agents, routing rules, and cluster workflows, then collect results centrally.</td>
   </tr>
   <tr>
-    <td valign="top"><strong>⚡ CLI Execution</strong><br><br>Codex, Claude, Antigravity, and DeepSeek Harness use CLI streams with tool calls, execution details, and context usage.</td>
+    <td valign="top"><strong>⚡ CLI Execution</strong><br><br>Codex, Claude, Antigravity, DeepSeek Harness, and OpenCode use CLI streams with tool calls, execution details, and context usage.</td>
     <td valign="top"><strong>🧩 Extensible Plugin Runtime</strong><br><br>Use <code>plugin.json</code> to add file viewers, settings pages, background processes, and full session-oriented views.</td>
     <td valign="top"><strong>🔒 Local-first and Self-managed</strong><br><br>Keep workspaces, sessions, configuration, and runtime data on your own devices, with user permissions, announcements, and update management included.</td>
   </tr>
@@ -70,7 +70,7 @@ flowchart LR
 ### Windows: Portable Edition Recommended
 
 > [!TIP]
-> The Windows portable package includes Python, Node.js, Git, and the built frontend. Extract it and start immediately. Install and configure Codex, Claude, Antigravity, or DeepSeek Harness separately when using those CLIs.
+> The Windows portable package includes Python, Node.js, Git, and the built frontend. Extract it and start immediately. Install and configure Codex, Claude, Antigravity, DeepSeek Harness, or OpenCode separately when using those CLIs.
 
 1. Find the most recent release with Windows assets in [GitHub Releases](https://github.com/Augustusjk2008/telegram-cli-bot/releases).
 2. Download `orbit-safe-claw-windows-x64-<version>.zip` and extract it to a writable directory.
@@ -80,16 +80,16 @@ flowchart LR
    .\start.bat
    ```
 
-4. Open the web address shown in the console, normally `http://127.0.0.1:8765`. Direct loopback access provides the local administrator identity, which can create registration codes in Admin Center. The login page uses a username and password; registration requires a code, and guest access is read-only. Each code carries the capabilities and Bots its registrants receive, applied at registration without a separate grant, and the sign-up link shown after creating a code pre-fills it.
+4. Open the web address shown in the console, normally `http://127.0.0.1:8765`. Direct loopback access provides the local administrator identity, which can create registration codes or designate the single administrator account in Admin Center. The login page uses a username and password; registration requires a code, and guest access is read-only. Each code carries the capabilities and Bots its registrants receive, applied at registration without a separate grant, and the sign-up link shown after creating a code pre-fills it.
 
-For the conventional installer flow, download `orbit-safe-claw-windows-x64-installer-<version>.zip`, extract it, and run `install.bat`.
+For the conventional installer flow, download `orbit-safe-claw-windows-x64-installer-<version>.zip`, extract it, and run `install.bat`. Pass `-AdminUsername <name>` to create the administrator account during installation; the installer prompts for the password, and unattended installs also pass `-AdminPassword <password>`.
 
 ### Linux x64 portable
 
 Download `orbit-safe-claw-linux-x64-portable-<version>.tgz` and its `.sha256` from the Linux release. This edition targets Ubuntu 24.04 x86-64 (glibc). It includes Python, the backend dependencies, Node.js/npm, Git and the same web UI as the Windows portable edition.
 
 ```bash
-version=3.2.1
+version="<version>"  # the version you downloaded
 archive="orbit-safe-claw-linux-x64-portable-${version}.tgz"
 sha256sum -c "${archive}.sha256"
 mkdir -p orbit-safe-claw
@@ -117,10 +117,17 @@ bash install.sh
 bash start.sh
 ```
 
+To create the administrator account during installation:
+
+```bash
+bash install.sh --admin-username admin
+```
+
+The installer prompts for the password. For unattended installs, also pass `--admin-password <password>` or set `TCB_ADMIN_USERNAME` / `TCB_ADMIN_PASSWORD`.
+
 Linux and macOS source installations require Python 3.10+, Git, and Node.js 22.13+. Installers check these runtime versions.
 
-The source launchers `start.bat`, `start.ps1`, and `start.sh` use the existing frontend assets and do not rebuild them during startup. After changing the frontend, run `npm run build` manually in `front`, then restart the service, or choose "重启并重建前端" (restart and rebuild frontend) in the Admin Center restart confirmation so the host builds first and restarts only after the build succeeds.
-
+The source launchers `start.bat`, `start.ps1`, and `start.sh` use the existing frontend assets and do not rebuild them during startup. After changing the frontend, run `npm run build` manually in `front` and restart the service, or choose "重启并重建前端" (restart and rebuild frontend) in Admin Center (see [Administration and Extensions](#administration-and-extensions)).
 
 ### Interactive and background service modes
 
@@ -132,9 +139,9 @@ The default start.bat / start.ps1 path keeps its tray and browser behavior, and 
     powershell -ExecutionPolicy Bypass -File .\scripts\uninstall-service.ps1 -Repository $PWD -WhatIf
     powershell -ExecutionPolicy Bypass -File .\scripts\uninstall-service.ps1 -Repository $PWD
 
-The task must run as the user who owns the Codex, Claude, Antigravity, DeepSeek Harness, and Telegram credentials; LocalSystem is not the default account. It calls start.ps1 -ServiceProcess -Mode service, ignores duplicate instances, and uses bounded restart attempts. Service mode defaults to no browser launch and no sleep inhibition. Explicit settings CLI_BRIDGE_SERVICE_MODE=1, WEB_AUTO_OPEN_BROWSER=true, or TCB_KEEP_AWAKE=true may override that behavior. Set TCB_SERVICE_LOG_ENABLED=true for a rotating service log; the default is runtime-data/logs/orbit-safe-claw-service.log, with TCB_SERVICE_LOG_PATH available for an external destination.
+The task must run as the user who owns the credentials of the AI CLIs and messaging gateways you use; LocalSystem is not the default account. It calls start.ps1 -ServiceProcess -Mode service, ignores duplicate instances, and uses bounded restart attempts. Service mode defaults to no browser launch and no sleep inhibition; set WEB_AUTO_OPEN_BROWSER=true or TCB_KEEP_AWAKE=true explicitly to change that. Set TCB_SERVICE_LOG_ENABLED=true for a rotating service log; the default is runtime-data/logs/orbit-safe-claw-service.log, with TCB_SERVICE_LOG_PATH available for an external destination.
 
-On Linux, the installer now renders and installs /etc/systemd/system/orbit-safe-claw.service from the current checkout path and account. It starts start.sh and the same scripts/update_runner.py; do not add a second watchdog. The installer writes the unit but does not start the service, and --check-only skips it. If you maintain the unit manually, change User, Group, WorkingDirectory, and ExecStart to match the target account and checkout path:
+On Linux, the installer renders and installs /etc/systemd/system/orbit-safe-claw.service from the current checkout path and account. It starts start.sh and the same scripts/update_runner.py; do not add a second watchdog. The installer writes the unit but does not start the service, and --check-only skips it. If you maintain the unit manually, change User, Group, WorkingDirectory, and ExecStart to match the target account and checkout path:
 
     sudo systemd-analyze verify /etc/systemd/system/orbit-safe-claw.service
     sudo systemctl daemon-reload
@@ -142,7 +149,7 @@ On Linux, the installer now renders and installs /etc/systemd/system/orbit-safe-
 
 The unit waits for network-online.target, uses KillMode=control-group, and marks exit 78 as recovery-required so systemd does not restart in a loop. /api/health keeps ok as the process liveness result and ready/readiness as migration, Web, and frontend readiness; update identity fields remain backward-compatible, while token values require the temporary update probe header. Exit 0 is a manual stop, 75 requests a normal restart, 76 hands off a confirmed update, and 78 preserves recovery state for an operator. A crash or forced stop terminates the host's CLI, tunnel, terminal, and agent descendants; persisted chat history remains available after the next launch.
 
-Service and update logs live outside program files, rotate by size, and redact authorization headers, tokens, API keys, passwords, and credentials. Fixed public forwarding must continue to preserve the /node/<node ID>/ prefix and WebSocket support.
+The service log rotates by size and redacts authorization headers, tokens, API keys, passwords, and credentials. Update logs are kept in the directory of their update job and removed with it.
 
 <details>
 <summary><strong>Install from a source snapshot</strong></summary>
@@ -174,8 +181,13 @@ bash install.sh
 
 - Bind the primary bot and managed bots to different repositories, CLIs, and working directories.
 - Web sessions are isolated by bot, shared user domain, and agent; web accounts authorized for the same bot share the corresponding agent conversation.
-- Codex (exec / app-server), Claude, Antigravity, and DeepSeek Harness CLI sessions retain streaming text, status events, traces, and completion events. Model lists and parameters are saved separately for each CLI type.
-- Endless mode stores retryable errors and `Continue` events in one durable turn. Legacy grouped turns are consolidated in the database when history storage is opened, so reloading history returns the turn directly with its continue count.
+- Codex (exec / app-server), Claude, Antigravity, DeepSeek Harness, and OpenCode CLI sessions retain streaming text, status events, traces, and completion events. Model lists and parameters are saved separately for each CLI type.
+
+### Endless Mode
+
+Choose **无尽模式** (Endless mode) among an answer's continue actions, and Orbit sends `Continue` automatically at a configured interval after each retryable incomplete or failed result. The loop ends on a non-retryable error or when you stop it.
+
+Each attempt's error and `Continue` events are stored in one durable turn, so reloading history returns the single answer with its continue count; grouped turns from older data are consolidated in the database. While it runs, the chat shows its status and the current attempt, and **终止任务** (Stop task) ends it. The interval is 120 seconds by default and can be changed with `ENDLESS_CONTINUE_DELAY_SECONDS`.
 
 ### Scheduled Tasks
 
@@ -189,7 +201,7 @@ Administrators can schedule work for a Bot under Admin Center → 定时任务 (
 
 ### SSH remote workspaces
 
-When creating an agent, select **Remote SSH**, choose Linux / POSIX or Windows, enter the SSH connection details, verify the first connection's host key fingerprint, and browse to a remote directory. After the remote device is replaced, SSH sign-in again shows the new fingerprint and can update the existing connection binding after explicit confirmation, keeping the same agent. Remote agents support chat, a file tree, UTF-8 text editing, file uploads, and independent SSH terminal tabs. The remote host needs SSH/SFTP; AI CLIs run on the Orbit host. DeepSeek Harness loads the `tcb-remote` MCP through a per-turn `--patch`.
+When creating an agent, select **Remote SSH**, choose Linux / POSIX or Windows, enter the SSH connection details, verify the first connection's host key fingerprint, and browse to a remote directory. After the remote device is replaced, SSH sign-in again shows the new fingerprint and can update the existing connection binding after explicit confirmation, keeping the same agent. Remote agents support chat, a file tree, UTF-8 text editing, file uploads and downloads, and independent SSH terminal tabs. The remote host needs SSH/SFTP; AI CLIs run on the Orbit host and work on the remote host through the `tcb-remote` MCP.
 
 Local control directories default to `~/.tcb/orbit-safe-claw/remote-workspaces/` (respecting `TCB_DATA_DIR`) and contain generated `AGENTS.md` and `CLAUDE.md` instructions. Project files stay remote. Agent tools, file operations, and terminals reuse SSH connections; tools support command batches, bounded file ranges, and exact text edits.
 
@@ -197,7 +209,7 @@ The file panel uploads into the remote workspace and can rename, copy, drag to m
 
 Password login offers an optional **Remember password** checkbox. After a successful connection, the password is encrypted under the application data `remote-ssh/` directory and bound to the connection and verified SSH host identity, allowing automatic reconnection after a service restart. **SSH sign in again** shows whether a password is saved: leave the password blank to reuse it, enter a new password to update it, or uncheck the option and connect successfully to remove the saved password. Saving is off by default; unsaved passwords and key passphrases stay in connection memory and are cleared when the connection closes. Passwords are never returned to the browser. Private key paths refer to the Orbit host. Text files are limited to 2 MiB. Remote workspaces currently omit language services, plugins, and debugging. Create another agent to use a different remote directory. File APIs stay within the selected root; commands and terminals use the SSH account's permissions, and local CLI tools retain their existing permission settings.
 
-The remote Git panel supports Linux and Windows repositories when the selected directory is the repository root. It provides status, diffs including untracked files, branches, commit graphs and history, staging, commits, initialization, discard, branch creation/switch/reset, stash listing/apply/drop/pop, fetch/pull/merge/push, remote add/edit/remove, branch publishing, identity settings, commit-message generation, and smart commits. Stash creation is currently unavailable. Git operations run on the remote host and use its Git identity and credentials. Remote agents use the project's Git history.
+The remote Git panel supports Linux and Windows repositories when the selected directory is the repository root; an empty workspace can bind a remote and pull its repository directly. It provides status, diffs including untracked files, branches, commit graphs and history, staging, commits, initialization, discard, branch creation/switch/reset, stash listing/apply/drop/pop, fetch/pull/merge/push, remote add/edit/remove, branch publishing, identity settings, commit-message generation, and smart commits. Stash creation is currently unavailable. Git operations run on the remote host and use its Git identity and credentials. Remote agents use the project's Git history.
 
 Git must be available in the SSH account's non-interactive PATH. Missing Git, upstream configuration, or credentials produce diagnostics; Orbit does not install remote software. Fetch, pull, merge, push, and publish disable interactive credential prompts. Pull only fast-forwards; when both sides have new commits, Merge merges the upstream branch, and a conflicting merge is rolled back automatically with the conflicting files listed, leaving the repository as it was. After a write times out or loses its connection, refresh the state before retrying.
 
@@ -220,14 +232,14 @@ Completed answers have a read-aloud button using browser speech synthesis, with 
 
 ### GitHub Accounts and Remote Repositories
 
-The Git panel's **Remotes** section lists, adds, edits, and removes remotes, and publishes the current branch (push and set upstream) to a chosen remote. Editing a URL updates both fetch and push. New remotes accept https, http, ssh, git, and file URLs or `user@host:path`; URLs must not contain passwords or tokens, and credentials stored in existing URLs are hidden.
+The Git panel's **Remotes** section lists, adds, edits, and removes remotes, and publishes the current branch (push and set upstream) to a chosen remote. In a workspace without a Git repository, entering a remote URL binds it and pulls the repository. Editing a URL updates both fetch and push. New remotes accept https, http, ssh, git, and file URLs or `user@host:path`; URLs must not contain passwords or tokens, and credentials stored in existing URLs are hidden.
 
 Each Orbit account connects its own GitHub identity from **Remotes → Link GitHub repository** or **Settings → GitHub account**:
 
 - **Browser sign-in**: set `GITHUB_OAUTH_CLIENT_ID` in `.env` or the Admin Center to the client ID of a GitHub OAuth App with *Enable Device Flow* checked (no client secret is needed). Orbit shows a code to confirm on github.com.
 - **Personal access token**: classic tokens need `repo` and `read:org`; fine-grained tokens need Contents read/write on the target repositories, plus Administration write to create repositories.
 
-Once connected, you can create an empty repository under your account or an organization (private by default, without a README so the local history is preserved) or pick an existing one, link it over HTTPS or SSH, and optionally publish the current branch right away.
+Once connected, you can create an empty repository under your account or an organization (private by default, without a README so the local history is preserved) or pick an existing one, link it over HTTPS or SSH, and optionally publish the current branch right away. In a workspace without a Git repository, picking an existing one binds and pulls it directly.
 
 Tokens are encrypted with an installation key under the application data `github/` directory and are never returned to the browser. In local workspaces, fetch, pull, merge, push, and publish against `https://github.com/` use the account's token through the Git child-process environment, never the command line, and disable other credential helpers and interactive prompts for that host; SSH URLs keep using local SSH keys. In SSH remote workspaces, GitHub API calls run on the Orbit host while Git sync keeps using the remote host's own credentials; Orbit never sends the token to the remote host. Disconnecting deletes only the stored token; revoke it in GitHub settings for full removal. GitHub API requests follow the system proxy environment (such as `HTTPS_PROXY`); Git sync uses Git's own proxy configuration.
 
@@ -254,18 +266,18 @@ The toolbar supports refresh, return to the entry page, and retry. Resources are
 - On a local Bot, use the **Agent** selector to create a named chat or switch back to one. Each one keeps its own conversation history and native CLI thread. On mobile, tap the model summary at the top of the chat to open Chat options and select the chat, model, or reasoning effort. The model and reasoning lists have no default entry: choose Custom (自定义…) to type any name, and leave it empty to use the CLI's own default. Accounts with access to that Bot share the chats. When you create a chat, choose an installed AI tool. For example, run Implementation with Codex and Review with Claude in the same workspace. The chat selector shows each chat’s tool and whether it is busy or idle. The Bot list names the running chats and cluster workers, including when several are active at once. A named chat keeps its selection and native CLI thread across reloads, restarts and changes to the Bot default. Chats marked **Bot default**, including the default session and chats created with only a title, follow the Bot’s current tool. Each turn takes its model and reasoning settings from the Bot configuration for that tool. Whether it bypasses approvals and the sandbox follows the default session, meaning the setting of the Bot’s current tool, and the sending account still needs the `run_unsafe_cli` capability. Switching lets a turn finish in the background, and Stop affects the selected chat. To remove a named chat with its history and favorites, select it and choose **删除当前 Agent…** (Delete current Agent) in the selector; stop a busy chat first. The default session, shown as **主 Agent**, cannot be deleted. Concurrent local text turns use the Bot’s configured parallel limit. Cluster delegation works in the default session and in every named chat: the Bot’s cluster switch applies to all of them, each chat forms its own team, and their child tasks share the Bot’s cluster slots. A slot runs one child task at a time, so a task that another chat delegates to the same slot waits its turn. In a named chat, **查看** (View) in the team panel opens a read-only view of the child conversation that this chat delegated to the slot, unaffected by other chats' tasks on the same slot, and the chat cannot be deleted while a child task it delegated is still running. Voice and the messaging gateways remain limited to the default session.
 - Chat supports **in-conversation search** (toolbar search button or `Ctrl/Cmd+F` inside the chat pane) and **Bot-wide cross-session search** (`Ctrl/Cmd+K` or **History → Global Search**), matching conversation titles, user/assistant message bodies and completed translations. In-conversation search unfolds older virtualized turns automatically and highlights matches; selecting a cross-session search result switches to the target Agent session and conversation and scrolls directly to the matched message.
 - The chat toolbar's **Download conversation** button (in **Chat options** on phones) saves the whole current conversation as a Markdown file, including earlier turns the chat has not loaded. The file holds only the user's questions and the agent's final answers, without tool calls or other execution details; questions keep the user's original text, and answers use their completed translation when there is one.
-- Regular chats can select an explicit `agent_id` and use an isolated agent session; cluster templates prepare bot-level parallel slots and model tiers.
+- The cluster switch, parallel limit, child-agent write policy, default timeout and model tiers are configured under **集群模式** (Cluster mode) in Settings or in the agent manager.
 - CLI backends share 1–20 parallel slots and four child-agent tiers (low, medium, high and professional). Each tier can select its own CLI, model and reasoning effort. Blank settings inherit from the selected backend. A tier without its own CLI runs the tool of the chat that delegates: the Bot’s current tool for the default session, and a named chat’s own tool and executable for that chat, with the same approval and sandbox bypass it uses. When a named chat’s tool differs from the Bot’s, the tier’s path, provider and model set for the Bot’s tool do not apply, while its reasoning effort still carries over unless DeepSeek rejects the name. Delegating to professional requires an explicit user request.
 - A sub-agent receives only the task text and cannot create agents of its own: the host attaches no cluster tools to it and turns off each CLI's built-in delegation tools. Antigravity has no per-run switch for its built-in subagents.
 - In chat, ask the main agent to show the tiers or change a Bot-wide tier setting. For example, “Show which CLI, model and thinking depth each tier uses” or “Set the low tier to Claude with low thinking depth.” The agent uses `get_agent_tiers` to inspect the current settings and available choices, then `update_agent_tier` to save a requested change. In a named chat whose tool differs from the Bot’s, a model or reasoning effort for a tier without its own CLI must come with a CLI type, because otherwise it would also apply to the other chats’ tools. The host checks the executable, model, supported reasoning efforts and the settings revision. New tasks use the saved selection. Tasks already queued or running finish with their original settings.
-- Cluster tools cover dynamic team configuration, status checks, fresh sub-agent sessions, asynchronous task creation, targeted task cancellation, polling, and message waiting.
-- Once bot-level clustering is enabled, the main agent delegates through the shared `tcb-cluster` tool surface. Codex (exec / app-server) and Claude inject stdio MCP; Antigravity configures workspace MCP; DeepSeek Harness loads MCP through `--patch` on cluster turns. The main agent can cancel one queued or running child task by `task_id` without stopping other tasks in the same run.
-- All these backends support local clusters. Remote Antigravity cluster orchestration is unavailable; remote DeepSeek Harness turns load `tcb-cluster` and `tcb-remote` together. A user-managed `tcb-cluster` entry in an Antigravity workspace is reported as a configuration conflict and must be resolved first.
+- Cluster tools cover dynamic team configuration, status checks, fresh sub-agent sessions, asynchronous task creation, targeted cancellation by `task_id`, polling, and message waiting. Cancelling one child task leaves the other tasks in the same run running.
+- Once bot-level clustering is enabled, the main agent delegates through the shared `tcb-cluster` tool surface. Codex (exec / app-server) and Claude inject stdio MCP; Antigravity configures workspace MCP; DeepSeek Harness and OpenCode load MCP on cluster turns through `--patch` and the `OPENCODE_CONFIG_CONTENT` environment variable, leaving the user's configuration unchanged.
+- All these backends support local clusters. In SSH remote workspaces, Antigravity cannot use clusters; the other CLIs load `tcb-cluster` and `tcb-remote` in the same turn. A user-managed `tcb-cluster` entry in an Antigravity workspace is reported as a configuration conflict and must be resolved first.
 - Ordinary turns in the same main conversation retain the current team and `run_id`; an actual team change returns a new ID. Tasks and progress are kept in memory, so running sub-agent tasks do not resume after a host restart.
 
 ### Single Telegram Gateway
 
-One Telegram bot routes messages to enabled Web Bot aliases. Configure it in Admin Center's environment settings or the project `.env`:
+One Telegram bot routes messages to enabled Web Bot aliases. Configure it under Admin Center → 消息网关 (Messaging gateways) or in the project `.env`:
 
 ```env
 TELEGRAM_ENABLED=true
@@ -296,11 +308,11 @@ Replies render Markdown headings, emphasis, strikethrough, lists, quotes, links,
 
 Use `/host` (or the Host key) when the public entry fails. Telegram long-polls `api.telegram.org` over outbound HTTPS and does not depend on frp or the tunnel. The panel shows version, PID, running work, public-entry state, Hub heartbeat, and the latest error. Reconnect matches Admin Center's tunnel restart. Restart asks for confirmation, interrupts running tasks, is refused during an update handoff, and notifies the requester once the backend is back. The gateway runs inside the host process, so it cannot recover a hung or exited host.
 
-The keyboard also provides status, stop, configuration, host, and help actions. Model choices follow the active CLI configuration. Changes apply to the next turn; active tasks keep their initial configuration. Telegram and Web share `(Bot, shared user, agent)` sessions and history, and Telegram cancellation uses the Web task and cluster cancellation flow. Open-Web actions require `WEB_PUBLIC_URL` or fixed public forwarding with the `/node/<node-id>/` prefix preserved. Check the token, allowlist, application restart, competing `getUpdates` clients, public URL, and WebSocket proxy when troubleshooting.
+The keyboard also provides status, stop, configuration, host, and help actions. Model and reasoning choices follow the active CLI configuration and are only suggestions: `/config` also accepts names outside the list, and the CLI itself decides whether they are valid. Changes apply to the next turn; active tasks keep their initial configuration. Telegram and Web share `(Bot, shared user, agent)` sessions and history, and Telegram cancellation uses the Web task and cluster cancellation flow. Open-Web actions require `WEB_PUBLIC_URL` or fixed public forwarding with the `/node/<node-id>/` prefix preserved. Check the token, allowlist, application restart, competing `getUpdates` clients, public URL, and WebSocket proxy when troubleshooting.
 
 ### Personal Weixin iLink Gateway
 
-Orbit Safe Claw can connect a personal WeChat account through Tencent's iLink Bot API. Enterprise WeChat uses a separate adapter. An administrator can start QR login from the Admin Center's Weixin panel. After confirmation, the Bot account ID, sensitive token, and API base URL are saved to the project `.env`; when the private-message allowlist is empty, the scanning user's iLink ID is added automatically. Restart the application after configuration changes:
+Orbit Safe Claw can connect a personal WeChat account through Tencent's iLink Bot API. Enterprise WeChat uses a separate adapter. An administrator can start QR login under Admin Center → 消息网关 (Messaging gateways). After confirmation, the Bot account ID, sensitive token, and API base URL are saved to the project `.env`; when the private-message allowlist is empty, the scanning user's iLink ID is added automatically. Restart the application after configuration changes:
 
 ```env
 WEIXIN_ENABLED=true
@@ -310,17 +322,15 @@ WEIXIN_BASE_URL=https://ilinkai.weixin.qq.com
 WEIXIN_ALLOWED_USER_IDS=<comma-separated Weixin private user IDs>
 ```
 
-The gateway uses HTTP long polling and does not require a public webhook. It accepts private text messages from allowlisted Weixin users and supports `/start`, `/help`, `to <alias> <text>`, `to <alias> /new`, `/config <alias>`, `/status`, and `/stop`. Send `/host` to view host status; send `/host restart`, then `/host restart confirm` within five minutes to confirm a backend restart. Weixin, Web, and Telegram share `(bot_id, shared_user_id, agent_id)` sessions and history; final replies follow conversation bindings, while trace events, status previews, and cluster child-task progress stay out of Weixin.
+The gateway uses HTTP long polling and does not require a public webhook. It accepts private text messages from allowlisted Weixin users and supports `/start`, `/help`, `to <alias> <text>`, `to <alias> /new`, `/config <alias>`, `/status`, and `/stop`. Send `/host` to view host status; send `/host restart`, then `/host restart confirm` within five minutes to confirm a backend restart. Weixin, Web, and Telegram share `(bot_id, shared_user_id, agent_id)` sessions and history; final replies follow conversation bindings, while trace events, status previews, and cluster child-task progress stay out of Weixin. A step-by-step [user guide](docs/user-guide/weixin-ilink-guide.md) is available in Chinese.
 
-Ordinary WeChat groups, images, video, voice, files, cards, and message editing are outside the current scope. `WEIXIN_TOKEN` is excluded from API responses, frontend state, service logs, and the Weixin SQLite state database; the database stores the cursor, context tokens, conversation bindings, and recoverable delivery records. Telegram configuration, behavior, and its separate allowlist remain unchanged.
+Ordinary WeChat groups, images, video, voice, files, cards, and message editing are outside the current scope. `WEIXIN_TOKEN` is excluded from API responses, frontend state, service logs, and the Weixin SQLite state database; the database stores the cursor, context tokens, conversation bindings, and recoverable delivery records. The Weixin and Telegram allowlists are independent.
 
 ### Administration and Extensions
 
-- Admin Center manages user permissions, invite codes, announcements, updates, and runtime status, and can request a backend restart. Its "restart and rebuild frontend" option first runs `npm run build` on the host (frontend dependencies and Node.js 22.13+ required) into a staging directory, replaces `front/dist` and restarts only when the build succeeds, and otherwise keeps the current frontend without restarting. Editing a code's permissions affects only later registrations. A code can never grant the invite/user management capability, and a non-admin holding that capability can only grant capabilities and Bots it holds itself and cannot edit the admin account or account roles.
+- Admin Center manages user permissions, the single administrator account, invite codes, announcements, updates, and runtime status, and can request a backend restart. Its "restart and rebuild frontend" option first runs `npm run build` on the host (frontend dependencies and Node.js 22.13+ required) into a staging directory, replaces `front/dist` and restarts only when the build succeeds, and otherwise keeps the current frontend without restarting. An invite code carries the capabilities and Bots its registrants receive, and editing it affects only later registrations. A code can never grant the invite/user management capability, and a non-admin holding that capability can only grant capabilities and Bots it holds itself and cannot edit the admin account or account roles. A local `127.0.0.1` login can make one existing account the administrator while none is designated; a second one cannot be added.
 - Administrators publish notices to their own users from the Announcements tab in Admin Center. New deployments start with an empty list. The active TCB app data directory stores content and read state under `announcements/`. Project release notes are available in the Update Center.
 - The release ships eight preset themes: Steel Core, Apollo Plan, Mint Citrus, K-On, Cyberpunk, Deepseek, Mist Paper, and Ink Brass. Each preset defines its colors, material (corner shape, glass, light and shadow) and illustrations. Every account, including administrators, can only choose and apply these presets; editing, importing, deleting, and uploading theme resources are disabled. Signed-in accounts save their selected theme independently, while the login page keeps its preview choice in the current browser.
-- A theme `appearance` may include an `illustrations` object for workbench, chat, topbar, and management decoration. For example: `{"setId":"forest-grove","opacity":0.12,"surfaces":{"workbench":true,"chat":true,"topbar":true,"management":false}}`. `setId` uses the release package's built-in `none`, `forest-grove`, `tidal-grove`, `desert-dusk`, `alpine-fog`, `moonlit-garden`, `armor-core-hud`, `apollo-plan`, `mint-citrus`, `cyberpunk-2077`, `deepseek-big-fish`, or `k-on-light-music` resources, and opacity is limited to `0` through `0.25`.
-- Preset illustration resources are shipped in the release package through the illustration catalog and frontend assets, and remain part of each preset appearance when themes are exported.
 - Codex CLI usage can be aggregated by local calendar day, provider, and model; Claude subscription quota is tracked separately.
 - The Cost page totals per-turn Codex and Claude cost over a chosen date range, broken down by user, Bot, or model.
 - Cloudflare quick tunnels and fixed public forwarding support controlled mobile access.
@@ -342,7 +352,7 @@ Ordinary WeChat groups, images, video, voice, files, cards, and message editing 
 
 | Mode | Primary target | Transport and presentation |
 |---|---|---|
-| `cli` | Codex exec / app-server, Claude, Antigravity, DeepSeek Harness | Legacy SSE: text, status, trace, and completion events |
+| `cli` | Codex exec / app-server, Claude, Antigravity, DeepSeek Harness, OpenCode | SSE: text, status, trace, and completion events |
 | Cluster | All CLI backends above; per-bot configuration and per-conversation teams | Dynamic team setup, asynchronous delegation, polling, result messages, and model tiers |
 
 ## Security Boundary
@@ -365,11 +375,12 @@ CLI_TYPE=codex
 CLI_PATH=codex
 WORKING_DIR=C:\Users\YourName\project
 WEB_ENABLED=true
+ENDLESS_CONTINUE_DELAY_SECONDS=120
 WEB_HOST=0.0.0.0
 WEB_PORT=8765
 ```
 
-Web login credentials are set during account registration.
+Web login credentials are set during account registration. The administrator account created by the installer or designated in Admin Center has local administrator rights.
 
 CLI types and default commands are listed below. `CLI_PATH` / `cli_path` also accepts the executable's full path.
 
@@ -380,12 +391,19 @@ CLI types and default commands are listed below. `CLI_PATH` / `cli_path` also ac
 | `claude` | `claude` | Claude CLI |
 | `antigravity` | `agy` | Antigravity print / stream-json |
 | `deepseek` | `dsh` | DeepSeek Harness headless / JSONL |
+| `opencode` | `opencode` | OpenCode V2 `opencode run` / JSONL |
 
-DeepSeek Harness supports provider, model, and reasoning-effort selection in chat and local clusters. Orbit reads the dsh profile catalog, lists the models and reasoning levels of the selected provider, and ends each list with a Custom entry that accepts any name (the Harness itself rejects names it does not know) and keeps a plain model input when a provider has no enumerable models. An empty value uses the Harness configuration. Selections are stored per Bot and applied through a per-invocation patch while preserving global Harness configuration. Switching providers clears the current Web user's DeepSeek session binding; model changes within one provider keep the session. Native execution is unavailable. Commit-message generation can independently use the local CLI or the LLM API; the CLI option supports Codex, codex server, or Claude, while Antigravity and DeepSeek Harness remain unsupported for this feature. The model must reply with a fixed JSON object (`type`, `scope`, `subject`, `body`) that Orbit assembles into a Conventional Commits message; any other reply fails the generation, and a smart commit then stages and commits nothing. Chat translation can likewise switch between the LLM API and a local CLI; its CLI type, path, and parameters are configured on the Admin Center translation page, independently of each Bot's CLI, and all five CLI types are available. The translation prompt is built in (`bot/web/translation_prompt.py`); the translation page only chooses the target language for questions and for answers. The model must reply with a fixed JSON object, and a reply in any other format keeps the original text. When a question's translation fails (including timeouts, but not when the model finds nothing to translate), the original is sent by default; the page can instead make Web questions wait until the user chooses to translate again, send the original or stop the task, while Telegram, Weixin and scheduled turns always send the original.
+DeepSeek Harness works with both the npm package and the official Desktop app. The npm package (`npm install -g @deepseek-ai/dsh`) uses the local Node.js. With the Windows Desktop app, register the command under `Manage dsh Command → Install` (see the official [Terminal command](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#terminal-command) notes) or enter the full path in Orbit, for example `D:\Programs\dsh\resources\runtime\cli\bin\dsh.cmd`; it uses the app's bundled runtime and keeps working after the Desktop window is closed. Orbit looks for `dsh` in this order: an explicit full path, `PATH`, the Windows npm directory, then the Desktop installation record.
+
+DeepSeek Harness supports provider, model, and reasoning-effort selection in chat and local clusters. Orbit reads the dsh profile catalog, lists the models and reasoning levels of the selected provider, and ends each list with a Custom entry that accepts any name (the Harness itself rejects names it does not know) and keeps a plain model input when a provider has no enumerable models. An empty value uses the Harness configuration. Selections are stored per Bot and applied through a per-invocation patch while preserving global Harness configuration. Switching providers clears the current Web user's DeepSeek session binding; model changes within one provider keep the session.
 
 Desktop execution temporarily bridges the Desktop profile's `agent-default-model`, `credentials`, `llm-pi-ai`, and `llm-deepseek` entries into headless execution. Catalog and diagnostic surfaces expose provider/model metadata only; credential contents stay out of API responses, stdout, stderr, and history. Catalog failures keep the current selection and static model candidates available.
 
-Orbit's cluster and remote MCP patches add their `@deepseek-ai/dsh-mcp-client` entries in an `insert` list; the Harness reads a new entry outside `insert` as a change to an existing one and drops it (`patch: entry ... not found`). Before a Desktop cluster or remote turn, Orbit confirms through `--dump-config` that these entries reach the headless configuration and otherwise refuses the turn while ordinary chat keeps working. The earlier finding that Desktop `0.2.1-rc.3` lacks the client came from the old patch shape; Desktop MCP turns have not been re-verified on Windows since.
+Before a Desktop cluster or remote turn, Orbit confirms through `--dump-config` that the MCP entries reach the headless configuration and otherwise refuses the turn while ordinary chat keeps working. MCP turns on Desktop have not been re-verified on a Windows machine.
+
+OpenCode requires V2 (2.0 or later). The default command `opencode` skips V1 on `PATH` and also looks in OpenCode's usual install directories and for the `opencode-cli` bundled with the Desktop app; a full path works too. Chat options select the provider, model, and reasoning effort in turn, and switching keeps the current OpenCode session. Unless the approval bypass (`yolo`) is on, local edit and shell tools are disabled and `.env` files cannot be read, while the MCP tools Orbit provides remain available. Chat sessions also appear in OpenCode Desktop; sessions for cluster child tasks, chat translation, and commit-message generation are archived right away.
+
+Commit-message generation can use a local CLI or the LLM API; the CLI option supports Codex, codex server, Claude, and OpenCode, but not Antigravity or DeepSeek Harness. The model must reply with a fixed JSON object (`type`, `scope`, `subject`, `body`) that Orbit assembles into a Conventional Commits message; any other reply fails the generation, and a smart commit then stages and commits nothing. Chat translation can likewise switch between the LLM API and a local CLI; its CLI type, path, and parameters are configured on the Admin Center translation page, independently of each Bot's CLI, and all six CLI types are available. The translation prompt is built in (`bot/web/translation_prompt.py`); the translation page only chooses the target language for questions and for answers. The model must reply with a fixed JSON object, and a reply in any other format keeps the original text. When a question's translation fails (including timeouts, but not when the model finds nothing to translate), the original is sent by default; the page can instead make Web questions wait until the user chooses to translate again, send the original or stop the task, while Telegram, Weixin and scheduled turns always send the original.
 
 `cli_params.codex_server` and `cli_params.codex` keep separate settings with the same parameter definitions and defaults. Switching backends preserves both. Global extra arguments also use separate keys, for example `CLI_GLOBAL_EXTRA_ARGS={"codex_server":["-c","model_reasoning_effort=high"]}`. Both backends share Codex history, model-parameter, and cost semantics.
 
@@ -490,13 +508,13 @@ Context details show a cost calculated from `bot/data/model_prices.csv`. Prices 
 
 Models match the CSV's `model` column exactly. Add aliases or dated model IDs as rows, or set `MODEL_PRICES_FILE` in `.env` to use another CSV. Changes apply to subsequent calculations; saved replies retain their cost snapshots. Missing prices, invalid tables, or incomplete usage leave the estimate unavailable.
 
-Each Codex exec turn is priced from its own tokens: the increase in the cumulative token counter in the local Codex session log between the start and end of the turn, at that turn's model price. A turn you stop is charged only for model responses that completed (it has no cost if stopped before the first one) and does not affect the next turn, and a mid-session model change prices each turn at its own model. When the session log cannot be read (for example in a remote workspace), the older method applies: the session's cumulative `turn.completed` usage is priced, and message details show the increase over the session's last cumulative amount, skipping turns without a cost and excluding per-turn amounts shown in between; a lower amount is shown as is. Codex app-server already prices each turn's own usage. Claude uses the cost Claude Code itself reports in USD instead of the price table: the amounts of every `result` event in one CLI invocation are summed, so continuations after background-task notifications, subagents and every model used are included. Older Claude Code versions without that amount fall back to pricing the terminal usage from the table, and a run interrupted before any `result` keeps a table-based partial estimate. DeepSeek Harness prices deduplicated step usage at the end of each turn, with separate uncached-input and cache-read buckets. Both explicit model choices and inherited Harness defaults are supported; interrupted or failed runs retain priceable reported usage as partial estimates. Cluster child costs stay with their individual replies.
+Each Codex exec turn is priced from its own tokens: the increase in the cumulative token counter in the local Codex session log between the start and end of the turn, at that turn's model price. A turn you stop is charged only for model responses that completed (it has no cost if stopped before the first one) and does not affect the next turn, and a mid-session model change prices each turn at its own model. When the session log cannot be read (for example in a remote workspace), the older method applies: the session's cumulative `turn.completed` usage is priced, and message details show the increase over the session's last cumulative amount, skipping turns without a cost and excluding per-turn amounts shown in between; a lower amount is shown as is. Codex app-server already prices each turn's own usage. Claude uses the cost Claude Code itself reports in USD instead of the price table: the amounts of every `result` event in one CLI invocation are summed, so continuations after background-task notifications, subagents and every model used are included. Older Claude Code versions without that amount fall back to pricing the terminal usage from the table, and a run interrupted before any `result` keeps a table-based partial estimate. DeepSeek Harness prices deduplicated step usage at the end of each turn, with separate uncached-input and cache-read buckets. Both explicit model choices and inherited Harness defaults are supported; interrupted or failed runs retain priceable reported usage as partial estimates. OpenCode sums the cost (USD) it reports for each step of the turn; without a reported amount, the turn is priced from OpenCode's own model catalog, then from the price table. Antigravity has no cost estimate. Cluster child costs stay with their individual replies.
 
-DeepSeek uses [official peak CNY prices](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) checked on 2026-10-22. Per million tokens, uncached input / cache reads / output cost 2 / 0.04 / 8 yuan for `deepseek-flash` and 9 / 0.30 / 27 yuan for `deepseek-v4-pro`, with no separate cache-write charge. Official off-peak prices are half these rates; this fixed-rate CSV estimate does not switch by time of day. Other default prices were checked on 2026-09-05, with references in `source_url`. Subscription charges and additional long-context, speed, region, or tool pricing rules are not applied automatically; adjust the table for your provider's rates.
+DeepSeek uses [official peak CNY prices](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) checked on 2026-10-22. Per million tokens, uncached input / cache reads / output cost 2 / 0.04 / 8 yuan for `deepseek-flash` and 9 / 0.30 / 27 yuan for `deepseek-v4-pro`, with no separate cache-write charge. Official off-peak prices are half these rates; this fixed-rate CSV estimate does not switch by time of day. Other default prices are the official standard rates at the time each row was entered, with references in `source_url`. Subscription charges and additional long-context, speed, region, or tool pricing rules are not applied automatically; adjust the table for your provider's rates.
 
 ### Git Command Time Limits
 
-The Git page gives every Git command a time limit. A command that exceeds it is terminated and reported as "Git 命令超过资源预算: timeout". The limit is Orbit's own; Git has no overall time limit. Three limits can be changed on the Admin Center Advanced page or in `.env`, and apply to the next command without a restart:
+The Git page gives every Git command a time limit. A command that exceeds it is terminated and reported as "Git 命令超过资源预算: timeout". The limit is Orbit's own; Git has no overall time limit. Three limits can be changed under Admin Center → Environment → Advanced or in `.env`, and apply to the next command without a restart:
 
 | Variable | Default | Commands |
 |---|---|---|
@@ -504,7 +522,7 @@ The Git page gives every Git command a time limit. A command that exceeds it is 
 | `TCB_GIT_INDEX_WRITE_TIMEOUT_SECONDS` | 300 s | Commands that write the index: `add`, `commit`, `merge`, `checkout`, `reset`, `stash`, etc.; never lower than the local limit |
 | `TCB_GIT_REMOTE_TIMEOUT_SECONDS` | 300 s | `fetch`, `pull`, `push` and other commands that contact a remote |
 
-`ls-files` (the untracked-file listing) shares `TCB_GIT_LOCAL_TIMEOUT_SECONDS` with the other local commands; the separate `TCB_GIT_UNTRACKED_TIMEOUT_SECONDS` (5 s) was removed. A timed-out untracked listing is still only marked as truncated and does not make the page report an error.
+A timed-out untracked-file listing (`ls-files`) is only marked as truncated and does not make the page report an error.
 
 <details>
 <summary><strong>Fixed public address with an frp reverse proxy</strong></summary>
@@ -585,14 +603,11 @@ Machines signed in to the same account can merge their quota curves. **Export sa
 <details>
 <summary><strong>Codex and Claude cost statistics</strong></summary>
 
-The Cost page sits to the right of Usage in the Admin Center, with separate Codex and Claude views and a separate statistics switch for each, both disabled by default. Once enabled, Orbit records one cost estimate per turn when the turn ends (the same figure shown in message details); history is not backfilled. While disabled, nothing is read from or written to the database, and existing records remain queryable. Interrupted or failed turns are recorded as partial estimates from the usage reported so far.
-
-- Claude uses the cost Claude Code reports itself, including continuations after background tasks, subagents, and every model used.
-- Codex is priced from the price table on each turn's own tokens (see Model Cost Estimates) and recorded as that turn's amount. Only when the Codex session log cannot be read is the turn's amount derived from the session's running total minus the session's previous running total.
+The Cost page sits to the right of Usage in the Admin Center, with separate Codex and Claude views and a separate statistics switch for each, both disabled by default. Once enabled, Orbit records one cost estimate per turn when the turn ends (see [Model Cost Estimates](#model-cost-estimates) for how it is calculated); history is not backfilled. While disabled, nothing is read from or written to the database, and existing records remain queryable. Interrupted or failed turns are recorded as partial estimates from the usage reported so far.
 
 Cluster sub-agent costs are added to their Bot and are not shown separately. They are attributed to the account that queued them, as are the main agent's automatic wake-up turns that process their results.
 
-Choose a date range (today, last 7/30/90 days, all, or custom dates) and a granularity (auto, hour, day, week, month), then view a stacked trend, a ranking, and the most expensive turns by user, Bot, or model, compared with the previous period of the same length; the chart can switch to a table. Different currencies are shown separately and never converted. Buckets follow server-local time.
+Choose a date range (today, last 7/30/90 days, all, or custom dates) and a granularity (auto, hour, day, week, month), then view a stacked trend and a ranking by user, Bot, or model, compared with the previous period of the same length; the chart can switch to a table. Different currencies are shown separately and never converted. Buckets follow server-local time.
 
 Data is stored in `~/.tcb/orbit-safe-claw/cost-stats/cost.sqlite3` by default and holds only amounts, models, Bots, acting accounts, and session identifiers, never prompts or replies. Each query is aggregated once in SQLite and briefly cached in memory until a new record is written.
 
@@ -633,11 +648,11 @@ For the first upgrade from a version without this executor, extract the full new
 powershell -ExecutionPolicy Bypass -File C:/upgrade/new/scripts/update_bootstrap.ps1 -RepoRoot C:/OrbitSafeClaw -WorkDir C:/upgrade/session -Package C:/upgrade/new-release.zip -Sha256 <NEW_SHA256> -Python C:/upgrade/new/runtime/python/python.exe -HealthUrl http://127.0.0.1:8765/api/health
 ```
 
-For a source installation, set `-Python` to its available Python executable. Linux/macOS run `python scripts/update_bootstrap.py` from the extracted release with the equivalent `--repo-root`, `--work-dir`, `--package`, `--sha256`, and `--health-url` options. Use the actual local port and path prefix for the health URL. Installations without Git or a previous file manifest also require `--baseline-package <ORIGINAL_RELEASE> --baseline-sha256 <ORIGINAL_SHA256>` to establish program-file ownership; modified files remain conflicts. After preparation, exit the old service yourself, then run the printed apply command containing `--resume --apply --host-stopped`. The tool also prints an independent recovery command. Linux/macOS use the same options and their `.tar.gz` release. Retain the bootstrap workspace until application or recovery has been verified.
+For a source installation, set `-Python` to its available Python executable. Linux/macOS run `python scripts/update_bootstrap.py` from the extracted release with the equivalent `--repo-root`, `--work-dir`, `--package`, `--sha256`, and `--health-url` options. Use the actual local port and path prefix for the health URL. Installations without Git or a previous file manifest also require `--baseline-package <ORIGINAL_RELEASE> --baseline-sha256 <ORIGINAL_SHA256>` (`-BaselinePackage` and `-BaselineSha256` in PowerShell) to establish program-file ownership; modified files remain conflicts. After preparation, exit the old service yourself, then run the printed apply command containing `--resume --apply --host-stopped`. The tool also prints an independent recovery command. Retain the bootstrap workspace until application or recovery has been verified.
 
 If an old `.update-apply-*` transaction is detected, exit the old host, run `python -m bot.updater recover-legacy --repo-root <OLD_INSTALLATION> --host-stopped` from the extracted new release, then prepare again. Missing backups or uncertain target ownership preserve the recovery materials and return `recovery_required`.
 
-The PowerShell bootstrap uses `-BaselinePackage` and `-BaselineSha256` for the baseline. Each installation permits one host at a time; after a storage move, the new host reports the current task-state location to its launcher. Update job directories (`updates/<installation>/jobs`, containing dependency environments, staged files and recovery backups) are installation program material; a storage migration leaves them in the original data directory, so do not delete them manually. When a new preparation starts, or after an update succeeds or rolls back, finished job directories older than 24 hours are removed automatically if no update state, running interpreter or executor references them and their transaction backups were conclusively released; nothing is pruned during handoff, application or recovery.
+Each installation permits one host at a time; after a storage move, the new host reports the current task-state location to its launcher. Update job directories (`updates/<installation>/jobs`, containing dependency environments, staged files and recovery backups) are installation program material; a storage migration leaves them in the original data directory, so do not delete them manually. When a new preparation starts, or after an update succeeds or rolls back, finished job directories older than 24 hours are removed automatically if no update state, running interpreter or executor references them and their transaction backups were conclusively released; nothing is pruned during handoff, application or recovery.
 
 The generated `.env` includes:
 
@@ -673,30 +688,9 @@ Local runtime files include `.env`, `managed_bots.json`, `front/dist/`, and `~/.
 
 ## Development and Verification
 
-```bash
-# Backend
-python -m bot
-python -m pytest tests -q
-
-# Frontend
-cd front
-npm run test:gate
-npm run lint
-npm run build
-```
+Run the backend from source with `python -m bot`. The checks to run before submitting are listed in [CONTRIBUTING.md](CONTRIBUTING.md); frontend development, browser tests, and npm commands are described in [front/README.md](front/README.md) (in Chinese), and coding-agent conventions in [AGENTS.md](AGENTS.md).
 
 Windows is the primary platform, with Linux and macOS installation and startup scripts maintained alongside it. Layout changes should include browser-level checks. Release-package changes should run the backend test suite, frontend gate, lint, and production build.
-
-Browser tests reuse an application already started by the user. Windows defaults to installed Google Chrome. From `front/`, run:
-
-```powershell
-$env:PLAYWRIGHT_BASE_URL = "http://127.0.0.1:8765"
-npm run e2e:smoke
-```
-
-The in-app tutorial's screenshots and hotspot data are regenerated from mock data with `npm run tutorial:shots` (run from `front/`); it does not start any server.
-
-Coding agents must not start development, preview, or temporary HTTP servers. Documentation-only changes need source, command, and link checks; select existing tests according to the affected behavior and avoid new tests for ordinary copy.
 
 ## License, Branding, and Contributions
 

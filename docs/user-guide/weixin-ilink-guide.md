@@ -14,7 +14,7 @@
 
 扫码成功后，面板会提示“配置已保存，需要重启应用”。应用会自动保存 `WEIXIN_ACCOUNT_ID`；如果 `WEIXIN_ALLOWED_USER_IDS` 还是空的，也会把本次扫码用户的 iLink ID 写入白名单。重启完成后网关才会开始接收消息。微信 iLink 使用 HTTP 长轮询，不需要配置公网 Webhook，也不需要把 Orbit Safe Claw 暴露到公网。
 
-微信只接收 `WEIXIN_ALLOWED_USER_IDS` 中用户发来的个人私聊文本。这里的“用户 ID”指 iLink 消息里的发送者/私聊 ID，通常不是你个人资料里的微信号、手机号或昵称；`WEIXIN_ACCOUNT_ID` 是 iLink Bot 自己的账号 ID，两者用途不同。首次扫码时，空白白名单会自动加入扫码用户的 iLink ID；如果已经有白名单，系统会保留现有名单。管理员也可以在消息网关面板的“个人微信配置”中补充其他用户，保存后需要重启应用。白名单为空时，微信接入不会启动。
+微信只接收 `WEIXIN_ALLOWED_USER_IDS` 中用户发来的个人私聊文本。这里的“用户 ID”指 iLink 消息里的发送者/私聊 ID，通常不是你个人资料里的微信号、手机号或昵称；`WEIXIN_ACCOUNT_ID` 是 iLink Bot 自己的账号 ID，两者用途不同。首次扫码时，空白白名单会自动加入扫码用户的 iLink ID；如果已经有白名单，系统会保留现有名单。要补充其他用户，请管理员编辑项目 `.env` 中的 `WEIXIN_ALLOWED_USER_IDS`（多个 ID 用逗号分隔），保存后重启应用。白名单为空时，微信接入不会启动。
 
 ## 第一次使用
 
@@ -56,9 +56,9 @@ TypeError: cannot read properties of undefined
 | `/config <别名> cluster off` | 关闭指定 Bot 的集群 |
 | `/host` | 查看宿主和公网入口状态 |
 | `/host restart` | 请求重启后端并获取确认提示 |
-| `/host restart confirm` | 在确认有效期内执行后端重启 |
+| `/host restart confirm` | 在 5 分钟内确认并重启后端 |
 
-配置命令会修改 Bot 配置，下一轮任务使用新值。模型和思考强度必须填写该 Bot 当前 CLI 支持的值。
+配置命令会修改 Bot 配置，下一轮任务使用新值。模型和思考强度不限于网页列表中的名称，是否可用由该 Bot 当前的 CLI 判断。
 
 一个完整的连续对话可以这样使用：
 

@@ -246,7 +246,7 @@ export const SCENES = [
           }
           #orbit-overview-architecture .oa-canvas {
             position: relative;
-            height: 680px;
+            height: 590px;
             margin: 36px 86px 0;
           }
           #orbit-overview-architecture .oa-card,
@@ -326,14 +326,14 @@ export const SCENES = [
             z-index: 0;
             height: 1px;
             background: #c8d0dc;
-            transform-origin: left center;
           }
-          #orbit-overview-architecture .oa-line.one { top: 204px; left: 286px; width: 310px; transform: rotate(0deg); }
-          #orbit-overview-architecture .oa-line.two { top: 204px; right: 286px; width: 310px; transform: rotate(180deg); }
-          #orbit-overview-architecture .oa-line.three { top: 350px; left: 50%; width: 1px; height: 260px; }
+          #orbit-overview-architecture .oa-line.one { top: 204px; left: 286px; width: 310px; }
+          #orbit-overview-architecture .oa-line.two { top: 204px; right: 286px; width: 310px; }
+          #orbit-overview-architecture .oa-line.three { top: 350px; left: 50%; width: 1px; height: 133px; }
+          #orbit-overview-architecture .oa-line.four { top: 483px; left: 434px; right: 434px; }
           #orbit-overview-architecture .oa-pill {
             position: absolute;
-            top: 326px;
+            top: 466px;
             left: 50%;
             z-index: 1;
             padding: 8px 14px;
@@ -365,7 +365,7 @@ export const SCENES = [
             <p class="oa-subtitle">从项目工作区到 AI 执行引擎，再到协作与交付，所有关键环节都在同一条工作流里。</p>
           </header>
           <main class="oa-canvas">
-            <span class="oa-line one"></span><span class="oa-line two"></span><span class="oa-line three"></span>
+            <span class="oa-line one"></span><span class="oa-line two"></span><span class="oa-line three"></span><span class="oa-line four"></span>
             <div class="oa-card oa-left">
               <h2>项目工作区</h2>
               <p>按项目隔离上下文、文件和会话。</p>
@@ -375,7 +375,7 @@ export const SCENES = [
             <div class="oa-card oa-right">
               <h2>AI 执行引擎</h2>
               <p>按智能体选择合适的 CLI 和模型。</p>
-              <div class="oa-node"><span class="oa-dot"></span>Codex / Claude</div>
+              <div class="oa-node"><span class="oa-dot"></span>Codex / Claude / OpenCode</div>
               <div class="oa-node"><span class="oa-dot"></span>Antigravity / DeepSeek</div>
             </div>
             <div class="oa-core">
@@ -975,7 +975,11 @@ export const SCENES = [
       await exact(page, "远程 SSH").click();
       await page.getByPlaceholder("主机名或 IP 地址").fill("build.example.com");
       await page.getByPlaceholder("远程登录用户名").fill("deploy");
-      await exact(page, "远程 SSH").evaluate((element) => element.scrollIntoView({ block: "start" }));
+      // Keep the whole switch in view: its frame is taller than the button inside.
+      await exact(page, "远程 SSH").evaluate((element) => {
+        element.style.scrollMarginTop = "14px";
+        element.scrollIntoView({ block: "start" });
+      });
     },
     hotspots: {
       location: (page) => [exact(page, "本地"), exact(page, "远程 SSH")],

@@ -73,7 +73,7 @@ ENV_SCHEMA: tuple[EnvField, ...] = (
     EnvField(
         "CLI_MODEL_OPTIONS",
         "模型选项表",
-        "JSON 对象，按 claude/codex/codex_server/antigravity/deepseek 分别填写聊天页模型候选值；旧 CSV 仍兼容。",
+        "JSON 对象，按 claude/codex/codex_server/antigravity/deepseek/opencode 分别填写聊天页模型候选值；旧 CSV 仍兼容。",
         "json",
         "{}",
         "basic",
@@ -82,7 +82,7 @@ ENV_SCHEMA: tuple[EnvField, ...] = (
     EnvField(
         "CLI_GLOBAL_EXTRA_ARGS",
         "全局 CLI 额外参数",
-        "JSON 对象，按 codex/codex_server/claude/antigravity/deepseek 配置额外参数数组；DeepSeek 仅支持 --patch。",
+        "JSON 对象，按 codex/codex_server/claude/antigravity/deepseek/opencode 配置额外参数数组；DeepSeek 仅支持 --patch。",
         "json",
         "{}",
         "basic",

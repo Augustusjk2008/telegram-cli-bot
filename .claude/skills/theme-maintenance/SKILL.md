@@ -14,12 +14,9 @@ Read [theme-spec.md](references/theme-spec.md) first to understand the current d
 ## Working principles
 
 - Treat `bot/web/theme_presets.json`, `bot/web/theme_catalog.json` and `bot/web/theme_illustrations.json` as the source files of the released theme data. The frontend parser and the backend validator jointly constrain their format.
-- Distinguish "release preset themes" from "runtime theme management" first. The eight currently released themes are all read-only presets; the runtime only persists each account's selected theme, and the endpoints for creating, updating, deleting and importing themes and uploading assets reject requests. Adding a release preset does not call for enabling runtime CRUD along the way.
-- When modifying an existing theme, keep the existing ID, `baseId`, `schemaVersion`, read-only attribute and illustration asset metadata stable; when the content changes, increment the theme `version` and update the timezone-aware `updatedAt`.
-- Colors only reference token keys in the current catalog. Check opacity, derived colors, contrast, terminal colors and illustration layers against the reference spec, rather than looking only at the login page or a single preview area.
-- When adding an illustration set, update the asset files, the illustration catalog, the set IDs allowed by the backend, and the frontend types and options together; when only adding a theme that uses an existing illustration set, do not change these registries.
-- When the theme manifest or a stable field changes, update the corresponding backend/frontend contract assertions and the Chinese and English READMEs; ordinary copy or mechanical JSON changes do not get new duplicate tests.
-- After the change, run at least the backend theme tests, the frontend theme tests, the TypeScript check and the production build. Do not start a development server or a temporary preview server.
+- The released themes are read-only presets, and the runtime only persists each account's selected theme. Editing or adding a preset does not call for enabling runtime theme management along the way.
+- Check opacity, derived colors, contrast, terminal colors and illustration layers against the reference spec, rather than looking only at the login page or a single preview area.
+- The workflow lists the files, stable fields, registries, documentation and checks for each kind of change. Follow it instead of widening the change.
 
 ## Quick routing
 

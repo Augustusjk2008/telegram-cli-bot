@@ -10,7 +10,7 @@ Answer three questions first:
 2. Does the new theme only use existing color tokens and existing illustration sets?
 3. Do tokens, surfaces, the illustration asset format or the public API need to change?
 
-Editing/adding a release preset is a release data change. Opening up runtime custom themes is a product behavior change, because the current backend's `create`, `import_themes`, `update`, `delete` and upload routes all return `theme_readonly`; do not enable it in an ordinary color request.
+Editing or adding a release preset is a release data change. Opening up runtime custom themes is a product behavior change and needs its own design.
 
 ## 2. Read the baseline and choose the smallest change surface
 
@@ -40,13 +40,13 @@ When editing an existing theme:
 If the new theme only uses existing tokens and illustration sets:
 
 1. Copy a complete object from an existing theme.
-2. Generate a stable, unused ID of `theme_` plus 32 lowercase hex digits.
+2. Give it a new, unused ID in the format of the theme spec.
 3. Set the new name, color scheme, color overrides, typography and the illustration scenes of the three surfaces.
 4. Keep `readonly: true`, and place the theme at an explicit position in the `themes` array.
 5. Do not append login-page theme constants to `front/src/theme.ts`; the login page reads the release manifest through the public theme API, and the default fallback is still provided by `paper-daylight`.
 6. Update every stable assertion and README text that hard-codes preset theme names, counts or IDs.
 
-If the new theme uses an existing illustration set, finishing this step is enough to move on to verification; do not copy a set of static images for every theme.
+Then move on to verification; do not copy a set of static images for every theme.
 
 ## 5. Add or replace built-in illustrations
 
@@ -58,8 +58,6 @@ Do this step only when a theme needs a new asset set or the content of existing 
 4. Add the new ID to `_ILLUSTRATION_SET_IDS` in `bot/web/theme_store.py`; add the same ID to the union type in `front/src/theme/types.ts` and to the set ID, options and template arrays in `front/src/theme/illustrationPresets.ts`. Keep the naming consistent when updating display labels and color templates.
 5. Reference the new set from `theme_presets.json`, and add a focused test for the asset paths or scene resolution.
 6. When replacing existing assets, keep the asset ID rule and update the hashes, dimensions and the affected preset themes together; do not let an old theme keep declaring the old metadata.
-
-If you are only switching an existing theme to an existing set, skip the registry and asset work in this section.
 
 ## 6. Modify the color catalog or the theme contract
 
@@ -83,23 +81,19 @@ Run the cheap static checks first, then the focused tests:
    python -m pytest tests/test_theme_store.py tests/test_theme_api.py -q
    ```
 
-   If the storage locator committed on this machine conflicts with the temporary `TCB_DATA_DIR` of the repository test fixture, keep the locator without migrating or deleting it; for these two theme tests, which do not depend on the shared fixture, `python -m pytest --noconftest tests/test_theme_store.py tests/test_theme_api.py -q` can be used as a limited fallback, and this must be stated in the delivery notes.
-
 3. For changes that involve frontend resolution, the client, the manager or illustrations, run in the `front` directory:
 
    ```powershell
-   npm exec vitest run src/test/theme.test.ts src/test/theme-client.test.ts src/test/theme-illustrations.test.tsx src/test/theme-manager.test.tsx -- --maxWorkers=1 --fileParallelism=false
+   npm run test:gate -- src/test/theme.test.ts src/test/theme-client.test.ts src/test/theme-illustrations.test.tsx src/test/theme-manager.test.tsx
    npm run lint
    npm run build
    ```
 
-   If the command-line version does not accept the extra Vitest arguments, run `npm run test:gate` directly and report the actual command and result.
-
-4. If the layout, the visible illustration area or asset loading changed, run the corresponding Playwright checks against the application the user has already started; the agent must not start a development service, a preview or a temporary HTTP service.
+4. If the layout, the visible illustration area or asset loading changed, run the corresponding Playwright checks against the application the user has already started.
 5. Finally run `git diff --check`, check that the JSON diff does not accidentally delete tokens, themes or asset references, and confirm whether generated output such as `front/dist` belongs to the current repository conventions.
 
-Theme copy or mechanical JSON adjustments do not need new tests. New theme identities, illustration paths, asset integrity, the read-only boundary and resolution behavior are stable contracts; update or keep the test at the most appropriate layer, and avoid duplicating assertions across the component, page and shell layers.
+New theme identities, illustration paths, asset integrity, the read-only boundary and resolution behavior are the stable contracts that need tests; the general test rules are in the root `AGENTS.md`.
 
 ## 8. Delivery notes
 
-On delivery, describe the changes to the currently effective theme manifest, the source files modified, and the test/build commands actually run with their results. If no browser check was run, point out that the layout or asset-loading boundary is still uncovered; do not describe unfinished runtime theme CRUD as supported.
+On delivery, describe the changes to the currently effective theme manifest, the source files modified, and the test/build commands actually run with their results. If no browser check was run, point out that the layout or asset-loading boundary is still uncovered.

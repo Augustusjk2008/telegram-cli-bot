@@ -4,7 +4,9 @@
 
 ## 安装与使用
 
-在仓库根目录，使用**运行 Orbit 宿主的同一个 Python 解释器**安装插件：
+从插件页面的 **插件市场** 安装时，宿主会把 `requirements.txt` 中的依赖装入插件自己的 `.deps` 目录，不需要执行下面的命令。
+
+从仓库安装时，在仓库根目录使用**运行 Orbit 宿主的同一个 Python 解释器**安装插件：
 
 ```powershell
 python -m bot.plugins.installer --plugin html-docx
@@ -12,13 +14,13 @@ python -m bot.plugins.installer --plugin html-docx
 
 也可以将整个 `examples/plugins/html-docx/` 目录复制到插件目录，通常为 `~/.tcb/plugins/html-docx/`。必须保留 `backend/`、`requirements.txt`、`plugin.json` 和样例的相对目录结构。安装器默认跳过已安装的插件。
 
-用宿主 Python 安装已安装插件目录中的依赖。例如在 Windows PowerShell 中：
+通过仓库或复制目录安装后，用宿主 Python 安装该插件目录中的依赖。例如在 Windows PowerShell 中：
 
 ```powershell
 & "C:\path\to\host\python.exe" -m pip install -r "C:\path\to\plugins\html-docx\requirements.txt"
 ```
 
-将示例路径替换成实际路径。缺少依赖时，插件视图会显示包含宿主解释器和插件路径的安装命令，导出不可用；插件不会自动安装依赖。
+将示例路径替换成实际路径。缺少依赖时，插件视图会显示包含宿主解释器和插件路径的安装命令，导出不可用；插件本身不会自动安装依赖。
 
 1. 刷新插件目录，在工作区打开 UTF-8 编码的 `.html` 或 `.htm` 文件，选择 **HTML 转 Word**。
 2. 查看报告标题、段落 / 表格 / 图片数量，以及转换提示和错误。先修复阻止导出的错误。

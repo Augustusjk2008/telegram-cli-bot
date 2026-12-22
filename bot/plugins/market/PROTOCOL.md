@@ -189,7 +189,8 @@ The install record `plugins/<id>/.orbit-market.json`:
 }
 ```
 
-It marks the copy as market-owned, so bundled-manifest sync leaves it alone.
+An uploaded package is recorded with `"source": "upload"` and an empty `market`.
+The record marks the copy as market-owned, so bundled-manifest sync leaves it alone.
 Installing a bundled or directory copy over it removes the record. Uninstalling
 uses the existing plugin route and deletes the directory with its `.deps`.
 
@@ -232,7 +233,7 @@ Start errors:
 
 | Status | Code |
 |---|---|
-| 400 | `invalid_plugin_market_request` |
+| 400 | `invalid_plugin_market_request`; uploads also `plugin_market_upload_invalid` (empty or not `.ocp`), `plugin_market_package_invalid` |
 | 404 | `plugin_market_plugin_not_found`, `plugin_market_version_not_found` |
 | 409 | `plugin_market_incompatible`, `plugin_market_disabled`, `plugin_market_index_unavailable`, `plugin_market_target_conflict`, `plugin_market_operation_running` (`data.operation` is the running one) |
 | 413 | `plugin_market_upload_too_large` |
@@ -240,6 +241,7 @@ Start errors:
 Item and operation errors:
 
 - `plugin_market_unavailable`
+- `plugin_market_download_failed` (the package could not be written to the cache)
 - `plugin_market_package_digest_mismatch`
 - `plugin_market_package_invalid`
 - `plugin_market_dependencies_failed`
@@ -247,6 +249,11 @@ Item and operation errors:
 - `plugin_market_install_failed`
 - `plugin_market_interrupted` (host shutdown; downloads and extraction stop at
   the next chunk)
+
+Codes in the catalog's `lastError`: `plugin_market_invalid_url`,
+`plugin_market_unavailable`, `plugin_market_response_too_large`,
+`plugin_market_invalid_index`, `plugin_market_unsupported_spec` and
+`plugin_market_cache_failed`.
 
 One operation runs at a time per host. Operations live in memory and do not
 survive a restart; a host update waits while one is running. The host refreshes

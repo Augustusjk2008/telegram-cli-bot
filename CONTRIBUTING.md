@@ -49,3 +49,5 @@ user data from `~/.tcb/`.
 除非你在提交时以书面方式明确声明其他条款，否则你有意提交并纳入本项目的贡献，将依照 Apache License 2.0 第 5 节按同一许可证提供。提交贡献即表示你确认自己有权按这些条款提供相关内容。
 
 请勿提交无权授权的代码、媒体、数据或其他材料。Pull Request 中应标明第三方材料及其许可证；如果发布产品新增了需要署名的依赖或随附资产，请同步更新 `THIRD_PARTY_NOTICES.md`。项目标识的使用不属于贡献许可范围，具体见 `TRADEMARKS.md`。
+
+提交前请遵循 `AGENTS.md`，运行上文 Development checks 中与改动范围相关的检查，并在 Pull Request 中附上实际结果。不要提交凭据、真实的 `.env` 和 `managed_bots.json`，或 `~/.tcb/` 中的用户数据。

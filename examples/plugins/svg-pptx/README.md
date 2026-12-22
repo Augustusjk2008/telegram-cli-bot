@@ -4,15 +4,17 @@ One static SVG becomes one PowerPoint slide with the same aspect ratio. Ordinary
 `text` / `tspan` become editable text boxes; graphics become transparent PNG
 layers in SVG drawing order. Office is not required to export.
 
-Copy this entire directory into the Orbit plugin directory (normally
-`~/.tcb/plugins/svg-pptx`), or install it through the existing plugin installer.
+Install it from the plugin market, copy this entire directory into the Orbit
+plugin directory (normally `~/.tcb/plugins/svg-pptx`), or use the plugin installer.
 Refresh the plugin catalog, then open a workspace `.svg` file with **SVG 转 PPTX**.
 The table shows canvas dimensions, text/layer counts, warnings and error reasons.
 **导出 PPTX** downloads the generated slide. Unsupported input disables export.
 Copy `samples/sample.svg` into your workspace to try bilingual text, inherited
 CSS, multiline `tspan` and overlapping graphic layers.
 
-Install dependencies using the **same Python interpreter that runs Orbit**.
+A market install puts the pinned dependencies into the plugin's own `.deps`
+directory. After any other install, add them with the **same Python interpreter
+that runs Orbit**.
 The missing-dependency table displays the exact command, including the host
 interpreter and installed plugin paths. For example, in Windows PowerShell:
 
@@ -20,8 +22,8 @@ interpreter and installed plugin paths. For example, in Windows PowerShell:
 & "C:\path\to\host\python.exe" -m pip install -r "C:\path\to\plugins\svg-pptx\requirements.txt"
 ```
 
-Replace both paths with the paths displayed by the plugin. It never installs
-packages automatically. Missing dependencies leave the view available with an
+Replace both paths with the paths displayed by the plugin. The plugin itself never
+installs packages. Missing dependencies leave the view available with an
 installation hint and export disabled. Text uses local fonts; unavailable fonts
 may be substituted with a warning. The receiving computer also needs suitable
 fonts to preserve PowerPoint layout when editing.

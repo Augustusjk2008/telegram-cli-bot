@@ -124,7 +124,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
           "从这里新增智能体、进入项目或编辑配置，把不同项目和不同执行引擎分开管理。",
         ],
         points: [
-          "支持 Codex、Claude、Antigravity 和 DeepSeek Harness。",
+          "支持 Codex、Claude、Antigravity、DeepSeek Harness 和 OpenCode。",
           "管理员可以进一步配置账号权限、插件、网关和更新。",
         ],
         shot: "manager",
@@ -208,7 +208,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         title: "新增智能体",
         body: [
           "点击「新增智能体」，填写别名和可选的名称，选择 CLI 类型和工作目录，然后点击「创建智能体」。",
-          "CLI 类型有 codex、codex server、claude、Antigravity CLI 和 DeepSeek Harness。",
+          "CLI 类型有 codex、codex server、claude、Antigravity CLI、DeepSeek Harness 和 OpenCode。",
         ],
         points: [
           "别名以字母或数字开头，由字母、数字、`_` 或 `-` 组成，2–32 位，保存时转为小写。",
@@ -258,7 +258,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         id: "model",
         title: "模型与附件",
         body: [
-          "输入框下方的工具栏用来选择「模型」和「思考深度」；DeepSeek 还会显示 Provider。",
+          "输入框下方的工具栏用来选择「模型」和「思考深度」；DeepSeek 和 OpenCode 还会显示 Provider。",
           "点击左侧的加号「上传附件」；剪贴板里的图片可以直接粘贴进输入框。图片附件在输入框和消息里显示为缩略图，点击可放大查看。",
         ],
         shot: "composer",
@@ -313,7 +313,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         id: "history",
         title: "历史会话",
         body: [
-          "点击聊天窗口顶部的「会话」打开历史会话，可以搜索、切换或删除会话。",
+          "点击聊天窗口顶部的「历史会话」，可以搜索、切换或删除会话。",
           "「新会话」开始一段新的对话，之前的会话留在列表里；「收藏」页列出收藏过的回答。",
         ],
         shot: "history",
@@ -670,13 +670,13 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         id: "enable",
         title: "开启集群模式",
         body: [
-          "点击聊天窗口顶部的「集群」开启集群模式。",
+          "点击聊天窗口顶部的「开启集群模式」，按钮高亮表示已开启。",
           "开启后，主 Agent 可以通过 `tcb-cluster` 工具把任务委派给子 Agent。",
         ],
         shot: "toggle",
         hotspot: "toggle",
         zoom: 1.7,
-        alt: "聊天窗口顶部的计划、集群、会话三个按钮，集群处于开启状态",
+        alt: "聊天窗口顶部的工具栏：计划模式、集群模式、Agent 选择器、会话内搜索、历史会话和下载对话，集群模式处于开启状态",
       },
       {
         id: "team",
@@ -774,7 +774,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         id: "plan",
         title: "先出方案再动手",
         body: [
-          "复杂或有风险的任务，先点亮聊天窗口顶部的「计划」再描述需求。计划模式下 Agent 只读代码、分析和提问，不修改文件。",
+          "复杂或有风险的任务，先点亮聊天窗口顶部的「计划模式」再描述需求。计划模式下 Agent 只读代码、分析和提问，不修改文件。",
           "方案满意后点击「执行方案」：方案保存到工作目录的 `docs/plan/`，并在一个新会话里按方案执行。",
         ],
         points: [
@@ -806,7 +806,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         id: "cluster",
         title: "并行的任务交给集群",
         body: [
-          "任务能拆成互不依赖的几块时，开启「集群」，由主 Agent 分给子 Agent 同时处理，例如分别调研几个模块，或按实现、测试、审查分工。",
+          "任务能拆成互不依赖的几块时，开启集群模式，由主 Agent 分给子 Agent 同时处理，例如分别调研几个模块，或按实现、测试、审查分工。",
           "小任务、前后依赖的步骤，或要改同一个文件的工作，交给一个 Agent 更快也更稳。",
         ],
         points: [
@@ -822,7 +822,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         id: "context",
         title: "一个话题一个会话",
         body: [
-          "同一会话里的往来都会占用上下文。换一个不相关的任务时，在「会话」里点击「新会话」，旧会话仍可找回。",
+          "同一会话里的往来都会占用上下文。换一个不相关的任务时，在「历史会话」里点击「新会话」，旧会话仍可找回。",
           "回答下方的 `ctx` 是上下文的剩余比例。剩得不多时，先让 Agent 总结进展再开新会话接着做；支持压缩的 CLI 也可以发送 `//compact`。",
         ],
         shot: "context",
@@ -864,7 +864,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         ],
         points: [
           "远程主机需要 SSH 和 SFTP。",
-          "五种 CLI 都可用于远程工作区。",
+          "六种 CLI 类型都可用于远程工作区。",
         ],
         shot: "form",
         hotspot: "location",
@@ -900,7 +900,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         id: "limits",
         title: "可用范围",
         body: [
-          "远程工作区支持聊天、文件树、文本读写、文件上传、SSH 终端和 Git 面板。",
+          "远程工作区支持聊天、文件树、文本读写、文件上传下载与管理、SSH 终端和 Git 面板。",
           "不提供语言服务、插件和调试，也没有全文搜索、大纲和快速打开；文本文件上限为 2 MiB。",
         ],
         points: [

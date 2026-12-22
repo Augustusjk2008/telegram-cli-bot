@@ -21,7 +21,7 @@ The table uses the English names from `README.en.md`; the `name` field of each p
 
 Every release preset has `schemaVersion: 1`, `baseId: "paper-daylight"` and `readonly: true`. The default theme should stay first in the theme list. When adding a theme, read `bot/web/theme_presets.json` first, and do not treat the count in the table above as a constant that never changes.
 
-The theme library is read through `/api/public/ui/themes` and `/api/ui/themes`. The login page saves its preview selection only in the current browser; the signed-in endpoint returns the selected theme of the current account, and accounts are isolated from each other. The runtime persists the theme library revision and the mapping from account to selected theme ID, with the legacy global selected ID as the migration fallback. The current `bot/web/theme_store.py` and the theme routes reject theme creation, import, update, deletion and asset upload and return a read-only error; the preset content in the theme package is still provided by the versioned files.
+The theme library is read through `/api/public/ui/themes` and `/api/ui/themes`; the read-only rule and the per-account selection are described in the root `AGENTS.md`. The runtime persists the theme library revision and the mapping from account to selected theme ID, with the legacy global selected ID as the migration fallback; the preset content always comes from the versioned files. The editor `front/src/screens/ThemeManagerScreen.tsx` remains in the source tree with its tests, but no page opens it any more.
 
 ## Source files and consumers
 
@@ -33,12 +33,10 @@ The theme library is read through `/api/public/ui/themes` and `/api/ui/themes`. 
 | `front/public/assets/theme-illustrations/` | The static assets matching the illustration catalog paths | Adding/replacing built-in illustration files |
 | `front/src/theme/resolveAppearance.ts` | Frontend appearance normalization, derived color resolution, illustration resolution and contrast calculation | Only when the theme contract or resolution behavior changes |
 | `front/src/theme/types.ts` | The theme structure, surfaces, illustration sets and asset types | When adding a surface or an illustration set type |
-| `front/src/theme/illustrationPresets.ts` | Illustration set IDs, display options, templates and the catalog mapping | When adding an illustration set or editing the theme manager options |
+| `front/src/theme/illustrationPresets.ts` | Illustration set IDs, display options, templates and the catalog mapping | When adding an illustration set |
 | `bot/web/theme_store.py` | Backend validation of tokens, illustrations and theme files, and per-account selection persistence | When the backend contract changes, or a new illustration set must be added to the allowlist |
 | `tests/test_theme_store.py`, `tests/test_theme_api.py` | The backend theme data and API contract | When the manifest identity, the read-only boundary or the asset contract changes |
 | `front/src/test/theme*.test.ts*` | The frontend resolution, client, illustration and manager contract | When the affected frontend behavior changes |
-
-An ordinary preset theme only needs changes to `theme_presets.json`; when it uses existing tokens and illustration sets, the resolver, the types and the registries do not need to change.
 
 ## Theme object
 
@@ -95,7 +93,7 @@ After backend validation, `name` must be 1 to 80 characters and must not contain
 - A token with `allowAlpha: false` must use a fully opaque color; alpha can be used only when the catalog allows transparency.
 - A token not written in `overrides` uses the catalog's `derive` or `default`. The keys a derived token depends on must exist, and circular dependencies are not allowed.
 - When `cssVariable` exists, the value is written to the corresponding CSS custom property; a token without `cssVariable` may still be read directly by components and must not be deleted just because it has no CSS variable.
-- `contrastAgainst` and `minContrast` describe the minimum contrast target of tokens such as text, focus and borders. After editing colors, check the contrast hints in the theme manager, and cover scenes such as the workbench, chat, editor, terminal, file tree, status feedback and overlays.
+- `contrastAgainst` and `minContrast` describe the minimum contrast target of tokens such as text, focus and borders. After editing colors, compare every such pair with `contrastRatio` from `resolveAppearance.ts` (the tests cover only the terminal baseline and the editor syntax palette), and cover scenes such as the workbench, chat, editor, terminal, file tree, status feedback and overlays.
 - The editor syntax palette is `editor.syntaxComment`, `Keyword`, `Control`, `Type`, `Namespace`, `Function`, `Variable`, `Property`, `Constant`, `String`, `Number`, `Meta`, `Operator` and `Invalid` (CSS variables `--editor-syntax-*`), plus `editor.indentGuide` and `editor.indentGuideActive`. `Keyword` is for declaration keywords and `Control` for control-flow keywords. Without an override, `Control` follows `Keyword`, `Namespace` follows `Type`, `Constant` follows `Number`, `Variable`, `Property` and `Operator` follow `editor.text`, and the indent guides follow `border` and `border.strong` at a low alpha. Every syntax text token targets 4.5 against `editor.background`; release presets override all of them, also keep at least 4.0 against `editor.activeLine`, keep keyword, type, function, string and number at least 30° apart in hue and control at least 25° from keyword, and keep the comment as the least saturated color.
 - Tokens marked `terminal` generate the terminal theme. At a minimum, check the readability of the terminal foreground, the cursor, and the selection foreground against the selection background; the existing tests use 4.5 as the terminal baseline.
 

@@ -4,13 +4,15 @@ Repo Outline 在当前 Bot 的本地工作区中浏览目录、代码文件和�
 
 ## 安装
 
-在仓库根目录，用运行 Orbit 的同一个 Python 解释器执行：
+在 Web 的“插件”页面切换到“插件市场”，找到 **Repo Outline** 并安装。
+
+从仓库安装时，在仓库根目录用运行 Orbit 的同一个 Python 解释器执行：
 
 ```bash
 python -m bot.plugins.installer --repo-root . --plugin repo-outline
 ```
 
-也可以在 Web 的“插件”页面点击“安装插件”，选择包含 `repo-outline/plugin.json` 的插件父目录，然后刷新插件列表。
+也可以在“插件”页面点击“安装插件”，选择包含 `repo-outline/plugin.json` 的插件父目录，然后刷新插件列表。
 
 ## 使用
 
@@ -22,7 +24,7 @@ python -m bot.plugins.installer --repo-root . --plugin repo-outline
 
 ## 设置
 
-插件卡片的“设置”中可以调整：
+在“插件”页面点击 **Repo Outline** 所在行展开设置，可以调整：
 
 - `包含隐藏目录`
 - `忽略目录名（逗号分隔）`

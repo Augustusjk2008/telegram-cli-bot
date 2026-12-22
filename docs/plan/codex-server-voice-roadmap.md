@@ -12,7 +12,9 @@
 
 浏览器负责麦克风、播放、字幕、控制条和设备释放。TCB 负责权限、会话归属、连接协商、单 reader 事件分发和状态同步。Codex runtime 负责普通任务与语音事件的统一分发。M2 以后才把语音任务写入现有 ChatStore 历史链路。
 
-## 2. 当前事实
+## 2. 2026-10-06 的事实快照
+
+以下是 M0 验证当时的记录；升级 Codex CLI 后需要重新核对 schema 和版本约束。
 
 - 本机 Codex CLI 为 0.160.0，realtime_conversation 已启用。
 - 本机实验 schema 可见 thread/realtime/start、appendAudio、appendText、appendSpeech、stop、listVoices、字幕和音频事件。schema 存在不等于账号、额度、媒体或部署可用。
@@ -28,7 +30,7 @@
 - 同一会话首版只允许一个活跃语音连接。其他标签页显示占用状态，不自动抢占。关闭连接只能影响自己的语音连接。
 - 同一 Codex runtime 只能有一个 protocol reader。语音连接不能调用 client.events() 建立第二个 reader。
 - 语音连接生命周期和任务 turn 生命周期分离。没有普通文本 turn 时，runtime 仍必须分发语音事件和语音触发任务。
-- meta/status/trace/done、status.preview_text、顶层 turn_id 和 assistant_message_id 保持现有普通 CLI SSE 契约。CLI trace 继续进入 NativeAgentTranscript，使用 mode="cli"。
+- meta/status/trace/done、status.preview_text、顶层 turn_id 和 assistant_message_id 保持现有普通 CLI SSE 契约。CLI trace 继续进入 CliTranscript。
 - 同一段语音只能有一条任务提交路径。原生链路已经提交后，字幕只记录和展示，不能再次作为普通文本发送。
 - 去重必须使用协议事件标识和生命周期。不能只按转写文本去重。
 - “结束语音”只关闭语音连接和媒体设备；“停止任务”才请求 turn/interrupt。runtime 关闭只能用于真正关闭 runtime，不能作为结束语音的快捷实现。
@@ -112,7 +114,7 @@ schema/协议：
    | realtime_started | 收到 thread/realtime/started 和 realtime session ID |
    | remote_sdp | 收到并应用远端 SDP |
    | microphone_acquired | 浏览器获得音频轨道 |
-   | remote_track | 浏览器收到远端音轨 |
+   | remote_audio_track | 浏览器收到远端音轨 |
    | audio_playing | audio 元素触发播放，且有实际 RTP/听感证据 |
    | user_transcript / assistant_transcript | 用户和助手转写，含 item 或 response ID |
    | turn_started | 任务 turn 开始，含 thread/turn ID |

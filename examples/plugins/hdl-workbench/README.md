@@ -16,18 +16,18 @@
 已在独立的 Windows 11 / Python 3.13.5 环境中完成二进制 wheel 安装、ABI 14 语法加载和解析验证，不需要本地编译器。
 依赖来源：[Python bindings](https://github.com/tree-sitter/py-tree-sitter)、[Verilog grammar](https://pypi.org/project/tree-sitter-verilog/)。其他 Python 版本和操作系统尚未实测。
 
-在本目录运行：
+从插件市场安装时，Host 会把这些依赖装入插件自己的 `.deps` 目录。从目录安装时，在本目录运行：
 
 ```powershell
 python -m pip install --only-binary=:all: -r requirements.txt
 ```
 
-部署时需要使用 Host 启动插件的同一个 Python。初始化会检查固定版本、导入语法并建立解析器；
+手动安装依赖时需要使用 Host 启动插件的同一个 Python。初始化会检查固定版本、导入语法并建立解析器；
 依赖缺失、版本不一致或二进制不兼容时，通过 JSON-RPC 返回错误及包含实际 Python 路径和依赖文件路径的安装命令。
-不会自动安装软件。
+插件本身不会自动安装软件。
 
 本目录可整体复制到任意目录，`backend` 中的 SDK、模型、解析器和视图均不依赖 `bot`、前端或仓库根目录。
-在 Orbit 的插件目录安装 `HDL Workbench`，或使用本目录的路径安装。schema v2 manifest 仅申请 `workspaceRead`、`workspaceList`。
+在 Orbit 的插件市场安装 `HDL Workbench`，或使用本目录的路径安装。schema v2 manifest 仅申请 `workspaceRead`、`workspaceList`。
 
 ## 使用
 

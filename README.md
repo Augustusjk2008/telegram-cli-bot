@@ -41,7 +41,7 @@
 ```mermaid
 flowchart LR
     Browser["🖥️ 浏览器 / 移动端"] --> Orbit["Orbit Safe Claw"]
-    Orbit --> Agents["🤖 Codex · Claude · Antigravity · DeepSeek"]
+    Orbit --> Agents["🤖 Codex · Claude · Antigravity · DeepSeek · OpenCode"]
     Orbit --> Workbench["💻 Chat · Files · Git · Terminal · Debug"]
     Orbit --> Cluster["🧭 子 Agent · Cluster"]
     Orbit --> Extend["🧩 Plugins · Admin"]
@@ -59,7 +59,7 @@ flowchart LR
     <td width="33%" valign="top"><strong>🧭 子 Agent 与集群</strong><br><br>通过子 Agent、路由和集群模式拆分审查、实现与验证任务，并统一回收结果。</td>
   </tr>
   <tr>
-    <td valign="top"><strong>⚡ CLI 执行</strong><br><br>Codex、Claude、Antigravity 和 DeepSeek Harness 使用 CLI 流，保留工具调用、执行过程和上下文用量。</td>
+    <td valign="top"><strong>⚡ CLI 执行</strong><br><br>Codex、Claude、Antigravity、DeepSeek Harness 和 OpenCode 使用 CLI 流，保留工具调用、执行过程和上下文用量。</td>
     <td valign="top"><strong>🧩 可扩展插件运行时</strong><br><br>通过 <code>plugin.json</code> 扩展文件视图、配置页和后台进程，支持重型 session 视图。</td>
     <td valign="top"><strong>🔒 本地优先、自主管理</strong><br><br>工作区、会话、配置和运行数据保留在自己的设备上，并提供用户权限、公告和更新管理。</td>
   </tr>
@@ -70,7 +70,7 @@ flowchart LR
 ### Windows：推荐使用绿色版
 
 > [!TIP]
-> Windows 绿色版内置 Python、Node.js、Git 和前端产物；解压即可启动。使用 Codex、Claude、Antigravity 或 DeepSeek Harness 时，请在本机另行安装并配置对应 CLI。
+> Windows 绿色版内置 Python、Node.js、Git 和前端产物；解压即可启动。使用 Codex、Claude、Antigravity、DeepSeek Harness 或 OpenCode 时，请在本机另行安装并配置对应 CLI。
 
 1. 在 [GitHub Releases](https://github.com/Augustusjk2008/telegram-cli-bot/releases) 中选择最近提供 Windows 包的版本。
 2. 下载 `orbit-safe-claw-windows-x64-<version>.zip` 并解压到可写目录。
@@ -89,7 +89,7 @@ flowchart LR
 从 Linux 版本的 Release 下载 `orbit-safe-claw-linux-x64-portable-<version>.tgz` 和对应的 `.sha256`。此版本面向 Ubuntu 24.04 x86-64（glibc），内置 Python、后端依赖、Node.js/npm、Git 和与 Windows 绿色版相同的 Web 界面。
 
 ```bash
-version=3.2.1
+version="<version>"  # 替换为下载的版本号
 archive="orbit-safe-claw-linux-x64-portable-${version}.tgz"
 sha256sum -c "${archive}.sha256"
 mkdir -p orbit-safe-claw
@@ -127,8 +127,7 @@ bash install.sh --admin-username admin
 
 Linux/macOS 源码安装需要 Python 3.10+、Git 和 Node.js 22.13+。安装器会检查这些运行时版本。
 
-源码版 `start.bat`、`start.ps1` 和 `start.sh` 启动时直接使用现有的前端产物，不会自动重建前端。修改前端后请在 `front` 目录手动运行 `npm run build`，再重启服务；也可以在 Admin Center 的“重启后端”确认框中选择“重启并重建前端”，由宿主先构建前端，成功后再重启。
-
+源码版 `start.bat`、`start.ps1` 和 `start.sh` 启动时直接使用现有的前端产物，不会自动重建前端。修改前端后请在 `front` 目录手动运行 `npm run build` 再重启服务，或在 Admin Center 选择“重启并重建前端”（见[管理与扩展](#管理与扩展)）。
 
 ### 交互启动与后台服务
 
@@ -140,7 +139,7 @@ Linux/macOS 源码安装需要 Python 3.10+、Git 和 Node.js 22.13+。安装器
     powershell -ExecutionPolicy Bypass -File .\scripts\uninstall-service.ps1 -Repository $PWD -WhatIf
     powershell -ExecutionPolicy Bypass -File .\scripts\uninstall-service.ps1 -Repository $PWD
 
-任务以拥有 Codex、Claude、Antigravity、DeepSeek Harness 和 Telegram 凭据的用户运行；LocalSystem 不是默认账户。任务调用 start.ps1 -ServiceProcess -Mode service，同一任务名使用 IgnoreNew，并在崩溃后有限次数重试。服务模式默认不会打开浏览器，也不会阻止系统睡眠，除非显式设置 CLI_BRIDGE_SERVICE_MODE=1、WEB_AUTO_OPEN_BROWSER=true 或 TCB_KEEP_AWAKE=true。TCB_SERVICE_LOG_ENABLED=true 可启用轮转服务日志；默认位置是运行数据目录 logs/orbit-safe-claw-service.log，也可用 TCB_SERVICE_LOG_PATH 指定外部路径。
+任务以拥有所用 AI CLI 和消息网关凭据的用户运行；LocalSystem 不是默认账户。任务调用 start.ps1 -ServiceProcess -Mode service，同一任务名使用 IgnoreNew，并在崩溃后有限次数重试。服务模式默认不会打开浏览器，也不会阻止系统睡眠；需要时显式设置 WEB_AUTO_OPEN_BROWSER=true 或 TCB_KEEP_AWAKE=true。TCB_SERVICE_LOG_ENABLED=true 可启用轮转服务日志；默认位置是运行数据目录 logs/orbit-safe-claw-service.log，也可用 TCB_SERVICE_LOG_PATH 指定外部路径。
 
 Linux 安装阶段会根据当前 checkout 路径和执行账户，自动生成并安装 `/etc/systemd/system/orbit-safe-claw.service`；它通过 `start.sh` 和同一个 `scripts/update_runner.py` 运行，不要另起 watchdog。安装脚本只写入 unit，不会自动启动服务；`--check-only` 不会写入。若需要手动维护 unit，再把 `User`、`Group`、`WorkingDirectory` 和 `ExecStart` 改为目标用户及 checkout 路径：
 
@@ -150,7 +149,7 @@ Linux 安装阶段会根据当前 checkout 路径和执行账户，自动生成�
 
 服务入口等待 network-online.target，使用 KillMode=control-group，并把退出 78 标记为需要恢复，避免自动重启循环。/api/health 的 ok 表示进程存活，ready 和 readiness 表示迁移、Web 和前端资源均可用；健康响应继续保留更新任务身份字段，更新探针必须提供临时令牌才会看到令牌值。退出码 0 是人工停止，75 请求普通重启，76 交接已确认的更新，78 保留恢复现场并等待人工处理。崩溃或强制停止时，内存中的 CLI、隧道、终端和 Agent 进程会被宿主进程树一起清理；已持久化的聊天历史仍可在下次启动后使用。
 
-日志和更新任务目录都位于运行数据或安装控制目录之外，并按大小轮转；服务日志过滤授权头、Token、API key、密码和凭据。固定公网转发仍必须保留 /node/<节点 ID>/ 前缀并支持 WebSocket。
+服务日志按大小轮转，并过滤授权头、Token、API key、密码和凭据。更新日志保存在对应的更新任务目录中，随该目录一起清理。
 
 <details>
 <summary><strong>从源码快照安装</strong></summary>
@@ -182,13 +181,13 @@ bash install.sh
 
 - 主 Bot 与托管 Bot 可绑定不同仓库、CLI 和工作目录。
 - Web session 按 Bot、共享用户域和 Agent 隔离；获准访问同一 Bot 的 Web 账号共享对应 Agent 对话。
-- Codex（exec / app-server）、Claude、Antigravity 和 DeepSeek Harness 的 CLI 会话保留流式正文、状态、trace 和完成态；模型列表及参数按 CLI 类型独立保存。
+- Codex（exec / app-server）、Claude、Antigravity、DeepSeek Harness 和 OpenCode 的 CLI 会话保留流式正文、状态、trace 和完成态；模型列表及参数按 CLI 类型独立保存。
 
 ### 无尽模式
 
 在可继续的回答操作中选择「无尽模式」后，Orbit 会在可重试的未完成或错误结果后按配置间隔自动发送 `Continue`。遇到不可重试错误或用户终止后，自动续接会结束。
 
-每次续接的错误和 `Continue` 事件都会写入同一个持久化 turn；重新加载历史时直接返回这条回答并保留继续次数，旧数据中的分组 turn 也会在数据库中整理。运行期间会显示执行状态和当前次数，也可以使用「终止无尽模式」停止任务。默认续接间隔为 120 秒，可通过 `ENDLESS_CONTINUE_DELAY_SECONDS`（单位：秒）调整。
+每次续接的错误和 `Continue` 事件都会写入同一个持久化 turn；重新加载历史时直接返回这条回答并保留继续次数，旧数据中的分组 turn 也会在数据库中整理。运行期间会显示执行状态和当前次数，也可以使用「终止任务」停止。默认续接间隔为 120 秒，可通过 `ENDLESS_CONTINUE_DELAY_SECONDS`（单位：秒）调整。
 
 ### 定时任务
 
@@ -202,15 +201,15 @@ bash install.sh
 
 ### SSH 远程工作区
 
-创建智能体时选择「远程 SSH」，在连接表单选择远程系统（Linux / POSIX 或 Windows），填写 SSH 连接信息，核对首次连接的主机密钥指纹，再浏览并选择远程目录。远程设备更换后，SSH 重新登录会显示新指纹，确认后可替换原连接绑定并继续使用同一个智能体。支持聊天、文件树、UTF-8 文本读写、文件上传和独立的 SSH 终端标签；远程主机需要 SSH/SFTP，AI CLI 在 Orbit 宿主机运行。DeepSeek Harness 每轮通过 `--patch` 加载 `tcb-remote` MCP。
+创建智能体时选择「远程 SSH」，在连接表单选择远程系统（Linux / POSIX 或 Windows），填写 SSH 连接信息，核对首次连接的主机密钥指纹，再浏览并选择远程目录。远程设备更换后，SSH 重新登录会显示新指纹，确认后可替换原连接绑定并继续使用同一个智能体。支持聊天、文件树、UTF-8 文本读写、文件上传和下载，以及独立的 SSH 终端标签；远程主机需要 SSH/SFTP；AI CLI 在 Orbit 宿主机运行，通过 `tcb-remote` MCP 操作远程主机。
 
-Agent 仍在运行 Orbit 的电脑上执行。本地控制目录默认位于 `~/.tcb/orbit-safe-claw/remote-workspaces/`（遵循 `TCB_DATA_DIR`），自动生成 `AGENTS.md` 和 `CLAUDE.md`。项目文件留在远程主机；聊天工具、文件操作和终端复用 SSH 连接。Agent 可批量运行命令、读取指定行范围及精确替换文本，减少反复登录和大段内容传输。
+本地控制目录默认位于 `~/.tcb/orbit-safe-claw/remote-workspaces/`（遵循 `TCB_DATA_DIR`），自动生成 `AGENTS.md` 和 `CLAUDE.md`。项目文件留在远程主机；聊天工具、文件操作和终端复用 SSH 连接。Agent 可批量运行命令、读取指定行范围及精确替换文本，减少反复登录和大段内容传输。
 
 文件面板可向远程工作区上传文件，也可重命名、复制、拖动移动和删除远程文件或文件夹。这些操作在远程主机上执行，不会覆盖已有的同名项；删除文件夹会删除其中全部内容且无法撤销，中断或超时后可能已删除一部分，请刷新后再确认。Windows 远程目录含只读内容（如 Git 对象）时，与本地一样先确认再取消只读并删除。远程工作区暂不支持压缩文件夹。聊天附件保存在本地控制目录的 `attachments/` 中，供本地 Agent 处理。
 
 密码登录可勾选「记住密码」，连接成功后密码加密保存在应用数据目录的 `remote-ssh/` 下，并绑定该连接及已验证的主机身份，服务重启后可自动恢复连接。「SSH 重新登录」会显示密码保存状态，留空可使用已保存的密码，输入新密码可更新；取消勾选并成功连接后会清除已保存的密码。默认不保存密码；未保存的密码和私钥口令只保留在连接内存，关闭连接时清除。密码不会返回浏览器，私钥文件路径指向运行 Orbit 的电脑。文本文件上限为 2 MiB。当前远程界面不提供语言服务、插件和调试。远程目标与会话绑定，使用另一个目录时新建智能体。文件 API 限制在选定目录内，终端和命令使用 SSH 账号自身权限；CLI 的本地工具仍受其原有权限设置约束。
 
-远程 Git 面板支持 Linux 和 Windows 上的仓库。已存在仓库时，所选远程目录必须是仓库顶层目录；空工作区可直接绑定远端并拉取仓库。Git 页面与本地使用相同的工作台入口和 API 语义，可查看状态、文件树 Git 状态、当前分支、提交图、近期提交、文件差异（包括未跟踪文件），逐文件暂存、取消暂存并手动提交；也支持初始化、丢弃改动、分支创建 / 切换 / 重置、Stash 列表 / 应用 / 删除 / 弹出、Fetch、Pull、Merge、Push、远端添加 / 修改 / 移除、分支发布、Git 身份配置、提交说明生成和智能提交。Stash 创建当前通过能力矩阵标记为不可用。提交和智能提交使用远程仓库的状态与 Diff，实际 Git 操作在远程 SSH 主机执行；提交身份来自远程 Git 配置，请在远程端配置 `user.name` 和 `user.email`。
+远程 Git 面板支持 Linux 和 Windows 上的仓库。已存在仓库时，所选远程目录必须是仓库顶层目录；空工作区可直接绑定远端并拉取仓库。Git 页面与本地使用相同的工作台入口和 API 语义，可查看状态、文件树 Git 状态、当前分支、提交图、文件差异（包括未跟踪文件），逐文件暂存、取消暂存并手动提交；也支持初始化、丢弃改动、分支创建 / 切换 / 重置、Stash 列表 / 应用 / 删除 / 弹出、Fetch、Pull、Merge、Push、远端添加 / 修改 / 移除、分支发布、Git 身份配置、提交说明生成和智能提交。Stash 创建当前通过能力矩阵标记为不可用。提交和智能提交使用远程仓库的状态与 Diff，实际 Git 操作在远程 SSH 主机执行；提交身份来自远程 Git 配置，请在远程端配置 `user.name` 和 `user.email`。
 
 远程仓库、upstream 或 Git 凭据不可用时，操作返回诊断信息；Fetch、Pull、Merge、Push 和分支发布禁止交互式凭据提示。Pull 只做快进；本地与远端各有新提交时使用 Merge 合并 upstream，出现冲突会自动撤销本次合并并列出冲突文件，仓库保持合并前的状态。远程项目使用自身的 Git 仓库历史。
 
@@ -271,18 +270,18 @@ HTML 文件上限为 1 MiB，其他单个资源上限为 16 MiB；只提供允�
 - 在本地 Bot 的 Agent 选择器中，可以新建独立 Agent 或切回已有 Agent。每个 Agent 有自己的聊天记录（历史会话）和原生 CLI 线程。手机上点聊天栏顶部的模型摘要，打开「聊天选项」即可选择 Agent、模型和思考深度。模型和思考深度列表没有「默认」项，选「自定义…」后可输入任意名称，留空表示使用 CLI 自己的默认值。有权访问该 Bot 的账号共享这些 Agent。创建时可选择本机已安装的 AI 工具，例如在同一工作区中用 Codex 实现功能，用 Claude 审查改动。Agent 选择器会显示各 Agent 使用的工具，以及「处理中」或「空闲」状态。智能体列表列出正在处理任务的主 Agent、独立 Agent 和子 Agent，多个任务并行时可分别查看。刷新页面、重启服务或更改 Bot 默认工具后，已选择工具的 Agent 仍使用原工具和原生线程。标有「Bot 默认」的主 Agent 和仅用名称创建的旧 Agent 跟随 Bot 当前的工具。每轮使用 Bot 为该工具配置的模型和思考深度；是否绕过审批和沙箱则跟随主 Agent，即 Bot 当前工具的设置，且发送消息的账号仍需具备 `run_unsafe_cli` 能力。切换 Agent 时任务继续运行，停止按钮只影响选中的 Agent。选中独立 Agent 后，可在选择器中选「删除当前 Agent…」，连同其聊天记录和收藏一并删除；处理中的 Agent 需先停止，主 Agent 不能删除。同时运行的本地文字任务数受 Bot 的并行上限约束。主 Agent 和独立 Agent 都能使用集群协作：集群开关对该 Bot 的所有 Agent 生效，各 Agent 组建自己的编组，子任务共用 Bot 的集群槽位。同一槽位一次只运行一个子任务，另一个 Agent 委派到该槽位的任务会排队等待。在独立 Agent 的集群编组面板中点「查看」，会只读打开该 Agent 自己委派给这个子 Agent 的会话，不受同一槽位上其他 Agent 任务的影响；它委派的子任务仍在运行时不能删除。语音和消息网关仅支持主 Agent。
 - 聊天页支持**会话内搜索**（工具栏搜索按钮或聊天区内 `Ctrl/Cmd+F`）和**当前 Bot 跨会话全局搜索**（`Ctrl/Cmd+K` 或「历史会话 → 全局搜索」），统一检索会话标题、用户提问、AI 回复正文及已完成译文；会话内搜索会自动展开早期折叠轮次并高亮定位匹配项，跨会话搜索点击结果可自动切换目标 Agent 与历史会话并滚动到命中消息。
 - 聊天工具栏的「下载对话」按钮（手机上在「聊天选项」中）会把当前会话的全部问答保存为 Markdown 文件，包括聊天页尚未加载的早期轮次。文件只含用户提问和 Agent 的最终回答，不含工具调用等执行过程；提问使用用户原文，回答有已完成的译文时使用译文。
-- 普通聊天可按显式 `agent_id` 进入隔离的 Agent 会话；集群模板用于准备 Bot 级并行槽位和模型档位。
+- 集群开关、并发规模、子 Agent 写入策略、默认超时和模型档位在设置页的「集群模式」或智能体管理中配置。
 - 集群工具覆盖动态编组、状态查询、子 Agent 新会话、异步任务创建、按 `task_id` 精确取消、轮询和消息等待；主 Agent 取消一个子任务时不会停止同一 run 中的其他子任务。
 - 所有 CLI 共用 1–20 个并发槽位和低、中、高、专业四个子 Agent 档位。每档可分别设置 CLI 类型、模型和思考深度，留空时继承所选后端的配置。CLI 类型留空的档位使用委派方的工具：主 Agent 委派时用 Bot 当前的工具，独立 Agent 委派时用它自己的工具和可执行文件，是否绕过审批和沙箱也与它一致。独立 Agent 的工具与 Bot 不同时，该档为 Bot 工具设置的路径、Provider 和模型不生效，思考深度照常沿用（DeepSeek 不支持的名称除外）。只有用户明确要求使用专业档时，主 Agent 才会用它委派任务。
 - 子 Agent 只收到任务正文，不能再创建子 Agent：宿主不给它挂载集群工具，并关闭各 CLI 自带的子代理工具。Antigravity 没有按单次运行关闭自带子代理的开关。
 - 在聊天里可以让主 Agent “列出各档使用的 CLI、模型和思考深度”，或“把低档改为 Claude，思考深度设为 low”。主 Agent 通过 `get_agent_tiers` 查询当前配置和可选值，通过 `update_agent_tier` 保存用户要求的 Bot 级档位修改。在工具与 Bot 不同的独立 Agent 中修改 CLI 类型留空的档位时，模型或思考深度须连同 CLI 类型一起指定，否则这项设置也会作用于其他 Agent 的工具。宿主检查实际可执行程序、模型、可用思考深度和配置版本。新入队的任务使用新配置，已排队和运行中的任务沿用原配置。
-- 启用 Bot 级集群后，主 Agent 通过统一的 `tcb-cluster` 工具面委派子任务。Codex（exec / app-server）和 Claude 自动注入 stdio MCP；Antigravity 自动配置工作区 MCP；DeepSeek Harness 在集群轮次通过 `--patch` 加载 MCP。
-- 上述入口均支持本地集群。远程 Antigravity 暂不支持集群；远程 DeepSeek Harness 在同一轮同时加载 `tcb-cluster` 和 `tcb-remote`。Antigravity 工作区已有用户管理的同名 `tcb-cluster` 配置时会提示冲突，需要先处理该配置。
+- 启用 Bot 级集群后，主 Agent 通过统一的 `tcb-cluster` 工具面委派子任务。Codex（exec / app-server）和 Claude 自动注入 stdio MCP；Antigravity 自动配置工作区 MCP；DeepSeek Harness 和 OpenCode 分别在集群轮次通过 `--patch` 和 `OPENCODE_CONFIG_CONTENT` 环境变量加载 MCP，不修改用户配置。
+- 上述入口均支持本地集群。在 SSH 远程工作区中，Antigravity 暂不支持集群，其他 CLI 在同一轮同时加载 `tcb-cluster` 和 `tcb-remote`。Antigravity 工作区已有用户管理的同名 `tcb-cluster` 配置时会提示冲突，需要先处理该配置。
 - 同一主会话的普通轮次沿用当前编组和 `run_id`；实际调整编组时切换到返回的新 ID。集群任务和进度保存在内存中，宿主重启后不会恢复正在执行的子任务。
 
 ### Telegram 单 Bot 接入
 
-Telegram 接入由一个 Bot 路由到已启用的 Web Bot 别名。打开 Admin Center 的环境配置，或编辑项目 `.env`：
+Telegram 接入由一个 Bot 路由到已启用的 Web Bot 别名。在 Admin Center 的「消息网关」页配置，或编辑项目 `.env`：
 
 ```env
 TELEGRAM_ENABLED=true
@@ -291,7 +290,7 @@ TELEGRAM_ALLOWED_USER_IDS=123456789,987654321
 TELEGRAM_BROADCAST_COMPLETIONS=false
 ```
 
-`TELEGRAM_BOT_TOKEN` 在设置页中按敏感字段处理；`TELEGRAM_ALLOWED_USER_IDS` 使用 Telegram 数字用户 ID，独立于 Web 的 `ALLOWED_USER_IDS`。保存环境配置后重启应用，空白白名单会关闭接入。网关只处理白名单用户的私聊文本，不会把 Token 写入日志或 Telegram 状态库。
+`TELEGRAM_BOT_TOKEN` 在该页按敏感字段处理；`TELEGRAM_ALLOWED_USER_IDS` 使用 Telegram 数字用户 ID，独立于 Web 的 `ALLOWED_USER_IDS`。保存后重启应用，空白白名单会关闭接入。网关只处理白名单用户的私聊文本，不会把 Token 写入日志或 Telegram 状态库。
 
 默认使用会话绑定模式：Telegram 用户选择 Bot 和 Agent、发送消息或打开面板后，会将当前会话绑定到该 Telegram 私聊。Web 在相同 `alias + agent_id + conversation_id` 会话中发送消息时，Telegram 会收到一次最终答复；中间状态、trace 和集群子任务过程不会推送。Web 切换会话不会自动迁移 Telegram 绑定，Telegram 通过“新会话”或再次打开面板后才会绑定新会话。
 
@@ -313,7 +312,7 @@ TELEGRAM_BROADCAST_COMPLETIONS=false
 | `/expand` | 回复摘要时展开对应全文；单独发送时展开最近一条摘要 |
 | `/host` | 查看后端和公网入口（frp/隧道）状态，可重连 frp/隧道或确认后重启后端 |
 
-底部键盘提供智能体、发消息、新会话、状态、停止任务、配置、宿主和帮助入口。配置页会根据当前会话执行模式列出可用模型和思考强度；没有当前会话时使用 Bot 默认执行模式。模型列表来自 CLI 参数配置，非法值会被拒绝。模型、思考强度和集群开关保存到 Bot 配置，正在运行的任务继续使用启动时的配置，下一轮生效。
+底部键盘提供智能体、发消息、新会话、状态、停止任务、配置、宿主和帮助入口。配置页会根据当前会话执行模式列出可用模型和思考强度；没有当前会话时使用 Bot 默认执行模式。列表只提供候选值，用 `/config` 也可以填写列表外的名称，是否可用由对应 CLI 判断。模型、思考强度和集群开关保存到 Bot 配置，正在运行的任务继续使用启动时的配置，下一轮生效。
 
 `/host`（或底部“宿主”）用于公网入口故障时的应急处理。Telegram 通过出站 HTTPS 长轮询 `api.telegram.org`，不经过 frp 或隧道。面板显示版本、PID、运行中的任务、公网入口状态、Hub 心跳和最近错误；“重连 frp/重启隧道”与 Admin Center 的重启隧道相同。“重启后端”需要二次确认，会中断运行中的任务，升级交接期间会被拒绝，恢复在线后向发起者发送通知。网关运行在宿主进程内，宿主卡死或退出时 Telegram 也会离线，无法用它恢复。
 
@@ -323,7 +322,7 @@ Telegram 与 Web 共用 `(Bot, shared user, agent)` 会话和聊天历史。Tele
 
 ### 个人微信 iLink 接入
 
-Orbit Safe Claw 支持通过 Tencent iLink Bot 接入个人微信账号。企业微信使用独立适配器。管理员可以在 Admin Center 的“微信接入”面板开始扫码，成功后服务会把 Bot 账号 ID、敏感 Token 和 API 地址保存到项目 `.env`；如果私聊白名单为空，扫码用户的 iLink ID 会自动加入白名单。配置变更后需要重启应用：
+Orbit Safe Claw 支持通过 Tencent iLink Bot 接入个人微信账号。企业微信使用独立适配器。管理员可以在 Admin Center 的「消息网关」页开始扫码，成功后服务会把 Bot 账号 ID、敏感 Token 和 API 地址保存到项目 `.env`；如果私聊白名单为空，扫码用户的 iLink ID 会自动加入白名单。配置变更后需要重启应用：
 
 ```env
 WEIXIN_ENABLED=true
@@ -333,19 +332,15 @@ WEIXIN_BASE_URL=https://ilinkai.weixin.qq.com
 WEIXIN_ALLOWED_USER_IDS=<微信私聊用户 ID，逗号分隔>
 ```
 
-网关使用 HTTP 长轮询，不需要公网 Webhook。它只接收白名单用户的个人私聊文本，支持 `/start`、`/help`、`to <alias> <正文>`、`to <alias> /new`、`/config <alias>`、`/status` 和 `/stop`。发送 `/host` 可查看宿主状态，发送 `/host restart` 后再发送 `/host restart confirm` 可在 5 分钟内确认重启后端。微信与 Web、Telegram 共用 `(bot_id, shared_user_id, agent_id)` 会话和历史，最终答复会按会话绑定投递；trace、状态预览和集群子任务不会直接推送。
+网关使用 HTTP 长轮询，不需要公网 Webhook，只接收白名单用户的个人私聊文本。微信与 Web、Telegram 共用 `(bot_id, shared_user_id, agent_id)` 会话和历史，最终答复按会话绑定投递。命令、支持范围和常见问题见[《个人微信 iLink 使用说明》](docs/user-guide/weixin-ilink-guide.md)。
 
-普通微信群、图片、视频、语音、文件、卡片和消息编辑暂不支持。`WEIXIN_TOKEN` 不会显示在 API 响应、前端页面、服务日志或微信 SQLite 状态库中；状态库只保存同步游标、context token、会话绑定和可恢复的投递记录。Telegram 的配置、行为和独立白名单保持不变。
-
-日常使用方法见[《个人微信 iLink 使用说明》](docs/user-guide/weixin-ilink-guide.md)。
+`WEIXIN_TOKEN` 不会显示在 API 响应、前端页面、服务日志或微信 SQLite 状态库中；状态库只保存同步游标、context token、会话绑定和可恢复的投递记录。微信与 Telegram 的白名单相互独立。
 
 ### 管理与扩展
 
 - Admin Center 管理用户权限、唯一管理员账号、邀请码、公告、更新和运行状态，也可以请求重启后端；确认框中的“重启并重建前端”会先在宿主上运行 `npm run build`（需要已安装前端依赖和 Node.js 22.13+），产物写入暂存目录，构建成功后才替换 `front/dist` 并重启，构建失败时保留现有前端且不重启。邀请码携带注册者的账号能力和可操作 Bot，修改只影响此后的注册；邀请码不能授予「邀请码/用户」管理能力，持有该能力的非管理员只能授予自己拥有的能力和 Bot，且不能修改管理员账号或账号角色。本地 `127.0.0.1` 登录可在没有指定管理员账号时把一个已有账号设为管理员；已有管理员时不能再指定第二个。
 - 管理员通过「管理中心 → 公告」向本站用户发布通知。新部署的公告列表为空。公告正文和已读状态保存在当前 TCB 应用数据目录的 `announcements/` 下。项目版本说明可在更新中心查看。
 - 主题库随版本发布，包含「钢铁核心」「阿波罗计划」「薄荷柑橘」「轻音少女」「赛博朋克」「Deepseek」「雾岚纸境」和「墨砚铜章」八套预置主题，每套主题同时定义配色、材质（圆角、玻璃、光效与阴影）和插画；所有账户（包括管理员）都只能选择和应用主题，不能编辑、导入、删除或上传主题资源。登录后的主题选择按账户分别保存，登录页的预览选择保存在当前浏览器。
-- 主题的 `appearance` 支持可选的 `illustrations` 配置，用于工作区、聊天区、顶部栏和管理界面的装饰插画。例如：`{"setId":"forest-grove","opacity":0.12,"surfaces":{"workbench":true,"chat":true,"topbar":true,"management":false}}`。`setId` 使用发布包内置的 `none`、`forest-grove`、`tidal-grove`、`desert-dusk`、`alpine-fog`、`moonlit-garden`、`armor-core-hud`、`apollo-plan`、`mint-citrus`、`cyberpunk-2077`、`deepseek-big-fish` 或 `k-on-light-music` 资源；透明度范围为 `0` 到 `0.25`。
-- 预置主题的插画资源由发布包中的插画目录和前端资源提供，插画属于主题外观的一部分；主题包导出会保留这些资源。
 - Codex CLI 用量统计可按本地自然日、Provider 和模型聚合展示；Claude 订阅额度单独采集。
 - Cost 页面按时间范围统计 Codex 与 Claude 的每轮费用，可按用户、智能体和模型拆分查看。
 - Cloudflare quick tunnel 和固定公网转发可用于受控的移动端访问。
@@ -367,7 +362,7 @@ WEIXIN_ALLOWED_USER_IDS=<微信私聊用户 ID，逗号分隔>
 
 | 模式 | 主要目标 | 传输与展示 |
 |---|---|---|
-| `cli` | Codex exec / app-server、Claude、Antigravity、DeepSeek Harness | Legacy SSE：正文、状态、trace、完成态 |
+| `cli` | Codex exec / app-server、Claude、Antigravity、DeepSeek Harness、OpenCode | SSE：正文、状态、trace、完成态 |
 | Cluster | 上述 CLI；按 Bot 配置、按主会话编组 | 动态编组、异步委派、轮询、消息回告和模型档位 |
 
 ## 安全边界
@@ -378,7 +373,7 @@ WEIXIN_ALLOWED_USER_IDS=<微信私聊用户 ID，逗号分隔>
 - 使用账号登录并限制管理员账号权限。
 - 公网访问应经过可信反向代理、防火墙和 TLS；反向代理必须支持 WebSocket。
 - `.env`、真实 `managed_bots.json` 和 `~/.tcb/` 运行数据不得提交到仓库。
-- 建议将 `TCB_DATA_DIR` 放在工作区之外，避免 workspace rollback 影响运行状态。
+- 建议将 `TCB_DATA_DIR` 放在工作区之外，使应用数据与项目文件分开。
 - 终端标签关闭时会终止对应 shell；Web 服务重启后，旧后台终端会话不会继续保留。
 
 ## 基本配置
@@ -406,16 +401,19 @@ CLI 选择和默认命令如下；`CLI_PATH` / `cli_path` 也可填写对应可�
 | `claude` | `claude` | Claude CLI |
 | `antigravity` | `agy` | Antigravity print / stream-json |
 | `deepseek` | `dsh` | DeepSeek Harness headless / JSONL |
+| `opencode` | `opencode` | OpenCode V2 `opencode run` / JSONL |
 
-DeepSeek Harness 同时支持 npm 版和官方 Desktop 版。npm 版通过 `npm install -g @deepseek-ai/dsh` 安装并使用本机 Node.js；Desktop 版安装官方 Windows 应用后，可在 `Manage dsh Command → Install` 注册命令，也可以在 Orbit 中填写完整路径，例如 `D:\Programs\dsh\resources\runtime\cli\bin\dsh.cmd`。Desktop CLI 使用应用内置运行时，关闭 Desktop 窗口后仍可执行 headless 任务。
+DeepSeek Harness 同时支持 npm 版和官方 Desktop 版。npm 版通过 `npm install -g @deepseek-ai/dsh` 安装并使用本机 Node.js；Desktop 版安装官方 Windows 应用后，可在 `Manage dsh Command → Install` 注册命令（见官方 [Terminal command](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#terminal-command) 说明），也可以在 Orbit 中填写完整路径，例如 `D:\Programs\dsh\resources\runtime\cli\bin\dsh.cmd`。Desktop CLI 使用应用内置运行时，关闭 Desktop 窗口后仍可执行 headless 任务。
 
 Orbit 的路径优先级为显式完整路径、PATH、Windows npm 目录和 Desktop 安装注册信息。双安装环境下，已填写的 Desktop 完整路径会保持为 Desktop wrapper；provider、模型、思考深度、权限、JSONL 和 session 续接沿用同一套调用契约。聊天选项会读取 dsh profile 的 provider catalog；provider 可用时按 provider 列出模型和思考深度，列表末尾的「自定义…」可输入任意名称（不在 catalog 中的名称由 Harness 自行判断），留空则使用 Harness 配置；只配置 provider 时同样可直接输入模型。选择结果按 Bot 保存，并通过本次调用的临时 patch 应用，保留 Harness 全局配置。切换 provider 会清理当前 Web 用户和 agent 的 DeepSeek session 绑定；同一 provider 内切换模型继续复用 session。
 
 Desktop 模式会临时桥接 Desktop profile 的 `agent-default-model`、`credentials`、`llm-pi-ai` 和 `llm-deepseek` 配置 entry 到 headless 调用。catalog、API、标准输出、错误输出和历史只保留 provider、模型、思考深度及默认值等元数据，不返回凭据内容。catalog 读取失败时保留当前选择和静态模型候选，并在聊天选项中显示诊断。
 
-Orbit 的集群和远程 MCP patch 都把 `@deepseek-ai/dsh-mcp-client` 条目写在 `insert` 列表中；未放进 `insert` 的新条目会被 Harness 当作对已有条目的修改并丢弃（`patch: entry ... not found`）。Desktop 的集群和远程轮次会在启动前用 `--dump-config` 确认这些条目已进入 headless 配置，未进入时明确拒绝并保留普通聊天能力。此前“Desktop `0.2.1-rc.3` 不提供该 client”的判断来自旧的 patch 写法，Desktop 上的 MCP 轮次尚未在 Windows 实机重新验证。
+Desktop 的集群和远程轮次会在启动前用 `--dump-config` 确认 MCP 条目已进入 headless 配置，未进入时明确拒绝并保留普通聊天能力。Desktop 上的 MCP 轮次尚未在 Windows 实机重新验证。
 
-官方 Desktop CLI 说明：[Terminal command](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#terminal-command)。Git 提交说明生成可在本地 CLI 与 LLM API 之间选择；选择 CLI 时可使用 Codex、codex server 或 Claude，暂不支持 Antigravity 和 DeepSeek Harness。模型须返回固定结构的 JSON（`type`、`scope`、`subject`、`body`），由程序拼成 Conventional Commits 提交说明；格式不符时报错终止，智能提交不会暂存或提交任何改动。聊天翻译也可在 LLM API 与本地 CLI 之间切换；翻译使用的 CLI 类型、路径和参数在管理中心的翻译页单独配置，不跟随各 Bot 的 CLI，五种 CLI 类型均可选择。翻译提示词由程序内置（`bot/web/translation_prompt.py`），翻译页只为提问和回答分别选择目标语言；模型须返回固定的 JSON 对象，格式不符时保留原文。提问翻译失败（含超时，不含模型判定无需翻译）时默认直接发送原文，也可设为等待：网页发起的提问会暂停，由用户在消息上选择重新翻译、按原文发送或终止任务；Telegram、微信和定时任务始终直接发送原文。
+OpenCode 需要 V2（2.0 及以上）。默认命令 `opencode` 会跳过 `PATH` 中的 V1，并查找 OpenCode 的常见安装目录和 Desktop 应用自带的 `opencode-cli`；也可以填写完整路径。聊天选项按 Provider、模型和思考深度依次选择，切换时沿用当前 OpenCode 会话。未开启「跳过权限确认」（`yolo`）时，本地编辑和 shell 工具被禁用，`.env` 文件不可读取，Orbit 提供的 MCP 工具仍可调用。聊天会话也会出现在 OpenCode Desktop 中，集群子任务、聊天翻译和提交说明生成的会话则直接归档。
+
+Git 提交说明生成可在本地 CLI 与 LLM API 之间选择；选择 CLI 时可使用 Codex、codex server、Claude 或 OpenCode，暂不支持 Antigravity 和 DeepSeek Harness。模型须返回固定结构的 JSON（`type`、`scope`、`subject`、`body`），由程序拼成 Conventional Commits 提交说明；格式不符时报错终止，智能提交不会暂存或提交任何改动。聊天翻译也可在 LLM API 与本地 CLI 之间切换；翻译使用的 CLI 类型、路径和参数在管理中心的翻译页单独配置，不跟随各 Bot 的 CLI，六种 CLI 类型均可选择。翻译提示词由程序内置（`bot/web/translation_prompt.py`），翻译页只为提问和回答分别选择目标语言；模型须返回固定的 JSON 对象，格式不符时保留原文。提问翻译失败（含超时，不含模型判定无需翻译）时默认直接发送原文，也可设为等待：网页发起的提问会暂停，由用户在消息上选择重新翻译、按原文发送或终止任务；Telegram、微信和定时任务始终直接发送原文。
 
 `cli_params.codex_server` 与 `cli_params.codex` 独立保存，使用相同的参数定义和默认值；切换入口不会覆盖另一入口的参数。
 全局额外参数也按标识独立配置，例如 `CLI_GLOBAL_EXTRA_ARGS={"codex_server":["-c","model_reasoning_effort=high"]}`。
@@ -522,13 +520,13 @@ python -m scripts.archive_pytest_history report --batch-dir $batch
 
 模型按 CSV 的 `model` 精确匹配。新模型、别名或带日期的模型 ID 可直接新增一行。未匹配、价格表无效或用量不完整时不显示费用。也可通过 `.env` 的 `MODEL_PRICES_FILE` 指定自己的 CSV 路径；修改 CSV 后下一次计价自动读取，已保存消息保留当时的费用快照。
 
-Codex exec 每轮费用按该轮自身的 token 计价：读取本机 Codex 会话日志中本轮开始前后累计 token 计数的增量，并按本轮模型的单价计算，因此被手动停止的轮次只计其已完成的模型响应（停在首个响应之前则没有费用记录），也不会影响下一轮；中途切换模型时各轮按各自模型计价。读取不到会话日志（例如远程工作区）时退回旧算法：按 `turn.completed` 上报的会话累计用量计价，消息详情显示相对同一会话上一笔累计金额的差值，跳过没有费用的轮次，并扣除其间已单独显示的每轮金额；金额回落时显示当前值。app-server 模式本来就按每轮用量计价。Claude 直接采用 Claude Code 自报的费用（USD），不读取价格表：累加同一次 CLI 调用内每个 `result` 事件的增量金额，因此包含后台任务通知后的续跑、子代理和所用的全部模型；旧版 Claude Code 不提供该金额时退回按价格表对终态用量计价，中断且未收到任何 `result` 时保留按价格表得出的部分估算。DeepSeek Harness 在每轮结束时按去重后的步骤用量计价，普通输入与缓存读取分别计费，支持显式选择或继承 Harness 默认模型；中断或失败时保留可计价的已上报用量并标记为部分估算。集群子 agent 的费用保存在各自回复里，不额外汇入主回复。
+Codex exec 每轮费用按该轮自身的 token 计价：读取本机 Codex 会话日志中本轮开始前后累计 token 计数的增量，并按本轮模型的单价计算，因此被手动停止的轮次只计其已完成的模型响应（停在首个响应之前则没有费用记录），也不会影响下一轮；中途切换模型时各轮按各自模型计价。读取不到会话日志（例如远程工作区）时退回旧算法：按 `turn.completed` 上报的会话累计用量计价，消息详情显示相对同一会话上一笔累计金额的差值，跳过没有费用的轮次，并扣除其间已单独显示的每轮金额；金额回落时显示当前值。app-server 模式本来就按每轮用量计价。Claude 直接采用 Claude Code 自报的费用（USD），不读取价格表：累加同一次 CLI 调用内每个 `result` 事件的增量金额，因此包含后台任务通知后的续跑、子代理和所用的全部模型；旧版 Claude Code 不提供该金额时退回按价格表对终态用量计价，中断且未收到任何 `result` 时保留按价格表得出的部分估算。DeepSeek Harness 在每轮结束时按去重后的步骤用量计价，普通输入与缓存读取分别计费，支持显式选择或继承 Harness 默认模型；中断或失败时保留可计价的已上报用量并标记为部分估算。OpenCode 累加本轮各步骤自报的费用（USD）；没有自报金额时按 OpenCode 模型目录中的单价计价，目录中没有单价再使用价格表。Antigravity 不提供费用估算。集群子 agent 的费用保存在各自回复里，不额外汇入主回复。
 
-DeepSeek 单价按 2026-10-22 的[官方人民币高峰价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)填写：`deepseek-flash` 每百万 token 的普通输入 / 缓存读取 / 输出为 2 / 0.04 / 8 元，`deepseek-v4-pro` 为 9 / 0.30 / 27 元，均无单独缓存写入费用。官方空闲时段价格减半；本项目使用 CSV 固定单价估算，不自动切换时段。其余默认模型采用 2026-09-05 核对的官方标准单价，来源保存在 `source_url` 列。订阅套餐实际扣款以及长上下文、加速模式、地区和工具调用等额外计费规则不自动套用，使用渠道价格时请自行调整 CSV。
+DeepSeek 单价按 2026-10-22 的[官方人民币高峰价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)填写：`deepseek-flash` 每百万 token 的普通输入 / 缓存读取 / 输出为 2 / 0.04 / 8 元，`deepseek-v4-pro` 为 9 / 0.30 / 27 元，均无单独缓存写入费用。官方空闲时段价格减半；本项目使用 CSV 固定单价估算，不自动切换时段。其余默认模型采用录入该行时核对的官方标准单价，来源保存在 `source_url` 列。订阅套餐实际扣款以及长上下文、加速模式、地区和工具调用等额外计费规则不自动套用，使用渠道价格时请自行调整 CSV。
 
 ### Git 命令超时
 
-Git 页面对每条 Git 命令设有时限，超时的命令会被终止并提示「Git 命令超过资源预算: timeout」；这是 Orbit 自己的限制，Git 本身没有总时限。三项时限可在管理中心的「高级」页或 `.env` 中调整，保存后无需重启，下一条命令即生效：
+Git 页面对每条 Git 命令设有时限，超时的命令会被终止并提示「Git 命令超过资源预算: timeout」；这是 Orbit 自己的限制，Git 本身没有总时限。三项时限可在管理中心「环境配置 → 高级」或 `.env` 中调整，保存后无需重启，下一条命令即生效：
 
 | 变量 | 默认值 | 适用命令 |
 |---|---|---|
@@ -536,7 +534,7 @@ Git 页面对每条 Git 命令设有时限，超时的命令会被终止并提�
 | `TCB_GIT_INDEX_WRITE_TIMEOUT_SECONDS` | 300 秒 | 会写索引的命令：`add`、`commit`、`merge`、`checkout`、`reset`、`stash` 等；不会低于本地命令时限 |
 | `TCB_GIT_REMOTE_TIMEOUT_SECONDS` | 300 秒 | 访问远端的 `fetch`、`pull`、`push` 等 |
 
-`ls-files`（未跟踪文件列表）与其他本地命令共用 `TCB_GIT_LOCAL_TIMEOUT_SECONDS`，原先单独的 `TCB_GIT_UNTRACKED_TIMEOUT_SECONDS`（5 秒）已移除。未跟踪文件列表超时时仍只会被标记为截断，不会让页面报错。
+未跟踪文件列表（`ls-files`）超时时只会被标记为截断，不会让页面报错。
 
 <details>
 <summary><strong>固定公网地址与 frp 反向代理</strong></summary>
@@ -617,10 +615,7 @@ Claude 额度与 Codex 共用 Usage 页面，可在页内切换查看；Claude �
 <details>
 <summary><strong>Codex / Claude 费用统计</strong></summary>
 
-管理中心的 Cost 页面位于 Usage 右侧，Codex 和 Claude 分页显示，各有独立的统计开关，默认均关闭。开启后，Orbit 在每轮对话结束时记录一条该轮的费用估算（与消息详情中显示的金额同一来源），不回填历史；关闭时不读写数据库，已有记录仍可查询。中断或失败的轮次按已上报用量记为部分估算。
-
-- Claude 采用 Claude Code 自报的金额，含后台任务续跑、子代理和所用的全部模型。
-- Codex 按价格表对每轮自身的 token 计价（见上文“模型费用估算”），直接记录该轮金额；只有读取不到 Codex 会话日志时，才由会话累计金额减去同一会话上一笔累计金额得到该轮金额。
+管理中心的 Cost 页面位于 Usage 右侧，Codex 和 Claude 分页显示，各有独立的统计开关，默认均关闭。开启后，Orbit 在每轮对话结束时记录一条该轮的费用估算（计算方式见[模型费用估算](#模型费用估算)），不回填历史；关闭时不读写数据库，已有记录仍可查询。中断或失败的轮次按已上报用量记为部分估算。
 
 集群子 Agent 的费用直接计入所属智能体，不单独展示；用户归为发起该集群任务的账号，主 Agent 处理子任务结果的自动续跑轮次同样归到该账号。
 
@@ -665,11 +660,11 @@ Admin Center 提供“检查更新 → 准备更新 → 应用更新”。开启
 powershell -ExecutionPolicy Bypass -File C:/upgrade/new/scripts/update_bootstrap.ps1 -RepoRoot C:/OrbitSafeClaw -WorkDir C:/upgrade/session -Package C:/upgrade/new-release.zip -Sha256 <新包SHA256> -Python C:/upgrade/new/runtime/python/python.exe -HealthUrl http://127.0.0.1:8765/api/health
 ```
 
-源码版将 `-Python` 改为可用的 Python 路径。Linux/macOS 在新包目录运行 `python scripts/update_bootstrap.py`，使用对应的 `--repo-root`、`--work-dir`、`--package`、`--sha256` 和 `--health-url` 参数。健康地址应使用实际端口和路径前缀。没有 Git 或旧文件清单的安装，还需提供 `--baseline-package <原版本完整包> --baseline-sha256 <原包SHA256>` 证明程序文件归属；用户修改会作为冲突保留。准备完成后，由用户退出旧服务，再执行工具输出的含 `--resume --apply --host-stopped` 的应用命令。工具同时输出独立恢复命令。Linux/macOS 使用相同参数及对应 `.tar.gz` 包。引导工作目录必须保留到升级或恢复验证完成。
+源码版将 `-Python` 改为可用的 Python 路径。Linux/macOS 在新包目录运行 `python scripts/update_bootstrap.py`，使用对应的 `--repo-root`、`--work-dir`、`--package`、`--sha256` 和 `--health-url` 参数。健康地址应使用实际端口和路径前缀。没有 Git 或旧文件清单的安装，还需提供 `--baseline-package <原版本完整包> --baseline-sha256 <原包SHA256>`（PowerShell 入口为 `-BaselinePackage` 和 `-BaselineSha256`）证明程序文件归属；用户修改会作为冲突保留。准备完成后，由用户退出旧服务，再执行工具输出的含 `--resume --apply --host-stopped` 的应用命令。工具同时输出独立恢复命令。引导工作目录必须保留到升级或恢复验证完成。
 
 如果检测到旧 `.update-apply-*` 事务，先退出旧宿主，在解压的新版本目录运行 `python -m bot.updater recover-legacy --repo-root <旧安装目录> --host-stopped`，然后重新准备。无法确认目标归属或缺少备份时会保留现场并返回 `recovery_required`。
 
-PowerShell 引导入口的基线参数为 `-BaselinePackage` 和 `-BaselineSha256`。同一安装同时只允许一个宿主；数据目录迁移后，启动器会从新宿主接收当前任务状态的位置。升级任务目录（`updates/<安装>/jobs`，含依赖环境、暂存文件和恢复备份）属于安装程序材料，迁移时保留在原数据目录，不要手动删除。新的准备任务开始或升级成功/回滚后，会自动清理超过 24 小时、已结束且不再被升级状态、当前解释器或执行器引用、事务备份已确认释放的旧任务目录；升级交接、应用或恢复期间不会清理。
+同一安装同时只允许一个宿主；数据目录迁移后，启动器会从新宿主接收当前任务状态的位置。升级任务目录（`updates/<安装>/jobs`，含依赖环境、暂存文件和恢复备份）属于安装程序材料，迁移时保留在原数据目录，不要手动删除。新的准备任务开始或升级成功/回滚后，会自动清理超过 24 小时、已结束且不再被升级状态、当前解释器或执行器引用、事务备份已确认释放的旧任务目录；升级交接、应用或恢复期间不会清理。
 
 首次安装生成的 `.env` 默认包含：
 
@@ -705,30 +700,9 @@ GitHub 仓库完整地址（支持 `.git`、`/releases` 和 `/releases/latest` �
 
 ## 开发与验证
 
-```bash
-# 后端
-python -m bot
-python -m pytest tests -q
-
-# 前端
-cd front
-npm run test:gate
-npm run lint
-npm run build
-```
+从源码运行后端使用 `python -m bot`。提交前的检查命令见 [CONTRIBUTING.md](CONTRIBUTING.md)，前端开发、浏览器测试和 npm 命令见 [front/README.md](front/README.md)，编码 Agent 的工作约定见 [AGENTS.md](AGENTS.md)。
 
 项目以 Windows 为优先平台，同时维护 Linux/macOS 安装与启动脚本。涉及布局的改动应补充浏览器级检查；涉及发布包时应运行后端测试、前端门禁、lint 和生产构建。
-
-浏览器测试复用用户已经启动的应用。Windows 默认使用已安装的 Google Chrome，在 `front/` 下执行：
-
-```powershell
-$env:PLAYWRIGHT_BASE_URL = "http://127.0.0.1:8765"
-npm run e2e:smoke
-```
-
-应用内教程的截图和热点数据由 `npm run tutorial:shots`（在 `front/` 下执行）从 mock 数据重新生成，不需要启动任何服务。
-
-编码 Agent 不得自行启动开发、预览或临时 HTTP 服务。纯文档变更核对源码、命令和链接即可；按修改范围选择已有测试，避免为普通文案新增测试。
 
 ## 开源协议、品牌与贡献
 

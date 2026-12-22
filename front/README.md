@@ -22,9 +22,7 @@ npm run dev
 
 默认访问 `http://127.0.0.1:3000`。配置了站点路径前缀时，使用带相应前缀的地址。开发脚本监听 `0.0.0.0:3000`。
 
-登录页使用用户名和密码，注册需要注册码，也可通过 guest 只读进入。
-
-自动化代理应复用用户已启动的应用；不得自行启动开发、预览或临时 HTTP 服务，也不得重启宿主进程。
+自动化代理的限制见根目录 `AGENTS.md`：只能复用用户已启动的应用，不得自行启动服务或重启宿主进程。
 
 ## 可选环境变量
 
@@ -54,6 +52,7 @@ npm run e2e:smoke
 | `npm run lint` | 运行 `tsc --noEmit` 检查 TypeScript 类型 |
 | `npm run build` | 构建到 `dist/`，生成 JS/CSS 的 Brotli、gzip 副本并检查构建体积预算 |
 | `npm run check:build-budget` | 对已有构建检查体积预算及 Mermaid 懒加载 |
+| `npm run tutorial:shots` | 用 mock 数据重新生成应用内教程的截图和热点数据，不启动任何服务 |
 | `npm run verify:portable-dist` | 检查已有构建的资源、预压缩副本、第三方许可清单及本机 `/node/.../assets/` 前缀污染 |
 | `npm run clean` | 删除 `dist/` 构建产物 |
 

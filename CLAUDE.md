@@ -36,14 +36,7 @@ Use Node.js 22.13+ for the locked frontend dependencies and installer checks.
 
 ### Local Browser Tests
 
-Use the installed Google Chrome with the project's Playwright; Windows selects Chrome automatically. From `front/`, reuse a user-started application:
-
-```powershell
-$env:PLAYWRIGHT_BASE_URL = "http://127.0.0.1:8765"
-npm run e2e:smoke
-```
-
-The smoke test covers login-page input, tab switching, desktop/mobile layout and screenshots. Run feature tests with `npm run e2e -- src/test/<feature>.spec.ts`, keeping `PLAYWRIGHT_BASE_URL` set.
+Playwright tests reuse an application the user has started: set `PLAYWRIGHT_BASE_URL` to it before `npm run e2e:smoke` or `npm run e2e -- src/test/<feature>.spec.ts`. Without the variable Playwright starts `npm run dev` itself, which an agent must not do. Commands and browser selection are described in `front/README.md`.
 
 ## Repository Boundaries
 
