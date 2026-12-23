@@ -37,6 +37,7 @@ class CodexServerRuntimeRequest:
     params_config: CliParamsConfig
     thread_id: str = ""
     experimental_api: bool = False
+    agent_label: str = ""
 
 
 def _config_fingerprint(params: ServerParams, env: dict[str, str]) -> tuple:
@@ -180,7 +181,7 @@ class CodexServerRuntime:
         await asyncio.to_thread(check_git_directory, params, request.env)
         client = await CodexServerClient.start(
             params.argv, cwd=params.cwd, env=request.env,
-            experimental_api=bool(request.experimental_api),
+            experimental_api=bool(request.experimental_api), agent_label=request.agent_label,
         )
         runtime = cls(request, params, fingerprint, client)
         try:

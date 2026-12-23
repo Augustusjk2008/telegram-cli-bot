@@ -149,6 +149,8 @@ On Linux, the installer renders and installs /etc/systemd/system/orbit-safe-claw
 
 The unit waits for network-online.target, uses KillMode=control-group, and marks exit 78 as recovery-required so systemd does not restart in a loop. /api/health keeps ok as the process liveness result and ready/readiness as migration, Web, and frontend readiness; update identity fields remain backward-compatible, while token values require the temporary update probe header. Exit 0 is a manual stop, 75 requests a normal restart, 76 hands off a confirmed update, and 78 preserves recovery state for an operator. A crash or forced stop terminates the host's CLI, tunnel, terminal, and agent descendants; persisted chat history remains available after the next launch.
 
+`Delegate=cpu memory pids` and `DelegateSubgroup=host` in the unit (systemd 254 or later) give each agent and Web terminal its own resource limits, so a runaway command stops itself and not the whole service. One agent may use half of the service's processes and two thirds of its memory, all agents together seven eighths. The service's own limits come from `TasksMax` and `MemoryMax` in the unit; without `MemoryMax`, physical memory counts. The installer keeps an existing unit, so add the two lines to an older installation by hand and restart the service. `systemctl status orbit-safe-claw` lists the processes per agent.
+
 The service log rotates by size and redacts authorization headers, tokens, API keys, passwords, and credentials. Update logs are kept in the directory of their update job and removed with it.
 
 <details>

@@ -6329,6 +6329,7 @@ async def open_codex_server_voice_runtime(profile: BotProfile, session: UserSess
         params_config=params,
         thread_id=thread_id,
         experimental_api=True,
+        agent_label=f"{session.bot_alias}.{session.agent_id}",
     ), allow_voice_rebind=allow_voice_rebind)
     with session._lock:
         changed = (
@@ -6961,6 +6962,7 @@ def _create_cli_process_lifecycle(
     process: Any,
     *,
     contain_process_tree: bool = True,
+    agent_label: str = "",
 ) -> _CliProcessLifecycle:
     lifecycle = _CliProcessLifecycle(
         process=process,
@@ -6968,6 +6970,7 @@ def _create_cli_process_lifecycle(
             process,
             terminate_fallback=_terminate_process_sync,
             use_job=contain_process_tree,
+            agent_label=agent_label,
         ),
     )
     try:
@@ -7551,6 +7554,7 @@ async def _stream_cli_chat(
                         params_config=params_for_attempt,
                         thread_id=str(attempt.cli_session_id or ""),
                         experimental_api=False,
+                        agent_label=f"{alias}.{session.agent_id}",
                     ))
                 except Exception:
                     if session.web_session_id:
@@ -7611,6 +7615,7 @@ async def _stream_cli_chat(
                     process_lifecycle = _create_cli_process_lifecycle(
                         process,
                         contain_process_tree=not deepseek_windows_process,
+                        agent_label=f"{alias}.{session.agent_id}",
                     )
                     if separate_stderr:
                         process_lifecycle.stderr_reader = _start_process_stderr_reader(process)
@@ -8341,9 +8346,11 @@ async def _stream_cli_chat(
             )
             if cli_type in {"deepseek", "opencode"} and session.stop_requested and parsed_result.terminal_status != "completed":
                 completion_state = "cancelled"
-            if session.web_session_id and completion_state == "error":
-                error_detail = named_failure
-                response = "\n\n".join(part for part in (error_detail, response) if part)
+            limit_notice = process_lifecycle.process_tree.limit_notice if server_reader is None else ""
+            if completion_state == "error" and (limit_notice or session.web_session_id):
+                error_detail = limit_notice or named_failure
+                reply = "" if response == msg("chat", "no_output") else response
+                response = "\n\n".join(part for part in (error_detail, reply) if part)
             elif session.web_session_id and completion_state == "completed" and not response:
                 response = msg("chat", "no_output")
             display_response = _format_cli_error_display(

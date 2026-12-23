@@ -13,6 +13,7 @@ import sys
 import threading
 from typing import Union
 
+from bot.platform.agent_cgroups import limit_process_tree
 from bot.platform.processes import build_subprocess_group_kwargs, terminate_process_tree_sync
 from bot.platform.subprocess_streams import close_process_streams
 
@@ -304,6 +305,7 @@ def create_shell_process(
             os.close(slave_fd)
             raise TerminalLaunchError(_format_launch_error(argv, exc)) from exc
         os.close(slave_fd)
+        limit_process_tree(process.pid, "terminal")
         pty_process = PosixPtyProcess(process, master_fd)
         pty_process.resize(cols, rows)
         return PtyWrapper(pty_process, is_pty=True, read_timeout_supported=True)
@@ -323,4 +325,5 @@ def create_shell_process(
         )
     except OSError as exc:
         raise TerminalLaunchError(_format_launch_error(argv, exc)) from exc
+    limit_process_tree(process.pid, "terminal")
     return PtyWrapper(process, is_pty=False)

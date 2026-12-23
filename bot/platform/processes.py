@@ -10,6 +10,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from bot.platform.agent_cgroups import AgentCgroup, limit_process_tree
+
 
 _POPEN_TYPE = subprocess.Popen
 
@@ -102,11 +104,15 @@ class ProcessTreeHandle:
         process_job: ProcessTreeJob | None,
         terminate_fallback: Callable[[Any], None] | None = None,
         process_group_id: int | None = None,
+        cgroup: AgentCgroup | None = None,
     ) -> None:
         self._process = process
         self._process_job = process_job
         self._terminate_fallback = terminate_fallback
         self._process_group_id = process_group_id
+        self._cgroup = cgroup
+        # Set by close(): the resource limit the tree ran into, for the user.
+        self.limit_notice = ""
         self._lock = threading.Lock()
         self._terminated = False
         self._closed = False
@@ -131,6 +137,8 @@ class ProcessTreeHandle:
             self._closed = True
             if self._process_job is not None:
                 self._process_job.close()
+            if self._cgroup is not None:
+                self.limit_notice = self._cgroup.close(leader_killed=self._process.poll() == -signal.SIGKILL)
 
     @property
     def is_contained(self) -> bool:
@@ -192,7 +200,10 @@ def attach_process_tree(
     *,
     terminate_fallback: Callable[[Any], None] | None = None,
     use_job: bool = True,
+    agent_label: str = "",
 ) -> ProcessTreeHandle:
+    """Own a spawned process tree; an ``agent_label`` also gives it an agent's limits where the host supports them."""
+
     process_group_id = None
     if os.name != "nt" and isinstance(process, _POPEN_TYPE):
         process_pid = getattr(process, "pid", None)
@@ -205,6 +216,7 @@ def attach_process_tree(
         attach_process_tree_job(process) if use_job else None,
         terminate_fallback=terminate_fallback,
         process_group_id=process_group_id,
+        cgroup=limit_process_tree(process_group_id, agent_label) if agent_label and process_group_id else None,
     )
 
 

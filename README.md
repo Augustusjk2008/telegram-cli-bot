@@ -149,6 +149,8 @@ Linux 安装阶段会根据当前 checkout 路径和执行账户，自动生成�
 
 服务入口等待 network-online.target，使用 KillMode=control-group，并把退出 78 标记为需要恢复，避免自动重启循环。/api/health 的 ok 表示进程存活，ready 和 readiness 表示迁移、Web 和前端资源均可用；健康响应继续保留更新任务身份字段，更新探针必须提供临时令牌才会看到令牌值。退出码 0 是人工停止，75 请求普通重启，76 交接已确认的更新，78 保留恢复现场并等待人工处理。崩溃或强制停止时，内存中的 CLI、隧道、终端和 Agent 进程会被宿主进程树一起清理；已持久化的聊天历史仍可在下次启动后使用。
 
+unit 中的 `Delegate=cpu memory pids` 和 `DelegateSubgroup=host`（systemd 254 及以上）让每个智能体和 Web 终端各有自己的资源上限，失控的命令只会停掉自己，不会拖垮整个服务。单个智能体最多使用服务上限的一半进程和三分之二内存，所有智能体合计不超过八分之七；服务上限由 unit 的 `TasksMax` 和 `MemoryMax` 决定，未设 `MemoryMax` 时按物理内存计算。安装脚本会沿用已有的 unit，旧安装需要手动加入这两行并重启服务。`systemctl status orbit-safe-claw` 会按智能体列出进程。
+
 服务日志按大小轮转，并过滤授权头、Token、API key、密码和凭据。更新日志保存在对应的更新任务目录中，随该目录一起清理。
 
 <details>

@@ -19,6 +19,9 @@ RestartSec=2
 RestartPreventExitStatus=78
 TimeoutStopSec=30s
 KillMode=control-group
+# Lets Orbit limit each agent separately (systemd 254 or later; older versions ignore the second line).
+Delegate=cpu memory pids
+DelegateSubgroup=host
 
 [Install]
 WantedBy=multi-user.target

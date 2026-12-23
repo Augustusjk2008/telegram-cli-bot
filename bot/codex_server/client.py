@@ -76,7 +76,7 @@ class CodexServerClient:
 
     @classmethod
     async def start(cls, argv: list[str], *, cwd: str, env: dict[str, str], timeout: float = 30,
-                    experimental_api: bool = False):
+                    experimental_api: bool = False, agent_label: str = ""):
         process = None
         tree = None
         try:
@@ -84,7 +84,7 @@ class CodexServerClient:
             process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                        **build_chat_cli_process_kwargs(suspended=True))
-            tree = attach_process_tree(process)
+            tree = attach_process_tree(process, agent_label=agent_label)
             resume_suspended_process(process, tree)
         except Exception as exc:
             if tree is not None:

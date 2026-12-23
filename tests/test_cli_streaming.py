@@ -10,12 +10,14 @@ import threading
 import time
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
 from bot.manager import MultiBotManager
 from bot.models import AgentProfile, BotProfile
+from bot.platform.processes import ProcessTreeHandle
 from bot.web import api_service, chat_translation
 from bot.web.translation_config import TranslationConfig
 from bot.web.translation_service import source_digest
@@ -1245,6 +1247,42 @@ async def test_named_failure_keeps_provider_diagnostics_out_of_messages_and_trac
     trace = api_service.get_history_trace(usage_manager, "main", 1, done["assistant_message_id"], target=target)
     public = json.dumps([events, history, trace])
     assert "private-credential" not in public and "settings.patch" not in public and str(exe) not in public
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("named", [False, True])
+async def test_killed_agent_turn_reports_the_resource_limit(usage_manager, tmp_path, monkeypatch, named):
+    from bot.web.chat_targets import create_chat_session, resolve_named_chat_target
+
+    exe = tmp_path / "claude"
+    exe.touch()
+    usage_manager.main_profile.cli_type, usage_manager.main_profile.cli_path = "claude", str(exe)
+    target = None
+    if named:
+        item = create_chat_session(usage_manager, "main", 1, "Test", cli_type="claude")
+        target = resolve_named_chat_target(usage_manager, "main", 1, item["id"])
+    process = _DeepSeekProcess(
+        [{"type": "assistant", "message": {"content": [{"type": "text", "text": "partial"}]}}], returncode=-9,
+    )
+    labels = []
+
+    def attach(attached, **kwargs):
+        labels.append(kwargs["agent_label"])
+        cgroup = SimpleNamespace(close=lambda *, leader_killed: "内存不足" if leader_killed else "")
+        return ProcessTreeHandle(attached, None, terminate_fallback=lambda _process: None, cgroup=cgroup)
+
+    monkeypatch.setattr(api_service, "attach_process_tree", attach)
+    monkeypatch.setattr(api_service, "build_cli_command", lambda **kwargs: ([str(exe)], False))
+    monkeypatch.setattr(api_service, "_start_claude_rate_limit_capture", AsyncMock(return_value=None))
+    monkeypatch.setattr(api_service.subprocess, "Popen", lambda *args, **kwargs: process)
+
+    done = (await _collect_stream_events(
+        api_service.stream_chat(usage_manager, "main", 1, "hello", target=target)
+    ))[-1]
+
+    assert labels == ["main.main"]
+    assert done["message"]["meta"]["completion_state"] == "error"
+    assert done["output"] == "命令退出码 -9\n内存不足\n\npartial"
 
 
 def _deepseek_events(session_id="session-dsh", text="最终回复"):
