@@ -2,7 +2,7 @@ import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import { App } from './app/App.tsx';
 import { installBrowserSaveShortcutGuard } from './app/browserSaveShortcut';
-import { isLoomPath } from './loom/route';
+import { isHousePath } from './house/route';
 import './index.css';
 import './theme/illustrations.css';
 import { applyResolvedAppearance } from './theme/appearanceRuntime';
@@ -28,8 +28,8 @@ readStoredUiTheme();
 applyResolvedAppearance(resolveAppearance(BUILTIN_THEME));
 
 const root = document.getElementById('root')!;
-if (isLoomPath(window.location.pathname)) {
-  void import('./app/loomEntry').then(({ mountLoom }) => mountLoom(root));
+if (isHousePath(window.location.pathname)) {
+  void import('./app/houseEntry').then(({ mountHouse }) => mountHouse(root));
 } else {
   createRoot(root).render(
     <StrictMode>

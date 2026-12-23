@@ -108,6 +108,7 @@ from bot.session_store import close_session_store, session_store_diagnostics
 from bot.updater import list_offline_update_packages
 from bot.update_service import get_update_service, UpdateServiceError, ACTIVE_PHASES
 from bot.update_state import UpdateConflict
+from .activity_service import read_activity
 from .announcement_store import AnnouncementStore
 from .chat_read_store import ChatReadStore
 from .current_bot_store import CurrentBotStore
@@ -2324,6 +2325,17 @@ class WebApiServer:
         auth = await self._with_capability(request, CAP_VIEW_BOTS)
         items = await self._list_bots_for_auth(auth)
         return _json({"ok": True, "data": items})
+
+    async def get_activity(self, request: web.Request) -> web.Response:
+        """What every busy agent of the account's Bots is doing now; pages poll it."""
+        auth = await self._with_capability(request, CAP_VIEW_BOTS)
+
+        def capabilities_for(alias: str) -> set[str] | None:
+            if not self._filter_bots_for_auth(auth, [{"alias": alias}]):
+                return None
+            return auth.capabilities if self._can_operate_bot(auth, alias) else set()
+
+        return _json({"ok": True, "data": await asyncio.to_thread(read_activity, self.manager, capabilities_for)})
 
     async def get_plugins(self, request: web.Request) -> web.Response:
         auth = await self._with_capability(request, CAP_VIEW_PLUGINS)

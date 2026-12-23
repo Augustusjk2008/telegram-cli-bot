@@ -1,4 +1,4 @@
-import { createContext, type ReactNode } from "react";
+import { createContext } from "react";
 import type { ChatMessage } from "../services/types";
 import type { WebBotClient } from "../services/webBotClient";
 
@@ -16,12 +16,5 @@ export type ChatTranscript = {
   loading: boolean;
 };
 
-/** Small marks the page around the chat adds to it. */
-export type ChatMarks = {
-  /** At the head of every message a user sent. */
-  userMessage?: (message: ChatMessage) => ReactNode;
-  /** In the free part of the composer's toolbar, for the text being written. */
-  draft?: (text: string) => ReactNode;
-};
-
-export const ChatMarksContext = createContext<ChatMarks>({});
+/** Hears the text being written in the composer, for a page that shows the agent listening. */
+export const ChatDraftContext = createContext<((text: string) => void) | null>(null);

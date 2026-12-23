@@ -12,6 +12,7 @@ import { buildWsUrl, withApiBase } from "../utils/publicBase";
 import { ChatStreamIncompleteError } from "./chatStreamError";
 import { UploadedChatImages } from "./chatAttachmentImages";
 import type {
+  ActivitySnapshot,
   ThemeLibrary,
   ThemeCreateInput,
   ThemeUpdateInput,
@@ -278,7 +279,6 @@ import type {
   WorkdirChangeConflict,
   HistoryDeltaResult,
   HistoryDeltaOptions,
-  HistoryRequestOptions,
   HistorySnapshotResult,
   SteerMessageResult,
   VoiceTaskBinding,
@@ -803,6 +803,33 @@ type RawChatTraceEvent = {
   content_truncated?: boolean;
   payload_chars?: number;
   summary_chars?: number;
+};
+
+type RawActivitySnapshot = {
+  now?: string;
+  items?: {
+    alias?: string;
+    chats?: {
+      id?: string;
+      title?: string;
+      turn_id?: string;
+      assistant_message_id?: string;
+      started_at?: string;
+      trace?: RawChatTraceEvent[];
+      context_usage?: unknown;
+      waiting_approval?: boolean;
+    }[];
+    agents?: {
+      name?: string;
+      chat_id?: string;
+      task_id?: string;
+      status?: string;
+      model_tier?: string;
+      cli_type?: string;
+      started_at?: string;
+      trace?: RawChatTraceEvent[];
+    }[];
+  }[];
 };
 
 type RawChatMessageMeta = {
@@ -4685,6 +4712,38 @@ function mapChatTraceDetails(raw: RawChatTraceDetails): ChatTraceDetails {
   };
 }
 
+function mapActivitySnapshot(raw: RawActivitySnapshot): ActivitySnapshot {
+  const mapTrace = (trace: RawChatTraceEvent[] = []) => trace
+    .map((item) => mapTraceEvent(item))
+    .filter((item): item is ChatTraceEvent => Boolean(item));
+  return {
+    now: raw.now || "",
+    items: (raw.items || []).map((item) => ({
+      alias: item.alias || "",
+      chats: (item.chats || []).map((chat) => ({
+        id: chat.id || "main",
+        title: chat.title || "",
+        turnId: chat.turn_id || "",
+        answerId: chat.assistant_message_id || "",
+        startedAt: chat.started_at || "",
+        trace: mapTrace(chat.trace),
+        contextUsage: mapContextUsage(chat.context_usage),
+        waitingApproval: Boolean(chat.waiting_approval),
+      })),
+      tasks: (item.agents || []).map((task) => ({
+        taskId: task.task_id || "",
+        name: task.name || "",
+        chatId: task.chat_id || "main",
+        status: task.status || "",
+        modelTier: task.model_tier || "",
+        cliType: task.cli_type || "",
+        startedAt: task.started_at || "",
+        trace: mapTrace(task.trace),
+      })),
+    })),
+  };
+}
+
 function mapDebugVariable(raw: Record<string, unknown>): DebugVariable {
   return {
     name: String(raw.name || ""),
@@ -6178,6 +6237,12 @@ export class RealWebBotClient implements WebBotClient {
     return data.map((item) => mapBotSummary(item, Boolean(item.is_processing)));
   }
 
+  async getActivity(): Promise<ActivitySnapshot | null> {
+    // An older host serves its page here.
+    const raw = await this.requestJson<RawActivitySnapshot | null>("/api/activity", {}, async () => null);
+    return raw ? mapActivitySnapshot(raw) : null;
+  }
+
   async listPlugins(refresh = false): Promise<PluginSummary[]> {
     const data = await this.requestJson<PluginSummary[]>(refresh ? "/api/plugins?refresh=1" : "/api/plugins");
     return Array.isArray(data) ? data : [];
@@ -6446,10 +6511,9 @@ export class RealWebBotClient implements WebBotClient {
     };
   }
 
-  async listMessages(botAlias: string, options: HistoryRequestOptions = {}): Promise<HistorySnapshotResult> {
+  async listMessages(botAlias: string, options: AgentScopedOptions = {}): Promise<HistorySnapshotResult> {
     const params = new URLSearchParams();
     appendAgentParam(params, options.agentId);
-    if (options.limit) params.set("limit", String(options.limit));
     const suffix = params.toString() ? `?${params.toString()}` : "";
     const data = await this.requestJson<{
       items: RawHistoryItem[];

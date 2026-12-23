@@ -7,6 +7,7 @@ def register(app: web.Application, server) -> None:
     bot = "/api/bots/{alias}"
     sessions = bot + "/sessions"
     app.router.add_get("/api/bots", server.get_bots)
+    app.router.add_get("/api/activity", server.get_activity)
     app.router.add_get(sessions, server.get_chat_sessions_view)
     app.router.add_post(sessions, server.post_chat_session_view)
     app.router.add_delete(sessions + "/{session_id}", server.delete_chat_session_view)

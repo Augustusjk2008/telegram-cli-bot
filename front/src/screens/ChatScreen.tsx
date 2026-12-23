@@ -9,7 +9,6 @@ import {
   forwardRef,
   memo,
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useImperativeHandle,
@@ -116,7 +115,7 @@ import {
   type ChatStreamInputEvent,
   type ChatStreamRenderEvent,
 } from "../stream/chatStreamBatch";
-import { ChatMarksContext, type ChatTranscript } from "../chat/chatHost";
+import type { ChatTranscript } from "../chat/chatHost";
 import { HistoryRevisionState } from "../chat/historyDeltaState";
 import { resolveMessageVirtualKey } from "../chat/messageVirtualKey";
 import { readTraceEvent } from "../chat/readTraceEvent";
@@ -1286,7 +1285,6 @@ const ChatMessageRow = memo(function ChatMessageRow({
   mobileLayout,
 }: ChatMessageRowProps) {
   const reduceMotion = useReducedMotion();
-  const marks = useContext(ChatMarksContext);
   const displayText = translatedMessageText(item);
   const [copiedQuestion, setCopiedQuestion] = useState(false);
   const [userMessageExpanded, setUserMessageExpanded] = useState(false);
@@ -1406,7 +1404,6 @@ const ChatMessageRow = memo(function ChatMessageRow({
                       : "min-w-0 overflow-hidden rounded-lg border border-[var(--workbench-hairline)] bg-transparent px-3 py-2 text-[var(--text)] shadow-[var(--shadow-surface)]",
                 ].join(" ")}
           >
-            {isUser ? marks.userMessage?.(item) : null}
             {hasTranscript ? (
               <CliTranscript
                 key={mobileLayout ? messageClientStateKey : `${messageClientStateKey}:${item.state || ""}`}

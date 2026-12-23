@@ -86,6 +86,6 @@ The contracts are in the root `AGENTS.md`: storage isolation, named chats, SSE e
 ## Verification
 
 - CLI/provider: `tests/test_cli_streaming.py`, `tests/test_codex_server_runtime.py`, `tests/test_codex_server_config.py`, `tests/test_opencode_integration.py`; for targeted DeepSeek checks see its reference.
-- Web transport: `tests/test_trace_compaction.py`, `tests/test_chat_sync_events.py`, `tests/test_web_sse_headers.py`; frontend `front/src/test/cli-transcript.test.tsx`, `front/src/test/chat-sync-push.test.tsx`.
+- Web transport: `tests/test_trace_compaction.py`, `tests/test_activity_api.py`, `tests/test_chat_sync_events.py`, `tests/test_web_sse_headers.py`; frontend `front/src/test/cli-transcript.test.tsx`, `front/src/test/chat-sync-push.test.tsx`.
 - Session/history: `tests/test_sessions.py`, `tests/test_session_store.py`, `tests/test_chat_history_service.py`, `tests/test_chat_store_revision.py`, `tests/test_chat_conversation_search.py`.
 - Cluster: `tests/test_cluster_setup.py`, `tests/test_cluster_mcp_schema.py`, `tests/test_cluster_mcp_client.py`, `tests/test_cluster_auto_run.py`, `tests/test_cluster_new_agent_session.py`, `tests/test_cluster_team_config.py`, `tests/test_cluster_model_tiers.py`, `tests/test_cluster_tier_tools.py`, `tests/test_cluster_cancel.py`, `tests/test_cluster_parent_wakeup.py`, `tests/test_named_chat_cluster.py`.

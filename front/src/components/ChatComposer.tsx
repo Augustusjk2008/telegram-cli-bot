@@ -1,7 +1,7 @@
 import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ClipboardEvent, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, LoaderCircle, Paperclip, Plus, Send, Settings, Square, Trash2, X } from "lucide-react";
-import { ChatMarksContext } from "../chat/chatHost";
+import { ChatDraftContext } from "../chat/chatHost";
 import type { DeepSeekProviderOption, FileUploadProgress, PromptPreset } from "../services/types";
 import { formatTransferDetail } from "../utils/transferProgress";
 import { TransferProgressBar } from "./TransferProgressBar";
@@ -183,8 +183,9 @@ export function ChatComposer({
     ? "relative flex min-h-10 min-w-0 flex-row items-center gap-1 p-1 transition-colors focus-within:bg-[var(--workbench-hover-bg)]"
     : "relative flex min-w-0 flex-col p-1 transition-colors focus-within:bg-[var(--workbench-hover-bg)]";
   const inputDisabled = disabled || uploadingAttachments;
-  const marks = useContext(ChatMarksContext);
+  const reportDraft = useContext(ChatDraftContext);
   const [message, setMessage] = useState(initialDraft);
+  useEffect(() => reportDraft?.(message), [message, reportDraft]);
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const [presetEditorOpen, setPresetEditorOpen] = useState(false);
   const [editingPresetScope, setEditingPresetScope] = useState<PresetScope>("bot");
@@ -758,7 +759,6 @@ export function ChatComposer({
                 />
               </div>
             ) : null}
-            {!mobileLayout ? marks.draft?.(message) : null}
             <div className={actionGroupClassName}>
               {showPromptPresetControls ? (
                 <button

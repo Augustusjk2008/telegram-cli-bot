@@ -1073,11 +1073,6 @@ export type AgentScopedOptions = {
   executionMode?: ChatExecutionMode;
 };
 
-export type HistoryRequestOptions = AgentScopedOptions & {
-  /** Only the latest messages; the host sends 50 without it. */
-  limit?: number;
-};
-
 export type ChatTraceRequestOptions = AgentScopedOptions & {
   /** Read every payload in full instead of capped previews (used when copying a whole transcript). */
   fullPayload?: boolean;
@@ -1790,6 +1785,45 @@ export type ChatReadNotificationEvent = {
 export type ChatReadState = {
   initialized: boolean;
   reads: Record<string, string>;
+};
+
+/** A running chat of a Bot, with the latest steps of its turn. */
+export type ChatActivity = {
+  /** `main` for the default chat, otherwise the ID of a named one. */
+  id: string;
+  title: string;
+  /** Empty while the turn is being prepared. */
+  turnId: string;
+  /** The message that takes the answer. */
+  answerId: string;
+  startedAt: string;
+  /** The latest execution events, oldest first; long ones arrive shortened. */
+  trace: ChatTraceEvent[];
+  contextUsage?: ChatMessageContextUsage;
+  waitingApproval: boolean;
+};
+
+/** A child task of a cluster team. An ended one stays listed for a minute, without its events. */
+export type TeamTaskActivity = {
+  taskId: string;
+  /** Role of the child agent. */
+  name: string;
+  /** The chat that leads the team. */
+  chatId: string;
+  status: string;
+  modelTier: string;
+  cliType: string;
+  startedAt: string;
+  trace: ChatTraceEvent[];
+};
+
+export type BotActivity = { alias: string; chats: ChatActivity[]; tasks: TeamTaskActivity[] };
+
+/** What every busy agent is doing; Bots without work are left out. */
+export type ActivitySnapshot = {
+  /** The host's clock when it answered. */
+  now: string;
+  items: BotActivity[];
 };
 
 export type WebNotificationEvent =

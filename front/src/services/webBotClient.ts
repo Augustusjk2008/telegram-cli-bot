@@ -1,4 +1,5 @@
 import type {
+  ActivitySnapshot,
   ThemeLibrary,
   ThemeCreateInput,
   ThemeUpdateInput,
@@ -151,7 +152,6 @@ import type {
   ConversationExport,
   HistoryDeltaOptions,
   HistoryDeltaResult,
-  HistoryRequestOptions,
   HistorySnapshotResult,
   SteerMessageResult,
   PublicHostInfo,
@@ -287,6 +287,8 @@ export interface WebBotClient {
   /** One aggregated cube for both providers; the panel pivots it locally. */
   getCostStats(query?: CostStatsQuery): Promise<CostStats>;
   listBots(options?: { includeArchived?: boolean }): Promise<BotSummary[]>;
+  /** What the busy agents are doing now; `null` on a host that does not report it. */
+  getActivity?(): Promise<ActivitySnapshot | null>;
   listPlugins(refresh?: boolean): Promise<PluginSummary[]>;
   listInstallablePlugins(): Promise<InstallablePluginSummary[]>;
   installPlugin(input: string | {
@@ -352,7 +354,7 @@ export interface WebBotClient {
     options?: AgentScopedOptions & { deleteNativeSession?: boolean },
   ): Promise<ConversationBulkDeleteResult>;
   executePlan(botAlias: string, input: PlanExecuteInput): Promise<PlanExecuteResult>;
-  listMessages(botAlias: string, options?: HistoryRequestOptions): Promise<HistorySnapshotResult>;
+  listMessages(botAlias: string, options?: AgentScopedOptions): Promise<HistorySnapshotResult>;
   listMessageDelta(botAlias: string, afterId: string, limit?: number, options?: HistoryDeltaOptions): Promise<HistoryDeltaResult>;
   retryAnswerTranslation(botAlias: string, messageId: string, options?: AgentScopedOptions): Promise<ChatTranslation>;
   /** Stops waiting for the pending prompt translation of `messageId` so the turn runs with the original text. */

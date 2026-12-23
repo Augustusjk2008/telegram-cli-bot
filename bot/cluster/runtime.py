@@ -342,6 +342,14 @@ class ClusterRuntime:
             for task in list(run.tasks.values())
         )
 
+    def tasks_snapshot(self, user_id: int) -> list[tuple[ClusterRun, ClusterAgentTask]]:
+        """Every known task with its run; worker threads call this while the event loop adds tasks."""
+        return [
+            (run, task)
+            for run in list(self._runs.values()) if run.user_id == user_id
+            for task in list(run.tasks.values())
+        ]
+
     def parent_session_runs(self, bot_alias: str, user_id: int, parent_session_id: str) -> list[ClusterRun]:
         """Runs whose main conversations belong to one named Web chat."""
         alias = str(bot_alias or "").strip()

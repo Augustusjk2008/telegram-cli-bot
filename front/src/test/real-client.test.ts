@@ -723,6 +723,33 @@ describe("RealWebBotClient", () => {
     });
   });
 
+  test("maps what the busy agents are doing, and nothing for a host that answers with its page", async () => {
+    const event = { id: "e", kind: "tool_call", raw_type: "tool_use", tool_name: "Bash", call_id: "c", summary: "", payload: { command: "npm test" } };
+    fetchMock.mockResolvedValueOnce(jsonOk({
+      now: "2026-01-01T12:00:00Z",
+      items: [{
+        alias: "web",
+        chats: [{ id: "ses_1", title: "导出", turn_id: "t", assistant_message_id: "a", started_at: "2026-01-01T11:59:00Z", trace_count: 9, trace: [event], context_usage: null, waiting_approval: true }],
+        agents: [{ id: "agent-1", name: "接口核对", chat_id: "ses_1", task_id: "task", status: "running", model_tier: "low", cli_type: "codex", started_at: "2026-01-01T11:59:30Z", trace_count: 0, trace: [] }],
+      }],
+    }));
+    const client = new RealWebBotClient();
+    const { now, items: [item] } = (await client.getActivity())!;
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/activity");
+    expect(now).toBe("2026-01-01T12:00:00Z");
+    expect(item.chats).toEqual([expect.objectContaining({
+      id: "ses_1", title: "导出", turnId: "t", answerId: "a", startedAt: "2026-01-01T11:59:00Z", waitingApproval: true,
+      trace: [expect.objectContaining({ kind: "tool_call", toolName: "Bash", callId: "c", payload: { command: "npm test" } })],
+    })]);
+    expect(item.tasks).toEqual([{
+      taskId: "task", name: "接口核对", chatId: "ses_1", status: "running", modelTier: "low", cliType: "codex", startedAt: "2026-01-01T11:59:30Z", trace: [],
+    }]);
+
+    const page = "<!doctype html><title>Orbit Safe Claw</title><div id=\"root\"></div>";
+    fetchMock.mockResolvedValueOnce(new Response(page, { headers: { "Content-Type": "text/html" } }));
+    await expect(client.getActivity()).resolves.toBeNull();
+  });
+
   test("maps bot archive state and uses archive lifecycle endpoints", async () => {
     fetchMock
       .mockResolvedValueOnce(jsonOk({ bot: {
