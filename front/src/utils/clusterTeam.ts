@@ -1,4 +1,4 @@
-import type { ClusterAgentTask, ClusterSlotStatus, ClusterTeam } from "../services/types";
+import type { ClusterAgentTask, ClusterModelTier, ClusterSlotStatus, ClusterTeam } from "../services/types";
 
 /** What a team member is doing now, or how its latest task ended. */
 export type ClusterMemberState = "idle" | "queued" | "running" | "completed" | "failed" | "cancelled";
@@ -9,7 +9,9 @@ export type ClusterMember = {
   name: string;
   state: ClusterMemberState;
   completedCount: number;
+  /** The tier of its latest task, and that tier's name. Empty while no task is known. */
   modelTier: string;
+  tierLabel: string;
   /** Empty until a task has reported the CLI it runs on. */
   cliLabel: string;
 };
@@ -22,6 +24,13 @@ export const CLUSTER_MEMBER_STATE_LABELS: Record<ClusterMemberState, string> = {
   cancelled: "已取消",
   completed: "已完成",
   idle: "待命",
+};
+
+export const CLUSTER_TIER_LABELS: Record<ClusterModelTier, string> = {
+  low: "低档",
+  medium: "中档",
+  high: "高档",
+  professional: "专业档",
 };
 
 const CLI_LABELS: Record<string, string> = {
@@ -57,7 +66,9 @@ export function resolveClusterMembers(
     ));
     const newestFirst = [...own].reverse();
     const slotStatus = slots.find((slot) => slot.agentId === assignment.agentId)?.status;
-    const cliType = String(newestFirst.find((task) => String(task.cliType || "").trim())?.cliType || "");
+    // The host forgets tasks when it restarts, but not what the latest one ran on.
+    const modelTier = newestFirst.find((task) => task.modelTier)?.modelTier || assignment.lastModelTier || "";
+    const cliType = newestFirst.find((task) => task.cliType)?.cliType || assignment.lastCliType || "";
     return {
       agentId: assignment.agentId,
       assignmentRevision: assignment.assignmentRevision,
@@ -66,7 +77,8 @@ export function resolveClusterMembers(
         ? stateFromTasks(own)
         : slotStatus === "queued" || slotStatus === "running" ? slotStatus : "idle",
       completedCount: own.filter((task) => task.status === "completed").length,
-      modelTier: String(newestFirst.find((task) => String(task.modelTier || "").trim())?.modelTier || "medium"),
+      modelTier,
+      tierLabel: CLUSTER_TIER_LABELS[modelTier as ClusterModelTier] || modelTier,
       cliLabel: CLI_LABELS[cliType] || cliType,
     };
   });
@@ -76,12 +88,11 @@ export function clusterCompletedText(count: number) {
   return count === 1 ? "已完成" : `已完成x${count}`;
 }
 
-/** One line with everything the list shows about a member, except its name. */
+/** What the list shows about a member besides its name and tier, in one line. */
 export function describeClusterMember(member: ClusterMember) {
   return [
     member.state === "completed" ? "" : CLUSTER_MEMBER_STATE_LABELS[member.state],
     member.completedCount > 0 ? clusterCompletedText(member.completedCount) : "",
-    `模型档位：${member.modelTier}`,
-    member.cliLabel ? `执行 CLI：${member.cliLabel}` : "",
+    member.cliLabel,
   ].filter(Boolean).join(" · ");
 }

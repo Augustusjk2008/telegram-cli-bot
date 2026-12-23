@@ -950,6 +950,9 @@ export type ClusterTeamAssignment = {
   name: string;
   responsibility: string;
   assignmentRevision: number;
+  /** What its latest task ran on; missing before the first one and on hosts that do not store it. */
+  lastModelTier?: ClusterModelTier | string;
+  lastCliType?: CliType | string;
 };
 
 export type ClusterTeam = {

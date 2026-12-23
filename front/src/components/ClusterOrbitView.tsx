@@ -1,45 +1,40 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
-import { Bot, Check, Minus, X } from "lucide-react";
-import {
-  CLUSTER_MEMBER_STATE_LABELS,
-  describeClusterMember,
-  type ClusterMember,
-  type ClusterMemberState,
-} from "../utils/clusterTeam";
+import { describeClusterMember, type ClusterMember } from "../utils/clusterTeam";
 import "./ClusterOrbitView.css";
 
-const TAU = Math.PI * 2;
-/** One lap of a running agent around the main agent. */
-const LAP_MS = 22_000;
+/** The tracks end this far outside the pane, which crops them. */
+const BLEED = 8;
+/** Height of the space inside the innermost track, where the main agent is. */
+const CORE_SPACE = 42;
+const MAX_FREE_TRACKS = 7;
+/** Length of the line that a running agent draws behind itself. */
+const TAIL = 64;
+/** Pixels a millisecond. */
+const CRUISING_SPEED = 0.052;
 /** So slow a motion looks smooth at some 30 frames a second, which halves what it costs the page. */
-const ORBIT_FRAME_MS = 28;
-/** Size of the orbit relative to the docking ring around it. */
-const ORBIT_DISTANCE = 0.58;
-const ORB_RADIUS = 12;
-const NAME_HEIGHT = 18;
+const FRAME_MS = 28;
 
-const STATE_ORDER = Object.keys(CLUSTER_MEMBER_STATE_LABELS) as ClusterMemberState[];
-const STATE_ICONS: Partial<Record<ClusterMemberState, typeof Check>> = { completed: Check, failed: X, cancelled: Minus };
-
-/** Clockwise angle from the right, and distance from the planet where 1 is the docking ring. */
-type Pose = { angle: number; distance: number };
-
-type Flight = {
-  /** Names the place the agent flies to, so one whose place is unchanged is left alone. */
-  destination: string;
-  from: Pose;
-  to: Pose;
-  startedAt: number;
-  durationMs: number;
-  /** Rotation of the orbit at the start; whoever is in orbit has moved on with it since. */
-  rotation: number;
+type Track = {
+  /** Heights of the two straights. */
+  top: number;
+  bottom: number;
+  radius: number;
+  length: number;
+  path: string;
 };
 
-type Motion = { flights: Map<string, Flight>; rotation: number; speed: number };
+type Runner = {
+  /** Distance along the track, from its upper end. */
+  position: number;
+  speed: number;
+  /** The way back to its place once the task has ended. */
+  flight?: { from: number; to: number; startedAt: number; durationMs: number };
+};
 
 type Props = {
   members: ClusterMember[];
+  capacity: number;
   activeAgentId: string;
   mainWorking?: boolean;
   navigationDisabled?: boolean;
@@ -49,76 +44,59 @@ type Props = {
   onSelectAgent: (agentId: string) => void;
 };
 
-function berthAngle(index: number, count: number) {
-  // Starts half a step from the front, which leaves the space below the planet free.
-  const angle = Math.PI / 2 + ((index + 0.5) * TAU) / count;
-  // Seen at a slant, a full ring would bunch up at its two ends.
-  return angle + 0.15 * Math.sin(2 * angle);
-}
-
-function rotationSince(flight: Flight, rotation: number) {
-  return flight.to.distance < 1 ? rotation - flight.rotation : 0;
-}
-
-function poseAt(flight: Flight, now: number, rotation: number): Pose {
-  const progress = Math.min(1, Math.max(0, (now - flight.startedAt) / flight.durationMs));
-  const eased = progress < 0.5 ? 4 * progress ** 3 : 1 - ((2 - 2 * progress) ** 3) / 2;
-  return {
-    angle: flight.from.angle + (flight.to.angle - flight.from.angle) * eased + rotationSince(flight, rotation),
-    distance: flight.from.distance + (flight.to.distance - flight.from.distance) * eased,
-  };
-}
-
-/** Sends every agent whose place changed there: running ones into evenly spaced orbit, the others to their berth. */
-function planFlights(motion: Motion, members: ClusterMember[], now: number) {
-  const { flights, rotation } = motion;
-  const orbiting = members.filter((member) => member.state === "running");
-  const spacing = TAU / Math.max(1, orbiting.length);
-  // Turn the spaced-out places so that agents already in orbit move as little as possible.
-  let x = 0;
-  let y = 0;
-  orbiting.forEach((member, lane) => {
-    const flight = flights.get(member.agentId);
-    if (!flight || flight.to.distance === 1) return;
-    const angle = flight.to.angle + rotationSince(flight, rotation) - lane * spacing;
-    x += Math.cos(angle);
-    y += Math.sin(angle);
+/**
+ * One track for every place in the team: along its name, around the main agent and back below all names.
+ * The free places are the innermost tracks. Further down the tracks lie closer together, so they turn as a bundle.
+ */
+function layOutTracks(count: number, capacity: number, width: number, inset: number, compact: boolean) {
+  const free = Math.min(MAX_FREE_TRACKS, Math.max(0, capacity - count));
+  // Odd, so that thin lines and the marks on them lie on whole pixels.
+  const rowHeight = (count > 10 ? 17 : count > 6 ? 19 : count > 4 ? 23 : 25) + (compact ? 2 : 0);
+  const spacing = count + free > 6 ? 5 : 7;
+  const tops = Array.from({ length: count + free }, (_, index) => (
+    index < count ? rowHeight * (index + 0.5) : rowHeight * (count - 0.5) + 15 + (index - count) * (free > 3 ? 6 : 8)
+  ));
+  const innermost = tops[tops.length - 1];
+  const floor = innermost + CORE_SPACE + (tops.length - 1) * spacing;
+  const turnX = width - inset - (floor - tops[0]) / 2;
+  const tracks = tops.map((top, index): Track => {
+    const bottom = floor - index * spacing;
+    const radius = (bottom - top) / 2;
+    return {
+      top,
+      bottom,
+      radius,
+      length: 2 * (turnX + BLEED) + Math.PI * radius,
+      path: `M${-BLEED} ${top}H${turnX}A${radius} ${radius} 0 0 1 ${turnX} ${bottom}H${-BLEED}`,
+    };
   });
-  const firstLane = x || y ? Math.atan2(y, x) : berthAngle(members.indexOf(orbiting[0]), members.length);
-
-  members.forEach((member, index) => {
-    const lane = orbiting.indexOf(member);
-    const destination = lane < 0 ? `berth ${index}/${members.length}` : `orbit ${lane}/${orbiting.length}`;
-    const previous = flights.get(member.agentId);
-    if (previous?.destination === destination) return;
-    const angle = lane < 0 ? berthAngle(index, members.length) : firstLane + lane * spacing;
-    // A new agent spirals out of the planet.
-    const from = previous ? poseAt(previous, now, rotation) : { angle: angle - 1.4, distance: 0 };
-    const forward = (((angle - from.angle) % TAU) + TAU) % TAU;
-    const turn = forward > TAU * 0.6 ? forward - TAU : forward;
-    flights.set(member.agentId, {
-      destination,
-      from,
-      to: { angle: from.angle + turn, distance: lane < 0 ? 1 : ORBIT_DISTANCE },
-      startedAt: now,
-      durationMs: 700 + 260 * Math.abs(turn),
-      rotation,
-    });
-  });
-  const current = new Set(members.map((member) => member.agentId));
-  [...flights.keys()].filter((agentId) => !current.has(agentId)).forEach((agentId) => flights.delete(agentId));
+  return { tracks, rowHeight, turnX, coreY: innermost + CORE_SPACE / 2, height: floor + 8 };
 }
 
-function trackNode(nodes: Map<string, HTMLElement>, agentId: string) {
-  return (node: HTMLElement | null) => {
-    if (node) nodes.set(agentId, node);
-    else nodes.delete(agentId);
-  };
+function pointOnTrack({ top, bottom, radius }: Track, turnX: number, position: number) {
+  const turned = position - turnX - BLEED;
+  if (turned <= 0) return { x: position - BLEED, y: top };
+  const angle = turned / radius;
+  if (angle >= Math.PI) return { x: turnX - (turned - Math.PI * radius), y: bottom };
+  return { x: turnX + radius * Math.sin(angle), y: (top + bottom) / 2 - radius * Math.cos(angle) };
 }
 
-/** The cluster team as a small solar system around the main agent. */
+/** Faster behind the names, where it is out of sight, and a little faster around the main agent. */
+function paceAt({ radius }: Track, turnX: number, position: number) {
+  const angle = (position - turnX - BLEED) / radius;
+  return 1
+    + 2.5 * Math.min(1, Math.max(0, (170 - position) / 70))
+    + (angle > 0 && angle < Math.PI ? 0.7 * Math.sin(angle) ** 2 : 0);
+}
+
+function easeInOut(progress: number) {
+  return progress < 0.5 ? 4 * progress ** 3 : 1 - ((2 - 2 * progress) ** 3) / 2;
+}
+
+/** The cluster team as tracks around the main agent, which the running agents travel. */
 export function ClusterOrbitView({
   members,
+  capacity,
   activeAgentId,
   mainWorking = false,
   navigationDisabled = false,
@@ -128,34 +106,24 @@ export function ClusterOrbitView({
 }: Props) {
   const descriptionId = useId();
   const stageRef = useRef<HTMLDivElement>(null);
-  const bodiesRef = useRef(new Map<string, HTMLElement>());
-  const trailsRef = useRef(new Map<string, HTMLElement>());
-  const motionRef = useRef<Motion>({ flights: new Map(), rotation: 0, speed: 1 });
-  const [width, setWidth] = useState(0);
-  const [inspectedId, setInspectedId] = useState("");
+  const agentsRef = useRef(new Map<string, HTMLElement>());
+  const runnersRef = useRef(new Map<string, Runner>());
+  const openedRef = useRef(false);
+  const [measuredWidth, setMeasuredWidth] = useState(0);
   const reducedMotion = useReducedMotion();
+  const still = Boolean(reducedMotion);
 
-  const height = compact ? 164 : 188;
-  const ry = height / 2 - ORB_RADIUS - NAME_HEIGHT - 2;
-  const cx = (width || 360) / 2;
-  const cy = height / 2;
-  const rx = Math.max(ry, Math.min(cx - 38, ry * 3.2));
-
-  const inspected = members.find((member) => member.agentId === inspectedId);
-  const pausedRef = useRef(false);
-  // An agent holds still while it is pointed at, so it can be clicked.
-  pausedRef.current = Boolean(inspected);
-  const orbitingCount = members.filter((member) => member.state === "running").length;
-  // With more agents or less room the names would cover each other; one then shows while its agent is pointed at.
-  const berthsNamed = members.length <= 8;
-  const orbitNamed = orbitingCount <= 5 && members.length <= 12 && rx >= 100;
-  const still = Boolean(reducedMotion) || !width;
-  const layout = members.map((member) => `${member.agentId} ${member.state === "running"}`).join("\n");
+  const width = measuredWidth || 382;
+  const inset = compact ? 8 : 12;
+  /** Where an agent has its place on its track. */
+  const home = BLEED + inset + 4.5;
+  const { tracks, rowHeight, turnX, coreY, height } = layOutTracks(members.length, capacity, width, inset, compact);
+  const layout = members.map((member) => `${member.agentId} ${member.state}`).join("\n");
 
   useLayoutEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
-    const update = () => setWidth(stage.clientWidth);
+    const update = () => setMeasuredWidth(stage.clientWidth);
     update();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(update);
@@ -164,192 +132,182 @@ export function ClusterOrbitView({
   }, []);
 
   useLayoutEffect(() => {
-    const motion = motionRef.current;
+    if (!measuredWidth) return;
+    const runners = runnersRef.current;
+    const opening = !openedRef.current;
+    openedRef.current = true;
     const startedAt = performance.now();
-    planFlights(motion, members, startedAt);
+    const lapOf = (track: Track) => track.length + TAIL;
 
-    // Whoever has stopped for good is left alone until the next change.
-    const settled = new Set<string>();
-    /** Draws the scene at a moment, or its end state at Infinity. Returns whether anyone is still changing place. */
-    const place = (now: number) => {
-      let flying = false;
-      motion.flights.forEach((flight, agentId) => {
-        const body = bodiesRef.current.get(agentId);
-        const orb = body?.firstElementChild as HTMLElement | null | undefined;
-        const trail = trailsRef.current.get(agentId);
-        if (!body || !orb || !trail || settled.has(agentId)) return;
-        const { angle, distance } = poseAt(flight, now, motion.rotation);
-        const depth = Math.sin(angle) * distance;
-        const x = cx + Math.cos(angle) * rx * distance;
-        const y = cy + depth * ry;
-        body.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) translateX(-50%)`;
-        orb.style.transform = `scale(${(1 + 0.12 * depth).toFixed(3)})`;
-        trail.style.transform = `rotate(${angle.toFixed(4)}rad) scale(${(distance / ORBIT_DISTANCE).toFixed(3)})`;
-        trail.style.opacity = Math.max(0, (1 - distance) / (1 - ORBIT_DISTANCE)).toFixed(3);
-        // Painted from far to near around the planet (2), which also covers those just leaving it.
-        const near = depth >= 0 && distance >= 0.35;
-        const outside = distance > (1 + ORBIT_DISTANCE) / 2;
-        const layer = near ? (outside ? "4" : "3") : (outside ? "0" : "1");
-        if (body.style.getPropertyValue("--orbit-layer") !== layer) body.style.setProperty("--orbit-layer", layer);
+    [...runners.keys()]
+      .filter((agentId) => !members.some((member) => member.agentId === agentId))
+      .forEach((agentId) => runners.delete(agentId));
+    members.forEach(({ agentId, state }, index) => {
+      const track = tracks[index];
+      const runner = runners.get(agentId);
+      if (state === "running") {
+        if (runner) runner.flight = undefined;
+        // Those already on their way when the view opens are spread over their tracks.
+        else runners.set(agentId, { position: opening ? lapOf(track) * (0.3 + ((0.2 + index * 0.382) % 0.6)) : home, speed: 0 });
+      } else if (!runner || runner.flight) {
+        return;
+      } else if (still || !visible || state === "failed" || state === "cancelled") {
+        runners.delete(agentId);
+      } else {
+        const { position } = runner;
+        // On to the end of the track and in again at its start, unless it has only just left.
+        const to = position < home + 90 ? home : lapOf(track) + home;
+        runner.flight = { from: position, to, startedAt, durationMs: 500 + 0.9 * Math.abs(to - position) };
+      }
+    });
 
-        const docked = flight.to.distance === 1;
-        const arrived = now >= flight.startedAt + flight.durationMs;
-        flying ||= !arrived;
-        const stopped = arrived && (docked || now === Infinity);
-        if (stopped) settled.add(agentId);
-        body.toggleAttribute("data-moving", !stopped);
-        trail.toggleAttribute("data-moving", !stopped);
-        // A name at a far berth goes above its agent, out of the way of those in orbit.
-        body.toggleAttribute("data-name-above", docked && Math.sin(flight.to.angle) < -0.01);
-        // Back from orbit, as opposed to a first arrival from the planet or a move between berths.
-        body.toggleAttribute("data-returned", docked && arrived && flight.from.distance > 0 && flight.from.distance < 1);
-      });
-      return flying;
+    const place = (agentId: string, index: number, position: number | null) => {
+      const agent = agentsRef.current.get(agentId);
+      if (!agent) return;
+      agent.toggleAttribute("data-away", position !== null);
+      if (position === null) return;
+      const { x, y } = pointOnTrack(tracks[index], turnX, position);
+      // Set on these two alone: a variable on the agent would restyle everything in it on every frame.
+      const [tail, runner] = agent.querySelectorAll<HTMLElement | SVGElement>(".cluster-orbit-tail, .cluster-orbit-runner");
+      tail.style.strokeDashoffset = (TAIL - position).toFixed(2);
+      runner.style.transform = `translate(${x.toFixed(2)}px, ${(y - tracks[index].top).toFixed(2)}px)`;
     };
 
     if (still || !visible) {
-      place(Infinity);
+      members.forEach(({ agentId, state }, index) => {
+        const runner = runners.get(agentId);
+        if (runner?.flight) runners.delete(agentId);
+        const resting = turnX + BLEED + tracks[index].radius * (index % 2 ? 1.9 : 1.2);
+        place(agentId, index, state !== "running" || !runner ? null : still ? resting : runner.position);
+      });
       return;
     }
+
     let frame = 0;
     let last = startedAt;
-    let flying = true;
     const draw = (now: number) => {
-      if (!flying && now - last < ORBIT_FRAME_MS) {
+      const flying = [...runners.values()].some((runner) => runner.flight);
+      const elapsed = Math.min(64, Math.max(0, now - last));
+      if (elapsed > 0 && elapsed < FRAME_MS && !flying) {
         frame = window.requestAnimationFrame(draw);
         return;
       }
-      const elapsed = Math.min(64, Math.max(0, now - last));
       last = now;
-      motion.speed += ((pausedRef.current ? 0 : 1) - motion.speed) * (1 - Math.exp(-elapsed / 180));
-      motion.rotation += (TAU * motion.speed * elapsed) / LAP_MS;
-      flying = place(now);
+      members.forEach(({ agentId }, index) => {
+        const track = tracks[index];
+        const lap = lapOf(track);
+        const runner = runners.get(agentId);
+        if (runner?.flight) {
+          const { from, to, startedAt: departure, durationMs } = runner.flight;
+          const progress = Math.min(1, (now - departure) / durationMs);
+          if (progress === 1) runners.delete(agentId);
+          runner.position = (from + (to - from) * easeInOut(progress)) % lap;
+        } else if (runner) {
+          runner.speed += (CRUISING_SPEED * paceAt(track, turnX, runner.position) - runner.speed) * (1 - Math.exp(-elapsed / 250));
+          runner.position = (runner.position + runner.speed * elapsed) % lap;
+        }
+        place(agentId, index, runners.has(agentId) ? runner!.position : null);
+      });
       // At rest nothing is scheduled, so an idle team costs nothing.
-      frame = flying || orbitingCount > 0 ? window.requestAnimationFrame(draw) : 0;
+      frame = runners.size > 0 ? window.requestAnimationFrame(draw) : 0;
     };
     draw(startedAt);
     return () => window.cancelAnimationFrame(frame);
-    // `layout` stands for the members: only their order and who is running move anything.
-  }, [cx, cy, layout, orbitingCount, rx, ry, still, visible]);
+    // `layout` stands for the members, and the sizes for the tracks.
+  }, [layout, height, home, measuredWidth, still, turnX, visible]);
 
   const select = (agentId: string) => {
     if (!navigationDisabled && agentId !== activeAgentId) onSelectAgent(agentId);
   };
-  const viewingChild = activeAgentId !== "main";
-  const planet = <Bot className="h-5 w-5" aria-hidden="true" />;
+  const core = (
+    <>
+      主 Agent
+      <span className="cluster-orbit-core-disc" />
+    </>
+  );
+  const coreProps = {
+    "data-working": mainWorking || undefined,
+    className: "cluster-orbit-core",
+    style: { right: width - turnX - 11, top: coreY },
+  };
 
   return (
-    <>
-      <div
-        ref={stageRef}
-        role="group"
-        aria-label="集群轨道视图"
-        data-testid="cluster-orbit"
-        className="cluster-orbit"
-        style={{ height }}
-      >
-        <svg className="cluster-orbit-rings" aria-hidden="true">
-          <ellipse className="cluster-orbit-ring cluster-orbit-ring--dock" cx={cx} cy={cy} rx={rx} ry={ry} />
-          <ellipse
-            className="cluster-orbit-ring"
-            data-live={orbitingCount > 0 || undefined}
-            cx={cx}
-            cy={cy}
-            rx={rx * ORBIT_DISTANCE}
-            ry={ry * ORBIT_DISTANCE}
-          />
-          {members.map((member, index) => {
-            const angle = berthAngle(index, members.length);
-            return (
-              <circle
-                key={member.agentId}
-                className="cluster-orbit-berth"
-                cx={cx + Math.cos(angle) * rx}
-                cy={cy + Math.sin(angle) * ry}
-                r={2.5}
-              />
-            );
-          })}
+    <div
+      ref={stageRef}
+      role="group"
+      aria-label="集群轨道视图"
+      data-testid="cluster-orbit"
+      className={`cluster-orbit ${compact ? "-mx-2" : "-mx-3"}`}
+    >
+      <div className="cluster-orbit-tracks" style={{ height }}>
+        <svg className="cluster-orbit-free" aria-hidden="true">
+          {tracks.slice(members.length).map(({ path, top }) => <path key={top} d={path} />)}
         </svg>
-        <div
-          aria-hidden="true"
-          className="cluster-orbit-plane"
-          style={{ left: cx, top: cy, width: 2 * rx * ORBIT_DISTANCE, transform: `translate(-50%, -50%) scaleY(${ry / rx})` }}
-        >
-          {members.map((member) => (
-            <span key={member.agentId} ref={trackNode(trailsRef.current, member.agentId)} className="cluster-orbit-trail" />
-          ))}
-        </div>
-        {viewingChild ? (
+        {activeAgentId !== "main" ? (
           <button
             type="button"
             aria-label="查看主 Agent 对话"
-            title="主 Agent"
             aria-disabled={navigationDisabled || undefined}
             onClick={() => select("main")}
-            className="cluster-orbit-planet"
-            style={{ left: cx, top: cy }}
+            {...coreProps}
           >
-            {planet}
+            {core}
           </button>
         ) : (
-          <span
-            role="img"
-            aria-label={mainWorking ? "主 Agent，处理中" : "主 Agent"}
-            data-working={mainWorking || undefined}
-            className="cluster-orbit-planet"
-            style={{ left: cx, top: cy }}
-          >
-            {planet}
-          </span>
+          <span role="img" aria-label={mainWorking ? "主 Agent，处理中" : "主 Agent"} {...coreProps}>{core}</span>
         )}
-        {members.map((member) => {
-          const current = member.agentId === activeAgentId;
-          const StateIcon = STATE_ICONS[member.state];
-          const named = member.state === "running" ? orbitNamed : berthsNamed;
+        {members.map((member, index) => {
+          const { top, radius, path } = tracks[index];
+          const stopped = member.state === "failed" || member.state === "cancelled";
+          const tierId = `${descriptionId}${member.agentId}-tier`;
+          const detailsId = `${descriptionId}${member.agentId}-details`;
+          // Up to where the line stops, or else to where it has turned too far down to leave the name at its end.
+          const labelWidth = turnX - inset - 32 + (stopped ? 0 : Math.sqrt(12 * radius));
           return (
             <button
               key={member.agentId}
-              ref={trackNode(bodiesRef.current, member.agentId)}
+              ref={(node) => {
+                if (node) agentsRef.current.set(member.agentId, node);
+                else agentsRef.current.delete(member.agentId);
+              }}
               type="button"
               aria-label={`查看${member.name}对话`}
-              aria-describedby={`${descriptionId}${member.agentId}`}
-              aria-current={current || undefined}
+              aria-describedby={`${tierId} ${detailsId}`}
+              aria-current={member.agentId === activeAgentId || undefined}
               aria-disabled={navigationDisabled || undefined}
               data-testid="cluster-orbit-agent"
               data-state={member.state}
-              data-named={named || current || undefined}
-              className="cluster-orbit-body"
+              data-tier={member.modelTier || undefined}
+              className="cluster-orbit-agent"
+              style={{ top: top - rowHeight / 2, width: turnX, height: rowHeight, paddingLeft: inset }}
               onClick={() => select(member.agentId)}
-              onPointerEnter={() => setInspectedId(member.agentId)}
-              onPointerLeave={() => setInspectedId("")}
-              onFocus={(event) => {
-                if (event.currentTarget.matches(":focus-visible")) setInspectedId(member.agentId);
-              }}
-              onBlur={() => setInspectedId("")}
             >
-              <span className="cluster-orbit-orb" aria-hidden="true">
-                {Array.from(member.name.trim())[0]?.toUpperCase()}
-                {StateIcon ? <StateIcon className="cluster-orbit-badge" strokeWidth={4} /> : null}
+              <svg className="cluster-orbit-track" style={{ top: rowHeight / 2 - top }} aria-hidden="true">
+                <path d={path} />
+                {stopped ? (
+                  <>
+                    <path className="cluster-orbit-stopped" d={`M${-BLEED} ${top}H${turnX - 14}`} />
+                    <path
+                      className="cluster-orbit-stopped"
+                      d={member.state === "failed"
+                        ? `M${turnX - 10} ${top - 4}l8 8m0 -8l-8 8`
+                        : `M${turnX - 14} ${top - 5}v10`}
+                    />
+                  </>
+                ) : null}
+                <path className="cluster-orbit-tail" d={path} strokeDasharray={`${TAIL} 9999`} />
+              </svg>
+              <span className="cluster-orbit-runner" />
+              <span className="cluster-orbit-mark" />
+              <span className="cluster-orbit-label" style={{ maxWidth: labelWidth }}>
+                <span className="cluster-orbit-name">{member.name}</span>
+                {member.tierLabel ? <span id={tierId} className="cluster-orbit-tier">{member.tierLabel}</span> : null}
+                <span id={detailsId} className="cluster-orbit-details">{describeClusterMember(member)}</span>
               </span>
-              <span className="cluster-orbit-name">{member.name}</span>
-              <span id={`${descriptionId}${member.agentId}`} className="sr-only">{describeClusterMember(member)}</span>
             </button>
           );
         })}
       </div>
-      <div className="cluster-orbit-caption">
-        {/* Stays in place under the details, so pointing at an agent never moves the scene. */}
-        <p className="cluster-orbit-counts" data-covered={Boolean(inspected) || undefined}>
-          {STATE_ORDER.map((state) => {
-            const count = members.filter((member) => member.state === state).length;
-            return count > 0 ? (
-              <span key={state} data-state={state}>{`${CLUSTER_MEMBER_STATE_LABELS[state]} ${count}`}</span>
-            ) : null;
-          })}
-        </p>
-        {inspected ? <p className="truncate">{`${inspected.name} · ${describeClusterMember(inspected)}`}</p> : null}
-      </div>
-    </>
+    </div>
   );
 }

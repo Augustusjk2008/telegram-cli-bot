@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
-from bot.web.chat_store import ChatStore
+from bot.web.chat_store import ChatStore, clear_chat_store_prepare_cache
 
 
 def _create_conversation(
@@ -92,6 +94,81 @@ def test_cluster_team_validates_names_responsibilities_and_uniqueness(
             {"version": 1, "assignments": assignments},
             expected_revision=0,
         )
+
+
+def _create_team(store: ChatStore, size: int) -> str:
+    conversation_id = _create_conversation(store)
+    store.update_conversation_team(
+        conversation_id,
+        {
+            "version": 1,
+            "assignments": [
+                {"agent_id": f"cluster-slot-{slot}", "name": f"角色{slot}", "responsibility": "职责", "assignment_revision": 1}
+                for slot in range(1, size + 1)
+            ],
+        },
+        expected_revision=0,
+    )
+    return conversation_id
+
+
+def _last_settings(state: dict) -> list[tuple[str | None, str | None]]:
+    return [(role.get("last_model_tier"), role.get("last_cli_type")) for role in state["cluster_team"]["assignments"]]
+
+
+def test_team_tells_the_tier_and_cli_that_the_latest_task_of_a_role_ran_on(tmp_path: Path) -> None:
+    store = ChatStore(tmp_path)
+    parent, other_parent = _create_team(store, 2), _create_team(store, 2)
+    for conversation, slot, revision, cli_type, tier in (
+        (parent, 1, 1, "codex", "medium"),
+        (parent, 1, 1, "claude", "high"),
+        (parent, 1, 1, "opencode", ""),  # a fresh session that has not run a task yet
+        (parent, 2, 9, "codex", "low"),  # an earlier role of the slot
+        (other_parent, 2, 1, "codex", "professional"),
+    ):
+        child = _create_conversation(
+            store, agent_id=f"cluster-slot-{slot}", cli_type=cli_type, parent=conversation, assignment_revision=revision,
+        )
+        if tier:
+            store.record_cluster_model_tier(child, tier)
+
+    state = store.get_conversation_team(parent)
+
+    assert _last_settings(state) == [("high", "claude"), (None, None)]
+    # Neither a team change nor a new run_id.
+    assert state["cluster_team_revision"] == 1
+    listed = store.list_conversations(bot_id=1, user_id=2, working_dir=str(tmp_path))
+    assert {item["id"]: _last_settings(item) for item in listed} == {
+        parent: [("high", "claude"), (None, None)],
+        other_parent: [(None, None), ("professional", "codex")],
+    }
+
+
+def test_older_store_recovers_tiers_from_the_recorded_delegations(tmp_path: Path) -> None:
+    store = ChatStore(tmp_path)
+    parent = _create_team(store, 4)
+    turn = store.begin_turn(
+        bot_id=1, bot_alias="main", user_id=2, cli_type="codex", working_dir=str(tmp_path), session_epoch=0,
+        user_text="delegate", native_provider="codex", conversation_id=parent,
+    )
+    for slot, tier, wrap in (
+        (1, "low", lambda arguments: arguments),
+        (1, "high", lambda arguments: arguments),
+        (2, "professional", lambda arguments: {"server": "tcb-cluster", "arguments": arguments}),
+        (3, None, lambda arguments: {"tool": "ask_agent", "input": arguments}),
+    ):
+        _create_conversation(store, agent_id=f"cluster-slot-{slot}", parent=parent, assignment_revision=1)
+        arguments = {"agent_id": f"cluster-slot-{slot}", "message": "review", **({"model_tier": tier} if tier else {})}
+        store.append_trace_event(
+            turn.turn_id, kind="tool_call", summary="", tool_name="mcp__tcb-cluster__ask_agent", payload=wrap(arguments),
+        )
+    with closing(sqlite3.connect(store.db_path)) as conn:
+        conn.execute("ALTER TABLE conversations DROP COLUMN cluster_model_tier")
+    clear_chat_store_prepare_cache()
+
+    assert _last_settings(ChatStore(tmp_path).get_conversation_team(parent)) == [
+        ("high", "codex"), ("professional", "codex"), ("medium", "codex"), (None, None),
+    ]
 
 
 def test_child_conversation_binding_can_be_found_by_parent_assignment_and_mode(tmp_path: Path) -> None:

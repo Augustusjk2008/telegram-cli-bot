@@ -2175,6 +2175,8 @@ function mapClusterTeamAssignment(raw: unknown): ClusterTeamAssignment {
     name: String(value.name ?? value.role_name ?? value.roleName ?? ""),
     responsibility: String(value.responsibility ?? value.description ?? ""),
     assignmentRevision: Number(value.assignment_revision ?? value.assignmentRevision ?? 0),
+    lastModelTier: String(value.last_model_tier ?? value.lastModelTier ?? "") || undefined,
+    lastCliType: String(value.last_cli_type ?? value.lastCliType ?? "") || undefined,
   };
 }
 

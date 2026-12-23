@@ -5678,7 +5678,7 @@ function ChatScreenView({
       || task.assignmentRevision === activeClusterAssignment?.assignmentRevision
     )
   ));
-  const activeTaskModelTier = activeClusterTask?.modelTier;
+  const activeTaskModelTier = activeClusterTask?.modelTier || activeClusterAssignment?.lastModelTier;
   const childModelTier = activeTaskModelTier === "low" || activeTaskModelTier === "high" || activeTaskModelTier === "professional"
     ? activeTaskModelTier
     : "medium";

@@ -206,9 +206,9 @@ async def test_named_chat_views_its_own_child_conversation_on_a_shared_slot(clus
     _record_turn(bot, slot_session, "unrelated", "slot history")
     assert api.get_history(manager, "main", 1, agent_id=slot, target=view())["items"] == []
 
-    named_child = api._ensure_cluster_child_conversation(
-        manager, run, SimpleNamespace(agent_id=slot, assignment_revision=assignment["assignment_revision"]),
-    )
+    named_child = api._ensure_cluster_child_conversation(manager, run, SimpleNamespace(
+        agent_id=slot, assignment_revision=assignment["assignment_revision"], model_tier="high",
+    ))
     _record_turn(bot, slot_session, "review it", "named result")
     api._release_cluster_slot_binding(manager, run, slot, named_child)
     # The slot then runs work of another chat in another conversation.
@@ -230,3 +230,13 @@ async def test_named_chat_views_its_own_child_conversation_on_a_shared_slot(clus
     # While the slot runs this chat's conversation, the view shows that run.
     slot_session.active_conversation_id = named_child
     assert api.get_overview(manager, "main", 1, agent_id=slot, target=view())["session"]["is_processing"] is True
+
+    # A host restart forgets the tasks, but the team still tells what its roles ran on.
+    monkeypatch.setattr(api, "_CLUSTER_RUNTIME", ClusterRuntime())
+    await api.run_chat(manager, "main", 1, "next", target=resolve_named_chat_target(manager, "main", 1, item["id"]))
+    target = resolve_named_chat_target(manager, "main", 1, item["id"])
+    [conversation] = api.list_conversations(manager, "main", 1, target=target)["items"]
+    active_run = api.get_overview(manager, "main", 1, target=target)["active_cluster_run"]
+    assert active_run["tasks"]["tasks"] == []
+    for team in (conversation["cluster_team"], active_run["team"]):
+        assert [(role["last_model_tier"], role["last_cli_type"]) for role in team["assignments"]] == [("high", "codex")]

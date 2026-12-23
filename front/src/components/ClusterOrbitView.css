@@ -1,290 +1,275 @@
 /*
- * Cluster team as a small solar system: the main agent is the planet, every sub-agent has a berth on
- * the outer (docking) ring, and running ones fly the inner orbit. ClusterOrbitView.tsx writes the
- * transforms, the opacity of the trails and --orbit-layer, the z-index of an agent.
+ * The cluster team as tracks around the main agent. A line tells the state of an agent by its colour and the
+ * tier of its task by its weight. Plain lines and discs only: no light, no shadow, no perspective.
+ * ClusterOrbitView.tsx lays the tracks out and sets where the runners are.
  */
 
 .cluster-orbit {
-  position: relative;
+  --orbit-paper: var(--workbench-panel-elevated-bg);
   isolation: isolate;
-}
-
-.cluster-orbit [data-state],
-.cluster-orbit-caption [data-state] {
-  --orbit-tone: var(--muted);
-}
-
-.cluster-orbit [data-state="running"],
-.cluster-orbit [data-state="queued"],
-.cluster-orbit-caption [data-state="running"],
-.cluster-orbit-caption [data-state="queued"] { --orbit-tone: var(--accent); }
-.cluster-orbit [data-state="completed"],
-.cluster-orbit-caption [data-state="completed"] { --orbit-tone: var(--status-success); }
-.cluster-orbit [data-state="failed"],
-.cluster-orbit-caption [data-state="failed"] { --orbit-tone: var(--status-danger); }
-
-/* ---------------------------------------------------------------- rings */
-
-.cluster-orbit-rings {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-}
-
-.cluster-orbit-ring {
-  fill: none;
-  stroke: var(--hairline-strong);
-  stroke-width: 1;
-  transition: stroke 400ms var(--ease-out);
-}
-
-.cluster-orbit-ring[data-live] {
-  stroke: color-mix(in srgb, var(--glow-color) 28%, var(--hairline-strong));
-}
-
-.cluster-orbit-ring--dock {
-  stroke-dasharray: 2 5;
-}
-
-.cluster-orbit-berth {
-  fill: var(--hairline-strong);
-}
-
-/* The orbit seen from above; the inline scaleY tilts it like the ring it follows. */
-.cluster-orbit-plane {
-  position: absolute;
-  aspect-ratio: 1;
-  pointer-events: none;
-}
-
-.cluster-orbit-trail {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  /* Starts on the left and ends at the agent's angle on the right, half a turn later. */
-  background: conic-gradient(from -90deg, transparent 40deg, color-mix(in srgb, var(--glow-color) 30%, transparent) 110deg, var(--glow-color) 176deg, transparent 180deg);
-  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 9px), rgb(0 0 0 / 0.3) calc(100% - 4px), #000 calc(100% - 3px), #000 calc(100% - 1px), transparent);
-  mask: radial-gradient(closest-side, transparent calc(100% - 9px), rgb(0 0 0 / 0.3) calc(100% - 4px), #000 calc(100% - 3px), #000 calc(100% - 1px), transparent);
-}
-
-/* --------------------------------------------------------------- planet */
-
-.cluster-orbit-planet {
-  position: absolute;
-  z-index: 2;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  margin: -22px 0 0 -22px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  color: var(--accent-foreground);
-  background:
-    radial-gradient(circle at 32% 26%, color-mix(in srgb, #ffffff 42%, transparent), transparent 46%),
-    radial-gradient(circle at 36% 30%, var(--accent) 38%, color-mix(in srgb, var(--accent) 62%, #000000) 100%);
-  box-shadow: var(--shadow-raised), var(--glow-halo);
-}
-
-/* ----------------------------------------------------------- sub-agents */
-
-.cluster-orbit-body {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: var(--orbit-layer, 1);
-  /* The transform aims at the centre of the orb. */
-  margin-top: -12px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  max-width: 76px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-}
-
-.cluster-orbit-body[data-moving],
-.cluster-orbit-body[data-moving] .cluster-orbit-orb,
-.cluster-orbit-trail[data-moving] {
-  will-change: transform;
-}
-
-.cluster-orbit-orb {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border: 1px solid color-mix(in srgb, var(--orbit-tone) 55%, transparent);
-  border-radius: 50%;
-  color: var(--orbit-tone);
-  background: color-mix(in srgb, var(--orbit-tone) 14%, var(--island-solid));
-  box-shadow: var(--shadow-raised);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  transition: color 300ms var(--ease-out), background-color 300ms var(--ease-out), border-color 300ms var(--ease-out);
-}
-
-.cluster-orbit-body[data-state="running"] .cluster-orbit-orb {
-  color: var(--accent-foreground);
-  background: var(--accent);
-  box-shadow: var(--shadow-raised), var(--glow-halo);
-}
-
-/* Waiting for its slot. */
-.cluster-orbit-body[data-state="queued"] .cluster-orbit-orb::before {
-  content: "";
-  position: absolute;
-  inset: -4px;
-  border: 1.5px dashed var(--orbit-tone);
-  border-radius: 50%;
-}
-
-.cluster-orbit-body[aria-current] .cluster-orbit-orb {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.cluster-orbit-badge {
-  position: absolute;
-  right: -4px;
-  bottom: -4px;
-  width: 12px;
-  height: 12px;
-  padding: 2px;
-  border-radius: 50%;
-  color: var(--island-solid);
-  background: var(--orbit-tone);
-}
-
-.cluster-orbit-name {
-  max-width: 100%;
-  margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 500;
+  max-height: 340px;
+  overflow: hidden auto;
+  font-size: 12px;
   line-height: 16px;
 }
 
-.cluster-orbit-body[data-name-above] .cluster-orbit-name {
-  transform: translateY(-44px);
+.cluster-orbit-tracks {
+  position: relative;
 }
 
-.cluster-orbit-body:is([data-state="running"], [aria-current], :hover, :focus-visible) .cluster-orbit-name {
-  color: var(--text);
-}
+/* --------------------------------------------------------------- tracks */
 
-/* Too crowded for names: one pops up over the neighbours, without getting in the pointer's way. */
-.cluster-orbit-body:not([data-named]) .cluster-orbit-name {
-  padding: 0 5px;
-  border-radius: 6px;
-  background: var(--island-solid);
+:is(.cluster-orbit-free, .cluster-orbit-track) {
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  fill: none;
+  stroke: color-mix(in srgb, var(--text) 20%, transparent);
   pointer-events: none;
 }
 
-.cluster-orbit-body:not([data-named], :hover, :focus-visible) .cluster-orbit-name {
-  visibility: hidden;
+.cluster-orbit-free {
+  top: 0;
+  opacity: 0.65;
 }
 
-.cluster-orbit-body:not([data-named]):is(:hover, :focus-visible) {
-  z-index: 5;
-}
-
-/* -------------------------------------------------------------- caption */
-
-.cluster-orbit-caption {
-  display: grid;
-  color: var(--muted);
-  font-size: 11.5px;
-  line-height: 18px;
-  text-align: center;
-}
-
-.cluster-orbit-caption > p {
-  grid-area: 1 / 1;
-  min-width: 0;
-}
-
-.cluster-orbit-counts {
+.cluster-orbit-agent {
+  --orbit-tone: var(--muted);
+  --orbit-strength: 100%;
+  --orbit-weight: 1.8px;
+  --orbit-runner: 11px;
+  position: absolute;
+  left: 0;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  column-gap: 12px;
-}
-
-.cluster-orbit-counts[data-covered] {
-  visibility: hidden;
-}
-
-.cluster-orbit-counts > span {
-  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  white-space: nowrap;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
 }
 
-.cluster-orbit-counts > span::before {
-  content: "";
-  width: 7px;
-  height: 7px;
+.cluster-orbit-agent[data-tier="low"] { --orbit-weight: 1.1px; --orbit-runner: 9.5px; }
+.cluster-orbit-agent[data-tier="high"] { --orbit-weight: 2.7px; --orbit-runner: 12.5px; }
+.cluster-orbit-agent[data-tier="professional"] { --orbit-weight: 3.8px; --orbit-runner: 14px; }
+
+.cluster-orbit-agent:is([data-state="running"], [data-state="queued"]) { --orbit-tone: var(--accent); }
+.cluster-orbit-agent[data-state="completed"] { --orbit-tone: var(--status-success); }
+.cluster-orbit-agent[data-state="failed"] { --orbit-tone: var(--status-danger); }
+
+/* The agent that is pointed at, or whose conversation is open, stands out from the others. */
+.cluster-orbit:has(.cluster-orbit-agent:is(:hover, :focus-visible, [aria-current])) .cluster-orbit-agent:not(:hover, :focus-visible, [aria-current]) {
+  --orbit-strength: 40%;
+}
+
+.cluster-orbit-track {
+  opacity: var(--orbit-strength);
+}
+
+.cluster-orbit-agent[data-state="idle"][data-tier] .cluster-orbit-track > path:first-child {
+  stroke-width: var(--orbit-weight);
+}
+
+.cluster-orbit-agent[data-state="running"] .cluster-orbit-track > path:first-child {
+  stroke: var(--accent);
+  stroke-width: var(--orbit-weight);
+}
+
+.cluster-orbit-agent[data-state="queued"] .cluster-orbit-track > path:first-child {
+  stroke: var(--accent);
+  stroke-width: max(1.4px, 0.8 * var(--orbit-weight));
+  stroke-dasharray: 0.1px calc(var(--orbit-weight) + 3.6px);
+  stroke-linecap: round;
+}
+
+.cluster-orbit-agent[data-state="completed"] .cluster-orbit-track > path:first-child,
+.cluster-orbit-agent[data-state="cancelled"] .cluster-orbit-stopped {
+  stroke: color-mix(in srgb, var(--text) 34%, var(--orbit-paper));
+  stroke-width: var(--orbit-weight);
+}
+
+.cluster-orbit-agent[data-state="failed"] .cluster-orbit-stopped {
+  stroke: var(--status-danger);
+  stroke-width: max(1.8px, var(--orbit-weight));
+}
+
+/* -------------------------------------------------------------- runners */
+
+.cluster-orbit-agent .cluster-orbit-track > .cluster-orbit-tail {
+  stroke: var(--glow-color);
+  stroke-width: calc(var(--orbit-weight) + 1px);
+  stroke-linecap: butt;
+  opacity: 0;
+}
+
+.cluster-orbit-runner {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: 0;
+  width: var(--orbit-runner);
+  height: var(--orbit-runner);
+  margin: calc(var(--orbit-runner) / -2);
   border-radius: 50%;
+  background: color-mix(in srgb, var(--glow-color) var(--orbit-strength), var(--orbit-paper));
+  box-shadow: 0 0 0 2px var(--orbit-paper);
+  opacity: 0;
+}
+
+.cluster-orbit-agent[data-away] .cluster-orbit-runner,
+.cluster-orbit-agent[data-away] .cluster-orbit-track > .cluster-orbit-tail {
+  opacity: 1;
+}
+
+.cluster-orbit-agent[data-away] .cluster-orbit-runner {
+  will-change: transform;
+}
+
+/* ---------------------------------------------------------------- names */
+
+/* The place of an agent: a ring while it is away or has nothing to report. */
+.cluster-orbit-mark {
+  z-index: 1;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--orbit-tone);
+  border-radius: 50%;
+  background: var(--orbit-paper);
+  box-shadow: 0 0 0 4px var(--orbit-paper);
+}
+
+.cluster-orbit-agent:is([data-state="completed"], [data-state="failed"]):not([data-away]) .cluster-orbit-mark {
   background: var(--orbit-tone);
 }
 
-.cluster-orbit-counts > [data-state="queued"]::before {
-  border: 1.5px dashed var(--orbit-tone);
+.cluster-orbit-agent[data-away] .cluster-orbit-mark {
+  border-color: var(--accent);
+}
+
+/* Interrupts the line, and hides the runner that passes behind it. */
+.cluster-orbit-label {
+  z-index: 3;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  margin-left: 3px;
+  padding: 0 7px 0 3px;
+  border-radius: 4px;
+  color: var(--muted);
+  background: var(--orbit-paper);
+  white-space: nowrap;
+}
+
+:is(.cluster-orbit-name, .cluster-orbit-details) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cluster-orbit-agent:is([data-state="running"], [data-state="completed"], [data-state="failed"], :hover, :focus-visible) .cluster-orbit-name {
+  color: var(--text);
+}
+
+.cluster-orbit-agent[data-state="running"] .cluster-orbit-name {
+  font-weight: 600;
+}
+
+.cluster-orbit-agent[aria-current] .cluster-orbit-name,
+.cluster-orbit-agent[data-state="running"] .cluster-orbit-tier {
+  color: var(--accent);
+}
+
+:is(.cluster-orbit-tier, .cluster-orbit-details) {
+  flex: none;
+  font-size: 11px;
+}
+
+.cluster-orbit-details {
+  display: none;
+}
+
+.cluster-orbit-agent:is(:hover, :focus-visible, [aria-current]) .cluster-orbit-details {
+  display: block;
+  flex: 0 1 auto;
+}
+
+.cluster-orbit-agent:focus-visible {
+  outline: none;
+}
+
+.cluster-orbit-agent:focus-visible .cluster-orbit-label {
+  outline: 2px solid var(--focus-ring);
+}
+
+/* ----------------------------------------------------------- main agent */
+
+.cluster-orbit-core {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  color: var(--muted);
   background: none;
+  transform: translateY(-50%);
+}
+
+button.cluster-orbit-core:hover {
+  color: var(--text);
+}
+
+.cluster-orbit-core-disc {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.cluster-orbit-core-disc::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid var(--accent);
+  border-radius: 50%;
+  opacity: 0;
+}
+
+.cluster-orbit-core[data-working] .cluster-orbit-core-disc::after {
+  opacity: 0.5;
+  transform: scale(1.4);
 }
 
 /* ----------------------------------------------------------- animations */
 
 @media (prefers-reduced-motion: no-preference) {
-  .cluster-orbit-body {
-    animation: orbitFadeIn 320ms var(--ease-out);
+  :is(.cluster-orbit-track, .cluster-orbit-tail, .cluster-orbit-runner) {
+    transition: opacity 220ms var(--ease-out), background-color 220ms var(--ease-out);
   }
 
-  /* New agents leave the planet together, so their names wait until they have spread out. */
-  .cluster-orbit-name {
-    transition: transform 260ms var(--ease-out);
-    animation: orbitFadeIn 360ms 420ms both;
+  .cluster-orbit-track > path:first-child {
+    transition: stroke 500ms var(--ease-out), stroke-width 500ms var(--ease-out);
   }
 
-  .cluster-orbit-body[data-state="queued"] .cluster-orbit-orb::before {
-    animation: clusterOrbitTurn 9s linear infinite;
+  .cluster-orbit-core[data-working] .cluster-orbit-core-disc::after {
+    animation: clusterOrbitPulse 1.8s var(--ease-out) infinite;
   }
 
-  /* A ring spreads once from an agent back with its work done, and steadily from a busy planet. */
-  .cluster-orbit-body[data-state="completed"][data-returned] .cluster-orbit-orb::before,
-  :root:not([data-material-glow="none"]) .cluster-orbit-planet[data-working]::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border: 2px solid var(--orbit-tone, var(--glow-color));
-    border-radius: 50%;
-    animation: clusterOrbitPing 900ms var(--ease-out) both;
-  }
-
-  :root:not([data-material-glow="none"]) .cluster-orbit-planet[data-working]::before {
-    z-index: -1;
-    animation: clusterOrbitPing 2.4s var(--ease-out) infinite;
+  .cluster-orbit-agent[data-state="completed"]:not([data-away]) .cluster-orbit-mark {
+    animation: clusterOrbitLand 420ms var(--ease-out);
   }
 }
 
-@keyframes clusterOrbitTurn {
-  to { transform: rotate(1turn); }
+@keyframes clusterOrbitPulse {
+  from { opacity: 0.8; transform: none; }
+  to { opacity: 0; transform: scale(1.6); }
 }
 
-@keyframes clusterOrbitPing {
-  from { opacity: 0.7; transform: scale(1); }
-  to { opacity: 0; transform: scale(1.9); }
+@keyframes clusterOrbitLand {
+  40% { transform: scale(1.7); }
 }

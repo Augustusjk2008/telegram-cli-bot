@@ -5192,23 +5192,28 @@ def _ensure_cluster_child_conversation(
             cli_type=task_cli_type,
         )
     if existing is not None:
+        conversation_id = str(existing["id"])
         _select_conversation_locked(
             manager,
             run.bot_alias,
             run.user_id,
-            str(existing["id"]),
+            conversation_id,
             agent_id=task.agent_id,
             execution_mode=task_execution_mode,
             profile_override=task_profile,
         )
-        return str(existing["id"])
-    _store, conversation_id = _create_agent_conversation(
-        task_profile,
-        child_session,
-        execution_mode=task_execution_mode,
-        cluster_parent_conversation_id=run.main_conversation_id,
-        cluster_assignment_revision=task.assignment_revision,
-    )
+    else:
+        _store, conversation_id = _create_agent_conversation(
+            task_profile,
+            child_session,
+            execution_mode=task_execution_mode,
+            cluster_parent_conversation_id=run.main_conversation_id,
+            cluster_assignment_revision=task.assignment_revision,
+        )
+    model_tier = getattr(task, "model_tier", "")
+    if model_tier:
+        # Tasks live in memory only; this keeps the tier known after they are gone.
+        store.record_cluster_model_tier(conversation_id, model_tier)
     return conversation_id
 
 

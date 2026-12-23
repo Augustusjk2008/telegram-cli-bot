@@ -894,6 +894,7 @@ class ChatStore:
                 cluster_team_revision INTEGER NOT NULL DEFAULT 0,
                 cluster_parent_conversation_id TEXT,
                 cluster_assignment_revision INTEGER,
+                cluster_model_tier TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
@@ -1070,11 +1071,15 @@ class ChatStore:
             "cluster_team_revision": "INTEGER NOT NULL DEFAULT 0",
             "cluster_parent_conversation_id": "TEXT",
             "cluster_assignment_revision": "INTEGER",
+            "cluster_model_tier": "TEXT",
             "created_at": "TEXT NOT NULL DEFAULT ''",
             "updated_at": "TEXT NOT NULL DEFAULT ''",
         }
+        tiers_missing = "cluster_model_tier" not in self._table_columns(conn, "conversations")
         for column_name, column_type in conversation_columns.items():
             self._ensure_column(conn, "conversations", column_name, column_type)
+        if tiers_missing:
+            self._recover_cluster_model_tiers(conn)
         conn.execute(
             """
             UPDATE conversations
@@ -1152,6 +1157,48 @@ class ChatStore:
             """
         )
         self._consolidate_all_endless_groups(conn)
+
+    @staticmethod
+    def _recover_cluster_model_tiers(conn: sqlite3.Connection) -> None:
+        """Read the tier of child conversations older than its column from the calls that delegated to them."""
+        parents = conn.execute(
+            """
+            SELECT id
+            FROM conversations
+            WHERE archived_at IS NULL AND id IN (SELECT cluster_parent_conversation_id FROM conversations)
+            """
+        ).fetchall()
+        for (parent_id,) in parents:
+            calls = conn.execute(
+                """
+                SELECT e.payload_json
+                FROM turns AS t
+                JOIN trace_events AS e ON e.turn_id = t.id
+                WHERE t.conversation_id = ? AND e.kind = 'tool_call' AND e.tool_name LIKE '%ask_agent'
+                ORDER BY t.seq, e.ordinal
+                """,
+                (parent_id,),
+            )
+            tiers: dict[str, str] = {}
+            for (payload_json,) in calls:
+                payload = _parse_json_dict(payload_json)
+                nested = (payload.get("arguments"), payload.get("input"))
+                arguments = next((value for value in nested if isinstance(value, dict)), payload)
+                tiers[str(arguments.get("agent_id") or "")] = str(arguments.get("model_tier") or "medium")
+            conn.executemany(
+                """
+                UPDATE conversations
+                SET cluster_model_tier = ?
+                WHERE id = (
+                    SELECT id
+                    FROM conversations
+                    WHERE cluster_parent_conversation_id = ? AND agent_id = ?
+                    ORDER BY updated_at DESC, created_at DESC, id DESC
+                    LIMIT 1
+                )
+                """,
+                [(tier, parent_id, agent_id) for agent_id, tier in tiers.items()],
+            )
 
     @staticmethod
     def _normalize_endless_event(event: Any, sequence: int) -> dict[str, Any] | None:
@@ -2108,7 +2155,46 @@ class ChatStore:
                 ).fetchone()
                 if row is None:
                     raise KeyError(conversation_id)
-                return self._conversation_from_row(row)
+                return self._add_last_cluster_settings(conn, [self._conversation_from_row(row)])[0]
+
+    @staticmethod
+    def _add_last_cluster_settings(
+        conn: sqlite3.Connection,
+        conversations: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Add to every role of the conversations' teams the tier and CLI that its latest task ran on."""
+        roles = {
+            (conversation["id"], assignment["agent_id"], assignment["assignment_revision"]): assignment
+            for conversation in conversations
+            for assignment in conversation["cluster_team"]["assignments"]
+        }
+        if not roles:
+            return conversations
+        parent_ids = sorted({conversation_id for conversation_id, _agent_id, _revision in roles})
+        rows = conn.execute(
+            f"""
+            SELECT cluster_parent_conversation_id, agent_id, cluster_assignment_revision,
+                   cluster_model_tier, cli_type, MAX(updated_at)
+            FROM conversations
+            WHERE cluster_parent_conversation_id IN ({", ".join("?" * len(parent_ids))})
+              AND cluster_model_tier <> ''
+            GROUP BY cluster_parent_conversation_id, agent_id, cluster_assignment_revision
+            """,
+            parent_ids,
+        )
+        for parent_id, agent_id, revision, model_tier, cli_type, _updated_at in rows:
+            assignment = roles.get((parent_id, agent_id, revision))
+            if assignment is not None:
+                assignment.update(last_model_tier=model_tier, last_cli_type=cli_type)
+        return conversations
+
+    def record_cluster_model_tier(self, conversation_id: str, model_tier: str) -> None:
+        """Keep the tier of the task a child conversation is running; its CLI is the conversation's own."""
+        with self._connect_for_write() as conn:
+            conn.execute(
+                "UPDATE conversations SET cluster_model_tier = ? WHERE id = ?",
+                (model_tier, conversation_id),
+            )
 
     @staticmethod
     def _cluster_team_state(conversation: dict[str, Any]) -> dict[str, Any]:
@@ -2157,7 +2243,7 @@ class ChatStore:
             ).fetchone()
             if row is None:
                 raise KeyError(normalized_id)
-            conversation = self._conversation_from_row(row)
+            [conversation] = self._add_last_cluster_settings(conn, [self._conversation_from_row(row)])
             if result.rowcount == 0:
                 if conversation["cluster_parent_conversation_id"]:
                     raise ValueError("子会话不能保存主会话编组")
@@ -2511,7 +2597,7 @@ class ChatStore:
                     params,
                 ).fetchall()
                 if not tokens:
-                    return [self._conversation_from_row(row) for row in rows]
+                    return self._add_last_cluster_settings(conn, [self._conversation_from_row(row) for row in rows])
 
                 folded_tokens = [token.casefold() for token in tokens]
                 matched: list[dict[str, Any]] = []
@@ -2520,7 +2606,7 @@ class ChatStore:
                         matched.append(self._conversation_from_row(row))
                         if len(matched) >= safe_limit:
                             break
-                return matched
+                return self._add_last_cluster_settings(conn, matched)
 
     def _conversation_matches_folded_tokens(
         self,

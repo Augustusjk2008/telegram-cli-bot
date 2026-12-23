@@ -185,7 +185,7 @@ const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 /** The part of the context that is left; it runs out clockwise from the top. */
 function ContextRing({ leftPercent }: { leftPercent: number }) {
   return (
-    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.5" className="h-3.5 w-3.5 shrink-0">
+    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.5" className="h-4 w-4 shrink-0">
       <circle cx="8" cy="8" r={RING_RADIUS} opacity="0.25" />
       <circle
         cx="8"
@@ -209,7 +209,7 @@ type Props = {
   preferLeft?: boolean;
 };
 
-/** The context that is left, as a ring; what the CLI reports instead of a share stays text. */
+/** The context that is left, as a bare ring; what the CLI reports instead of a share is text in a frame. */
 export function ChatContextUsageBadge({ contextUsage, endlessContinueCount, className = "", compact = false, testId, preferLeft = false }: Props) {
   const textContext = formatTextContextUsage(contextUsage, { compact, preferLeft, endlessContinueCount });
   if (!textContext) {
@@ -218,10 +218,10 @@ export function ChatContextUsageBadge({ contextUsage, endlessContinueCount, clas
   const leftPercent = contextLeftPercent(contextUsage);
   const hasRing = typeof leftPercent === "number";
   const compactionCount = compact || hasRing ? normalizedCompactionCount(contextUsage?.compactionCount) : 0;
-  const shapeClassName = `inline-flex min-w-0 items-center rounded-md border ${hasRing ? "p-1" : "px-1.5 py-0.5"}`;
-  const baseClassName = textContext.isLow
-    ? `${shapeClassName} border-[var(--feedback-error-border-light)] bg-[var(--feedback-error-background-subtle)]`
-    : `${shapeClassName} border-[var(--workbench-hairline)] bg-[var(--workbench-panel-elevated-bg)]`;
+  // Round when focused, too: with a `rounded-` class the workbench would give the ring the corners of its buttons.
+  const shapeClassName = hasRing
+    ? "[border-radius:999px] p-1"
+    : "rounded-md border border-[var(--workbench-hairline)] bg-[var(--workbench-panel-elevated-bg)] px-1.5 py-0.5";
   const textClassName = textContext.isLow ? "font-medium text-[var(--feedback-error-text-strong)]" : "text-[var(--muted)]";
   const content = hasRing
     ? <ContextRing leftPercent={leftPercent} />
@@ -232,7 +232,7 @@ export function ChatContextUsageBadge({ contextUsage, endlessContinueCount, clas
         type="button"
         aria-label={`View context details: ${textContext.text}`}
         data-testid={testId}
-        className={[baseClassName, className, "cursor-help text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--workbench-focus-ring)]"].filter(Boolean).join(" ")}
+        className={["inline-flex min-w-0 cursor-help items-center text-left", shapeClassName, className].filter(Boolean).join(" ")}
       >
         {/* Buttons outside the workbench reset their own font size. */}
         <span className={["inline-flex min-w-0 items-center", compact ? "text-[11px]" : "", textClassName].filter(Boolean).join(" ")}>
@@ -240,7 +240,7 @@ export function ChatContextUsageBadge({ contextUsage, endlessContinueCount, clas
           {compactionCount > 0 ? (
             <span
               aria-label={formatCompactionCount(compactionCount)}
-              className="ml-1 inline-flex shrink-0 items-center gap-0.5 border-l border-current/20 pl-1 text-[11px] leading-none"
+              className={`ml-1 inline-flex shrink-0 items-center gap-0.5 text-[11px] leading-none ${hasRing ? "" : "border-l border-current/20 pl-1"}`}
               data-testid={testId ? `${testId}-compaction` : undefined}
             >
               <ChevronsDownUp aria-hidden="true" className="h-3 w-3" />

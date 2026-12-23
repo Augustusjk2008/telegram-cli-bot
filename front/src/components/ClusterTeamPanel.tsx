@@ -128,6 +128,7 @@ export function ClusterTeamPanel({
         <div id={assignmentsId}>
           <ClusterOrbitView
             members={members}
+            capacity={safeCapacity}
             activeAgentId={activeAgentId}
             mainWorking={mainWorking}
             navigationDisabled={navigationDisabled}
@@ -153,7 +154,7 @@ export function ClusterTeamPanel({
                 <span className={isClusterMemberBusy(member) ? "text-xs font-medium text-[var(--accent)]" : "text-xs text-[var(--muted)]"}>
                   {CLUSTER_MEMBER_STATE_LABELS[member.state === "completed" ? "idle" : member.state]}
                 </span>
-                <span className="text-xs text-[var(--muted)]">模型档位：{member.modelTier}</span>
+                {member.tierLabel ? <span className="text-xs text-[var(--muted)]">模型档位：{member.tierLabel}</span> : null}
                 {member.cliLabel ? <span className="text-xs text-[var(--muted)]">执行 CLI：{member.cliLabel}</span> : null}
               </div>
             </div>

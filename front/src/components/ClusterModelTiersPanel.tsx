@@ -6,6 +6,7 @@ import type {
   ClusterTierConfig,
   ClusterTierConfigs,
 } from "../services/types";
+import { CLUSTER_TIER_LABELS } from "../utils/clusterTeam";
 
 type TierKey = keyof ClusterModelTiers;
 
@@ -24,10 +25,10 @@ type Props = {
 };
 
 const TIER_LABELS: Array<{ key: TierKey; label: string; hint: string }> = [
-  { key: "low", label: "低档", hint: "快、省 token" },
-  { key: "medium", label: "中档", hint: "均衡" },
-  { key: "high", label: "高档", hint: "复杂任务" },
-  { key: "professional", label: "专业档", hint: "特殊工作" },
+  { key: "low", label: CLUSTER_TIER_LABELS.low, hint: "快、省 token" },
+  { key: "medium", label: CLUSTER_TIER_LABELS.medium, hint: "均衡" },
+  { key: "high", label: CLUSTER_TIER_LABELS.high, hint: "复杂任务" },
+  { key: "professional", label: CLUSTER_TIER_LABELS.professional, hint: "特殊工作" },
 ];
 
 const CLI_OPTIONS: Array<{ value: CliType; label: string }> = [

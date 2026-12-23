@@ -108,7 +108,7 @@ test("keeps assignments collapsed until the cluster toggle is opened", async () 
   const rows = screen.getAllByTestId("cluster-team-assignment");
   expect(rows).toHaveLength(2);
   expect(within(rows[0]).getByText("前端审查")).toBeInTheDocument();
-  expect(within(rows[0]).getByText("模型档位：high")).toBeInTheDocument();
+  expect(within(rows[0]).getByText("模型档位：高档")).toBeInTheDocument();
   expect(within(rows[0]).getByText("已完成x3")).toBeInTheDocument();
   expect(within(rows[0]).getByText("处理中")).toBeInTheDocument();
   expect(within(rows[1]).getByText("已完成")).toBeInTheDocument();
@@ -143,7 +143,7 @@ test("lists only the current child Agent and offers a return to main", async () 
   expect(screen.queryByText("后端验证")).not.toBeInTheDocument();
   await user.click(within(panel).getByRole("button", { name: "展开集群编组" }));
   expect(screen.getByText("后端验证")).toBeInTheDocument();
-  expect(screen.getByText("模型档位：medium")).toBeInTheDocument();
+  expect(screen.getByText("模型档位：中档")).toBeInTheDocument();
   expect(screen.queryByText("前端审查")).not.toBeInTheDocument();
   expect(screen.queryByText("验证接口与任务状态")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /查看.*对话/ })).not.toBeInTheDocument();
@@ -185,7 +185,7 @@ test("orbit shows what every agent is doing and opens the clicked one", async ()
   expect(screen.getAllByTestId("cluster-orbit-agent").map((agent) => agent.dataset.state))
     .toEqual(["running", "queued", "completed", "failed", "cancelled", "idle"]);
   const running = screen.getByRole("button", { name: "查看实现对话" });
-  expect(running).toHaveAccessibleDescription("处理中 · 已完成 · 模型档位：high");
+  expect(running).toHaveAccessibleDescription("高档 处理中 · 已完成");
   expect(screen.getByRole("img", { name: "主 Agent" })).toBeInTheDocument();
 
   await user.click(running);
@@ -208,6 +208,33 @@ test("orbit keeps the team and the main agent one click away in a child conversa
   expect(onSelectAgent.mock.calls).toEqual([["cluster-slot-1"], ["main"]]);
 });
 
+test("a role shows the tier of its latest task, and none before the host knows one", async () => {
+  const user = userEvent.setup();
+  const [first, second] = team.assignments;
+  const panel = (tasks?: ClusterAgentTask[]) => (
+    <ClusterTeamPanel
+      capacity={2}
+      // Stored by the host, which has lost the tasks themselves since it was restarted.
+      team={{ version: 1, assignments: [{ ...first, lastModelTier: "high", lastCliType: "claude" }, second] }}
+      activeAgentId="main"
+      onSelectAgent={() => undefined}
+      tasks={tasks}
+    />
+  );
+  const { rerender } = render(panel([]));
+  await user.click(screen.getByRole("button", { name: "展开集群编组" }));
+  const [used, unused] = screen.getAllByTestId("cluster-orbit-agent");
+  expect(within(used).getByText("高档")).toBeVisible();
+  expect(used).toHaveAccessibleDescription("高档 待命 · Claude");
+  expect(unused).toHaveAccessibleDescription("待命");
+
+  rerender(panel([task("task-1", first.agentId, "running", first.assignmentRevision, "professional")]));
+  expect(within(used).getByText("专业档")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "切换为列表" }));
+  expect(screen.getAllByText(/^模型档位/).map((tier) => tier.textContent)).toEqual(["模型档位：专业档"]);
+});
+
 test("orbit draws frames only while an agent is under way in sight", () => {
   vi.useFakeTimers();
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(360);
@@ -227,9 +254,10 @@ test("orbit draws frames only while an agent is under way in sight", () => {
     act(() => { vi.advanceTimersByTime(5000); });
     requestFrame.mockClear();
     const agent = screen.getByRole("button", { name: "查看前端审查对话" });
-    const before = agent.style.transform;
+    const position = () => agent.querySelector<HTMLElement>(".cluster-orbit-runner")?.style.transform;
+    const before = position();
     act(() => { vi.advanceTimersByTime(1000); });
-    return { drawing: requestFrame.mock.calls.length > 0, moved: agent.style.transform !== before };
+    return { drawing: requestFrame.mock.calls.length > 0, moved: position() !== before };
   };
   const { rerender } = render(panel());
   fireEvent.click(screen.getByRole("button", { name: "展开集群编组" }));
@@ -244,4 +272,19 @@ test("orbit draws frames only while an agent is under way in sight", () => {
 
   rerender(panel("completed"));
   expect(framesAndMovement()).toEqual({ drawing: false, moved: false });
+
+  rerender(panel("running"));
+  expect(framesAndMovement()).toEqual({ drawing: true, moved: true });
+  rerender(
+    <ClusterTeamPanel
+      capacity={4}
+      team={{ version: 1, assignments: team.assignments.slice(1) }}
+      activeAgentId="main"
+      onSelectAgent={() => undefined}
+      tasks={[]}
+    />,
+  );
+  requestFrame.mockClear();
+  act(() => { vi.advanceTimersByTime(1000); });
+  expect(requestFrame).not.toHaveBeenCalled();
 });
