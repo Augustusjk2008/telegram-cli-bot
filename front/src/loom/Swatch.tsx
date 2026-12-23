@@ -1,5 +1,6 @@
 import { useContext, useLayoutEffect, useRef } from "react";
-import { clothColors, STEP_NAMES } from "./dyes";
+import { STEP_NAMES } from "../chat/workSteps";
+import { clothColors } from "./dyes";
 import { SchemeContext, useDevicePixelRatio } from "./environment";
 import { createDraft, drawStep, type StepKind } from "./weave/draft";
 import { devicePitch, renderCloth } from "./weave/renderer";

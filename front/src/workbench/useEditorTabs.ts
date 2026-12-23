@@ -35,7 +35,12 @@ type Props = {
   canWriteFiles?: boolean;
   enableDocumentSync?: boolean;
   remoteWorkspace?: RemoteWorkspace;
+  /** A tab was chosen in this group, even one that was active already. */
+  onActivate?: (groupId: EditorGroupId) => void;
 };
+
+/** The text of a file as the host has it now. */
+export type FileSnapshot = { content: string; lastModifiedNs?: string; encoding?: string };
 
 export const EDITOR_DOCUMENT_SYNC_DEBOUNCE_MS = 250;
 export const EDITOR_DOCUMENT_MAX_BYTES = 512 * 1024;
@@ -139,7 +144,7 @@ function remapPluginTarget(target: PluginOpenTarget, oldPath: string, nextPath: 
     : target;
 }
 
-function createTab(
+export function createTab(
   path: string,
   content: string,
   lastModifiedNs?: string,
@@ -195,7 +200,7 @@ function createTabFromSnapshot(tab: PersistedWorkbenchTab): EditorTab {
   });
 }
 
-export function useEditorTabs({ botAlias, client, scopeKey = "", structureOnly = false, canWriteFiles = true, enableDocumentSync = true, remoteWorkspace }: Props) {
+export function useEditorTabs({ botAlias, client, scopeKey = "", structureOnly = false, canWriteFiles = true, enableDocumentSync = true, remoteWorkspace, onActivate }: Props) {
   const [tabs, setTabsState] = useState<EditorTab[]>([]);
   const [groups, setGroupsState] = useState<EditorGroupsState>(() => normalizeEditorGroups(null, []));
   const [editorSessionKey, setEditorSessionKey] = useState<object>(() => ({}));
@@ -227,6 +232,7 @@ export function useEditorTabs({ botAlias, client, scopeKey = "", structureOnly =
     const otherId = groupId === "left" ? "right" : "left";
     // Session-backed and preview tabs retain a single view and lifecycle.
     if (tab && tab.kind !== "file" && current[otherId].paths.includes(path)) groupId = otherId;
+    if (path) onActivate?.(groupId);
     const group = current[groupId];
     setGroups({
       ...current,
@@ -587,6 +593,44 @@ export function useEditorTabs({ botAlias, client, scopeKey = "", structureOnly =
     activeTabPathRef.current = path;
     setActiveTabPath(path);
     queueDocumentSync(nextTab, "didOpen");
+  }
+
+  /** Opens a file whose text is at hand already. */
+  function adoptFile(path: string, { content, lastModifiedNs, encoding }: FileSnapshot, groupId = groupsRef.current.activeGroupId) {
+    if (structureOnly) {
+      return;
+    }
+    if (!tabsRef.current.some((item) => item.path === path)) {
+      const tab = createTab(path, content, lastModifiedNs, { basename: documentBasename(path), encoding, readOnly: !canWriteFiles });
+      setTabs([...tabsRef.current, tab]);
+      queueDocumentSync(tab, "didOpen");
+    }
+    setActiveTabPath(path, groupId);
+  }
+
+  /** Brings an open file up to date with the host. Unsaved changes stay as they are. */
+  function refreshFile(path: string, { content, lastModifiedNs, encoding }: FileSnapshot) {
+    const target = tabsRef.current.find((item) => item.path === path);
+    if (!isSyncableTab(target) || target.dirty || target.saving || target.loading) {
+      return;
+    }
+    if (target.content === content && target.lastModifiedNs === lastModifiedNs) {
+      return;
+    }
+    const next = {
+      ...target,
+      content,
+      savedContent: content,
+      documentVersion: Math.max(1, Math.trunc(target.documentVersion || 1)) + (target.content === content ? 0 : 1),
+      lastModifiedNs,
+      encoding,
+      statusText: "",
+      error: "",
+    };
+    setTabs(tabsRef.current.map((item) => item.path === path ? next : item));
+    if (target.content !== content) {
+      queueDocumentSync(next, "didChange");
+    }
   }
 
   async function openFile(path: string, pluginTargets?: PluginOpenTarget[], groupId = groupsRef.current.activeGroupId) {
@@ -1363,6 +1407,8 @@ export function useEditorTabs({ botAlias, client, scopeKey = "", structureOnly =
     openFilePreview,
     openReadOnlyTab,
     openCreatedFile,
+    adoptFile,
+    refreshFile,
     restoreFromSnapshot,
     buildPersistenceSnapshot,
     activateTab,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import type { TraceEventDetailLoader } from "../components/TraceEventDetail";
-import { countLines, type LineCount, type WorkStep } from "./weave/steps";
+import { countLines, type LineCount, type WorkStep } from "../chat/workSteps";
 
 /** Long edits read at the same time. */
 const AT_ONCE = 4;

@@ -343,7 +343,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
   {
     id: "layout",
     title: "工作台布局",
-    summary: "显示或隐藏窗口、切换布局、聚焦与快捷键。",
+    summary: "显示或隐藏窗口、切换布局、聚焦、跟随智能体与快捷键。",
     icon: LayoutDashboard,
     steps: [
       {
@@ -391,6 +391,19 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         hotspot: "button",
         zoom: 1.6,
         alt: "编辑器处于聚焦状态，铺满整个工作区，右上角是退出聚焦按钮",
+      },
+      {
+        id: "follow",
+        title: "跟随智能体",
+        body: [
+          "没有打开文件时，编辑器会打开智能体正在查看或修改的文件，滚动到对应位置并点亮改动的行，光标旁标出它的名字。",
+          "滚动查看时，它会停留几秒再继续；点进文件或打开其他文件就停止跟随。",
+        ],
+        points: ["已经打开文件时，点击编辑器右上角的箭头按钮开始或停止跟随；空编辑器里的「跟随智能体」开关决定是否自动开始。"],
+        shot: "follow",
+        hotspot: "editor",
+        zoom: 1.3,
+        alt: "编辑器跟随智能体打开了 README.md：改动的行标成绿色，光标旁是名字 main，右上角的箭头按钮已按下",
       },
       {
         id: "quick-open",
@@ -1089,7 +1102,7 @@ export const TUTORIAL_CHAPTERS: TutorialChapter[] = [
         shot: "shortcuts",
         hotspot: "card",
         zoom: 1.6,
-        alt: "编辑器区域的提示卡片：快速打开文件 Ctrl+P，全文搜索 Ctrl+Shift+F",
+        alt: "编辑器区域的提示卡片：快速打开文件 Ctrl+P，全文搜索 Ctrl+Shift+F，下方是「跟随智能体」开关",
       },
       {
         id: "slash",

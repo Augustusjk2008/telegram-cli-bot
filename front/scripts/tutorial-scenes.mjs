@@ -22,6 +22,8 @@ const chatPane = (page) => page.getByTestId("desktop-pane-chat");
 const composer = (page) => chatPane(page).locator("form").filter({ has: page.locator('textarea[name="message"]') });
 
 const DEMO_QUESTION = "帮我检查 README 里的安装步骤是否完整";
+const DEMO_READ_COMMAND = "sed -n '7,11p' README.md";
+const DEMO_STEPS = "1. 运行 `bash install.sh`\n2. 运行 `bash start.sh`\n3. 打开 http://127.0.0.1:8765";
 
 // Scripted mock turn (see src/mocks/chatScript.ts): a reply with tool calls, results and context usage.
 const DEMO_CHAT_SCRIPT = {
@@ -36,10 +38,10 @@ const DEMO_CHAT_SCRIPT = {
       sequence: 2,
       kind: "tool_call",
       toolName: "shell",
-      summary: "sed -n '60,120p' README.md",
+      summary: DEMO_READ_COMMAND,
       callId: "demo-call-1",
       source: "codex",
-      payload: { command: "sed -n '60,120p' README.md" },
+      payload: { command: DEMO_READ_COMMAND },
     },
     {
       id: "demo-3",
@@ -48,7 +50,7 @@ const DEMO_CHAT_SCRIPT = {
       summary: "安装依赖并启动：",
       callId: "demo-call-1",
       source: "codex",
-      payload: { output: "安装依赖并启动：\nbash install.sh\nbash start.sh\npython -m bot" },
+      payload: { output: `安装依赖并启动：\n\n${DEMO_STEPS}` },
     },
     { id: "demo-4", sequence: 4, kind: "commentary", summary: "安装步骤没有写 Node.js 版本，补充一行说明。", source: "codex" },
     {
@@ -66,7 +68,8 @@ const DEMO_CHAT_SCRIPT = {
           "@@",
           "-安装依赖并启动：",
           "+需要 Node.js 22.13+。安装依赖并启动：",
-          " bash install.sh",
+          " ",
+          " 1. 运行 `bash install.sh`",
           "*** End Patch",
         ].join("\n"),
       },
@@ -177,6 +180,7 @@ async function fillReviewChatDialog(page) {
 }
 
 async function sendDemoQuestion(page) {
+  await prepareDemoReadme(page);
   await page.evaluate((script) => {
     window.__ORBIT_MOCK_CHAT_SCRIPT__ = script;
   }, DEMO_CHAT_SCRIPT);
@@ -208,9 +212,7 @@ const DEMO_README = `# Orbit Safe Claw
 
 ## 快速开始
 
-1. 运行 \`bash install.sh\`
-2. 运行 \`bash start.sh\`
-3. 打开 http://127.0.0.1:8765
+${DEMO_STEPS}
 
 ## 目录
 
@@ -225,6 +227,18 @@ async function writeEditorText(page, text) {
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.insertText(text);
   await page.keyboard.press("ControlOrMeta+S");
+}
+
+/**
+ * Gives README.md the text the demo turn ends with (the mock never changes a file itself) and closes it,
+ * so the editor is free to follow the Agent.
+ */
+async function prepareDemoReadme(page) {
+  await exact(page, "打开 README.md").click();
+  await editorPane(page).getByText("README.md").first().waitFor();
+  await writeEditorText(page, DEMO_README.replace(DEMO_STEPS, `需要 Node.js 22.13+。安装依赖并启动：\n\n${DEMO_STEPS}`));
+  await editorPane(page).getByText("已保存", { exact: true }).waitFor();
+  await exact(page, "关闭 README.md").click();
 }
 
 async function openBotSwitcher(page) {
@@ -570,6 +584,7 @@ export const SCENES = [
     chapter: "chat",
     shot: "running",
     async run(page) {
+      await prepareDemoReadme(page);
       await page.evaluate((script) => {
         window.__ORBIT_MOCK_CHAT_SCRIPT__ = script;
       }, DEMO_CHAT_SCRIPT);
@@ -594,7 +609,7 @@ export const SCENES = [
       await chatPane(page).getByRole("button", { name: /^View context details/ }).waitFor();
       await chatPane(page).getByRole("button", { name: "展开过程详情" }).click();
       // Open the command and the file change, then show the whole answer down to its buttons.
-      await lastAssistantRow(page).getByText("sed -n '60,120p' README.md", { exact: true }).click();
+      await lastAssistantRow(page).getByText(DEMO_READ_COMMAND, { exact: true }).click();
       await lastAssistantRow(page).getByText("README.md", { exact: true }).click();
       await lastAssistantRow(page).getByRole("button", { name: "继续", exact: true }).scrollIntoViewIfNeeded();
     },
@@ -1225,6 +1240,31 @@ export const SCENES = [
     },
     hotspots: {
       palette: (page) => page.getByRole("dialog", { name: "命令面板" }),
+    },
+  },
+  {
+    chapter: "layout",
+    shot: "follow",
+    fresh: true,
+    async run(page) {
+      await prepareDemoReadme(page);
+      await page.evaluate((script) => {
+        window.__ORBIT_MOCK_CHAT_SCRIPT__ = script;
+      }, { ...DEMO_CHAT_SCRIPT, trace: DEMO_CHAT_SCRIPT.trace.slice(3) });
+      // Freeze the turn right after its edit.
+      await page.clock.install({ time: FIXED_TIME });
+      await page.clock.pauseAt(new Date(FIXED_TIME.getTime() + 1000));
+      await fillDemoQuestion(page);
+      await chatPane(page).getByRole("button", { name: "发送", exact: true }).click();
+      const note = page.getByTestId("editor-follow-activity").filter({ hasText: "修改 +" });
+      for (let step = 0; step < 12 && !(await note.isVisible()); step += 1) {
+        await page.clock.runFor(step < 4 ? 120 : 1);
+        await page.waitForTimeout(120);
+      }
+      await note.waitFor();
+    },
+    hotspots: {
+      editor: (page) => editorPane(page),
     },
   },
 ];

@@ -1,4 +1,4 @@
-import type { StreamParser } from "@codemirror/language";
+import type { LanguageSupport, StreamParser } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
 import type { LanguageServerProviderId } from "../services/types";
 
@@ -55,6 +55,10 @@ async function streamExtensions<State>(parser: StreamParser<State>): Promise<Ext
   return [language];
 }
 
+async function blockExtensions(support: LanguageSupport): Promise<Extension[]> {
+  return [(await import("./fileEditorBlockParse")).withResumableBlocks(support)];
+}
+
 export async function loadFileEditorExtensions(path: string): Promise<Extension[]> {
   const id = inferFileEditorLanguageId(path);
   switch (id) {
@@ -76,7 +80,7 @@ export async function loadFileEditorExtensions(path: string): Promise<Extension[
     case "jsonl":
       return [(await import("./fileEditorJsonLines")).jsonLines];
     case "python":
-      return [(await import("@codemirror/lang-python")).python()];
+      return blockExtensions((await import("@codemirror/lang-python")).python());
     case "cpp":
       return [(await import("@codemirror/lang-cpp")).cpp()];
     case "html":
@@ -86,7 +90,7 @@ export async function loadFileEditorExtensions(path: string): Promise<Extension[
     case "xml":
       return [(await import("@codemirror/lang-xml")).xml()];
     case "yaml":
-      return [(await import("@codemirror/lang-yaml")).yaml()];
+      return blockExtensions((await import("@codemirror/lang-yaml")).yaml());
     case "dotenv":
       return streamExtensions((await import("./fileEditorDotenv")).dotenv);
     case "toml":

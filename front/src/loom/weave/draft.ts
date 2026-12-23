@@ -1,3 +1,4 @@
+import type { StepKind } from "../../chat/workSteps";
 import type { Lettering } from "./lettering";
 
 /*
@@ -5,7 +6,7 @@ import type { Lettering } from "./lettering";
  * warp (column) and a weft (row, one "pick"). The renderer turns it into lit yarn.
  */
 
-export type StepKind = "read" | "run" | "edit" | "web" | "team" | "say";
+export type { StepKind };
 
 /** Weft yarns. The order is the palette order of the renderer. */
 export const WEFT_YARNS = ["ground", "read", "run", "edit", "web", "team", "say", "selvedge"] as const;

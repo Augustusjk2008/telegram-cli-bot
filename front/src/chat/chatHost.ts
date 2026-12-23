@@ -8,6 +8,8 @@ export type ChatTranscript = {
   client: WebBotClient;
   sessionId: string;
   agentId: string;
+  /** The Bot's alias for the main agent. */
+  agentName: string;
   /** A running turn carries its execution details; a finished one may only carry their count. */
   messages: ChatMessage[];
   streaming: boolean;

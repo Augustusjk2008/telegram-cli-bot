@@ -1,11 +1,12 @@
 import { clsx } from "clsx";
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Columns2, Code2, Eye, Maximize2, Minimize2, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Columns2, Code2, Eye, Maximize2, Minimize2, MousePointer2, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type HTMLAttributes, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { FileEditorSurface } from "../components/FileEditorSurface";
 import { FilePreviewPane } from "../components/FilePreviewPane";
 import { GitDiffViewer } from "../components/GitDiffViewer";
 import { PluginViewSurface } from "../components/plugin-renderers/PluginViewSurface";
+import { SettingsSwitch } from "../components/SettingsSection";
 import type {
   CodeNavigationIntent,
   CodeNavigationIntentKind,
@@ -16,13 +17,35 @@ import type {
   RemoteWorkspace,
 } from "../services/types";
 import type { WebBotClient } from "../services/webBotClient";
+import type { Feed } from "../utils/feed";
 import { inferFileEditorLanguageId } from "../utils/fileEditorLanguage";
 import type { FileEditorLanguageFeatureQuery } from "../utils/fileEditorLanguageFeatures";
 import { pruneFileEditorDocuments } from "../utils/fileEditorSession";
 import { isFilePreviewFullyLoaded, isFilePreviewTooLarge } from "../utils/filePreview";
 import { DocumentSymbolIcon, documentSymbolKindLabel } from "./documentSymbolKinds";
+import type { FollowedPlace } from "./follow/followPlayer";
 import { findDocumentSymbolPath, useDocumentSymbols } from "./useDocumentSymbols";
 import type { EditorRevealLocation, EditorTab } from "./workbenchTypes";
+
+/** The agent of the chat, for a pane that can go along with it. */
+export type EditorFollow = {
+  name: string;
+  /** This pane goes along. */
+  on: boolean;
+  /** The agent is at work right now. */
+  live: boolean;
+  /** Where it was last. The active tab shows that file. */
+  place: FollowedPlace | null;
+  /** The active tab is none of the user's own and goes when the agent leaves the file. */
+  standIn: boolean;
+  /** What the agent does while it works at no file. */
+  doing: Feed<string>;
+  onStart: () => void;
+  /** The user goes on with the file, or simply without the agent. */
+  onTakeOver: () => void;
+  /** The user looks around in the file, or only points at something. */
+  onLook: (pointing?: boolean) => void;
+};
 
 type Props = {
   sessionKey?: object;
@@ -78,6 +101,9 @@ type Props = {
   onNotice?: (message: string) => void;
   focused: boolean;
   onToggleFocus: () => void;
+  follow?: EditorFollow;
+  /** Whether an empty editor follows the agent by itself. */
+  autoFollow?: { on: boolean; onChange: (on: boolean) => void };
 };
 
 const CURSOR_BREADCRUMB_DELAY_MS = 120;
@@ -124,6 +150,12 @@ function EmptyStateAction({ label, shortcut, onRun }: { label: string; shortcut:
       {content}
     </button>
   );
+}
+
+/** What the followed agent does, next to the path of the file. */
+function FollowActivity({ doing, note }: { doing: Feed<string>; note: string }) {
+  const text = useSyncExternalStore(doing.subscribe, doing.read) || note;
+  return <span data-testid="editor-follow-activity" title={text} className="editor-follow-activity">{text}</span>;
 }
 
 function PluginViewLoading() {
@@ -197,6 +229,8 @@ export function EditorPane({
   onNotice,
   focused,
   onToggleFocus,
+  follow,
+  autoFollow,
 }: Props) {
   const [inlineCompletionConfig, setInlineCompletionConfig] = useState<InlineCompletionConfig | null>(null);
   const codeNavigationHoverRequestSeqRef = useRef(0);
@@ -477,6 +511,12 @@ export function EditorPane({
               <EmptyStateAction label="全文搜索" shortcut="Ctrl+Shift+F" onRun={onOpenSearch} />
             </div>
           )}
+          {autoFollow ? (
+            <label className="editor-empty-action editor-empty-follow text-[13px]">
+              <span className="flex-1">跟随智能体</span>
+              <SettingsSwitch checked={autoFollow.on} onChange={(event) => autoFollow.onChange(event.target.checked)} />
+            </label>
+          ) : null}
           {onReopenClosed && recentlyClosedPaths.length > 0 ? (
             <div className="grid gap-0.5 border-t border-[var(--hairline)] pt-2.5">
               <p className="px-2 text-[11px] font-medium text-[var(--muted)]">最近关闭</p>
@@ -528,6 +568,12 @@ export function EditorPane({
     : activeTab.kind === "file"
       ? "edit"
       : null;
+  const followed = follow?.on && follow.place ? { ...follow, place: follow.place } : null;
+  // The scroller itself is only hit at its scrollbars, and takes the focus there.
+  const handleFollowPress = (event: SyntheticEvent) => {
+    if ((event.target as Element).classList.contains("cm-scroller")) followed?.onLook();
+    else followed?.onTakeOver();
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -535,16 +581,18 @@ export function EditorPane({
         <div role="tablist" aria-label="打开的编辑器" className="flex min-w-0 flex-1 items-stretch overflow-x-auto">
           {tabs.map((tab) => {
             const isActive = activeTabPath === tab.path;
+            const isFollowed = isActive && followed !== null;
+            const isStandIn = isFollowed && followed.standIn;
             const isFilePreview = tab.kind === "file-preview";
             const tabLabel = isFilePreview ? `${tab.basename} 预览` : tab.basename;
             const displayPath = isFilePreview ? tab.sourcePath || tab.basename : tab.displayPath || tab.path;
             return (
               <div
-                key={tab.path}
+                key={isStandIn ? "followed" : tab.path}
                 data-editor-tab-active={isActive ? "true" : "false"}
                 onContextMenu={(event) => {
                   event.preventDefault();
-                  openTabMenu(tab.path, event.currentTarget, { x: event.clientX, y: event.clientY });
+                  if (!isStandIn) openTabMenu(tab.path, event.currentTarget, { x: event.clientX, y: event.clientY });
                 }}
                 className={clsx(
                   "editor-tab group relative flex h-full shrink-0 items-center gap-1 border-r border-[var(--border)] px-2",
@@ -561,17 +609,20 @@ export function EditorPane({
                   title={displayPath}
                   onClick={() => {
                     setMenuPath("");
-                    void onActivateTab(tab.path);
+                    if (!isFollowed) void onActivateTab(tab.path);
                   }}
                   onKeyDown={(event) => {
                     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
                       event.preventDefault();
-                      openTabMenu(tab.path, event.currentTarget);
+                      if (!isStandIn) openTabMenu(tab.path, event.currentTarget);
                     }
                   }}
                   className="inline-flex max-w-52 min-w-0 items-center gap-1.5 text-[13px] text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--workbench-focus-ring)]"
                 >
-                  <span className="truncate">{tab.basename}</span>
+                  {isFollowed ? (
+                    <MousePointer2 aria-hidden="true" data-live={followed.live ? "true" : "false"} className="editor-follow-icon h-3.5 w-3.5 shrink-0" />
+                  ) : null}
+                  <span className={clsx("truncate", isStandIn && "italic")}>{tab.basename}</span>
                   {isFilePreview ? (
                     <span className="shrink-0 text-[10px] text-[var(--muted)]">预览</span>
                   ) : null}
@@ -685,7 +736,19 @@ export function EditorPane({
           })}
         </div>
         <div className="editor-group-actions relative flex shrink-0 items-center gap-1 px-1">
-          {activeTab.kind === "file" && onOpenToRight ? (
+          {follow ? (
+            <button
+              type="button"
+              aria-label={`跟随 ${follow.name}`}
+              title={`跟随 ${follow.name}`}
+              aria-pressed={follow.on}
+              onClick={follow.on ? follow.onTakeOver : follow.onStart}
+              className="editor-follow-toggle inline-flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--workbench-hover-bg)] hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--workbench-focus-ring)]"
+            >
+              <MousePointer2 className="h-4 w-4" />
+            </button>
+          ) : null}
+          {activeTab.kind === "file" && onOpenToRight && !followed?.standIn ? (
             <button
               type="button"
               aria-label="在右侧打开"
@@ -816,51 +879,54 @@ export function EditorPane({
         </div>
       </div>
 
-      <nav aria-label="文件路径" className="editor-breadcrumb flex h-[22px] shrink-0 items-center overflow-x-auto border-b border-[var(--border)] bg-[var(--editor-bg)] px-2 text-[11px]">
-        <ol className="flex min-w-max items-center whitespace-nowrap">
-          {breadcrumbParts.map((part, index) => {
-            const isCurrent = index === breadcrumbParts.length - 1;
-            return (
-              <li key={`${part}-${index}`} className="flex items-center">
-                {index > 0 ? (
-                  <ChevronRight aria-hidden="true" className="mx-0.5 h-3 w-3 shrink-0 text-[var(--muted)]" />
-                ) : null}
-                <span
-                  aria-current={isCurrent ? "page" : undefined}
-                  className={isCurrent ? "text-[var(--editor-text)]" : "text-[var(--muted)]"}
+      <div className="editor-breadcrumb-bar flex h-[22px] shrink-0 items-center border-b border-[var(--border)] bg-[var(--editor-bg)] text-[11px]">
+        <nav aria-label="文件路径" className="editor-breadcrumb flex h-full min-w-0 flex-1 items-center overflow-x-auto px-2">
+          <ol className="flex min-w-max items-center whitespace-nowrap">
+            {breadcrumbParts.map((part, index) => {
+              const isCurrent = index === breadcrumbParts.length - 1;
+              return (
+                <li key={`${part}-${index}`} className="flex items-center">
+                  {index > 0 ? (
+                    <ChevronRight aria-hidden="true" className="mx-0.5 h-3 w-3 shrink-0 text-[var(--muted)]" />
+                  ) : null}
+                  <span
+                    aria-current={isCurrent ? "page" : undefined}
+                    className={isCurrent ? "text-[var(--editor-text)]" : "text-[var(--muted)]"}
+                  >
+                    {part}
+                  </span>
+                </li>
+              );
+            })}
+            {symbolPath.map((symbol, index) => (
+              <li key={`${symbol.kind}:${symbol.name}:${symbol.selectionRange.start.line}:${index}`} className="flex items-center">
+                <ChevronRight aria-hidden="true" className="mx-0.5 h-3 w-3 shrink-0 text-[var(--muted)]" />
+                <button
+                  type="button"
+                  data-testid="editor-breadcrumb-symbol"
+                  title={`${documentSymbolKindLabel(symbol.kind)} ${symbol.name}${symbol.detail ? ` ${symbol.detail}` : ""}`}
+                  onClick={() => {
+                    setSymbolReveal({
+                      path: activeTab.path,
+                      line: symbol.selectionRange.start.line,
+                      column: symbol.selectionRange.start.column,
+                      requestId: `breadcrumb-symbol-${++symbolRevealSeqRef.current}`,
+                    });
+                  }}
+                  className={clsx(
+                    "inline-flex items-center gap-1 rounded px-0.5 text-[11px] hover:bg-[var(--workbench-hover-bg)] hover:text-[var(--text)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--workbench-focus-ring)]",
+                    index === symbolPath.length - 1 ? "text-[var(--editor-text)]" : "text-[var(--muted)]",
+                  )}
                 >
-                  {part}
-                </span>
+                  <DocumentSymbolIcon kind={symbol.kind} className="h-3 w-3" />
+                  <span>{symbol.name}</span>
+                </button>
               </li>
-            );
-          })}
-          {symbolPath.map((symbol, index) => (
-            <li key={`${symbol.kind}:${symbol.name}:${symbol.selectionRange.start.line}:${index}`} className="flex items-center">
-              <ChevronRight aria-hidden="true" className="mx-0.5 h-3 w-3 shrink-0 text-[var(--muted)]" />
-              <button
-                type="button"
-                data-testid="editor-breadcrumb-symbol"
-                title={`${documentSymbolKindLabel(symbol.kind)} ${symbol.name}${symbol.detail ? ` ${symbol.detail}` : ""}`}
-                onClick={() => {
-                  setSymbolReveal({
-                    path: activeTab.path,
-                    line: symbol.selectionRange.start.line,
-                    column: symbol.selectionRange.start.column,
-                    requestId: `breadcrumb-symbol-${++symbolRevealSeqRef.current}`,
-                  });
-                }}
-                className={clsx(
-                  "inline-flex items-center gap-1 rounded px-0.5 text-[11px] hover:bg-[var(--workbench-hover-bg)] hover:text-[var(--text)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--workbench-focus-ring)]",
-                  index === symbolPath.length - 1 ? "text-[var(--editor-text)]" : "text-[var(--muted)]",
-                )}
-              >
-                <DocumentSymbolIcon kind={symbol.kind} className="h-3 w-3" />
-                <span>{symbol.name}</span>
-              </button>
-            </li>
-          ))}
-        </ol>
-      </nav>
+            ))}
+          </ol>
+        </nav>
+        {followed ? <FollowActivity doing={followed.doing} note={followed.place.note} /> : null}
+      </div>
 
       {activeTab.kind !== "file-preview" && visibleStatusText ? (
         <div className="border-b border-[var(--border)] px-4 py-2 text-sm text-[var(--muted)]">
@@ -873,7 +939,20 @@ export function EditorPane({
         </div>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div
+        className="min-h-0 flex-1 overflow-hidden"
+        {...(followed ? {
+          // A finger that goes down may only want to scroll; its tap ends in a click.
+          onPointerDownCapture: (event) => { if (event.pointerType !== "touch") handleFollowPress(event); },
+          onClickCapture: handleFollowPress,
+          onFocusCapture: handleFollowPress,
+          onPointerMoveCapture: () => followed.onLook(true),
+          onPointerUpCapture: () => followed.onLook(),
+          onKeyDownCapture: () => followed.onLook(),
+          onWheelCapture: () => followed.onLook(),
+          onTouchMoveCapture: () => followed.onLook(),
+        } satisfies HTMLAttributes<HTMLDivElement> : {})}
+      >
         {activeTab.kind === "file-preview" ? (
           previewVisible ? <FilePreviewPane
             remotePlatform={remotePlatform}
@@ -962,6 +1041,7 @@ export function EditorPane({
             languageFeatures={languageFeatures}
             onToggleBreakpoint={onToggleBreakpoint}
             onResolveCodeNavigation={allowCodeJump ? onResolveCodeNavigation : undefined}
+            follow={followed ? { name: followed.name, live: followed.live, text: followed.place.file.text, mark: followed.place.mark } : undefined}
             onCursorChange={handleCursorChange}
             onChange={onChangeActiveContent}
             onSave={onSaveActiveTab}

@@ -6,6 +6,7 @@ import { clsx } from "clsx";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { ViewMode } from "../app/layoutMode";
+import type { ChatTranscript } from "../chat/chatHost";
 import { RemoteSshMenu } from "../components/RemoteSshMenu";
 import type { ChatComposerHandle } from "../components/ChatComposer";
 import { getExternalSourceErrorMessage } from "../services/types";
@@ -28,6 +29,7 @@ import type {
 } from "../theme";
 import {
   isHtmlPreviewPath,
+  isRasterImagePath,
   getFilePreviewStatusText,
 } from "../utils/filePreview";
 import { getErrorMessage } from "../utils/errorMessage";
@@ -44,6 +46,8 @@ import { CommandPalette } from "./CommandPalette";
 import { FileTreePane } from "./FileTreePane";
 import { EditorSplitLayout } from "./EditorSplitLayout";
 import { normalizeEditorGroups } from "./editorGroups";
+import type { FollowWorkspace } from "./follow/followFiles";
+import { useAgentFollow } from "./follow/useAgentFollow";
 import { LanChatDock } from "./LanChatDock";
 import { OutlinePane } from "./OutlinePane";
 import { PaneResizer } from "./PaneResizer";
@@ -56,6 +60,7 @@ import { ThemeIllustrationLayer } from "../theme/ThemeIllustrationLayer";
 import { WorkbenchStatusBar } from "./WorkbenchStatusBar";
 import { WorkbenchTransferStatus } from "./WorkbenchTransferStatus";
 import {
+  LazyAgentFollowDriver as AgentFollowDriver,
   LazyDebugPane as DebugPane,
   LazyEditorPane as EditorPane,
   LazyGitScreen as GitScreen,
@@ -68,7 +73,7 @@ import {
   useCodeNavigationHistory,
   type CodeNavigationHistoryLocation,
 } from "./useCodeNavigationHistory";
-import { useEditorTabs } from "./useEditorTabs";
+import { createTab, useEditorTabs } from "./useEditorTabs";
 import { useFileTree } from "./useFileTree";
 import { useLanguageServerStatus } from "./useLanguageServerStatus";
 import { useWorkbenchSession } from "./useWorkbenchSession";
@@ -90,7 +95,6 @@ import {
   type WorkbenchActivityId,
 } from "./workbenchTypes";
 
-const RASTER_IMAGE_PREVIEW_RE = /\.(?:png|jpe?g|gif|webp)$/i;
 // Tab paths with a scheme (file-preview:, external-source:, plugin views) are not plain files; a drive letter is.
 const TAB_PATH_SCHEME_RE = /^[a-z][a-z0-9-]+:/i;
 const EMPTY_EDITOR_RECENT_LIMIT = 5;
@@ -157,6 +161,8 @@ type Props = {
     onDraftTargetChange: (target: ChatComposerHandle | null) => void;
     currentVisible: boolean;
     onInitialLoadSettled?: () => void;
+    onTranscriptChange: (transcript: ChatTranscript) => void;
+    keepConnected: boolean;
   }) => ReactNode);
   deferRemoteFileTreeUntilChat?: boolean;
   chatStatus?: ChatWorkbenchStatus;
@@ -241,8 +247,11 @@ export function DesktopWorkbench({
   });
   const workspaceUserScope = JSON.stringify([accountId, fileTree.rootPath, remoteWorkspace?.connectionId, remoteWorkspace?.root, remoteWorkspace?.hostKeyFingerprint]);
   const codeNavigationScope = `${accountId || ""}\n${botAlias}\n${fileTree.rootPath}`;
-  const tabs = useEditorTabs({ botAlias, client, scopeKey: workspaceUserScope, structureOnly, canWriteFiles, enableDocumentSync: !remoteWorkspace, remoteWorkspace });
-  const editorDocumentPaths = useMemo(() => tabs.tabs.filter((tab) => tab.kind === "file" || tab.kind === "external-source").map((tab) => tab.path), [tabs.tabs]);
+  const [followPin, setFollowPin] = useState<EditorGroupId | null>(null);
+  const tabs = useEditorTabs({
+    botAlias, client, scopeKey: workspaceUserScope, structureOnly, canWriteFiles, enableDocumentSync: !remoteWorkspace, remoteWorkspace,
+    onActivate: (groupId) => setFollowPin((current) => current === groupId ? null : current),
+  });
   const layoutGridRef = useRef<HTMLDivElement | null>(null);
   const layoutMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const returnFocusToLayoutMenuRef = useRef(false);
@@ -520,6 +529,45 @@ export function DesktopWorkbench({
   }, [previewLoader, tabs.tabs, tabs.groups, showEditorPane]);
   const showTerminalPane = terminalPlacement.displayed;
   const showChatPane = chatPlacement.displayed;
+  const canFollow = allowTrace && canPreviewFiles;
+  const followWorkspace: FollowWorkspace = {
+    alias: botAlias,
+    root: remoteWorkspace?.root ?? fileTree.rootPath,
+    start: remoteWorkspace?.root ?? ((externalChatStatus || localChatStatus).workingDir || fileTree.rootPath),
+    windows: windowsSourcePaths,
+    remote: Boolean(remoteWorkspace),
+    external: canBrowseExternalPaths && !remoteWorkspace,
+    openPaths: tabs.tabs.flatMap((tab) => tab.kind === "file" ? tab.path : []),
+  };
+  const follow = useAgentFollow({
+    client,
+    accountId,
+    workspace: followWorkspace,
+    allowed: canFollow && session.restoreApplied,
+    shown: showEditorPane,
+    chatVisible: showChatPane,
+    running: chatRunning,
+    tabs,
+    pinned: followPin,
+    onPin: setFollowPin,
+  });
+  const followedFile = follow.place?.file;
+  const openedTab = followedFile && tabs.tabs.find((tab) => tab.path === followedFile.path);
+  // A file that is not open gets a tab for as long as the agent is there.
+  const followedTab = useMemo(() => {
+    if (!followedFile) return null;
+    if (openedTab && !openedTab.cold && !openedTab.missing && !openedTab.loading) return openedTab;
+    return createTab(followedFile.path, followedFile.text, followedFile.lastModifiedNs, { encoding: followedFile.encoding, readOnly: true });
+  }, [followedFile, openedTab]);
+  const editorDocumentPaths = useMemo(() => {
+    const paths = tabs.tabs.filter((tab) => tab.kind === "file" || tab.kind === "external-source").map((tab) => tab.path);
+    return followedTab && !paths.includes(followedTab.path) ? [...paths, followedTab.path] : paths;
+  }, [followedTab?.path, tabs.tabs]);
+  const showsFollowed = followedTab !== null && follow.group === tabs.groups.activeGroupId;
+  const displayedTab = showsFollowed ? followedTab : tabs.activeTab;
+  // The caret of the user's own file is hidden behind the agent's.
+  const canJumpFromCaret = allowCodeJump && !showsFollowed
+    && (tabs.activeTab?.kind === "file" || tabs.activeTab?.kind === "external-source");
   useEffect(() => {
     if (!showChatPane) onInitialLoadSettled?.();
   }, [onInitialLoadSettled, showChatPane]);
@@ -645,6 +693,7 @@ export function DesktopWorkbench({
     setTerminalOverride(null);
     setPendingTerminalOverride(null);
     setPendingSidebarWorkdir("");
+    setFollowPin(null);
   }, [botAlias, restoreSidebarView]);
 
   useEffect(() => {
@@ -830,10 +879,6 @@ export function DesktopWorkbench({
     setSidebarView(item);
   }
 
-  function isRasterImagePath(path: string) {
-    return RASTER_IMAGE_PREVIEW_RE.test(path);
-  }
-
   function cancelPreviewRequestsUnder(path: string) {
     for (const requestPath of previewRequestSeqRef.current.keys()) {
       if (isSameOrDescendantWorkbenchPath(requestPath, path)) {
@@ -935,6 +980,8 @@ export function DesktopWorkbench({
         onDraftTargetChange: setDraftTarget,
         currentVisible: showChatPane,
         onInitialLoadSettled,
+        onTranscriptChange: follow.transcripts.publish,
+        keepConnected: follow.live,
       })
     : chatPaneContent;
 
@@ -1096,9 +1143,8 @@ export function DesktopWorkbench({
 
   function requestEditorCodeNavigation(kind: CodeNavigationIntentKind) {
     if (
-      !allowCodeJump
+      !canJumpFromCaret
       || structureOnly
-      || (tabs.activeTab?.kind !== "file" && tabs.activeTab?.kind !== "external-source")
       || (kind === "implementation" && !canNavigateImplementation)
       || (kind === "references" && !languageFeaturesAvailable)
     ) {
@@ -1759,12 +1805,16 @@ export function DesktopWorkbench({
                     onResize={tabs.setSplitRatio}
                     renderGroup={(groupId) => {
                       const group = tabs.groups[groupId];
-                      const groupTab = tabs.tabs.find((tab) => tab.path === group.activePath) || null;
+                      const ownTabs = group.paths.flatMap((path) => tabs.tabs.find((tab) => tab.path === path) || []);
+                      const follows = follow.on && follow.group === groupId;
+                      const visitedTab = follows ? followedTab : null;
+                      const standIn = visitedTab !== null && !group.paths.includes(visitedTab.path);
+                      const groupTab = visitedTab ?? (ownTabs.find((tab) => tab.path === group.activePath) || null);
                       const active = tabs.groups.activeGroupId === groupId;
                       return <EditorPane
                           sessionKey={tabs.editorSessionKey}
                           viewId={groupId}
-                          active={active && showEditorPane}
+                          active={active && showEditorPane && !visitedTab}
                           documentPaths={editorDocumentPaths}
                           onOpenToRight={(path) => { void tabs.openFile(path, undefined, "right"); }}
                           onCloseGroup={groupId === "right" ? tabs.closeRightGroup : undefined}
@@ -1772,19 +1822,20 @@ export function DesktopWorkbench({
                           remotePlatform={remoteWorkspace ? remoteWorkspace.platform || "posix" : undefined}
                           botAlias={botAlias}
                           client={client}
-                          tabs={group.paths.flatMap((path) => tabs.tabs.find((tab) => tab.path === path) || [])}
+                          tabs={visitedTab && standIn ? [...ownTabs, visitedTab]
+                            : ownTabs.map((tab) => tab.path === visitedTab?.path ? visitedTab : tab)}
                           activeTab={groupTab}
                           onQuoteDiff={draftTarget ? quoteDiffToChat : undefined}
-                          activeTabPath={group.activePath}
+                          activeTabPath={visitedTab?.path ?? group.activePath}
                           breakpointLines={groupTab ? debug.breakpointLinesForPath(groupTab.path) : []}
-                          currentLine={groupTab ? debug.currentLineForPath(groupTab.path) : null}
+                          currentLine={groupTab && !visitedTab ? debug.currentLineForPath(groupTab.path) : null}
                           editorReveal={editorReveal && (editorReveal.groupId ? editorReveal.groupId === groupId : active) ? editorReveal : null}
                           navigationCommand={editorNavigationCommand?.groupId === groupId ? editorNavigationCommand : null}
                           canNavigateBack={codeNavigationHistory.canGoBack}
                           canNavigateForward={codeNavigationHistory.canGoForward}
-                          allowCodeJump={allowCodeJump}
+                          allowCodeJump={allowCodeJump && !visitedTab}
                           canNavigateImplementation={canNavigateImplementation}
-                          languageFeaturesEnabled={languageFeaturesEnabledFor(groupTab)}
+                          languageFeaturesEnabled={!visitedTab && languageFeaturesEnabledFor(groupTab)}
                           languageFeatureRefreshKey={languageFeatureRefreshKey}
                           canUseInlineCompletion={canUseInlineCompletion}
                           onResolveCodeNavigation={(input) => {
@@ -1806,10 +1857,15 @@ export function DesktopWorkbench({
                             setEditorReveal(null);
                             void tabs.activateTab(path, groupId);
                           }}
-                          onCloseTab={(path) => tabs.closeTab(path, groupId)}
+                          onCloseTab={(path) => {
+                            if (path !== visitedTab?.path) return tabs.closeTab(path, groupId);
+                            if (!standIn && !tabs.closeTab(path, groupId)) return false;
+                            follow.close([path]);
+                            return true;
+                          }}
                           onChangeActiveContent={(content) => { if (groupTab) tabs.updateContent(groupTab.path, content); }}
                           onSaveActiveTab={() => { if (groupTab) void tabs.saveTab(groupTab.path); }}
-                          onCloseAll={() => tabs.closeAllTabs(groupId)}
+                          onCloseAll={() => { if (tabs.closeAllTabs(groupId) && visitedTab) follow.close(group.paths); }}
                           onCloseOthers={(path) => tabs.closeOtherTabs(path, groupId)}
                           onCloseTabsToRight={(path) => tabs.closeTabsToRight(path, groupId)}
                           onReopenLastClosed={() => {
@@ -1840,6 +1896,21 @@ export function DesktopWorkbench({
                           onLoadFullPreview={(path) => void loadPreview(path, "full")}
                           focused={focusedPane === "editor"}
                           onToggleFocus={() => toggleFocusedPane("editor")}
+                          follow={follow.on || follow.ready ? {
+                            name: follow.childName || botName || botAlias,
+                            on: follows,
+                            live: follows && follow.live,
+                            place: follows ? follow.place : null,
+                            standIn,
+                            doing: follow.doing,
+                            onStart: () => setFollowPin(groupId),
+                            onTakeOver: () => {
+                              setEditorReveal(null);
+                              follow.takeOver();
+                            },
+                            onLook: follow.look,
+                          } : undefined}
+                          autoFollow={canFollow ? { on: follow.auto, onChange: follow.changeAuto } : undefined}
                       />;
                     }}
                   />
@@ -1935,6 +2006,8 @@ export function DesktopWorkbench({
                   onUnreadResult={onUnreadResult}
                   onWorkbenchStatusChange={setLocalChatStatus}
                   onInitialLoadSettled={onInitialLoadSettled}
+                  onTranscriptChange={follow.transcripts.publish}
+                  keepConnected={follow.live}
                   onRequestDesktopPreview={handleRequestPreview}
                   onRequestDesktopOpenFile={handleRequestOpenFile}
                   onDraftTargetChange={setDraftTarget}
@@ -1987,11 +2060,23 @@ export function DesktopWorkbench({
         </div>
       </div>
 
+      {follow.driven ? (
+        <Suspense fallback={null}>
+          <AgentFollowDriver
+            workspace={followWorkspace}
+            transcripts={follow.transcripts}
+            doing={follow.doing}
+            player={follow.player}
+            onShow={follow.show}
+          />
+        </Suspense>
+      ) : null}
+
       <WorkbenchStatusBar
-        activeFilePath={tabs.activeTab?.kind === "external-source"
-          ? `外部依赖 · 只读${tabs.activeTab.displayPath ? ` / ${tabs.activeTab.displayPath}` : ""}`
-          : tabs.activeTab?.path || ""}
-        fileDirty={Boolean(tabs.activeTab?.dirty)}
+        activeFilePath={displayedTab?.kind === "external-source"
+          ? `外部依赖 · 只读${displayedTab.displayPath ? ` / ${displayedTab.displayPath}` : ""}`
+          : displayedTab?.path || ""}
+        fileDirty={Boolean(displayedTab?.dirty)}
         terminalStatus={terminalStatus}
         chatStatus={externalChatStatus || localChatStatus}
         debugStatus={remoteWorkspace ? { phase: "idle", connectionText: "" } : debug.statusBar}
@@ -2030,8 +2115,8 @@ export function DesktopWorkbench({
           botAlias={botAlias}
           client={client}
           disabled={structureOnly}
-          canNavigateDefinition={allowCodeJump && (tabs.activeTab?.kind === "file" || tabs.activeTab?.kind === "external-source")}
-          canNavigateImplementation={canNavigateImplementation}
+          canNavigateDefinition={canJumpFromCaret}
+          canNavigateImplementation={canJumpFromCaret && canNavigateImplementation}
           canNavigateBack={codeNavigationHistory.canGoBack}
           canNavigateForward={codeNavigationHistory.canGoForward}
           onNavigateDefinition={() => {

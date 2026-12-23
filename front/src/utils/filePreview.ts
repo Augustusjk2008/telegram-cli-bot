@@ -80,6 +80,10 @@ export async function loadFilePreview(
 
 export const FILE_PREVIEW_FULL_READ_LIMIT_BYTES = 1024 * 1024;
 
+export function isRasterImagePath(path: string) {
+  return /\.(?:png|jpe?g|gif|webp)$/i.test(path);
+}
+
 export function isHtmlPreviewPath(path: string) {
   return /\.(?:html?|xhtml)$/i.test(String(path || "").trim());
 }

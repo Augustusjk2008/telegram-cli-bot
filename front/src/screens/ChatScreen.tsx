@@ -119,6 +119,7 @@ import {
 import { ChatMarksContext, type ChatTranscript } from "../chat/chatHost";
 import { HistoryRevisionState } from "../chat/historyDeltaState";
 import { resolveMessageVirtualKey } from "../chat/messageVirtualKey";
+import { readTraceEvent } from "../chat/readTraceEvent";
 import {
   applyChatDomHighlights,
   buildInSessionSearchMatches,
@@ -154,6 +155,8 @@ type Props = {
   onInitialLoadSettled?: () => void;
   /** Follows the visible chat's messages, including the execution details of a running turn. */
   onTranscriptChange?: (transcript: ChatTranscript) => void;
+  /** Someone follows the running turn elsewhere: it goes on coming in while this chat is hidden. */
+  keepConnected?: boolean;
   onRequestDesktopPreview?: (path: string) => void;
   /** Opens a file the way the workbench file tree does; chat attachments use it. */
   onRequestDesktopOpenFile?: (path: string) => void;
@@ -238,8 +241,6 @@ const LOCAL_TURN_SYNC_HINT_QUIET_MS = 2000;
 const CHAT_SYNC_IN_FLIGHT_LIMIT_MS = 10_000;
 // State fetched this recently is not fetched again just because the hint socket connected.
 const CHAT_SYNC_CATCH_UP_MIN_AGE_MS = 5000;
-const TRACE_EVENT_DETAIL_RETRIES = 2;
-const TRACE_EVENT_DETAIL_RETRY_DELAY_MS = 700;
 const TRACE_EVENT_DETAIL_CACHE_MAX_ENTRIES = 40;
 const TRACE_EVENT_DETAIL_CACHE_MAX_CHARS = 8_000_000;
 const MODEL_OPTION_NONE = "none";
@@ -1862,6 +1863,7 @@ function ChatScreenView({
   onWorkbenchStatusChange,
   onInitialLoadSettled,
   onTranscriptChange,
+  keepConnected = false,
   onRequestDesktopPreview,
   onRequestDesktopOpenFile,
   onRequestMobilePreview,
@@ -2917,11 +2919,6 @@ function ChatScreenView({
   }, [isVisible, loading, onInitialLoadSettled]);
 
   useEffect(() => {
-    if (!isVisible) return;
-    onTranscriptChange?.({ client, sessionId, agentId: activeAgentId, messages: items, streaming: isStreaming, loading });
-  }, [activeAgentId, client, isStreaming, isVisible, items, loading, onTranscriptChange, sessionId]);
-
-  useEffect(() => {
     onWorkbenchStatusChange?.({
       agentId: activeAgentId,
       workingDir,
@@ -2938,7 +2935,7 @@ function ChatScreenView({
     const wasVisible = previousVisibleRef.current;
     previousVisibleRef.current = isVisible;
 
-    if (wasVisible && !isVisible && !mobilePreviewOpen) {
+    if (wasVisible && !isVisible && !mobilePreviewOpen && !keepConnected) {
       cancelInactiveChatTransport();
     }
 
@@ -2976,6 +2973,7 @@ function ChatScreenView({
   }, [
     cancelInactiveChatTransport,
     mobilePreviewOpen,
+    keepConnected,
     isForeground,
     isVisible,
     loading,
@@ -3686,35 +3684,17 @@ function ChatScreenView({
   }, [botAlias, client]);
 
   const loadMessageTraceEvent = useCallback(async (messageId: string, trace: ChatTraceEvent) => {
-    if (typeof client.getMessageTraceEvent !== "function") {
-      return null;
-    }
     const cache = traceEventDetailCacheRef.current;
     const cacheKey = `${botAlias}|${messageId}|${traceDetailKey(trace)}`;
     const cached = cache.get(cacheKey);
     if (cached) {
       return cached.event;
     }
-    const options = agentOptions(activeAgentIdRef.current, executionModeRef.current);
-    const ref = { id: trace.id, kind: trace.kind, callId: trace.callId };
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        const detail = await client.getMessageTraceEvent(botAlias, messageId, ref, options);
-        if (detail) {
-          rememberTraceEventDetail(cache, cacheKey, detail, (trace.payloadChars || 0) + (trace.summaryChars || 0));
-        }
-        return detail;
-      } catch (err) {
-        // An event that was just streamed reaches the history store a moment later.
-        const notStoredYet = (err as { code?: string } | null)?.code === "trace_event_not_found";
-        if (!notStoredYet || attempt >= TRACE_EVENT_DETAIL_RETRIES) {
-          throw err;
-        }
-        await new Promise<void>((resolve) => {
-          window.setTimeout(resolve, TRACE_EVENT_DETAIL_RETRY_DELAY_MS);
-        });
-      }
+    const detail = await readTraceEvent(client, botAlias, messageId, trace, activeAgentIdRef.current);
+    if (detail) {
+      rememberTraceEventDetail(cache, cacheKey, detail, (trace.payloadChars || 0) + (trace.summaryChars || 0));
     }
+    return detail;
   }, [botAlias, client]);
 
   const loadFullMessageTrace = useCallback(async (messageId: string) => {
@@ -5547,6 +5527,13 @@ function ChatScreenView({
   const assistantName = activeAgentId === "main"
     ? botAlias
     : activeClusterAssignment?.name || activeAgent.name || botAlias;
+  const reportsTranscript = isVisible || keepConnected;
+  useEffect(() => {
+    if (!reportsTranscript) return;
+    onTranscriptChange?.({
+      client, sessionId, agentId: activeAgentId, agentName: assistantName, messages: items, streaming: isStreaming, loading,
+    });
+  }, [activeAgentId, assistantName, client, isStreaming, items, loading, onTranscriptChange, reportsTranscript, sessionId]);
   const childAgentReadOnly = activeAgentId !== "main";
   const chatMutationsDisabled = readOnly || childAgentReadOnly;
   const canCreateChatSession = !chatMutationsDisabled && botOverview && botOverview.canOperate !== false
@@ -6571,7 +6558,9 @@ function areChatScreenPropsEqual(previous: Props, next: Props): boolean {
     && previous.client === next.client
     && previous.mobileLayout === next.mobileLayout
     && previous.embedded === next.embedded
-    && previous.mobilePreviewOpen === next.mobilePreviewOpen;
+    && previous.mobilePreviewOpen === next.mobilePreviewOpen
+    && previous.keepConnected === next.keepConnected
+    && previous.onTranscriptChange === next.onTranscriptChange;
 }
 
 function BotChatSessions(props: Props) {

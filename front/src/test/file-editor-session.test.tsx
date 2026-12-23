@@ -142,6 +142,15 @@ test("stale renders and intermediate canonical echoes cannot overwrite newer typ
   expect(onChange).toHaveBeenLastCalledWith("abc");
 });
 
+test("new text from the disk leaves the cursor in the line it stands in", () => {
+  const document = new FileEditorDocument("one\r\ntwo\r\nthree\r\n");
+  const view = attach(document, "left");
+  view.dispatch({ selection: { anchor: 10 } });
+  document.synchronize("one\r\nnew\r\nlines\r\nthree\r\n", document.revision);
+  expect(document.value).toBe("one\r\nnew\r\nlines\r\nthree\r\n");
+  expect(view.state.doc.lineAt(view.state.selection.main.head).text).toBe("three");
+});
+
 test("closed documents are pruned and workspace identities never share documents", () => {
   const session = {};
   const document = getFileEditorDocument(session, "a.ts", "a");

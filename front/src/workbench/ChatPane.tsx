@@ -1,3 +1,4 @@
+import type { ChatTranscript } from "../chat/chatHost";
 import { ChatScreen } from "../screens/ChatScreen";
 import type { ChatComposerHandle } from "../components/ChatComposer";
 import type { WebBotClient } from "../services/webBotClient";
@@ -17,6 +18,8 @@ type Props = {
   onUnreadResult?: (botAlias: string, completedAt?: string, unread?: boolean) => void;
   onWorkbenchStatusChange?: (status: ChatWorkbenchStatus) => void;
   onInitialLoadSettled?: () => void;
+  onTranscriptChange?: (transcript: ChatTranscript) => void;
+  keepConnected?: boolean;
   onRequestDesktopPreview?: (path: string) => void;
   onRequestDesktopOpenFile?: (path: string) => void;
   onDraftTargetChange?: (target: ChatComposerHandle | null) => void;
@@ -36,6 +39,8 @@ export function ChatPane({
   onUnreadResult,
   onWorkbenchStatusChange,
   onInitialLoadSettled,
+  onTranscriptChange,
+  keepConnected,
   onRequestDesktopPreview,
   onRequestDesktopOpenFile,
   onDraftTargetChange,
@@ -56,6 +61,8 @@ export function ChatPane({
       onUnreadResult={onUnreadResult}
       onWorkbenchStatusChange={onWorkbenchStatusChange}
       onInitialLoadSettled={onInitialLoadSettled}
+      onTranscriptChange={onTranscriptChange}
+      keepConnected={keepConnected}
       onRequestDesktopPreview={onRequestDesktopPreview}
       onRequestDesktopOpenFile={onRequestDesktopOpenFile}
       onDraftTargetChange={onDraftTargetChange}

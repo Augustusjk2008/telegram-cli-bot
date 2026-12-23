@@ -1,5 +1,5 @@
 import { atLightness, hexToRgb, oklab } from "./color";
-import { WEFT_YARNS, type StepKind, type WeftYarn } from "./weave/draft";
+import { WEFT_YARNS, type WeftYarn } from "./weave/draft";
 import type { Rgb } from "./weave/renderer";
 
 export type LoomScheme = "day" | "night";
@@ -32,16 +32,6 @@ export const YARNS: Record<Exclude<WeftYarn, "ground">, string> = {
   team: "#cf9fc6",
   say: "#efe9da",
   selvedge: UNDYED,
-};
-
-/** What each weave stands for, in the words the rest of the app uses. */
-export const STEP_NAMES: Record<StepKind, string> = {
-  read: "查看",
-  run: "运行",
-  edit: "修改",
-  web: "联网",
-  team: "协作",
-  say: "说明",
 };
 
 /** Colours of one piece of cloth and the light it hangs in, ready for the renderer. */

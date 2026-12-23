@@ -720,6 +720,127 @@ button.editor-empty-action:hover {
   color: var(--text);
 }
 
+/* The agent of the chat at work in the editor. */
+.editor-follow-toggle[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.editor-follow-icon {
+  color: var(--muted);
+}
+
+.editor-follow-icon[data-live="true"] {
+  color: var(--accent);
+}
+
+.editor-follow-activity {
+  flex-shrink: 0;
+  max-width: 45%;
+  overflow: hidden;
+  padding-inline: 8px 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Nobody put the caret there while the editor goes along with the agent. */
+.cm-editor.cm-follow :is(.cm-activeLine, .cm-activeLineGutter, .cm-selectionMatch) {
+  background-color: transparent;
+}
+
+.cm-editor.cm-follow .cm-follow-read {
+  --editor-follow-light: color-mix(in srgb, var(--accent) 26%, transparent);
+  background-color: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+
+.cm-editor.cm-follow .cm-follow-added {
+  --editor-follow-light: color-mix(in srgb, var(--diff-added-text) 42%, transparent);
+  --editor-follow-edge: inset 2px 0 var(--diff-added-text);
+  background-color: var(--diff-added-background);
+}
+
+/* The indent guides are the line's background image, so the edges of a change are shadows. */
+.cm-editor .cm-follow-cut {
+  --editor-follow-cut: inset 0 2px var(--diff-deleted-text);
+}
+
+.cm-editor .cm-follow-cut-below {
+  --editor-follow-cut: inset 0 -2px var(--diff-deleted-text);
+}
+
+.cm-editor :is(.cm-follow-added, .cm-follow-cut, .cm-follow-cut-below) {
+  box-shadow: var(--editor-follow-edge, 0 0 transparent), var(--editor-follow-cut, 0 0 transparent);
+}
+
+.cm-editor :is(.cm-follow-cut, .cm-follow-cut-below):not(.cm-follow-added) {
+  --editor-follow-light: color-mix(in srgb, var(--diff-deleted-text) 36%, transparent);
+}
+
+.cm-follow-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2px;
+  background: var(--accent);
+}
+
+.cm-follow-name {
+  position: absolute;
+  top: 0;
+  left: 100%;
+  height: 100%;
+  overflow: hidden;
+  padding-inline: 5px 7px;
+  border-radius: 0 5px 5px 0;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font: 600 11px/1 var(--font-ui);
+  align-content: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cm-follow:not(.cm-follow-live) .cm-follow-cursor {
+  opacity: 0.5;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cm-editor.cm-follow {
+    animation: editor-follow-open 180ms ease-out;
+  }
+
+  .cm-editor .cm-follow-fresh {
+    animation: editor-follow-light 1.1s ease-out calc(var(--follow-row) * 45ms) backwards;
+  }
+
+  .cm-follow-cursor {
+    transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease;
+  }
+
+  .cm-follow-cursor[data-sweeping="true"] {
+    transition: transform 900ms cubic-bezier(0.4, 0, 0.5, 1);
+  }
+}
+
+@keyframes editor-follow-open {
+  from {
+    opacity: 0.35;
+  }
+}
+
+/* A line lights up in its turn and settles to its own colour. */
+@keyframes editor-follow-light {
+  0% {
+    background-color: transparent;
+  }
+
+  14% {
+    background-color: var(--editor-follow-light);
+  }
+}
+
 /* Orbit desktop: floating glass islands over the theme canvas. */
 :root[data-style-profile="paper"] .desktop-workbench-root {
   --desktop-workbench-control-radius: var(--radius-control);
@@ -997,10 +1118,13 @@ button.editor-empty-action:hover {
   background: transparent;
 }
 
-:root[data-style-profile="paper"] .desktop-workbench-root .editor-breadcrumb {
-  padding-inline: 12px;
+:root[data-style-profile="paper"] .desktop-workbench-root .editor-breadcrumb-bar {
   border-color: var(--hairline);
   background: transparent;
+}
+
+:root[data-style-profile="paper"] .desktop-workbench-root .editor-breadcrumb {
+  padding-inline: 12px;
 }
 
 :root[data-style-profile="paper"] .desktop-workbench-root .chat-action-header {

@@ -54,7 +54,7 @@ The wall fits 23 agents side by side in a window 1600 px wide; with more, the ra
 
 ## How it works
 
-1. `weave/steps.ts` folds a trace into steps. `weave/commandKind.ts` reads shell commands far enough to tell looking, changing and running apart.
+1. `src/chat/workSteps.ts` folds a trace into steps, and `src/utils/shellCommand.ts` reads shell commands far enough to tell looking, changing and running apart.
 2. `weave/compose.ts` lays the steps out as a draft: one byte per crossing of warp and weft (`weave/draft.ts`). Names are rasterised onto the same grid (`weave/lettering.ts`).
 3. `weave/renderer.ts` lights the draft in WebGL2. All cloths share one context and are copied into plain canvases. Without WebGL2 the draft is drawn flat, one colour per crossing.
 
@@ -62,13 +62,14 @@ The host sends long calls shortened. A number taken from such a preview would be
 
 `Wall.tsx`, `Room.tsx` and `ClothPane.tsx` are the three screens, and `loomTheme.ts` re-dyes a built-in theme for the classic screens inside a room.
 
-The shared code knows the loom in four places:
+The shared code knows the loom in three places:
 
 - `main.tsx` starts it when the address ends in `/loom`.
-- `ChatScreen` reports its messages through `onTranscriptChange`.
 - `ChatMarksContext` (`src/chat/chatHost.ts`) lets a page add marks to user messages and to the composer.
 - `listMessages` accepts a `limit`, so the wall reads only the latest turn of each agent.
 
+The editor of the classic interface follows the agent with the same parts (`src/workbench/follow/`): `onTranscriptChange` of `ChatScreen`, `useTurnTrace.ts`, `workSteps.ts`, `shellCommand.ts` and `feed.ts`. They stay when the loom goes.
+
 The browser keeps four things: the dyes (`loom:dyes:v1`), day or night (`loom:scheme`), the width of the cloth (`loom:cloth-share`) and the banner patterns (`loom:pattern:v2:`). A pattern holds kinds, widths and target numbers, never file names or text, and signing out removes it.
 
-To remove the experiment, delete `src/loom/`, `src/app/loomEntry.tsx`, `src/chat/chatHost.ts` and `src/test/loom-*`, take back the four places above, and remove the section in `front/README.md`.
+To remove the experiment, delete `src/loom/`, `src/app/loomEntry.tsx` and `src/test/loom-*`, take back the three places above, and remove the section in `front/README.md`.

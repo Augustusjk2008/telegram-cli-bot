@@ -20,6 +20,7 @@ import {
   resolveFileEditorNavigationTargetAtPosition,
   type FileEditorCodeNavigationHoverOptions,
 } from "../utils/fileEditorCodeNavigation";
+import { createFileEditorFollow, showFollowMark, type FollowMark } from "../utils/fileEditorFollow";
 import { FILE_EDITOR_SYNTAX_HIGHLIGHTING } from "../utils/fileEditorHighlight";
 import { createFileEditorIndentGuides } from "../utils/fileEditorIndentGuides";
 import { createFileEditorInlineCompletion, type FileEditorInlineCompletionOptions } from "../utils/fileEditorInlineCompletion";
@@ -69,6 +70,8 @@ type Props = {
     request: (query: FileEditorLanguageFeatureQuery, signal: AbortSignal) => Promise<CodeIntelligenceResult | null>;
     refreshKey?: unknown;
   };
+  /** Shows where an agent works in the file. Its lines are those of `text` and wait until that is the value. */
+  follow?: { name: string; live: boolean; text: string; mark: FollowMark };
   onToggleBreakpoint?: (line: number) => void;
   onResolveCodeNavigation?: (input: CodeNavigationIntent) => void;
   onCursorChange?: (position: CodePosition) => void;
@@ -515,6 +518,7 @@ export function FileEditorSurface({
   inlineCompletion,
   codeNavigationHover,
   languageFeatures,
+  follow,
   onToggleBreakpoint,
   onResolveCodeNavigation,
   onCursorChange,
@@ -626,6 +630,10 @@ export function FileEditorSurface({
     [languagePath],
   );
 
+  const followName = follow?.name;
+  const followLive = Boolean(follow?.live);
+  const followExtension = useMemo(() => followName === undefined ? null : createFileEditorFollow(followName), [followName]);
+
   useEffect(() => {
     let active = true;
     if (!canUseCodeMirror) {
@@ -692,6 +700,11 @@ export function FileEditorSurface({
     }
     // Semantic tokens come first so they outrank the convention-based guesses.
     extensions.push(...codeNavigationHoverExtensions, ...languageFeatureExtensions, ...nameConventionExtensions);
+    if (followExtension) {
+      extensions.push(followExtension, codemirrorView.EditorView.editorAttributes.of({
+        class: followLive ? "cm-follow cm-follow-live" : "cm-follow",
+      }));
+    }
     return extensions;
   }, [
     editorTheme,
@@ -699,6 +712,8 @@ export function FileEditorSurface({
     currentLine,
     cursorListenerExtension,
     editorRuntime,
+    followExtension,
+    followLive,
     indentGuideExtensions,
     inlineCompletion,
     languageFeatureExtensions,
@@ -721,6 +736,11 @@ export function FileEditorSurface({
       onCursorChangeRef.current?.(offsetToCodePosition(editorView.state.doc, editorView.state.selection.main.head));
     }
   }, [editorView]);
+
+  const followMark = follow && follow.text === value ? follow.mark : null;
+  useEffect(() => {
+    if (editorView && followExtension && followMark) showFollowMark(editorView, followMark);
+  }, [editorView, followExtension, followMark]);
 
   const languageFeatureRefreshKey = languageFeatures?.refreshKey;
   const renderedLanguageFeatureRefreshKeyRef = useRef(languageFeatureRefreshKey);

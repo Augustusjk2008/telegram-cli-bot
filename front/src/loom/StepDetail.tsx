@@ -1,11 +1,11 @@
 import { useMemo } from "react";
+import type { WorkStep } from "../chat/workSteps";
 import { ChatMarkdownMessage } from "../components/ChatMarkdownMessage";
 import { ToolCallRow } from "../components/ToolCallRow";
 import { TraceEventBody, TraceEventDetailContext, TraceEventDetailError, useTraceEventDetail, type TraceEventDetailLoader } from "../components/TraceEventDetail";
 import type { ChatTraceEvent } from "../services/types";
 import { buildCliTranscriptEntries, foldToolResults, traceEntryBody } from "../utils/cliTranscript";
 import { toolCallView } from "../utils/toolCallView";
-import type { WorkStep } from "./weave/steps";
 
 function EventText({ title, trace }: { title: string; trace: ChatTraceEvent }) {
   const detail = useTraceEventDetail(trace, true);

@@ -1,8 +1,9 @@
+import type { WorkStep } from "../../chat/workSteps";
 import {
   createDraft, drawLettering, drawSelvedge, drawStep, drawWeft, layoutColumns, type Draft, type StepLayout,
 } from "./draft";
 import { letterColumn, letterLine } from "./lettering";
-import { assignColumns, type FigureStep, type WorkStep } from "./steps";
+import { assignColumns, type FigureStep } from "./columns";
 
 /** Where one step lies in a draft, in rows. */
 export type StepBand = { step: WorkStep; top: number; rows: number };

@@ -6,6 +6,7 @@
 import { clearInviteCodeFromLocation } from "../utils/inviteLink";
 import { RemoteSshMenu } from "../components/RemoteSshMenu";
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { ChatTranscript } from "../chat/chatHost";
 import type { ChatComposerHandle } from "../components/ChatComposer";
 import { clsx } from "clsx";
 import type { MobileFilePreviewRequest, MobilePluginPageActions } from "../hooks/useMobileFilePreview";
@@ -1037,6 +1038,8 @@ function AppContent() {
     requestOpenFile?: (path: string) => void;
     onDraftTargetChange?: (target: ChatComposerHandle | null) => void;
     onInitialLoadSettled?: () => void;
+    onTranscriptChange?: (transcript: ChatTranscript) => void;
+    keepConnected?: boolean;
     currentVisible: boolean;
   }) {
     return (
@@ -1062,6 +1065,8 @@ function AppContent() {
                 onRequestDesktopOpenFile={options.requestOpenFile}
                 onDraftTargetChange={instanceKey === chatInstanceKey ? options.onDraftTargetChange : undefined}
                 onInitialLoadSettled={instanceKey === chatInstanceKey ? options.onInitialLoadSettled : undefined}
+                onTranscriptChange={instanceKey === chatInstanceKey ? options.onTranscriptChange : undefined}
+                keepConnected={instanceKey === chatInstanceKey && options.keepConnected}
                 onUnreadResult={recordBotCompletion}
                 onBotActivityChange={handleBotActivityChange}
                 onWorkbenchStatusChange={(status) => {

@@ -15,11 +15,12 @@ import type { WebBotClient } from "../services/webBotClient";
 import { readStoredChatEnterToSend } from "../theme";
 import { hasCapability, isGuest } from "../utils/capabilities";
 import { parseUserMessageDisplay } from "../utils/chatUserMessage";
+import { Feed } from "../utils/feed";
 import { ClothPane } from "./ClothPane";
 import type { Dye } from "./dyes";
 import { reshapeCloth } from "./environment";
 import { PunchedRow, PunchedTape } from "./PunchedRow";
-import { Feed, turnInView } from "./turns";
+import { turnInView } from "./turns";
 
 type Tab = "chat" | "files" | "git" | "terminal" | "plugins" | "settings";
 const TAB_NAMES: Record<Tab, string> = { chat: "对话", files: "文件", git: "Git", terminal: "终端", plugins: "插件", settings: "设置" };

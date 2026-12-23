@@ -6,6 +6,16 @@ import { FileEditorText } from "./fileEditorText";
 type ViewPosition = { selection: EditorSelection; top: number; left: number };
 type AttachedView = { id: string; onChange: (value: string) => void };
 
+/** Replaces only what differs: the lines around it keep their place on the screen and the selection. */
+function replacement(before: string, after: string) {
+  const most = Math.min(before.length, after.length);
+  let head = 0;
+  while (head < most && before.charCodeAt(head) === after.charCodeAt(head)) head += 1;
+  let tail = 0;
+  while (tail < most - head && before.charCodeAt(before.length - 1 - tail) === after.charCodeAt(after.length - 1 - tail)) tail += 1;
+  return { from: head, to: before.length - tail, insert: after.slice(head, after.length - tail) };
+}
+
 /** One history per open document; editor states only own presentation and selection. */
 export class FileEditorDocument {
   private state: EditorState;
@@ -54,7 +64,7 @@ export class FileEditorDocument {
     this.canonicalValue = value;
     this.pendingValues = [];
     const transaction = this.state.update({
-      changes: { from: 0, to: this.state.doc.length, insert: value },
+      changes: replacement(this.state.doc.toString(), value.replace(/\r\n?/g, "\n")),
       annotations: [isolateHistory.of("full"), Transaction.addToHistory.of(this.hasLocalEdits)],
     });
     this.text.load(value);

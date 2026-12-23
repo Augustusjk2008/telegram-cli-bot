@@ -3,17 +3,20 @@ import {
   type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode,
 } from "react";
 import type { ChatTranscript } from "../chat/chatHost";
+import { readTraceEvent } from "../chat/readTraceEvent";
+import { useTurnTrace } from "../chat/useTurnTrace";
+import { readSteps, STEP_NAMES, type LineCount, type WorkStep } from "../chat/workSteps";
 import type { TraceEventDetailLoader } from "../components/TraceEventDetail";
-import { clothColors, STEP_NAMES } from "./dyes";
+import type { Feed } from "../utils/feed";
+import { clothColors } from "./dyes";
 import { prefersReducedMotion, SchemeContext, useDevicePixelRatio } from "./environment";
 import { useLineCounts } from "./lineCounts";
 import { StepDetail } from "./StepDetail";
 import { Shuttle } from "./Shuttle";
 import { countSteps, StepLegend, totalSteps } from "./Swatch";
-import { formatSeconds, listTurns, turnSeconds, useTurnTrace, type Feed, type Turn } from "./turns";
+import { formatSeconds, listTurns, turnSeconds, type Turn } from "./turns";
 import { weaveHeading, weaveTurn, type StepBand } from "./weave/compose";
 import { devicePitch, renderCloth } from "./weave/renderer";
-import { readSteps, type LineCount, type WorkStep } from "./weave/steps";
 
 const SELVEDGE = 11;
 const WARP_GROUPS = 7;
@@ -122,7 +125,7 @@ export function ClothPane({ alias, name, dye, feed, reading, allowTrace, cut: cu
   const turnIndex = pickedIndex >= 0 ? pickedIndex : turns.length - 1;
   const turn = turns[turnIndex];
   const running = Boolean(turn && transcript?.streaming && turnIndex === turns.length - 1);
-  const { trace, loading, failed, retry } = useTurnTrace(alias, transcript, turn, allowTrace);
+  const { trace, loading, failed, retry } = useTurnTrace(alias, transcript, turn?.answer, allowTrace);
   const steps = useMemo(() => readSteps(trace), [trace]);
 
   const pane = useRef<HTMLElement>(null);
@@ -341,11 +344,10 @@ export function ClothPane({ alias, name, dye, feed, reading, allowTrace, cut: cu
 
   const client = transcript?.client;
   const agentId = transcript?.agentId;
-  const loadEvent = useCallback<TraceEventDetailLoader>(async (event) => (
-    await client?.getMessageTraceEvent?.(
-      alias, turnId, { id: event.id, kind: event.kind, callId: event.callId }, agentId && agentId !== "main" ? { agentId } : undefined,
-    ) ?? null
-  ), [agentId, alias, client, turnId]);
+  const loadEvent = useCallback<TraceEventDetailLoader>(
+    async (event) => client ? readTraceEvent(client, alias, turnId, event, agentId) : null,
+    [agentId, alias, client, turnId],
+  );
 
   const linesOf = useLineCounts(turnId, steps, loadEvent, visible && !folded);
   const counts = useMemo(() => countSteps(steps), [steps]);

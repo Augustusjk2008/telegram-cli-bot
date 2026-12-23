@@ -1,21 +1,33 @@
-import type { ChatTraceEvent } from "../../services/types";
-import { editNotice, splitPath, toolCallHeadline, toolCallView, toolOutcome } from "../../utils/toolCallView";
-import { readCommandLine } from "./commandKind";
-import type { StepKind } from "./draft";
+import type { ChatTraceEvent } from "../services/types";
+import { editNotice, splitPath, toolCallHeadline, toolCallView, toolOutcome } from "../utils/toolCallView";
+import { readCommandLine, type LineRange } from "../utils/shellCommand";
 
 /** Lines an edit added and removed. */
 export type LineCount = { added: number; removed: number };
 
 const NO_LINES: LineCount = { added: 0, removed: 0 };
 
-/** One pass of the shuttle: a tool call with its answer, or a sentence the agent said in between. */
+export type StepKind = "read" | "run" | "edit" | "web" | "team" | "say";
+
+/** In the words the rest of the app uses. */
+export const STEP_NAMES: Record<StepKind, string> = {
+  read: "查看",
+  run: "运行",
+  edit: "修改",
+  web: "联网",
+  team: "协作",
+  say: "说明",
+};
+
+/** A tool call with its answer, or a sentence the agent said in between. */
 export type WorkStep = {
   id: string;
   kind: StepKind;
-  /** What the step worked on. Steps with the same target share a warp group. */
+  /** What the step worked on. */
   target: string;
   label: string;
   headline: string;
+  /** How much text it moved, 0-1. */
   weight: number;
   failed: boolean;
   running: boolean;
@@ -28,7 +40,8 @@ export type WorkStep = {
 const READ_TOOLS = /^(?:read|view|open|glob|grep|ls|list|search|find|notebookread|read_file|list_directory|view_file|grep_search|codebase_search|toolsearch|skill)(?:_|$)/;
 const WEB_TOOLS = /(?:^|_)(?:web|websearch|webfetch|web_search|web_fetch|fetch|browser)(?:_|$)|^web/;
 const TEAM_TOOLS = /tcb[-_]cluster|^(?:task|agent|spawn_agent)$/;
-const PATH_KEYS = ["file_path", "filePath", "path", "TargetFile", "AbsolutePath", "notebook_path", "pattern", "query", "url", "skill"];
+const FILE_KEYS = ["file_path", "filePath", "path", "TargetFile", "AbsolutePath", "notebook_path"];
+const SUBJECT_KEYS = [...FILE_KEYS, "pattern", "query", "url", "skill"];
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -49,8 +62,8 @@ function toolArguments(call: ChatTraceEvent) {
   return payload;
 }
 
-/** Share of the warp group a step fills: more text moved, wider figure. */
-function widthFor(lines: number) {
+/** More text moved, more weight. */
+function weightOf(lines: number) {
   return Math.min(1, 0.34 + Math.log2(1 + lines) / 9);
 }
 
@@ -65,6 +78,23 @@ export function countLines(call: ChatTraceEvent): LineCount | null {
   const view = toolCallView(call);
   if (view?.kind !== "edit" || call.payloadChars !== undefined) return null;
   return view.files.reduce((sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }), NO_LINES);
+}
+
+/** The file a reading tool opens and the lines it asks for; no lines for a search, whose answer names them. */
+export function readToolFile(call: ChatTraceEvent): { path: string; lines?: LineRange } | null {
+  const name = (call.toolName || call.title || "").trim().toLowerCase().replace(/^mcp_{1,2}[\w-]+?__/, "");
+  const search = /^(?:grep|search)(?:_|$)/.test(name);
+  if (!search && !/^(?:read|view|open|notebookread)(?:_|$)/.test(name)) return null;
+  const args = toolArguments(call);
+  const path = firstText(args, FILE_KEYS);
+  if (!path) return null;
+  if (search) return /\.\w+$/.test(path) ? { path } : null;
+  const count = (keys: readonly string[]) => keys.map((key) => args[key]).find((value): value is number => typeof value === "number");
+  const [first, last] = Array.isArray(args.view_range) ? args.view_range as unknown[] : [];
+  const from = Math.max(1, count(["offset", "start_line", "StartLine"]) ?? (typeof first === "number" ? first : 1));
+  const limit = count(["limit"]);
+  const to = limit ? from + limit - 1 : count(["end_line", "EndLine"]) ?? (typeof last === "number" && last > 0 ? last : Infinity);
+  return { path, lines: { from, to: Math.max(from, to) } };
 }
 
 function toolLabel(name: string) {
@@ -103,7 +133,7 @@ function describeStep(call: ChatTraceEvent, result: ChatTraceEvent | undefined, 
       target: path,
       label: splitPath(path).name + (view.files.length > 1 ? ` 等 ${view.files.length} 个文件` : ""),
       headline: toolCallHeadline(view),
-      weight: widthFor(lines ? lines.added + lines.removed : (call.payloadChars ?? 0) / 60),
+      weight: weightOf(lines ? lines.added + lines.removed : (call.payloadChars ?? 0) / 60),
       failed,
       // An edit that failed changed nothing.
       lines: failed ? NO_LINES : lines,
@@ -117,24 +147,24 @@ function describeStep(call: ChatTraceEvent, result: ChatTraceEvent | undefined, 
       target: reading.target,
       label: splitPath(reading.target).name,
       headline: toolCallHeadline(view),
-      weight: widthFor(outputLines(result)),
+      weight: weightOf(outputLines(result)),
     };
   }
   const name = (call.toolName || call.title || "tool").trim();
   const lower = name.toLowerCase();
   const args = toolArguments(call);
-  const subject = firstText(args, PATH_KEYS);
+  const subject = firstText(args, SUBJECT_KEYS);
   const kind: StepKind = TEAM_TOOLS.test(lower) ? "team"
     : WEB_TOOLS.test(lower) ? "web"
       : READ_TOOLS.test(lower.replace(/^mcp_{1,2}[\w-]+?__/, "")) ? "read" : "run";
-  const isPath = kind === "read" && Boolean(firstText(args, PATH_KEYS.slice(0, 6)));
+  const isPath = kind === "read" && Boolean(firstText(args, FILE_KEYS));
   return {
     ...base,
     kind,
     target: isPath ? subject : kind === "team" ? "team" : kind === "web" ? "web" : name,
     label: isPath ? splitPath(subject).name : kind === "web" ? subject || name : toolLabel(name),
     headline: subject || toolLabel(name),
-    weight: widthFor(outputLines(result)),
+    weight: weightOf(outputLines(result)),
   };
 }
 
@@ -158,37 +188,19 @@ function readRemark(event: ChatTraceEvent, index: number): WorkStep {
   return step;
 }
 
-/** Folds a turn's trace into the steps the cloth shows, in the order they were taken. */
+/** Folds a turn's trace into its steps, in the order they were taken. */
 export function readSteps(trace: readonly ChatTraceEvent[]): WorkStep[] {
-  const results = new Map<string, ChatTraceEvent>();
+  const results = new Map<ChatTraceEvent, ChatTraceEvent>();
+  // A CLI that is started again within the turn counts its calls from the beginning.
+  const latest = new Map<string, ChatTraceEvent>();
   for (const event of trace) {
-    if (event.kind === "tool_result" && event.callId) results.set(event.callId, event);
+    if (!event.callId) continue;
+    if (event.kind === "tool_call") latest.set(event.callId, event);
+    const call = event.kind === "tool_result" ? latest.get(event.callId) : undefined;
+    if (call) results.set(call, event);
   }
   return trace.flatMap((event, index): WorkStep[] => {
-    if (event.kind === "tool_call") {
-      return [readStep(event, event.callId ? results.get(event.callId) : undefined, index)];
-    }
+    if (event.kind === "tool_call") return [readStep(event, results.get(event), index)];
     return event.kind === "commentary" && event.summary.trim() ? [readRemark(event, index)] : [];
   });
-}
-
-/** The part of a step that its figure shows. */
-export type FigureStep = Pick<WorkStep, "kind" | "target" | "weight" | "failed">;
-
-export type StepColumns = {
-  /** Targets in the order they were first touched. */
-  targets: string[];
-  columnOf: (step: FigureStep) => number;
-};
-
-/**
- * Every target keeps its warp group. The groups go round, so a new target never moves the figures
- * already woven, and touching one file after another draws a diagonal.
- */
-export function assignColumns(steps: readonly FigureStep[], groups: number): StepColumns {
-  const order = new Map<string, number>();
-  for (const step of steps) {
-    if (step.kind !== "say" && !order.has(step.target)) order.set(step.target, order.size);
-  }
-  return { targets: [...order.keys()], columnOf: (step) => (order.get(step.target) ?? 0) % groups };
 }

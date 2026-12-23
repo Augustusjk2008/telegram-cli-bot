@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
+import { readSteps } from "../chat/workSteps";
 import type { BotSummary } from "../services/types";
 import type { WebBotClient } from "../services/webBotClient";
 import { countSteps, type StepCounts } from "./Swatch";
 import { condense } from "./weave/compose";
-import { readSteps, type FigureStep } from "./weave/steps";
+import type { FigureStep } from "./weave/columns";
 
 /*
  * A banner shows the last turn of its agent. Reading that turn costs a request or two, so the woven
