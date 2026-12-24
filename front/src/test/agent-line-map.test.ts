@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
-import { assignLanes, describeProviderProblems, linePath, mapAgents, type LineEnds } from "../components/agents/lineMap";
-import { mapAgentProviderChange } from "../services/agentProviders";
+import {
+  assignLanes, describeProviderProblems, installProgress, linePath, mapAgents, type LineEnds,
+} from "../components/agents/lineMap";
+import { mapAgentProviderChange, mapAgentProviderOverview } from "../services/agentProviders";
 
 const line = (source: string, from: number, to: number): LineEnds => ({ source, from, to });
 
@@ -56,4 +58,25 @@ test("states are worded for the reader and the agents' own configuration keeps i
     ["○|mine||原有配置||0", "○|ChatGPT 账号||未登录||0", "●|Gate|typed-model|可用||3"],
   ]);
   expect(describeProviderProblems(change)).toBe("Codex：未能写入");
+});
+
+test("an install tells how far it is, as exactly as the host can", () => {
+  const told = (install: object) => {
+    const [agent] = mapAgentProviderOverview({
+      agents: [{ id: "codex", name: "Codex", installed: false, account: null, links: [], sources: [], install: { source: "official", ...install } }],
+    }).agents;
+    const { text, share } = installProgress(agent.install!);
+    return [text, share];
+  };
+  expect([
+    { state: "waiting", done: 0, total: null },
+    { state: "running", done: 0, total: 4_194_304 },
+    { state: "running", done: 0, total: null, found: 312 },
+    { state: "running", done: 1_048_576, total: 4_194_304 },
+    { state: "running", done: 1_048_576, total: null },
+    { state: "running", done: 4_194_304, total: 4_194_304 },
+    { state: "failed", done: 1_048_576, total: 4_194_304, message: "磁盘空间不足" },
+  ].map(told)).toEqual([
+    ["等待中", 0], ["正在连接", null], ["已找到 312 个依赖", null], ["1 MB / 4 MB", 0.25], ["已下载 1 MB", null], ["正在安装", 1], ["安装失败", 0],
+  ]);
 });

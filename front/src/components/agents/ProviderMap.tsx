@@ -1,11 +1,13 @@
 import { clsx } from "clsx";
 import { Plus } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import type { AgentProviderOverview } from "../../services/agentProviders";
+import type { AgentConnection, AgentProviderOverview } from "../../services/agentProviders";
+import { AgentTrack } from "./AgentTrack";
 import {
   accountPlan,
   accountSource,
   assignLanes,
+  installProgress,
   isUsed,
   linePath,
   LINE_COLORS,
@@ -24,7 +26,13 @@ type Props = {
   overview: AgentProviderOverview;
   /** The choice being saved, as `agent/provider`; its row already shows the new state. */
   saving: string;
+  /** The agent whose install is being taken away again. */
+  cancelling: string;
+  onInstall: (agentId: string) => void;
+  onCancelInstall: (agentId: string) => void;
   onChoose: (agentId: string, provider: string) => void;
+  /** Lets an agent without a service use one of the saved ones. */
+  onLink: (agentId: string, provider: string) => void;
   onSignIn: (agentId: string) => void;
   onTest: (providerId: string) => void;
   onEdit: (providerId: string) => void;
@@ -137,8 +145,45 @@ function SourceRow({ source, color, name, facts, trouble, used, onActive, childr
   );
 }
 
+/** An agent the host does not have: a planned stop, and the line to it while it is being installed. */
+function MissingAgent({ agent, cancelling, onInstall, onCancel }: {
+  agent: AgentConnection;
+  cancelling: boolean;
+  onInstall: () => void;
+  onCancel: () => void;
+}) {
+  const { install } = agent;
+  const failed = install?.state === "failed";
+  const progress = cancelling && !failed ? { text: "正在取消", share: null }
+    : install ? installProgress(install) : { text: "未安装", share: 0 };
+  const working = Boolean(install) && !failed;
+  const reason = install?.message || agent.problem;
+  return (
+    <section className="agent-planned" data-tone={failed ? "broken" : undefined} aria-labelledby={`agent-${agent.id}`}>
+      <svg className="agent-planned-mark" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7.5" /></svg>
+      <h3 id={`agent-${agent.id}`}>{agent.name}</h3>
+      <span className="agent-stop-state">{progress.text}</span>
+      {agent.sources?.length && (working || !agent.problem) ? (
+        <button
+          type="button"
+          className={clsx("orbit-btn orbit-btn--sm", working ? "orbit-btn--ghost" : "orbit-btn--secondary")}
+          aria-label={working ? `取消安装 ${agent.name}` : failed ? `重新安装 ${agent.name}` : `安装 ${agent.name}`}
+          disabled={cancelling}
+          onClick={working ? onCancel : onInstall}
+        >
+          {working ? "取消" : failed ? "重试" : "安装"}
+        </button>
+      ) : null}
+      {working ? <AgentTrack share={progress.share} label={`安装 ${agent.name}`} /> : null}
+      {reason ? <p className="agent-planned-reason">{reason}</p> : null}
+    </section>
+  );
+}
+
 /** The page's one picture: services on the left, agents on the right, and a line for everything in use. */
-export function ProviderMap({ overview, saving, onChoose, onSignIn, onTest, onEdit, onAdd }: Props) {
+export function ProviderMap({
+  overview, saving, cancelling, onInstall, onCancelInstall, onChoose, onLink, onSignIn, onTest, onEdit, onAdd,
+}: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [drawing, setDrawing] = useState<Drawing | null>(null);
   const [active, setActive] = useState("");
@@ -299,14 +344,34 @@ export function ProviderMap({ overview, saving, onChoose, onSignIn, onTest, onEd
                 ))}
               </div>
             ) : <p className="agent-empty">未接入供应商</p>}
+            {agent.offers.length ? (
+              <div className="agent-offers">
+                {agent.offers.map((offer) => (
+                  <button
+                    key={offer.id}
+                    type="button"
+                    className="orbit-btn orbit-btn--secondary orbit-btn--sm"
+                    aria-label={`${agent.name} 接入 ${offer.name}`}
+                    disabled={Boolean(saving)}
+                    onClick={() => onLink(agent.id, offer.id)}
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    {offer.name}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </section>
         ))}
-        {missing.length ? (
-          <p className="agent-missing">
-            <span>未安装</span>
-            {missing.map((agent) => agent.name).join(" · ")}
-          </p>
-        ) : null}
+        {missing.map((agent) => (
+          <MissingAgent
+            key={agent.id}
+            agent={agent}
+            cancelling={cancelling === agent.id}
+            onInstall={() => onInstall(agent.id)}
+            onCancel={() => onCancelInstall(agent.id)}
+          />
+        ))}
       </div>
     </div>
   );

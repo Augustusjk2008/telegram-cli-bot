@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { AgentProviderChange, AgentProviderOverview } from "../../services/agentProviders";
 import type { WebBotClient } from "../../services/webBotClient";
 import { getErrorMessage } from "../../utils/errorMessage";
+import { AgentInstallDialog } from "./AgentInstallDialog";
 import { AgentSignInDialog } from "./AgentSignInDialog";
 import { describeProviderProblems } from "./lineMap";
 import { ProviderDialog } from "./ProviderDialog";
@@ -13,7 +14,8 @@ import "./agents.css";
 type Window =
   | { kind: "add"; preset: string }
   | { kind: "edit"; provider: string }
-  | { kind: "sign-in"; agent: string };
+  | { kind: "sign-in"; agent: string }
+  | { kind: "install"; agent: string };
 
 type Props = {
   client: WebBotClient;
@@ -26,6 +28,7 @@ export function AgentProvidersPanel({ client, refreshKey }: Props) {
   const { overview, error, change } = useAgentProviders(client, refreshKey);
   const [window, setWindow] = useState<Window | null>(null);
   const [saving, setSaving] = useState("");
+  const [cancelling, setCancelling] = useState("");
   const [problem, setProblem] = useState("");
 
   async function attempt(action: () => Promise<unknown>, fallback: string) {
@@ -45,6 +48,23 @@ export function AgentProvidersPanel({ client, refreshKey }: Props) {
     setSaving("");
   }
 
+  async function link(agentId: string, provider: string) {
+    setSaving(`${agentId}/${provider}`);
+    await attempt(async () => {
+      // The host takes the whole list, and it may have grown since this page last asked.
+      const { agents } = await client.getAgentProviders();
+      const linked = agents.filter((agent) => agent.links.some((item) => item.provider === provider)).map((agent) => agent.id);
+      setProblem(describeProviderProblems(await change(() => client.setAgentProviderAgents(provider, [...linked, agentId]))));
+    }, "接入失败");
+    setSaving("");
+  }
+
+  async function cancelInstall(agentId: string) {
+    setCancelling(agentId);
+    await attempt(() => change(() => client.cancelAgentInstall(agentId)), "取消失败");
+    setCancelling("");
+  }
+
   function test(current: AgentProviderOverview, provider: string) {
     void attempt(async () => {
       for (const agent of current.agents.filter((item) => item.links.some((link) => link.provider === provider))) {
@@ -62,6 +82,8 @@ export function AgentProvidersPanel({ client, refreshKey }: Props) {
 
   const edited = window?.kind === "edit" ? overview?.providers.find((item) => item.id === window.provider) : undefined;
   const account = window?.kind === "sign-in" ? overview?.agents.find((item) => item.id === window.agent)?.account : undefined;
+  const missing = window?.kind === "install"
+    ? overview?.agents.find((item) => item.id === window.agent && !item.installed) : undefined;
   return (
     <section className="admin-island orbit-island orbit-island--solid agent-providers" aria-label="智能体接入">
       {problem || error ? (
@@ -74,7 +96,11 @@ export function AgentProvidersPanel({ client, refreshKey }: Props) {
         <ProviderMap
           overview={overview}
           saving={saving}
+          cancelling={cancelling}
+          onInstall={(agent) => setWindow({ kind: "install", agent })}
+          onCancelInstall={(agent) => void cancelInstall(agent)}
           onChoose={(agent, provider) => void choose(agent, provider)}
+          onLink={(agent, provider) => void link(agent, provider)}
           onSignIn={(agent) => setWindow({ kind: "sign-in", agent })}
           onTest={(provider) => test(overview, provider)}
           onEdit={(provider) => setWindow({ kind: "edit", provider })}
@@ -97,6 +123,17 @@ export function AgentProvidersPanel({ client, refreshKey }: Props) {
           onClose={() => setWindow(null)}
           onSaved={finish}
           onDeleted={finish}
+        />
+      ) : null}
+      {missing ? (
+        <AgentInstallDialog
+          client={client}
+          agent={missing}
+          onInstall={async (source) => {
+            await change(() => client.startAgentInstall(missing.id, source));
+            setWindow(null);
+          }}
+          onClose={() => setWindow(null)}
         />
       ) : null}
       {window?.kind === "sign-in" && account ? (

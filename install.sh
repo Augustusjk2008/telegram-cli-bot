@@ -652,7 +652,7 @@ fi
 step "检查 codex / claude"
 if ! command -v codex >/dev/null 2>&1 && ! command -v claude >/dev/null 2>&1; then
   warn "未检测到 codex / claude。"
-  printf '%s\n' "请先安装 Codex CLI 或 Claude Code CLI，并确认 codex --version / claude --version 可运行。"
+  printf '%s\n' "启动后可在「管理中心 → 智能体接入」中安装智能体，也可以先自行安装。"
 else
   command -v codex >/dev/null 2>&1 && info "已检测到 codex"
   command -v claude >/dev/null 2>&1 && info "已检测到 claude"

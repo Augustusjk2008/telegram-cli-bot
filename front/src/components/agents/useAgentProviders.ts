@@ -10,6 +10,7 @@ const QUIET_POLL_MS = 20_000;
 function isLively(overview: AgentProviderOverview): boolean {
   return overview.agents.some((agent) => (
     agent.account?.pending || agent.account?.signIn?.state === "waiting" || agent.links.some((link) => link.testing)
+    || (agent.install && agent.install.state !== "failed")
   ));
 }
 

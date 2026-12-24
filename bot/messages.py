@@ -28,7 +28,7 @@ DEFAULT_MESSAGES: Dict[str, Any] = {
     },
     "chat": {
         "busy": "⏳ 当前会话正在处理上一条消息，请稍后再试。",
-        "no_cli": "❌ 未找到 CLI 可执行文件: {cli_path}\n请在设置页修改 CLI 路径。",
+        "no_cli": "❌ 未找到 CLI 可执行文件: {cli_path}\n请管理员在「管理中心 → 智能体接入」中安装，或在设置页修改 CLI 路径。",
         "cli_failed": "❌ CLI 进程启动失败",
         "codex_resume_reset_hint": "当前 Codex 会话可能异常，请点“新会话”后重试。",
         "no_output": "(无输出)",

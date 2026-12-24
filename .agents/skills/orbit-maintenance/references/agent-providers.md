@@ -10,7 +10,7 @@ The contract is the agent services rule in the root `AGENTS.md`; this reference 
 - `probe.py`: finds the interfaces and models of a service from its address and key, with requests that run no model.
 - `launch.py`: the service, model and effort of one launch. `choices.py`: the same as a catalog for the Web UI, in the shape of the DeepSeek and OpenCode catalogs, the forms without a choice of service (`settings_form`: commit messages, translation), and every change to a stored choice (`set_cli_param`, `apply_selection`, `complete_selection`, `apply_tier`, `leave_service`). Choices are stored in four places: the parameters and the cluster tiers of every Bot, archived ones included (`MultiBotManager.every_profile`), the commit message settings and the translation settings.
 - `turns.py`, `handover.py`, `failures.py`, `health.py`: the service of a chat turn and the default for an open OpenCode chat, moving a Codex thread, recognising failures, and the last known state per agent and service (`health.json`).
-- `accounts.py`: sign-in state and sign-in. `service.py`: everything the page does; `bot/web/routes/agent_provider_routes.py`: its routes.
+- `accounts.py`: sign-in state and sign-in. `releases.py`, `installs.py`: installing an agent that is missing. `service.py`: everything the page does; `bot/web/routes/agent_provider_routes.py`: its routes.
 
 ## What is written where
 
@@ -61,16 +61,27 @@ The contract is the agent services rule in the root `AGENTS.md`; this reference 
 - Codex: app-server `account/login/start` with `chatgptDeviceCode`, a link and a code for any browser. Claude (`claude auth login`) and Antigravity (`agy login`) run in a Web terminal of the requesting account, which therefore also needs `terminal_exec`; Orbit only learns the exit code. An open sign-in ends after 15 minutes.
 - Asking for the sign-in state starts a CLI, so the overview returns the last known state with `pending` and never waits.
 
+## Installing
+
+- `releases.py` finds the newest version at a source, picks the build for this computer and measures the source; `installs.py` carries it out. One install runs at a time and the others wait. Their state lives in memory (`waiting`, `running`, `failed`); a finished one is simply an installed agent. Until then the agent counts as missing (`is_busy`), because npm links a program before anybody knows whether it starts. A cancel counts until the program is put in place, and a start that meets one waits until nothing of the cancelled install is left.
+- `SOURCES`: the npm registry or npmmirror for Claude Code, Codex, OpenCode and the Harness. Antigravity is not on npm and has no mirror in China, so it comes from Google's update manifest or its GitHub release. OpenCode V2 is `@opencode/cli`; `opencode-ai` on npm is V1.
+- Antigravity everywhere, and Claude Code and OpenCode on Linux and macOS, are one file (`is_one_program`): downloaded with resumption, checked against the published digest, started once with `--version`, then renamed to where the vendor's installer puts it (`_place`), with a link in `~/.local/bin`. On Windows npm installs the latter two, because only npm's folder is sure to be on `PATH`.
+- npm installs into its own global folder, or into `~/.local` (`%APPDATA%\npm`) when that one is not writable, not searched by `resolve_cli_executable`, or part of a portable package. npm 12 silently skips install scripts that are not named in `--allow-scripts`: `NpmPackage.scripts` lists those of the package and its dependencies, so check it when a vendor changes them. npm takes back what fails, but not what is killed or does not start; Orbit uninstalls that.
+- Whether an agent starts is asked with `--version` on the command line that chats use. For the Harness that is Orbit's launcher: its own `dsh` does nothing, and reports success, on Node.js before 22.18, which the Windows portable package has.
+- npm knows a proxy only from its own configuration and the environment, so it is handed the one that Windows or macOS is set to: the sources were measured through it. The names in its cache are too long for Windows in many folders, among them that of a portable package; `_of_any_length` opens and removes them anyway.
+- Progress of npm comes from its cache, where packed files are downloads and JSON files are packages it has looked up. The Harness has some 700 of them, which takes a minute or two before the first download.
+- The speed of a source is its fastest half second within three seconds, because a connection over a long distance starts slowly.
+
 ## Front end
 
-- `front/src/components/agents/`: the page (`AgentProvidersPanel`, `ProviderMap` with the pure `lineMap.ts`), its windows, and `useAgentProviders`, which polls every 1.5 seconds while something is pending and every 20 seconds otherwise. `front/src/services/agentProviders.ts` maps the API and `mockAgentProviders.ts` imitates it.
+- `front/src/components/agents/`: the page (`AgentProvidersPanel`, `ProviderMap` with the pure `lineMap.ts`), its windows, and `useAgentProviders`, which polls every 1.5 seconds while something is pending and every 20 seconds otherwise. A missing agent is a planned stop on the map (`MissingAgent`), and its install the line to it (`AgentTrack`); a host that cannot install sends no `sources`, and the page then offers nothing. `front/src/services/agentProviders.ts` maps the API and `mockAgentProviders.ts` imitates it.
 - `front/src/components/ChatFailureActions.tsx` offers the ways on from a failed message. Administrators are not offered a service that is known to refuse every question (nobody signed in, no balance, a refused key, a limit that is not over), and when no other is left they can add one; other accounts see every service, because its state is not theirs to read. A host without these routes answers them with the app shell or 405, which the client reports as an outdated backend.
 
 ## Verification
 
 ```bash
-python -m pytest tests/test_agent_providers.py tests/test_agent_provider_api.py tests/test_agent_provider_turns.py tests/test_agent_provider_failures.py -q
+python -m pytest tests/test_agent_providers.py tests/test_agent_provider_api.py tests/test_agent_provider_turns.py tests/test_agent_provider_failures.py tests/test_agent_installs.py -q
 cd front && npx vitest run src/test/agent-providers.test.tsx src/test/agent-line-map.test.ts
 ```
 
-The tests use fake services inside the test process and temporary homes. Never point a check at the real `~/.codex`, `~/.claude`, `~/.config/opencode` or `~/.dsh`: `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `DSH_HOME` and `HOME` select another place. After a change to what is written, check once with the real CLIs, because each of them validates its own file.
+The tests use fake services inside the test process and temporary homes. Never point a check at the real `~/.codex`, `~/.claude`, `~/.config/opencode` or `~/.dsh`: `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `DSH_HOME` and `HOME` select another place. After a change to what is written, check once with the real CLIs, because each of them validates its own file. After a change to installing, install and interrupt the real packages in a scratch `HOME` (`env -i HOME=… PATH=…`) with an npm of each major version, never in the user's own folders.

@@ -70,7 +70,7 @@ flowchart LR
 ### Windows：推荐使用绿色版
 
 > [!TIP]
-> Windows 绿色版内置 Python、Node.js、Git 和前端产物；解压即可启动。使用 Codex、Claude、Antigravity、DeepSeek Harness 或 OpenCode 时，请在本机另行安装并配置对应 CLI。
+> Windows 绿色版内置 Python、Node.js、Git 和前端产物；解压即可启动。Codex、Claude、Antigravity、DeepSeek Harness 和 OpenCode 不在包内，启动后在「管理中心 → [智能体接入](#智能体接入)」中安装和登录；本机已有的 CLI 可以直接使用。
 
 1. 在 [GitHub Releases](https://github.com/Augustusjk2008/telegram-cli-bot/releases) 中选择最近提供 Windows 包的版本。
 2. 下载 `orbit-safe-claw-windows-x64-<version>.zip` 并解压到可写目录。
@@ -98,7 +98,7 @@ cd orbit-safe-claw
 bash start.sh
 ```
 
-在本机浏览器打开 `http://127.0.0.1:8765`。首次启动支持断网和普通用户权限，AI CLI 另行配置。绿色版更新使用 `.tgz`，Linux 源码安装使用 `.tar.gz`。
+在本机浏览器打开 `http://127.0.0.1:8765`。首次启动支持断网和普通用户权限；AI CLI 在联网后从「[智能体接入](#智能体接入)」安装，或使用本机已有的。绿色版更新使用 `.tgz`，Linux 源码安装使用 `.tar.gz`。
 
 ### Linux / macOS 源码安装包
 
@@ -187,8 +187,9 @@ bash install.sh
 
 ### 智能体接入
 
-管理员在「管理中心 → 智能体接入」设置各智能体使用官方账号还是第三方供应商。左侧是账号和供应商，右侧是智能体，连线表示谁在使用谁；某个服务暂时不能用时连线断开，并写明原因，例如额度用尽、余额不足或 Key 不可用。窄屏上显示为列表。
+管理员在「管理中心 → 智能体接入」安装智能体，并设置它们使用官方账号还是第三方供应商。左侧是账号和供应商，右侧是智能体，连线表示谁在使用谁；某个服务暂时不能用时连线断开，并写明原因，例如额度用尽、余额不足或 Key 不可用。窄屏上显示为列表。
 
+- **安装**：本机没有的智能体显示为「未安装」，点击「安装」后选择来源。Claude Code、Codex、OpenCode 和 DeepSeek Harness 可选官方源或国内镜像（registry.npmmirror.com）；Antigravity 没有国内镜像，可选官方源或 GitHub。窗口显示每个来源从本机测得的下载速度，并默认选中明显更快的一个。智能体能够启动才算安装成功，取消或失败后不会留下装到一半的程序。Codex 和 DeepSeek Harness 需要本机有 Node.js，在 Windows 上 Claude Code 和 OpenCode 也需要；绿色版已内置。程序放在厂商安装器使用的位置或 npm 的全局目录，普通终端中同样可用；Linux 和 macOS 上需要 `~/.local/bin` 在 `PATH` 中。绿色版内置的 Node.js 只供 Orbit 使用，要在普通终端中运行上述需要它的智能体，请自行安装 Node.js。
 - **官方账号**：Codex 用链接和验证码登录，在手机上也能完成；Claude 和 Antigravity 在页面内的终端运行各自的官方登录命令。
 - **第三方供应商**：RNN Code、DeepSeek、智谱 GLM、Kimi、OpenRouter、OpenAI API 和 Anthropic API 只需填写 API Key，其他服务填写接口地址和 Key。Orbit 会查出它的接口、模型和能使用它的智能体，再通过真实的智能体发一个短问题测试。Codex 需要 Responses 接口，Claude 需要 Anthropic 接口，OpenCode 和 DeepSeek Harness 还支持 Chat Completions 接口，Antigravity 只能使用 Google 账号。OpenCode 自己登录过同一服务，或环境变量里有它的 Key 时，会优先使用那个 Key；保存供应商时页面会说明怎样改用这里填写的。
 - **默认供应商**：写入智能体自己的配置文件，因此在普通终端里启动的智能体同样使用它。没有单独选择的 Bot 随默认一起改变，OpenCode 项目自己的模型设置优先于默认。新添加的供应商只会自动成为还不能工作的智能体的默认，例如尚未登录的智能体。OpenCode 自己的配置里没有设置模型时由它自行选择：先用最近一次指定过的模型，否则通常是所有供应商里最新的模型，也可能选中刚接入的供应商；选定默认供应商后即固定。
@@ -419,7 +420,7 @@ CLI 选择和默认命令如下；`CLI_PATH` / `cli_path` 也可填写对应可�
 | `deepseek` | `dsh` | DeepSeek Harness headless / JSONL |
 | `opencode` | `opencode` | OpenCode V2 `opencode run` / JSONL |
 
-DeepSeek Harness 同时支持 npm 版和官方 Desktop 版。npm 版通过 `npm install -g @deepseek-ai/dsh` 安装并使用本机 Node.js；Desktop 版安装官方 Windows 应用后，可在 `Manage dsh Command → Install` 注册命令（见官方 [Terminal command](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#terminal-command) 说明），也可以在 Orbit 中填写完整路径，例如 `D:\Programs\dsh\resources\runtime\cli\bin\dsh.cmd`。Desktop CLI 使用应用内置运行时，关闭 Desktop 窗口后仍可执行 headless 任务。
+DeepSeek Harness 同时支持 npm 版和官方 Desktop 版。npm 版使用本机 Node.js，可在「[智能体接入](#智能体接入)」中安装，或运行 `npm install -g @deepseek-ai/dsh`；Desktop 版安装官方 Windows 应用后，可在 `Manage dsh Command → Install` 注册命令（见官方 [Terminal command](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#terminal-command) 说明），也可以在 Orbit 中填写完整路径，例如 `D:\Programs\dsh\resources\runtime\cli\bin\dsh.cmd`。Desktop CLI 使用应用内置运行时，关闭 Desktop 窗口后仍可执行 headless 任务。
 
 Orbit 的路径优先级为显式完整路径、PATH、Windows npm 目录和 Desktop 安装注册信息。双安装环境下，已填写的 Desktop 完整路径会保持为 Desktop wrapper；provider、模型、思考深度、权限、JSONL 和 session 续接沿用同一套调用契约。聊天选项会读取 dsh profile 的 provider catalog；provider 可用时按 provider 列出模型和思考深度，列表末尾的「自定义…」可输入任意名称（不在 catalog 中的名称由 Harness 自行判断），留空则使用 Harness 配置；只配置 provider 时同样可直接输入模型。选择结果按 Bot 保存，并通过本次调用的临时 patch 应用，保留 Harness 全局配置。切换 provider 或模型后沿用当前 session 及其历史。
 

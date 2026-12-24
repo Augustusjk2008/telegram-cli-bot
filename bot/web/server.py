@@ -5991,6 +5991,9 @@ class WebApiServer:
         plugin_market_service = getattr(self, "_plugin_market_service", None)
         if plugin_market_service is not None and plugin_market_service.is_busy():
             return "插件市场仍有安装任务"
+        agent_providers = getattr(self, "_agent_providers", None)
+        if agent_providers is not None and agent_providers.installs.is_busy():
+            return "仍在安装智能体"
         frontend_rebuild = getattr(self, "_frontend_rebuild", None)
         if frontend_rebuild is not None and frontend_rebuild.is_busy():
             return "前端正在重新构建"

@@ -8,6 +8,14 @@ from typing import Optional
 
 _WINDOWS_DSH_CLI_RELATIVE = os.path.join("resources", "runtime", "cli", "bin", "dsh.cmd")
 _WINDOWS_OPENCODE_CLI_RELATIVE = os.path.join("resources", "opencode-cli.exe")
+# Where the vendors' own installers put a program, which need not be on ``PATH``.
+_WINDOWS_NATIVE_PROGRAMS = {
+    "agy": ("LOCALAPPDATA", os.path.join("agy", "bin", "agy.exe")),
+    "claude": ("USERPROFILE", os.path.join(".local", "bin", "claude.exe")),
+    "codex": ("LOCALAPPDATA", os.path.join("Programs", "OpenAI", "Codex", "bin", "codex.exe")),
+}
+# What to do about an agent that ``resolve_cli_executable`` does not find.
+MISSING_CLI_HINT = "可在「管理中心 → 智能体接入」中安装，也可填写可执行名或完整路径，例如 Windows 可能需要 claude.cmd"
 _BARE_OPENCODE_NAMES = frozenset({
     "opencode",
     "opencode.exe",
@@ -98,12 +106,12 @@ def resolve_cli_executable(cli_path: str, working_dir: Optional[str] = None) -> 
                 if found:
                     return found
 
-        if path.lower() == "agy":
-            local_app_data = os.getenv("LOCALAPPDATA")
-            if local_app_data:
-                found = _existing_file(os.path.join(local_app_data, "agy", "bin", "agy.exe"))
-                if found:
-                    return found
+        if path.lower() in _WINDOWS_NATIVE_PROGRAMS:
+            variable, relative = _WINDOWS_NATIVE_PROGRAMS[path.lower()]
+            root = os.getenv(variable)
+            found = _existing_file(os.path.join(root, relative)) if root else None
+            if found:
+                return found
 
         if path.lower() == "dsh":
             for candidate in _iter_windows_dsh_candidates():
@@ -168,6 +176,16 @@ def _iter_posix_user_bin_dirs() -> list[str]:
 
     seen: set[str] = set()
     return [item for item in dirs if item and not (item in seen or seen.add(item))]
+
+
+def is_searched_for_executables(folder: str) -> bool:
+    """Whether ``resolve_cli_executable`` finds a program by its bare name in this folder."""
+    searched = os.get_exec_path()
+    if os.name != "nt":
+        searched += _iter_posix_user_bin_dirs()
+    elif os.environ.get("APPDATA"):
+        searched.append(os.path.join(os.environ["APPDATA"], "npm"))
+    return os.path.normcase(os.path.abspath(folder)) in {os.path.normcase(os.path.abspath(item)) for item in searched if item}
 
 
 def _iter_windows_dsh_candidates() -> list[str]:

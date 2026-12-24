@@ -413,6 +413,9 @@ async def test_handoff_blocks_shared_chat_cluster_and_storage(service, monkeypat
                               disable_persistence=lambda: None, terminate_process=lambda: None)
     monkeypatch.setitem(api_service.sessions, (1, 1, "main"), session)
     assert server._update_idle_reason() == "智能体仍有运行中的任务"
+    session._lifecycle_operation = ""
+    server._agent_providers = SimpleNamespace(installs=SimpleNamespace(is_busy=lambda: True))
+    assert server._update_idle_reason() == "仍在安装智能体"
 
 
 @pytest.mark.asyncio

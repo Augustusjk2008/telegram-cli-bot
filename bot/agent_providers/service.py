@@ -36,8 +36,9 @@ from .documents import (
 )
 from .failures import classify_failure, error_text
 from .health import get_provider_health
+from .installs import AgentInstalls
 from .launch import (
-    agent_executable, clear_runtime_files, get_adapter, model_for, official_models, provider_of_route,
+    agent_executable, clear_runtime_files, get_adapter, is_installed, model_for, official_models, provider_of_route,
     set_executable_resolver,
 )
 from .probe import ServiceOffer, check_service, normalize_address
@@ -71,19 +72,13 @@ class _AgentView:
     # A service of the user's own that the default chosen here took the place of.
     replaced: AgentDefault | None = None
     problem: str = ""
+    # For one that is missing: where it can come from, and how far that is.
+    missing: Mapping[str, Any] = field(default_factory=dict)
 
 
 def _text(body: Mapping[str, Any], name: str) -> str:
     value = body.get(name)
     return value.strip() if isinstance(value, str) else ""
-
-
-def _is_installed(agent_id: str) -> bool:
-    try:
-        agent_executable(agent_id)
-    except ProviderError:
-        return False
-    return True
 
 
 class AgentProviderService:
@@ -94,16 +89,22 @@ class AgentProviderService:
         self.store = get_provider_store()
         self.accounts = AccountStatuses()
         self.sign_ins: dict[str, CodexSignIn | TerminalSignIn] = {
-            "codex": CodexSignIn(partial(self._signed_in, "codex")),
-            **{agent_id: TerminalSignIn(agent_id, partial(self._signed_in, agent_id)) for agent_id in TERMINAL_SIGN_IN_AGENTS},
+            "codex": CodexSignIn(partial(self._account_changed, "codex")),
+            **{
+                agent_id: TerminalSignIn(agent_id, partial(self._account_changed, agent_id))
+                for agent_id in TERMINAL_SIGN_IN_AGENTS
+            },
         }
+        self.installs = AgentInstalls(self.store.root / "install", self._account_changed)
         self._tests: dict[tuple[str, str], asyncio.Task[None]] = {}
         set_executable_resolver(lambda agent_id: manager._default_cli_path_for_type(AGENTS[agent_id].cli_types[0]))
 
     async def start(self) -> None:
         await asyncio.to_thread(clear_runtime_files, self.store)
+        await asyncio.to_thread(self.installs.clear_leftovers)
 
     async def aclose(self) -> None:
+        await self.installs.aclose()
         for sign_in in self.sign_ins.values():
             await sign_in.cancel()
         await self.accounts.aclose()
@@ -112,15 +113,17 @@ class AgentProviderService:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
-    def _signed_in(self, agent_id: str) -> None:
+    def _account_changed(self, agent_id: str) -> None:
+        """Somebody signed in, or the agent has only just been installed."""
         self.accounts.forget(agent_id)
         get_provider_health().forget(OFFICIAL, agent_id)
 
     # ---- reading -------------------------------------------------------------------------
 
     def _view(self, agent_id: str, state: StoreState) -> _AgentView:
-        if not _is_installed(agent_id):
-            return _AgentView(False)
+        # npm has the agent in place a moment before it is known to start.
+        if self.installs.is_busy(agent_id) or not is_installed(agent_id):
+            return _AgentView(False, missing=self.installs.payload(agent_id))
         adapter = get_adapter(agent_id)
         try:
             default = adapter.default_now(state)
@@ -185,7 +188,7 @@ class AgentProviderService:
         if view.problem:
             payload["problem"] = view.problem
         if not view.installed:
-            return payload
+            return {**payload, **view.missing}
         payload["default"] = {
             "provider": view.default.provider_id, "label": view.default.label, "model": view.default.model,
         }
@@ -410,7 +413,7 @@ class AgentProviderService:
             provider = self._provider(provider_id)
             linked = self._linked_agents(provider)
             problems = await self._unlink_all(
-                provider, [agent_id for agent_id in linked if agent_id not in wanted and _is_installed(agent_id)],
+                provider, [agent_id for agent_id in linked if agent_id not in wanted and is_installed(agent_id)],
             )
             problems |= await self._link_all(
                 provider, [agent_id for agent_id in wanted if agent_id not in linked and provider.supports(agent_id)],
@@ -687,7 +690,7 @@ class AgentProviderService:
         link, default = state.links(agent_id)[provider.id], state.default_entry(agent_id)
         is_default, lost = default.get("provider") == provider.id, self._lost_settings(agent_id, provider, state)
         documents = within_reach = adapter.documents(provider)
-        installed = _is_installed(agent_id)
+        installed = is_installed(agent_id)
         if not installed:
             within_reach = {name: document for name, document in documents.items() if not document.needs_agent}
         named = adapter.named_models(adapter.read(), adapter.route_id(provider)) if installed else frozenset()
@@ -833,6 +836,16 @@ class AgentProviderService:
         if returncode == 0 and parse_cli_prompt_output(output, cli_type).strip() not in ("", "(无输出)"):
             return True, ""
         return False, error_text(output) or "智能体没有返回内容"
+
+    # ---- installing ----------------------------------------------------------------------
+
+    async def start_install(self, agent_id: str, source: Any) -> dict[str, Any]:
+        await self.installs.start(agent_id, source)
+        return await self.overview()
+
+    async def cancel_install(self, agent_id: str) -> dict[str, Any]:
+        await self.installs.cancel(agent_id)
+        return await self.overview()
 
     # ---- sign-in -------------------------------------------------------------------------
 

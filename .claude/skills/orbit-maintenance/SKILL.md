@@ -11,7 +11,7 @@ Load only the reference for the subsystem being changed. Do not read every refer
 
 - Codex exec/app-server, Claude, Antigravity, OpenCode, shared cluster contracts, context usage and session history: read [references/cli-agent.md](references/cli-agent.md).
 - DeepSeek Harness CLI configuration, headless JSON, MCP patch injection, session/history and support boundaries: read [references/deepseek-harness.md](references/deepseek-harness.md); read the CLI reference when changing shared cluster behavior.
-- Official accounts and third-party providers of the agents, what Orbit writes into their configuration, the provider of a launch, and turns that fail because of it: read [references/agent-providers.md](references/agent-providers.md).
+- Installing agents, their official accounts and third-party providers, what Orbit writes into their configuration, the provider of a launch, and turns that fail because of it: read [references/agent-providers.md](references/agent-providers.md).
 - Remote workspace, SSH transport, remote MCP, remote Git and terminal isolation: read [references/remote-workspace.md](references/remote-workspace.md).
 - Plugin manifests, registry, runtime, Host API, runtime installers, view sessions, artifacts/audit and bundled plugins: read [references/plugin-system.md](references/plugin-system.md).
 - Install/start scripts, runtime paths, updater, release packaging: read [references/release-runtime.md](references/release-runtime.md).

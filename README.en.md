@@ -70,7 +70,7 @@ flowchart LR
 ### Windows: Portable Edition Recommended
 
 > [!TIP]
-> The Windows portable package includes Python, Node.js, Git, and the built frontend. Extract it and start immediately. Install and configure Codex, Claude, Antigravity, DeepSeek Harness, or OpenCode separately when using those CLIs.
+> The Windows portable package includes Python, Node.js, Git, and the built frontend. Extract it and start immediately. Codex, Claude, Antigravity, DeepSeek Harness, and OpenCode are not part of it: install and sign in to them under Admin Center → [智能体接入 (Agent services)](#agent-services) after the start, or use a CLI that is already on the computer.
 
 1. Find the most recent release with Windows assets in [GitHub Releases](https://github.com/Augustusjk2008/telegram-cli-bot/releases).
 2. Download `orbit-safe-claw-windows-x64-<version>.zip` and extract it to a writable directory.
@@ -98,7 +98,7 @@ cd orbit-safe-claw
 bash start.sh
 ```
 
-Open `http://127.0.0.1:8765` on the host. First launch works offline as a regular user. Configure your AI CLI separately. The Linux portable updater accepts the portable `.tgz`; Linux source installations use the `.tar.gz` asset.
+Open `http://127.0.0.1:8765` on the host. First launch works offline as a regular user. Once you are online, install your AI CLI under [智能体接入 (Agent services)](#agent-services), or use one that is already on the computer. The Linux portable updater accepts the portable `.tgz`; Linux source installations use the `.tar.gz` asset.
 
 ### Linux / macOS source packages
 
@@ -187,8 +187,9 @@ bash install.sh
 
 ### Agent Services
 
-Under Admin Center → **智能体接入** (Agent services), administrators decide whether each agent uses its official account or a third-party provider. Accounts and providers are on the left, agents on the right, and a line shows which agent uses which service. When a service cannot be used for the moment, its line breaks and the reason is stated, such as a usage limit, an empty balance or a key that does not work. Narrow screens show the same as a list.
+Under Admin Center → **智能体接入** (Agent services), administrators install agents and decide whether each one uses its official account or a third-party provider. Accounts and providers are on the left, agents on the right, and a line shows which agent uses which service. When a service cannot be used for the moment, its line breaks and the reason is stated, such as a usage limit, an empty balance or a key that does not work. Narrow screens show the same as a list.
 
+- **Installing**: an agent that the computer does not have is marked 未安装 (not installed). Click 安装 (Install) and pick a source. Claude Code, Codex, OpenCode and DeepSeek Harness come from the official registry or a mirror in China (registry.npmmirror.com); Antigravity has no such mirror and comes from its official source or GitHub. The window shows how fast each source is from the host and preselects one that is clearly faster. An install only counts once the agent starts, and a cancelled or failed one leaves no half-installed program behind. Codex and DeepSeek Harness need Node.js on the computer, and so do Claude Code and OpenCode on Windows; the portable packages include it. Programs go where the vendor's own installer puts them or into npm's global folder, so ordinary terminals can use them too; on Linux and macOS `~/.local/bin` has to be on `PATH`. The Node.js in the portable packages serves Orbit alone: to run the agents that need it in an ordinary terminal, install Node.js yourself.
 - **Official accounts**: Codex signs in with a link and a code, which also works from a phone. Claude and Antigravity run their own sign-in command in a terminal on the page.
 - **Third-party providers**: RNN Code, DeepSeek, Zhipu GLM, Kimi, OpenRouter, the OpenAI API and the Anthropic API only need an API key; any other service needs its address and a key. Orbit finds out which interfaces and models it offers and which agents can use it, then sends one short question through the real agent as a test. Codex needs a Responses interface, Claude an Anthropic one, OpenCode and DeepSeek Harness can also use Chat Completions, and Antigravity works only with a Google account. If OpenCode has its own key for the same service, from its own sign-in or an environment variable, it prefers that one; saving the provider then says how to use the one entered here instead.
 - **Default provider**: it is written to the agent's own configuration file, so agents started in an ordinary terminal use it too. Bots without a choice of their own follow the default when it changes; the model settings of an OpenCode project come before it. A newly added provider becomes the default by itself only for agents that could not work yet, for example because nobody was signed in. An OpenCode without a model in its own configuration picks one itself: the one that was named last, otherwise usually the newest of all its providers, which can be the one you just added; choosing a default provider settles it.
@@ -409,7 +410,7 @@ CLI types and default commands are listed below. `CLI_PATH` / `cli_path` also ac
 | `deepseek` | `dsh` | DeepSeek Harness headless / JSONL |
 | `opencode` | `opencode` | OpenCode V2 `opencode run` / JSONL |
 
-DeepSeek Harness works with both the npm package and the official Desktop app. The npm package (`npm install -g @deepseek-ai/dsh`) uses the local Node.js. With the Windows Desktop app, register the command under `Manage dsh Command → Install` (see the official [Terminal command](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#terminal-command) notes) or enter the full path in Orbit, for example `D:\Programs\dsh\resources\runtime\cli\bin\dsh.cmd`; it uses the app's bundled runtime and keeps working after the Desktop window is closed. Orbit looks for `dsh` in this order: an explicit full path, `PATH`, the Windows npm directory, then the Desktop installation record.
+DeepSeek Harness works with both the npm package and the official Desktop app. The npm package uses the local Node.js; install it under [Agent services](#agent-services) or with `npm install -g @deepseek-ai/dsh`. With the Windows Desktop app, register the command under `Manage dsh Command → Install` (see the official [Terminal command](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#terminal-command) notes) or enter the full path in Orbit, for example `D:\Programs\dsh\resources\runtime\cli\bin\dsh.cmd`; it uses the app's bundled runtime and keeps working after the Desktop window is closed. Orbit looks for `dsh` in this order: an explicit full path, `PATH`, the Windows npm directory, then the Desktop installation record.
 
 DeepSeek Harness supports provider, model, and reasoning-effort selection in chat and local clusters. Orbit reads the dsh profile catalog, lists the models and reasoning levels of the selected provider, and ends each list with a Custom entry that accepts any name (the Harness itself rejects names it does not know) and keeps a plain model input when a provider has no enumerable models. An empty value uses the Harness configuration. Selections are stored per Bot and applied through a per-invocation patch while preserving global Harness configuration. Changing the provider or model keeps the current session and its history.
 

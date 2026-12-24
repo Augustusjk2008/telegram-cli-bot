@@ -4,12 +4,14 @@ import {
   mapAgentProviderChange,
   mapAgentProviderOffer,
   mapAgentProviderOverview,
+  mapAgentSourceOffer,
   serializeAgentProviderInput,
   type AgentProviderChange,
   type AgentProviderCheckInput,
   type AgentProviderInput,
   type AgentProviderOffer,
   type AgentProviderOverview,
+  type AgentSourceOffer,
 } from "./agentProviders";
 import { mapRemoteWorkspace, remoteConnectionBody } from "./remoteWorkspace";
 import { cliTypeLabel, isCodexCli } from "../utils/cliType";
@@ -9129,6 +9131,22 @@ export class RealWebBotClient implements WebBotClient {
 
   async cancelAgentSignIn(agentId: string): Promise<AgentProviderOverview> {
     return mapAgentProviderOverview(await this.agentProviderRequest(`/agents/${encodeURIComponent(agentId)}/sign-in`, "DELETE"));
+  }
+
+  async checkAgentSource(agentId: string, source: string): Promise<AgentSourceOffer> {
+    return mapAgentSourceOffer(
+      await this.agentProviderRequest(`/agents/${encodeURIComponent(agentId)}/install?source=${encodeURIComponent(source)}`),
+    );
+  }
+
+  async startAgentInstall(agentId: string, source: string): Promise<AgentProviderOverview> {
+    return mapAgentProviderOverview(
+      await this.agentProviderRequest(`/agents/${encodeURIComponent(agentId)}/install`, "POST", { source }),
+    );
+  }
+
+  async cancelAgentInstall(agentId: string): Promise<AgentProviderOverview> {
+    return mapAgentProviderOverview(await this.agentProviderRequest(`/agents/${encodeURIComponent(agentId)}/install`, "DELETE"));
   }
 
   async resetCliParams(botAlias: string, cliType?: string): Promise<CliParamsPayload> {

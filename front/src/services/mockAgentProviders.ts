@@ -1,4 +1,4 @@
-/** An in-memory stand-in for the host's services: enough to add, choose, test and sign in. */
+/** An in-memory stand-in for the host's services: enough to add, choose, test, sign in and install. */
 import {
   OFFICIAL_PROVIDER,
   type AgentConnection,
@@ -10,11 +10,33 @@ import {
   type AgentProviderOffer,
   type AgentProviderOverview,
   type AgentProviderPreset,
+  type AgentSource,
+  type AgentSourceOffer,
 } from "./agentProviders";
 import { WebApiClientError } from "./types";
 
 const ALL_AGENTS = ["claude", "codex", "opencode", "deepseek"];
 const TEST_MS = 1500;
+const INSTALL_MS = 9000;
+
+const NPM_SOURCES: AgentSource[] = [
+  { id: "official", name: "官方", host: "registry.npmjs.org" },
+  { id: "npmmirror", name: "国内镜像", host: "registry.npmmirror.com" },
+];
+const SOURCES: Record<string, AgentSource[]> = {
+  claude: NPM_SOURCES, codex: NPM_SOURCES, opencode: NPM_SOURCES, deepseek: NPM_SOURCES,
+  antigravity: [
+    { id: "official", name: "官方", host: "storage.googleapis.com" }, { id: "github", name: "GitHub", host: "github.com" },
+  ],
+};
+/** Only npm knows beforehand how much the Harness is. */
+const RELEASES: Record<string, { version: string; size?: number }> = {
+  claude: { version: "2.1.358", size: 165_747_343 },
+  codex: { version: "0.180.0", size: 163_489_578 },
+  opencode: { version: "2.6.7", size: 129_175_655 },
+  deepseek: { version: "0.3.0-rc.4" },
+  antigravity: { version: "1.6.4", size: 133_361_554 },
+};
 
 const PRESETS: AgentProviderPreset[] = [
   { id: "rnncode", name: "RNN Code", keyUrl: "https://www.rnncode.cn/console/token", host: "www.rnncode.cn", agents: ALL_AGENTS },
@@ -69,6 +91,10 @@ function agent(id: string, name: string, cliTypes: AgentConnection["cliTypes"], 
   return { id, name, cliTypes, installed: true, account: null, links: [], default: { provider: "", label: "", model: "" }, ...rest };
 }
 
+function missingAgent(id: string, name: string, cliTypes: AgentConnection["cliTypes"]): AgentConnection {
+  return agent(id, name, cliTypes, { installed: false, default: undefined, sources: SOURCES[id] });
+}
+
 function initialOverview(): AgentProviderOverview {
   const at = new Date().toISOString();
   const ok = { state: "ok" as const, at };
@@ -102,7 +128,7 @@ function initialOverview(): AgentProviderOverview {
         default: { provider: "deepseek", label: "DeepSeek", model: "deepseek-flash" },
         links: [link("deepseek", "deepseek-flash", 1, { state: "balance", at })],
       }),
-      agent("antigravity", "Antigravity", ["antigravity"], { installed: false, default: undefined }),
+      missingAgent("antigravity", "Antigravity", ["antigravity"]),
     ],
     providers: [
       provider("rnncode", "RNN Code", "rnncode", "4c1f", MODELS.rnncode),
@@ -121,6 +147,7 @@ function initialOverview(): AgentProviderOverview {
 export class MockAgentProviders {
   private state = initialOverview();
   private counter = 0;
+  private readonly installTimers = new Map<string, number>();
 
   /** Replaces the starting data, e.g. to show the page before anything was added. */
   replace(change: (overview: AgentProviderOverview) => AgentProviderOverview) {
@@ -247,6 +274,51 @@ export class MockAgentProviders {
       model: link?.model || "",
     };
     return { ...this.overview(), provider: providerId, problems: {} };
+  }
+
+  /** Takes an agent away, as on a host where it was never installed. */
+  uninstall(agentId: string) {
+    const { name, cliTypes } = this.agent(agentId);
+    this.state.agents = this.state.agents.map((item) => (item.id === agentId ? missingAgent(agentId, name, cliTypes) : item));
+  }
+
+  checkSource(agentId: string, source: string): AgentSourceOffer {
+    return { ...RELEASES[this.agent(agentId).id], speed: source === "official" ? 2_400_000 : 11_800_000 };
+  }
+
+  startInstall(agentId: string, source: string): AgentProviderOverview {
+    const target = this.agent(agentId);
+    const { size } = RELEASES[agentId];
+    const started = Date.now();
+    this.cancelInstall(agentId);
+    target.install = { source, state: "running", done: 0, ...(size ? { total: size } : {}) };
+    this.installTimers.set(agentId, window.setInterval(() => {
+      const share = Math.min(1, (Date.now() - started) / INSTALL_MS);
+      if (target.install) target.install.done = Math.round(share * (size || 230_000_000));
+      if (share === 1) this.finishInstall(agentId);
+    }, 250));
+    return this.overview();
+  }
+
+  private finishInstall(agentId: string) {
+    this.cancelInstall(agentId);
+    const target = this.agent(agentId);
+    const vendor = { claude: "Claude 账号", codex: "ChatGPT 账号", antigravity: "Google 账号" }[agentId];
+    Object.assign(target, {
+      installed: true,
+      sources: undefined,
+      default: { provider: vendor ? OFFICIAL_PROVIDER : "", label: "", model: "" },
+      account: vendor
+        ? { name: vendor, status: { state: "signed_out" }, pending: false, health: null, bots: 0, signIn: null }
+        : null,
+    });
+  }
+
+  cancelInstall(agentId: string): AgentProviderOverview {
+    window.clearInterval(this.installTimers.get(agentId));
+    this.installTimers.delete(agentId);
+    delete this.agent(agentId).install;
+    return this.overview();
   }
 
   startSignIn(agentId: string): AgentProviderOverview {

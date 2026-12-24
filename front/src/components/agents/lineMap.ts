@@ -3,12 +3,14 @@ import {
   OFFICIAL_PROVIDER,
   type AgentAccount,
   type AgentConnection,
+  type AgentInstall,
   type AgentProviderChange,
   type AgentProviderHealth,
   type AgentProviderLink,
   type AgentProviderOverview,
 } from "../../services/agentProviders";
 import { describeAgentFailure, hasRecovered } from "../../utils/agentFailureText";
+import { formatFileSize } from "../../utils/fileSize";
 
 /** `broken` interrupts a line, `busy` lets it flow; `quiet` and `good` only word the state. */
 export type LinkTone = "quiet" | "good" | "busy" | "broken";
@@ -35,7 +37,14 @@ export type MapStop = {
   state: LinkState;
 };
 
-export type MapAgent = { id: string; name: string; problem?: string; stops: MapStop[] };
+export type MapAgent = {
+  id: string;
+  name: string;
+  problem?: string;
+  stops: MapStop[];
+  /** The services it could use, while it has none and nobody is signed in. */
+  offers: Array<{ id: string; name: string }>;
+};
 
 const QUIET: LinkState = { tone: "quiet", text: "" };
 const REFUSALS = new Set<AgentProviderHealth["state"]>(["usage_limit", "balance", "auth"]);
@@ -133,9 +142,27 @@ function agentStops(agent: AgentConnection, names: Map<string, string>, now: Dat
 
 export function mapAgents(overview: AgentProviderOverview, now = new Date()): MapAgent[] {
   const names = new Map(overview.providers.map((provider) => [provider.id, provider.name]));
-  return overview.agents.filter((agent) => agent.installed).map((agent) => ({
-    id: agent.id, name: agent.name, ...(agent.problem ? { problem: agent.problem } : {}), stops: agentStops(agent, names, now),
-  }));
+  return overview.agents.filter((agent) => agent.installed).map((agent) => {
+    const stops = agentStops(agent, names, now);
+    const isIdle = stops.every((stop) => stop.provider === OFFICIAL_PROVIDER && agent.account?.status?.state === "signed_out");
+    return {
+      id: agent.id,
+      name: agent.name,
+      ...(agent.problem ? { problem: agent.problem } : {}),
+      stops,
+      offers: isIdle && !agent.problem ? overview.providers.filter((provider) => provider.agents.includes(agent.id)) : [],
+    };
+  });
+}
+
+/** How far an install is: in words, and as a share while anybody can tell. */
+export function installProgress({ state, done, total, found }: AgentInstall): { text: string; share: number | null } {
+  if (state === "failed") return { text: "安装失败", share: 0 };
+  if (state === "waiting") return { text: "等待中", share: 0 };
+  if (!done) return { text: found ? `已找到 ${found} 个依赖` : "正在连接", share: null };
+  if (!total) return { text: `已下载 ${formatFileSize(done)}`, share: null };
+  if (done >= total) return { text: "正在安装", share: 1 };
+  return { text: `${formatFileSize(done)} / ${formatFileSize(total)}`, share: done / total };
 }
 
 /** Names the agents for which something could not be written; everything else has worked. */

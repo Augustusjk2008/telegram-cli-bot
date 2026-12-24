@@ -19,6 +19,7 @@ import type {
   AgentProviderInput,
   AgentProviderOffer,
   AgentProviderOverview,
+  AgentSourceOffer,
 } from "./agentProviders";
 import { MockAgentProviders } from "./mockAgentProviders";
 import type {
@@ -9771,6 +9772,19 @@ export class MockWebBotClient implements WebBotClient {
 
   async cancelAgentSignIn(agentId: string): Promise<AgentProviderOverview> {
     return this.agentProviders.cancelSignIn(agentId);
+  }
+
+  async checkAgentSource(agentId: string, source: string): Promise<AgentSourceOffer> {
+    await new Promise((resolve) => window.setTimeout(resolve, source === "official" ? 600 : 300));
+    return this.agentProviders.checkSource(agentId, source);
+  }
+
+  async startAgentInstall(agentId: string, source: string): Promise<AgentProviderOverview> {
+    return this.agentProviders.startInstall(agentId, source);
+  }
+
+  async cancelAgentInstall(agentId: string): Promise<AgentProviderOverview> {
+    return this.agentProviders.cancelInstall(agentId);
   }
 
   async resetCliParams(botAlias: string, cliType?: string): Promise<CliParamsPayload> {

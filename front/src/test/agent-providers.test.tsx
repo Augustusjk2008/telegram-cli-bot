@@ -52,8 +52,9 @@ function agentOf(overview: AgentProviderOverview, id: string) {
   return agent;
 }
 
-async function openPage(change?: (overview: AgentProviderOverview) => AgentProviderOverview) {
+async function openPage(change?: (overview: AgentProviderOverview) => AgentProviderOverview, missing = "") {
   const client = new MockWebBotClient();
+  if (missing) client.agentProviders.uninstall(missing);
   if (change) client.agentProviders.replace(change);
   render(<AgentProvidersPanel client={client} refreshKey={0} />);
   await screen.findByRole("radiogroup", { name: "Codex" });
@@ -255,6 +256,102 @@ test("Claude is signed in by its own command: the printed link becomes a button 
   await user.click(screen.getByRole("button", { name: "关闭" }));
   expect(cancel).toHaveBeenCalledWith("claude");
   expect(terminal.disposed).toBe(1);
+});
+
+test("a missing agent comes from the source that is clearly faster, and a saved service is one click away", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { client, rows } = await openPage(undefined, "opencode");
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  const start = vi.spyOn(client, "startAgentInstall");
+  const link = vi.spyOn(client, "setAgentProviderAgents");
+  await user.click(screen.getByRole("button", { name: "安装 OpenCode" }));
+  const dialog = within(screen.getByRole("dialog", { name: "安装 OpenCode" }));
+  expect(dialog.getAllByText("正在测速")).toHaveLength(2);
+  expect(dialog.getByRole("button", { name: "安装" })).toBeDisabled();
+  await act(async () => vi.advanceTimersByTimeAsync(1_000));
+  expect(dialog.getByRole("radio", { name: /^国内镜像\s?11\.3 MB\/s\s?registry\.npmmirror\.com\s?2\.6\.7/ })).toBeChecked();
+  await user.click(dialog.getByRole("button", { name: "安装" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(start.mock.calls).toEqual([["opencode", "npmmirror"]]);
+
+  await act(async () => vi.advanceTimersByTimeAsync(5_000));
+  const share = Number(screen.getByRole("progressbar", { name: "安装 OpenCode" }).getAttribute("aria-valuenow"));
+  expect(share).toBeGreaterThan(20);
+  expect(share).toBeLessThan(100);
+  expect(screen.getByRole("button", { name: "取消安装 OpenCode" })).toBeEnabled();
+
+  await act(async () => vi.advanceTimersByTimeAsync(6_000));
+  // Somebody else has just taken it away from Codex, which this page does not know yet.
+  client.agentProviders.setAgents("rnncode", ["claude"]);
+  await user.click(screen.getByRole("button", { name: "OpenCode 接入 RNN Code" }));
+  await waitFor(() => expect(rows("OpenCode").getByRole("radio", { name: /^RNN Code/ })).toBeChecked());
+  expect(link.mock.calls).toEqual([["rnncode", ["claude", "opencode"]]]);
+  expect(screen.queryByRole("button", { name: /^OpenCode 接入/ })).not.toBeInTheDocument();
+});
+
+test("a failed install says why, and the user may insist on a source", async () => {
+  const { client, user } = await openPage((overview) => {
+    agentOf(overview, "antigravity").install = { source: "official", state: "failed", done: 0, message: "磁盘空间不足" };
+    return overview;
+  });
+  vi.spyOn(client, "checkAgentSource").mockImplementation(async (_agent, source) => {
+    if (source === "official") throw new WebApiClientError("连接 storage.googleapis.com 超时", { status: 409, code: "agent_source_unavailable" });
+    return { version: "1.6.4", speed: 3_000 };
+  });
+  const start = vi.spyOn(client, "startAgentInstall").mockRejectedValueOnce(new Error("后端没有响应"));
+  expect(screen.getByText("磁盘空间不足")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "重新安装 Antigravity" }));
+  const dialog = within(screen.getByRole("dialog", { name: "安装 Antigravity" }));
+  expect(await dialog.findByText("连接 storage.googleapis.com 超时")).toBeInTheDocument();
+  await waitFor(() => expect(dialog.getByRole("radio", { name: /^GitHub/ })).toBeChecked());
+
+  await user.click(dialog.getByRole("radio", { name: /^官方/ }));
+  await user.click(dialog.getByRole("button", { name: "安装" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent("后端没有响应");
+  await user.click(dialog.getByRole("button", { name: "安装" }));
+  // Taking away what is there already can last a few seconds.
+  let letGo = () => {};
+  vi.spyOn(client, "cancelAgentInstall").mockImplementation((agent) => new Promise((resolve) => {
+    letGo = () => resolve(client.agentProviders.cancelInstall(agent));
+  }));
+  await user.click(await screen.findByRole("button", { name: "取消安装 Antigravity" }));
+  expect(screen.getByText("正在取消")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "取消安装 Antigravity" })).toBeDisabled();
+  // Which does not concern the other agents.
+  expect(screen.getByRole("radio", { name: /^Claude 账号/ })).toBeEnabled();
+  act(() => letGo());
+  expect(await screen.findByRole("button", { name: "安装 Antigravity" })).toBeEnabled();
+  expect(start.mock.calls).toEqual([["antigravity", "official"], ["antigravity", "official"]]);
+});
+
+test("the reason of a failed install outlives a look at the sources, and a little faster is no reason to leave the vendor", async () => {
+  const { client, user } = await openPage((overview) => {
+    agentOf(overview, "antigravity").install = { source: "github", state: "failed", done: 0, message: "磁盘空间不足" };
+    return overview;
+  });
+  vi.spyOn(client, "checkAgentSource").mockImplementation(async (_agent, source) => (
+    { version: "1.6.4", speed: source === "official" ? 8_000_000 : 10_000_000 }
+  ));
+  await user.click(screen.getByRole("button", { name: "重新安装 Antigravity" }));
+  const dialog = within(screen.getByRole("dialog", { name: "安装 Antigravity" }));
+  await waitFor(() => expect(dialog.queryByText("正在测速")).not.toBeInTheDocument());
+  expect(dialog.getByRole("radio", { name: /^官方/ })).toBeChecked();
+  const cancel = vi.spyOn(client, "cancelAgentInstall");
+  await user.click(dialog.getByRole("button", { name: "关闭" }));
+  expect(screen.getByText("磁盘空间不足")).toBeInTheDocument();
+  // On an outdated page this would end the attempt that somebody else has just begun.
+  expect(cancel).not.toHaveBeenCalled();
+});
+
+test("nothing is offered where npm is missing, or by a host that cannot install yet", async () => {
+  await openPage((overview) => {
+    delete agentOf(overview, "antigravity").sources;
+    agentOf(overview, "opencode").problem = "需要 Node.js，本机没有找到 npm";
+    return overview;
+  }, "opencode");
+  expect(screen.getByText("需要 Node.js，本机没有找到 npm")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Antigravity" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^安装/ })).not.toBeInTheDocument();
 });
 
 const SERVICES = {

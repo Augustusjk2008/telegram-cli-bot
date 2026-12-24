@@ -427,6 +427,9 @@ describe("RealWebBotClient", () => {
     await client.setAgentProviderAgents("gate", ["claude"]);
     expect((await client.setAgentDefaultProvider("codex", "")).problems).toEqual({ codex: "未能写入" });
     await client.startAgentSignIn("claude", "sign-in-1");
+    await client.checkAgentSource("codex", "npmmirror");
+    await client.startAgentInstall("codex", "npmmirror");
+    await client.cancelAgentInstall("codex");
     await client.deleteAgentProvider("gate");
     expect(fetchMock.mock.calls.map(([url, init]) => [init.method, url, init.body ? JSON.parse(init.body) : undefined])).toEqual([
       ["POST", "/api/admin/agent-providers", {
@@ -435,6 +438,9 @@ describe("RealWebBotClient", () => {
       ["PUT", "/api/admin/agent-providers/gate/agents", { agents: ["claude"] }],
       ["PUT", "/api/admin/agent-providers/agents/codex/default", { provider: "" }],
       ["POST", "/api/admin/agent-providers/agents/claude/sign-in", { owner_id: "sign-in-1" }],
+      ["GET", "/api/admin/agent-providers/agents/codex/install?source=npmmirror", undefined],
+      ["POST", "/api/admin/agent-providers/agents/codex/install", { source: "npmmirror" }],
+      ["DELETE", "/api/admin/agent-providers/agents/codex/install", undefined],
       ["DELETE", "/api/admin/agent-providers/gate", undefined],
     ]);
 

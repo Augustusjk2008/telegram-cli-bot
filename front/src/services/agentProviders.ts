@@ -46,13 +46,35 @@ export type AgentProviderLink = {
   bots: number;
 };
 
+/** Where a missing agent can be downloaded from. */
+export type AgentSource = { id: string; name: string; host: string };
+
+/** What a source has for the host; the size is missing where only npm finds it out. In bytes, and bytes per second. */
+export type AgentSourceOffer = { version: string; size?: number; speed: number };
+
+/** An install that is under way or has failed; one that succeeded is simply an installed agent. */
+export type AgentInstall = {
+  source: string;
+  state: "waiting" | "running" | "failed";
+  done: number;
+  total?: number;
+  /** How many packages npm has looked up; for a large agent that takes a while before the download. */
+  found?: number;
+  message?: string;
+};
+
 export type AgentConnection = {
   id: string;
   name: string;
   cliTypes: CliType[];
   installed: boolean;
-  /** Why the agent's own configuration cannot be read or written. */
+  /** Why the agent's own configuration cannot be read or written, or why the agent cannot be installed. */
   problem?: string;
+  /** Only for a missing agent; hosts that cannot install one leave them out. */
+  sources?: AgentSource[];
+  install?: AgentInstall;
+  /** The older version, of no use to Orbit, that an install takes the place of. */
+  replaces?: string;
   /** `provider` is empty for a service of the user's own, which Orbit does not manage; only that one has `bots`. */
   default?: { provider: string; label: string; model: string; bots?: number };
   /** The user's own service that the current default took the place of; choosing "" returns to it. */
@@ -182,6 +204,18 @@ function mapAccount(raw: unknown): AgentAccount | null {
   };
 }
 
+function mapInstall(raw: unknown): AgentInstall {
+  const value = record(raw);
+  return {
+    source: text(value.source),
+    state: text(value.state) as AgentInstall["state"],
+    done: Number(value.done) || 0,
+    ...(Number(value.total) ? { total: Number(value.total) } : {}),
+    ...(Number(value.found) ? { found: Number(value.found) } : {}),
+    ...(text(value.message) ? { message: text(value.message) } : {}),
+  };
+}
+
 function mapAgent(value: RawRecord): AgentConnection {
   const fallback = record(value.default);
   const replaced = record(value.replaced);
@@ -191,6 +225,11 @@ function mapAgent(value: RawRecord): AgentConnection {
     cliTypes: texts(value.cli_types) as CliType[],
     installed: Boolean(value.installed),
     ...(text(value.problem) ? { problem: text(value.problem) } : {}),
+    ...(value.sources ? {
+      sources: records(value.sources).map((source) => ({ id: text(source.id), name: text(source.name), host: text(source.host) })),
+    } : {}),
+    ...(value.install ? { install: mapInstall(value.install) } : {}),
+    ...(text(value.replaces) ? { replaces: text(value.replaces) } : {}),
     ...(value.default ? {
       default: {
         provider: text(fallback.provider), label: text(fallback.label), model: text(fallback.model),
@@ -248,6 +287,15 @@ export function mapAgentProviderOverview(raw: unknown): AgentProviderOverview {
 export function mapAgentProviderChange(raw: unknown): AgentProviderChange {
   const value = record(raw);
   return { ...mapAgentProviderOverview(value), provider: text(value.provider), problems: textMap(value.problems) };
+}
+
+export function mapAgentSourceOffer(raw: unknown): AgentSourceOffer {
+  const value = record(raw);
+  return {
+    version: text(value.version),
+    ...(Number(value.size) ? { size: Number(value.size) } : {}),
+    speed: Number(value.speed) || 0,
+  };
 }
 
 export function mapAgentProviderOffer(raw: unknown): AgentProviderOffer {

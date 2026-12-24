@@ -835,9 +835,8 @@ function Install-ExamplePlugins {
 
 function Show-CliWarning {
     Write-Warn "未检测到 codex / claude。"
-    Write-Host "请先安装 Codex CLI 或 Claude Code CLI，并完成登录。"
-    Write-Host "安装完成后，在 PowerShell / cmd 中确认可以运行 codex --version 或 claude --version。"
-    Write-Host "然后重新运行安装器，或手动修改 .env 中的 CLI_TYPE / CLI_PATH。"
+    Write-Host "启动后可在「管理中心 → 智能体接入」中安装智能体并登录。"
+    Write-Host "也可以先自行安装 Codex CLI 或 Claude Code CLI，再重新运行安装器。"
 }
 
 function Ensure-OptionalCodexInstall {

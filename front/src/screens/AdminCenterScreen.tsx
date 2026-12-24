@@ -117,7 +117,7 @@ const ADMIN_TAB_META: Record<AdminCenterTab, { label: string; description: strin
   storage: { label: "数据迁移", description: "将运行数据迁移到新的存储目录" },
   users: { label: "用户", description: "账号角色、能力授权与可操作的 Bot" },
   invites: { label: "邀请", description: "生成和管理注册邀请码" },
-  "agent-providers": { label: "智能体接入", description: "各智能体使用的官方账号与第三方供应商" },
+  "agent-providers": { label: "智能体接入", description: "安装智能体，选择各自使用的官方账号与第三方供应商" },
   "inline-completion": { label: "补全", description: "编辑器 AI 行内补全服务" },
   "chat-translation": { label: "翻译", description: "聊天消息翻译服务" },
   usage: { label: "Usage", description: "各 CLI 的额度与用量趋势" },

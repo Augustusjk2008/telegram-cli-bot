@@ -1,4 +1,4 @@
-"""Services and sign-in of the local agents, for administrators. Answers never hold a key."""
+"""Services, sign-in and installation of the local agents, for administrators. Answers never hold a key."""
 
 from __future__ import annotations
 
@@ -84,6 +84,18 @@ async def _cancel_sign_in(service: AgentProviderService, request: web.Request, _
     return await service.cancel_sign_in(request.match_info["agent_id"])
 
 
+async def _check_install(service: AgentProviderService, request: web.Request, _body: dict[str, Any]) -> dict[str, Any]:
+    return await service.installs.check(request.match_info["agent_id"], request.query.get("source"))
+
+
+async def _start_install(service: AgentProviderService, request: web.Request, body: dict[str, Any]) -> dict[str, Any]:
+    return await service.start_install(request.match_info["agent_id"], body.get("source"))
+
+
+async def _cancel_install(service: AgentProviderService, request: web.Request, _body: dict[str, Any]) -> dict[str, Any]:
+    return await service.cancel_install(request.match_info["agent_id"])
+
+
 def register(app: web.Application, server) -> None:
     root = "/api/admin/agent-providers"
     app.router.add_get(root, _handler(_overview))
@@ -92,6 +104,9 @@ def register(app: web.Application, server) -> None:
     # Before the routes of one service: ``agents`` is no service ID.
     app.router.add_post(f"{root}/agents/{{agent_id}}/sign-in", _handler(_start_sign_in))
     app.router.add_delete(f"{root}/agents/{{agent_id}}/sign-in", _handler(_cancel_sign_in))
+    app.router.add_get(f"{root}/agents/{{agent_id}}/install", _handler(_check_install))
+    app.router.add_post(f"{root}/agents/{{agent_id}}/install", _handler(_start_install))
+    app.router.add_delete(f"{root}/agents/{{agent_id}}/install", _handler(_cancel_install))
     app.router.add_put(f"{root}/agents/{{agent_id}}/default", _handler(_set_default))
     app.router.add_patch(f"{root}/{{provider_id}}", _handler(_update))
     app.router.add_delete(f"{root}/{{provider_id}}", _handler(_delete))

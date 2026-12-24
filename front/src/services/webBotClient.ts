@@ -4,6 +4,7 @@ import type {
   AgentProviderInput,
   AgentProviderOffer,
   AgentProviderOverview,
+  AgentSourceOffer,
 } from "./agentProviders";
 import type {
   ActivitySnapshot,
@@ -615,6 +616,11 @@ export interface WebBotClient {
   /** Every agent but Codex asks its questions in the terminal `terminalOwnerId`. */
   startAgentSignIn(agentId: string, terminalOwnerId?: string): Promise<AgentProviderOverview>;
   cancelAgentSignIn(agentId: string): Promise<AgentProviderOverview>;
+  /** Asks one source what it has of a missing agent and how fast the host gets it, which takes a few seconds. */
+  checkAgentSource(agentId: string, source: string): Promise<AgentSourceOffer>;
+  startAgentInstall(agentId: string, source: string): Promise<AgentProviderOverview>;
+  /** Also forgets an install that failed. */
+  cancelAgentInstall(agentId: string): Promise<AgentProviderOverview>;
   resetCliParams(botAlias: string, cliType?: string): Promise<CliParamsPayload>;
   getTunnelStatus(): Promise<TunnelSnapshot>;
   startTunnel(): Promise<TunnelSnapshot>;

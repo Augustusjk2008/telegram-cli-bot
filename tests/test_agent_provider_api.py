@@ -13,7 +13,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer, make_mocked_request
 
-from bot.agent_providers import accounts, launch, probe
+from bot.agent_providers import accounts, installs, launch, probe
 from bot.agent_providers.accounts import AccountStatus
 from bot.agent_providers.catalog import OFFICIAL
 from bot.agent_providers.failures import KIND_AUTH, CliFailure
@@ -103,7 +103,8 @@ def gateway():
 @pytest.mark.parametrize(("method", "path"), [
     ("GET", ""), ("POST", ""), ("POST", "/check"), ("PATCH", "/gate"), ("DELETE", "/gate"), ("PUT", "/gate/agents"),
     ("POST", "/gate/test"), ("PUT", "/agents/claude/default"), ("POST", "/agents/codex/sign-in"),
-    ("DELETE", "/agents/codex/sign-in"),
+    ("DELETE", "/agents/codex/sign-in"), ("GET", "/agents/codex/install"), ("POST", "/agents/codex/install"),
+    ("DELETE", "/agents/codex/install"),
 ])
 async def test_only_administrators_reach_the_services(api, method, path):
     api.server._agent_providers = Mock(side_effect=AssertionError)
@@ -330,3 +331,67 @@ async def test_a_failing_test_shows_the_agents_own_words(api, monkeypatch):
         await test
     assert (await service.overview())["agents"][0]["links"][0]["health"]["message"] == "未安装 Claude Code"
     await service.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_missing_agent_says_where_it_can_come_from_and_how_far_it_is(api, monkeypatch):
+    arrived = asyncio.Event()
+
+    async def install(_self, _session, _agent_id, _release, state, _folder):
+        state.done, state.total = 60, 100
+        await arrived.wait()
+
+    async def find_release(*_args):
+        return SimpleNamespace(version="2.1.0")
+
+    monkeypatch.setattr(installs, "find_release", find_release)
+    monkeypatch.setattr(installs.AgentInstalls, "_install_program", install)
+
+    async def claude(method="GET", path="", body=None):
+        status, answer = await call(api, method, path, body)
+        assert status == 200, answer
+        return next(item for item in answer["data"]["agents"] if item["id"] == "claude")
+
+    missing = await claude()
+    assert missing["installed"] is False and missing["install"] is None
+    assert [(source["id"], source["host"]) for source in missing["sources"]] == [
+        ("official", "registry.npmjs.org"), ("npmmirror", "registry.npmmirror.com"),
+    ]
+    for agent_id, source, status, code in (
+        ("vim", "official", 404, "agent_not_found"), ("claude", "https://elsewhere.example", 400, "agent_source_unknown"),
+    ):
+        refused = await call(api, "POST", f"/agents/{agent_id}/install", {"source": source})
+        assert (refused[0], refused[1]["error"]["code"]) == (status, code)
+    await claude("POST", "/agents/claude/install", {"source": "npmmirror"})
+    await asyncio.sleep(0.05)
+    installing = {"source": "npmmirror", "state": "running", "done": 60, "total": 100}
+    # A second click does not start it again.
+    assert (await claude("POST", "/agents/claude/install", {"source": "official"}))["install"] == installing
+    # npm has it in place before Orbit knows that it starts.
+    monkeypatch.setattr("bot.platform.executables.resolve_cli_executable", lambda command, _cwd=None: f"/fake/{command}")
+    assert (await claude())["installed"] is False
+    assert (await claude("DELETE", "/agents/claude/install"))["installed"] is True
+    assert (await call(api, "POST", "/agents/claude/install", {"source": "official"}))[1]["error"]["code"] == "agent_installed"
+    await api.server.agent_providers.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_host_that_stops_ends_an_install_and_the_next_one_clears_up(api, monkeypatch):
+    started = asyncio.Event()
+
+    async def find_release(*_args):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(installs, "find_release", find_release)
+    service = api.server.agent_providers
+    await service.start_install("claude", "official")
+    await asyncio.wait_for(started.wait(), 5)
+    await service.aclose()
+    assert not service.installs.is_busy()
+
+    leftover = service.store.root / "install" / "interrupted" / "download"
+    leftover.parent.mkdir(parents=True)
+    leftover.touch()
+    await service.start()
+    assert not leftover.exists()

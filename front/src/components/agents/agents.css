@@ -211,7 +211,8 @@
 }
 
 /* The stop itself: a ring in the colour of its line, filled when the agent uses it. */
-.agent-map .agent-stop > input {
+.agent-map .agent-stop > input,
+.agent-dialog .agent-ring {
   appearance: none;
   box-sizing: border-box;
   width: 18px;
@@ -224,11 +225,13 @@
   transition: box-shadow 160ms var(--ease-out);
 }
 
-.agent-map .agent-stop > input:checked {
+.agent-map .agent-stop > input:checked,
+.agent-dialog .agent-ring:checked {
   box-shadow: inset 0 0 0 2.5px var(--island-solid), inset 0 0 0 9px var(--line);
 }
 
-.agent-map .agent-stop > input:focus-visible {
+.agent-map .agent-stop > input:focus-visible,
+.agent-dialog .agent-ring:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -289,8 +292,7 @@
   font-size: 12.5px;
 }
 
-.agent-empty,
-.agent-missing {
+.agent-empty {
   margin: 0;
   padding-left: 30px;
   color: var(--muted);
@@ -298,13 +300,124 @@
   line-height: 30px;
 }
 
-.agent-missing {
-  margin-top: 18px;
+.agent-offers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 10px 4px 30px;
 }
 
-.agent-missing > span {
-  margin-right: 12px;
-  font-weight: 600;
+/* An agent the host does not have: a stop that is only planned, and the line to it as it is laid. */
+.agent-planned {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 12px;
+  margin-top: 14px;
+  padding-right: 10px;
+}
+
+.agent-planned + .agent-planned {
+  margin-top: 6px;
+}
+
+.agent-planned > h3 {
+  overflow: hidden;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 32px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-planned-mark {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: var(--muted);
+  /* Six even dashes around the ring. */
+  stroke-dasharray: 3.93;
+  stroke-width: 2.5;
+}
+
+.agent-planned > .agent-stop-state {
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-planned > .agent-stop-state:not(:has(+ button)) {
+  grid-column-end: -1;
+}
+
+.agent-planned > .agent-track,
+.agent-planned-reason {
+  grid-column: 2 / -1;
+}
+
+.agent-planned > .agent-track {
+  margin-block: 2px 8px;
+}
+
+.agent-planned-reason {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.agent-planned[data-tone="broken"] > :is(.agent-stop-state, .agent-planned-reason) {
+  color: var(--status-danger);
+}
+
+/* ----------------------------------------------------------------- track */
+
+.agent-track {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  height: 5px;
+  background: repeating-linear-gradient(90deg, var(--hairline-strong) 0 6px, transparent 6px 12px) 0 50% / 100% 2px no-repeat;
+}
+
+.agent-track > i,
+.agent-track[data-train]::after {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  border-radius: 2.5px;
+  background: var(--line-official);
+}
+
+.agent-track > i {
+  width: 100%;
+  /* As long as the host is asked again, so the line grows without a stop. */
+  transition: transform 1.5s linear;
+}
+
+.agent-track[data-train]::after {
+  width: 14%;
+  content: "";
+  animation: agent-track-train 1.6s linear infinite;
+}
+
+.agent-track[data-train="laid"]::after {
+  inset-block: 1.5px;
+  background: var(--island-solid);
+}
+
+@keyframes agent-track-train {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(715%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-track > i {
+    transition: none;
+  }
+
+  .agent-track[data-train]::after {
+    display: none;
+  }
 }
 
 /* ----------------------------------------------------------------- lines */
@@ -473,6 +586,8 @@
 }
 
 .agent-dialog {
+  --line-official: color-mix(in srgb, var(--text) 78%, var(--island-solid));
+  --line: var(--line-official);
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -658,6 +773,73 @@
   color: var(--status-danger);
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+
+/* Where an agent can come from: the faster a source is, the further its line gets. */
+.agent-route {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  padding: 10px 0;
+  cursor: pointer;
+}
+
+.agent-route-name {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+}
+
+.agent-route:has(input:checked) > .agent-route-name {
+  font-weight: 650;
+}
+
+.agent-route-speed {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-route-facts,
+.agent-route-refusal,
+.agent-route > .agent-track {
+  grid-column: 2 / -1;
+}
+
+.agent-route-facts {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.agent-route-refusal {
+  color: var(--status-danger);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.agent-route > .agent-track {
+  margin-top: 7px;
+}
+
+.agent-route > .agent-track > i {
+  transition: transform 520ms var(--ease-out);
+}
+
+/* Like the lines on the map: the one in use is the thick one. */
+.agent-route:not(:has(input:checked)) > .agent-track > i {
+  inset-block: 1.5px;
+}
+
+.agent-route-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
 }
 
 .agent-sign-in-code {

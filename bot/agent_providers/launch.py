@@ -118,6 +118,14 @@ def agent_executable(agent_id: str) -> str:
     raise ProviderError("agent_not_installed", f"未安装 {AGENTS[agent_id].name}", status=409)
 
 
+def is_installed(agent_id: str) -> bool:
+    try:
+        agent_executable(agent_id)
+    except ProviderError:
+        return False
+    return True
+
+
 def get_adapter(agent_id: str) -> AgentAdapter:
     with _adapters_lock:
         adapter = _adapters.get(agent_id)

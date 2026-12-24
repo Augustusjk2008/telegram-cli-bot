@@ -72,6 +72,21 @@ def test_dsh_desktop_fallback_is_used_after_npm_candidates(temp_dir, monkeypatch
     assert executables.resolve_cli_executable("dsh") == str(desktop_path.resolve())
 
 
+@pytest.mark.parametrize(("command", "variable", "path"), [
+    ("agy", "LOCALAPPDATA", "agy/bin/agy.exe"),
+    ("claude", "USERPROFILE", ".local/bin/claude.exe"),
+    ("codex", "LOCALAPPDATA", "Programs/OpenAI/Codex/bin/codex.exe"),
+])
+def test_windows_finds_what_a_vendors_installer_left_outside_path(temp_dir, monkeypatch, command, variable, path):
+    program = temp_dir / path
+    program.parent.mkdir(parents=True)
+    program.touch()
+    monkeypatch.setattr(executables.os, "name", "nt")
+    monkeypatch.setattr(executables.shutil, "which", lambda _path: None)
+    monkeypatch.setenv(variable, str(temp_dir))
+    assert executables.resolve_cli_executable(command) == str(program)
+
+
 @pytest.mark.asyncio
 async def test_deepseek_bot_does_not_enable_git_commit_harness(temp_dir):
     from bot.models import GitCommitMessageCliConfig

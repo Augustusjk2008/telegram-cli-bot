@@ -41,6 +41,7 @@ from bot.models import (
     normalize_execution_modes,
     normalize_prompt_presets,
 )
+from bot.platform.executables import MISSING_CLI_HINT
 from bot.plugins.service import PluginService
 from bot.profile_store import (
     apply_persisted_main_profile,
@@ -415,7 +416,7 @@ class MultiBotManager:
         if resolve_cli_executable(resolved_cli_path, resolved_working_dir) is None:
             raise ValueError(
                 f"未找到 CLI 可执行文件: {resolved_cli_path} "
-                f"(请在设置页填写可执行名或完整路径，例如 Windows 可能需要 claude.cmd)"
+                f"({MISSING_CLI_HINT})"
             )
 
         async with self._lock:
@@ -613,7 +614,7 @@ class MultiBotManager:
             if resolve_cli_executable(resolved_cli_path, profile.working_dir) is None:
                 raise ValueError(
                     f"未找到 CLI 可执行文件: {resolved_cli_path} "
-                    f"(请在设置页填写可执行名或完整路径，例如 Windows 可能需要 claude.cmd)"
+                    f"({MISSING_CLI_HINT})"
                 )
             if profile.cli_type != resolved_cli_type or profile.cli_path != resolved_cli_path:
                 await _close_codex_server_runtimes(normalized_alias, following_bot_cli_only=True)
@@ -1015,7 +1016,7 @@ class MultiBotManager:
             if resolved_method == "cli" and resolve_cli_executable(next_config.cli_path, profile.working_dir) is None:
                 raise ValueError(
                     f"未找到 CLI 可执行文件: {next_config.cli_path} "
-                    f"(请填写可执行名或完整路径，例如 Windows 可能需要 claude.cmd)"
+                    f"({MISSING_CLI_HINT})"
                 )
             self._git_commit_cli_config = next_config
             self._persist_git_commit_cli_config(next_config)

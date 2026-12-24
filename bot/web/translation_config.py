@@ -28,6 +28,7 @@ from bot.cli_params import (
     get_default_params,
     get_params_schema,
 )
+from bot.platform.executables import MISSING_CLI_HINT
 from bot.runtime_paths import get_translation_config_path
 from bot.web.translation_prompt import (
     DEFAULT_ASSISTANT_TARGET_LANGUAGE,
@@ -287,7 +288,7 @@ def _require_cli_executable(config: TranslationConfig) -> None:
     if resolve_cli_executable(config.cli_path, config.cli_working_dir or None) is None:
         raise TranslationConfigError(
             f"未找到 CLI 可执行文件: {config.cli_path} "
-            "(请填写可执行名或完整路径，例如 Windows 可能需要 claude.cmd)"
+            f"({MISSING_CLI_HINT})"
         )
 
 
