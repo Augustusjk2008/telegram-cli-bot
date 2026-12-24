@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import "./canvasStub";
 import { ChatDraftContext, type ChatTranscript } from "../chat/chatHost";
 import { HouseApp, keepRooms } from "../house/HouseApp";
 import { ChatScreen } from "../screens/ChatScreen";
@@ -61,12 +60,12 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-test("a name typed in front of the house opens the room, which lists the steps of the last turn", async () => {
+test("a name typed at the wall opens the agent, whose pane lists the steps of the last turn", async () => {
   const client = new HouseClient();
   render(<HouseApp createClient={() => client} />);
   const rooms = await screen.findAllByRole("button", { name: /^(总管|前端)，/ });
   expect(rooms.map((room) => room.dataset.alias)).toEqual(["main", "web"]);
-  expect(screen.getByRole("heading", { name: "都歇下了" })).toBeInTheDocument();
+  expect(screen.getByText("2 个智能体")).toBeInTheDocument();
 
   const field = screen.getByRole("searchbox", { name: "查找智能体" });
   expect(field).toHaveFocus();
@@ -74,7 +73,7 @@ test("a name typed in front of the house opens the room, which lists the steps o
   await waitFor(() => expect(window.location.hash).toBe("#main"));
   await waitFor(() => expect(screen.getByPlaceholderText("输入消息")).toHaveFocus());
 
-  const room = await screen.findByRole("region", { name: "总管 的房间" });
+  const room = await screen.findByRole("region", { name: "总管 的工作" });
   const step = await within(room).findByRole("button", { name: "运行 npm test" });
   fireEvent.click(step);
   expect(step).toHaveAttribute("aria-expanded", "true");
@@ -85,22 +84,22 @@ test("a name typed in front of the house opens the room, which lists the steps o
   await waitFor(() => expect(screen.getByRole("searchbox", { name: "查找智能体" })).toBeVisible());
 });
 
-test("rooms are lit by what the host reports, and inside the conversation adds to it", async () => {
+test("panes show what the host reports, and in an opened one the conversation adds to it", async () => {
   const client = new HouseClient();
   client.busy = ["web"];
   client.getActivity = async () => live("web", toolCall("Read", { file_path: "/srv/app.ts" }));
   render(<HouseApp createClient={() => client} />);
   fireEvent.click(await screen.findByRole("button", { name: "前端，查看 app.ts" }));
-  expect(await screen.findByRole("region", { name: "前端 的房间" })).toHaveTextContent("查看/srv/app.ts");
+  expect(await screen.findByRole("region", { name: "前端 的工作" })).toHaveTextContent("查看/srv/app.ts");
   expect(screen.getByRole("button", { name: "总管，1月1日" })).toBeInTheDocument();
 });
 
-test("on a host without reports a working room is lit all the same", async () => {
+test("on a host without reports it still shows who works", async () => {
   const client = new HouseClient();
   client.busy = ["web"];
   render(<HouseApp createClient={() => client} />);
   expect(await screen.findByRole("button", { name: "前端，工作中" })).toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: "一间亮着灯" })).toBeInTheDocument();
+  expect(document.querySelector(".house-sum")).toHaveTextContent("1 个正在工作");
 });
 
 test("a long edit gets its number from the full text, never from the preview", async () => {
@@ -114,23 +113,24 @@ test("a long edit gets its number from the full text, never from the preview", a
   window.history.replaceState(null, "", "/house#web");
   render(<HouseApp createClient={() => client} />);
 
-  const room = await screen.findByRole("region", { name: "前端 的房间" });
+  const room = await screen.findByRole("region", { name: "前端 的工作" });
   expect(await within(room).findByRole("button", { name: "修改 long.md" })).toBeInTheDocument();
   const total = room.querySelector(".house-turn-work > span");
-  expect(total).toHaveTextContent("至少 +1 −0");
+  expect(total).toHaveTextContent(/^至少 \+1$/);
+  await waitFor(() => expect(client.getMessageTraceEvent).toHaveBeenCalled());
   await act(async () => deliver());
   expect(within(room).getByRole("button", { name: "修改 long.md，增加 4 行，删除 0 行" })).toBeInTheDocument();
-  expect(total).toHaveTextContent(/^\+5 −0$/);
+  expect(total).toHaveTextContent(/^\+5$/);
   expect(client.getMessageTraceEvent).toHaveBeenCalledTimes(1);
 });
 
-test("a room with an unsaved file is never dropped", () => {
+test("an opened agent with an unsaved file is never dropped", () => {
   expect(keepRooms(["a", "b", "c"], "d", [])).toEqual(["b", "c", "d"]);
   expect(keepRooms(["a", "b", "c"], "d", ["a"])).toEqual(["a", "b", "c", "d"]);
   expect(keepRooms(["a", "b", "c"], "a", ["b"])).toEqual(["b", "c", "a"]);
 });
 
-test("a room only has the tools the account may use, and never reads a hidden trace", async () => {
+test("an opened agent only has the tools the account may use, and never reads a hidden trace", async () => {
   const client = new HouseClient();
   client.capabilities = ["view_bots", "view_chat_history", "chat_send"];
   window.history.replaceState(null, "", "/house#web");

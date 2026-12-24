@@ -1,6 +1,6 @@
 import type { ChatTraceEvent } from "../services/types";
 import { editNotice, splitPath, toolCallHeadline, toolCallView, toolOutcome } from "../utils/toolCallView";
-import { readCommandLine, type LineRange } from "../utils/shellCommand";
+import { readCommandLine, type CommandReading, type LineRange } from "../utils/shellCommand";
 
 /** Lines an edit added and removed. */
 export type LineCount = { added: number; removed: number };
@@ -27,6 +27,8 @@ export type WorkStep = {
   target: string;
   label: string;
   headline: string;
+  /** Of a command the part that `label` names, with what it was given. */
+  command?: string;
   /** How much text it moved, 0-1. */
   weight: number;
   failed: boolean;
@@ -140,13 +142,15 @@ function describeStep(call: ChatTraceEvent, result: ChatTraceEvent | undefined, 
     };
   }
   if (view?.kind === "command") {
-    const reading = view.script ? { kind: "run" as const, target: "script" } : readCommandLine(view.commands.join("\n"));
+    const { kind, target, args }: CommandReading = view.script ? { kind: "run", target: "script" } : readCommandLine(view.commands.join("\n"));
+    const label = splitPath(target).name;
     return {
       ...base,
-      kind: reading.kind,
-      target: reading.target,
-      label: splitPath(reading.target).name,
+      kind,
+      target,
+      label,
       headline: toolCallHeadline(view),
+      ...(args ? { command: [label, ...args].join(" ").replace(/\s+/g, " ") } : {}),
       weight: weightOf(outputLines(result)),
     };
   }

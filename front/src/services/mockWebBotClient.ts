@@ -34,6 +34,7 @@ import type {
   ChatTranslationConfig,
   ChatTranslationConfigInput,
   ChatTranslation,
+  ActivitySnapshot,
   AdminUser,
   AdminUserUpdateInput,
   CreateAnnouncementInput,
@@ -5088,6 +5089,23 @@ export class MockWebBotClient implements WebBotClient {
       }
     }
     return bot;
+  }
+
+  /** Only a scripted team tells what it is doing. */
+  async getActivity(): Promise<ActivitySnapshot | null> {
+    const { clusterTasks = [], clusterTraces } = readMockChatScript() ?? {};
+    if (!clusterTraces) return null;
+    const tasks = clusterTasks.filter((task) => task.status === "running").map((task) => ({
+      taskId: task.taskId,
+      name: task.agentId,
+      chatId: "main",
+      status: task.status,
+      modelTier: task.modelTier,
+      cliType: task.cliType ?? "",
+      startedAt: task.startedAt,
+      trace: clusterTraces[task.taskId] ?? [],
+    }));
+    return { now: new Date().toISOString(), items: [{ alias: "main", chats: [], tasks }] };
   }
 
   async listBots(options?: { includeArchived?: boolean }): Promise<BotSummary[]> {

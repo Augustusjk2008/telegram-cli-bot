@@ -1,12 +1,11 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { houseAppearance, roomColors } from "../house/houseTheme";
-import { assignPlaces, householdAt } from "../house/people";
+import { layOut } from "../house/layout";
+import { assignPlaces } from "../house/people";
 import { classicUrl, isHousePath } from "../house/route";
-import { buildHouse } from "../house/stage/layout";
+import { paletteOf } from "../house/stage/palette";
 import { listTurns, turnInView } from "../house/turns";
-import { houseTitle } from "../house/words";
 import type { ChatMessage } from "../services/types";
-import { contrastRatio, THEME_TOKENS } from "../theme/resolveAppearance";
+import { builtinLibrary, contrastRatio, resolveAppearance } from "../theme/resolveAppearance";
 
 afterEach(() => {
   localStorage.clear();
@@ -25,7 +24,7 @@ test("the page is found behind every prefix, and a node called house keeps its c
   expect(classicUrl("/node/house/house/")).toBe("/node/house/");
 });
 
-test("an agent keeps its room, also while another account sees only some of them", () => {
+test("an agent keeps its place, also while another account sees only some of them", () => {
   const first = assignPlaces(["main", "web", "api"]);
   expect([...first]).toEqual([["main", 0], ["web", 1], ["api", 2]]);
   expect([...assignPlaces(["docs", "api"])]).toEqual([["docs", 3], ["api", 2]]);
@@ -35,72 +34,47 @@ test("an agent keeps its room, also while another account sees only some of them
   expect([...assignPlaces(["main", "web", "api"])]).toEqual([["main", 1], ["web", 2], ["api", 0]]);
 });
 
-test("no two of the first hundred agents look the same", () => {
-  const looks = Array.from({ length: 100 }, (_, place) => householdAt(place).look);
-  expect(new Set(looks.map(({ face, hat, dye }) => `${face} ${hat} ${dye}`)).size).toBe(100);
-});
-
-test("every robe leaves the whole interface legible by day and by night", () => {
+test("in every theme whatever is written in a pane can be read", () => {
   const faults: string[] = [];
-  for (const dye of new Set(Array.from({ length: 24 }, (_, place) => householdAt(place).look.dye))) {
-    for (const scheme of ["day", "night"] as const) {
-      const { colors } = houseAppearance(dye, scheme);
-      for (const { key, contrastAgainst, minContrast } of THEME_TOKENS) {
-        if (!contrastAgainst || !minContrast) continue;
-        for (const background of [contrastAgainst].flat()) {
-          if (contrastRatio(colors[key], colors[background], colors.canvas) < minContrast) faults.push(`${scheme} ${dye}: ${key} on ${background}`);
-        }
-      }
-      const room = roomColors(dye, scheme);
-      for (const [ink, paper] of [["ink", "wall"], ["faint", "wall"], ["faint", "paper"], ["accent", "paper"], ["accentText", "accent"], ["letterInk", "letter"]] as const) {
-        if (contrastRatio(room[ink], room[paper]) < 4.5) faults.push(`${scheme} ${dye}: ${ink} on ${paper}`);
-      }
-    }
+  for (const theme of builtinLibrary().themes) {
+    const palette = paletteOf(resolveAppearance(theme));
+    const { bg, fg, panel, accent, accentText, warn } = palette;
+    const pairs: [string, string, string][] = [["bubble", bg, fg], ["card", accentText, accent], ["plea", bg, warn]];
+    for (const ink of ["fg", "muted", "accent", "red", "green", "yellow", "blue", "magenta", "cyan", "add", "del", "warn"] as const) pairs.push([ink, palette[ink], bg], [`${ink} in a window`, palette[ink], panel]);
+    for (const [name, ink, paper] of pairs) if (contrastRatio(ink, paper) < 4.5) faults.push(`${theme.name}: ${name}`);
   }
   expect(faults).toEqual([]);
 });
 
-test("the house never grows wider than the window, and only higher when it is crowded", () => {
-  for (const [width, height, roomy] of [[1707, 870, 50], [1280, 640, 30], [1000, 700, 25], [844, 390, 0]] as const) {
-    for (let count = 1; count <= 80; count += 1) {
-      const house = buildHouse({ width, height, count, portrait: false, dpr: 1.5 });
+const pixels = (tracks: string) => [...tracks.matchAll(/([\d.]+)px/g)].map(([, value]) => Number(value));
+const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+
+test("the wall fits into the window until it would be too small to be read, whoever works", () => {
+  for (const [width, height, roomy] of [[1679, 760, 40], [1252, 650, 26], [970, 640, 18], [820, 300, 3]] as const) {
+    for (let count = 1; count <= 60; count += 1) {
+      const quiet = layOut({ width, height, count, busy: [] });
       const name = `${count} agents in ${width} × ${height}`;
-      expect(house.rooms.length, name).toBe(count);
-      expect(house.width * house.unit, name).toBeLessThan(width + 1);
-      if (count <= roomy) expect(house.height * house.unit, name).toBeLessThan(height + 1);
-      // Every storey stands on one that is at least as wide.
-      const widths = house.storeys.map((storey) => storey.width);
-      expect([...widths].sort((left, right) => left - right), name).toEqual(widths);
-      for (const [index, { x, y, storey }] of house.rooms.entries()) {
-        expect(x, name).toBeGreaterThan(0);
-        expect(y + house.roomHeight + house.plate, name).toBeLessThan(house.water);
-        const apart = house.rooms.filter((room, other) => other !== index && room.storey === storey).map((room) => Math.abs(room.x - x));
-        expect(Math.min(Infinity, ...apart), name).toBeGreaterThan(house.roomWidth);
+      for (const busy of [[0], [1, 4, 5].filter((place) => place < count), Array.from({ length: count }, (_, place) => place)]) {
+        const { across, columns, rows, frame } = layOut({ width, height, count, busy });
+        // Nobody moves when somebody begins to work.
+        expect(across, name).toBe(quiet.across);
+        expect(across * pixels(rows).length, name).toBeGreaterThanOrEqual(count);
+        expect(sum(pixels(columns)) + 8 * (across - 1), name).toBeLessThan(width + 1);
+        expect(frame.width, name).toBeGreaterThanOrEqual(178);
+        if (count <= roomy) expect(sum(pixels(rows)) + 8 * (pixels(rows).length - 1), name).toBeLessThan(height + 1);
       }
     }
   }
 });
 
-test("the main agent lives in the middle of the top storey", () => {
-  const { rooms, roomWidth, width, storeys } = buildHouse({ width: 1707, height: 870, count: 21, portrait: false });
-  expect(storeys[0].count).toBe(3);
-  expect(rooms[0]).toMatchObject({ storey: 0 });
-  expect(rooms[0].x + roomWidth / 2).toBeCloseTo(width / 2, 0);
-});
-
-test("a phone shows a tower that is exactly as wide as the screen", () => {
-  for (const [width, across] of [[320, 2], [390, 2], [820, 3]]) {
-    const house = buildHouse({ width, height: 800, count: 21, portrait: true, dpr: 3 });
-    expect(house.width * house.unit).toBeCloseTo(width, 5);
-    expect(Math.max(...house.storeys.map(({ count }) => count))).toBe(across);
-    expect(house.rooms.every(({ x }) => x > 0 && x + house.roomWidth < house.width)).toBe(true);
+test("on a phone whoever works has the whole width, and the others share it", () => {
+  for (const [width, count, across] of [[320, 4, 2], [390, 8, 2], [390, 22, 3], [600, 22, 3]]) {
+    const wall = layOut({ width, height: 800, count, busy: [1] });
+    expect(wall.across).toBe(across);
+    expect(wall.stage!.busy).toBeGreaterThan(wall.stage!.idle);
+    expect(wall.frame.width * wall.frame.unit).toBeLessThan(width + 1);
+    expect(wall.frame.width * wall.frame.unit).toBeGreaterThan(width - 3);
   }
-});
-
-test("rooms are counted the way they are read aloud", () => {
-  expect([0, 1, 2, 10, 12, 20, 21].map(houseTitle)).toEqual([
-    "都歇下了", "一间亮着灯", "两间亮着灯", "十间亮着灯", "十二间亮着灯", "二十间亮着灯", "二十一间亮着灯",
-  ]);
 });
 
 function message(id: string, role: ChatMessage["role"], text = id): ChatMessage {

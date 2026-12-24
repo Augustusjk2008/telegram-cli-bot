@@ -359,6 +359,7 @@ def _bot_activity(
         entry = {
             "id": session.web_session_id or "main",
             "title": session.web_session_title if session.web_session_id else "主 Agent",
+            "cli_type": session.selected_cli_type or profile.cli_type,
             "turn_id": "",
             "assistant_message_id": "",
             "started_at": "",

@@ -1,0 +1,311 @@
+/*
+ * The cluster team around a black hole, the main agent. The lines of the disk are ink on paper, thick where the
+ * disk comes towards us; every agent has one of them, in the colour of its state and with the weight of its tier.
+ * Plain lines and discs only: no light effects, no shadows. scene.ts draws the disk and what moves, into two canvases.
+ */
+
+.cluster-orbit {
+  --orbit-paper: var(--workbench-panel-elevated-bg);
+  --orbit-ink: color-mix(in srgb, var(--text) 90%, var(--orbit-paper));
+  --orbit-hole: var(--text);
+  --orbit-hole-text: var(--orbit-paper);
+  isolation: isolate;
+  overflow-x: hidden;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+:root[data-color-scheme="dark"] .cluster-orbit {
+  --orbit-ink: color-mix(in srgb, var(--text) 80%, var(--orbit-paper));
+  --orbit-hole: color-mix(in srgb, #000 76%, var(--orbit-paper));
+  --orbit-hole-text: var(--text);
+}
+
+.cluster-orbit-plate {
+  position: relative;
+  margin: 0 auto;
+}
+
+:is(.cluster-orbit-disk, .cluster-orbit-sky) {
+  position: absolute;
+  color: var(--orbit-ink);
+  /* scene.ts reads its colours here. */
+  border: 0 solid;
+  border-color: var(--accent) var(--glow-color) var(--orbit-paper) var(--status-success);
+  outline: 0 solid var(--status-danger);
+  text-decoration-color: var(--accent-strong);
+  pointer-events: none;
+}
+
+.cluster-orbit-sky {
+  z-index: 2;
+}
+
+/* --------------------------------------------------------------- agents */
+
+.cluster-orbit-agent {
+  --orbit-tone: var(--muted);
+  --orbit-line: color-mix(in srgb, var(--text) 32%, var(--orbit-paper));
+  --orbit-weight: calc(1.6px * var(--orbit-fineness));
+  position: absolute;
+  left: 0;
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.cluster-orbit-agent[data-tier="low"] { --orbit-weight: calc(1.1px * var(--orbit-fineness)); }
+.cluster-orbit-agent[data-tier="high"] { --orbit-weight: calc(2.2px * var(--orbit-fineness)); }
+.cluster-orbit-agent[data-tier="professional"] { --orbit-weight: calc(3px * var(--orbit-fineness)); }
+
+.cluster-orbit-agent:is([data-state="running"], [data-state="queued"]) {
+  --orbit-tone: var(--accent);
+  --orbit-line: var(--accent);
+}
+
+.cluster-orbit-agent[data-state="completed"] {
+  --orbit-tone: var(--status-success);
+  --orbit-line: color-mix(in srgb, var(--text) 46%, var(--orbit-paper));
+}
+
+.cluster-orbit-agent[data-state="failed"] { --orbit-tone: var(--status-danger); }
+
+:is(.cluster-orbit-reach, .cluster-orbit-track, .cluster-orbit-hole) {
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  fill: none;
+  pointer-events: none;
+}
+
+.cluster-orbit-track {
+  z-index: 1;
+}
+
+.cluster-orbit-track path {
+  stroke: var(--orbit-line);
+  stroke-width: var(--orbit-weight);
+}
+
+.cluster-orbit-agent[data-state="queued"] .cluster-orbit-track > path:first-child {
+  stroke-dasharray: 0.1px calc(var(--orbit-weight) + 3.4px);
+  stroke-linecap: round;
+}
+
+.cluster-orbit-track > .cluster-orbit-cut {
+  stroke: var(--orbit-paper);
+  stroke-width: 12px;
+}
+
+.cluster-orbit-track > .cluster-orbit-stopped {
+  stroke: var(--orbit-tone);
+  stroke-width: max(1.6px, var(--orbit-weight));
+}
+
+/* The whole line of an agent can be pointed at, and a little beside it where no other line is. */
+:is(.cluster-orbit-reach > path, .cluster-orbit-track > .cluster-orbit-hit) {
+  stroke: transparent;
+  stroke-width: 7px;
+  pointer-events: stroke;
+}
+
+.cluster-orbit-track > .cluster-orbit-hit {
+  stroke-width: 2.4px;
+}
+
+/* The agent that is pointed at, or whose conversation is open, stands out from the others. */
+.cluster-orbit:has(.cluster-orbit-agent:is(:hover, :focus-visible, [aria-current])) .cluster-orbit-agent:not(:hover, :focus-visible, [aria-current]) .cluster-orbit-track {
+  opacity: 0.35;
+}
+
+/* The place of an agent: a ring while it is away or has nothing to report. */
+.cluster-orbit-mark {
+  z-index: 3;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--orbit-tone);
+  border-radius: 50%;
+  background: var(--orbit-paper);
+  box-shadow: 0 0 0 4px var(--orbit-paper);
+}
+
+.cluster-orbit-agent:is([data-state="completed"]:not([data-flight="away"]), [data-state="failed"]) .cluster-orbit-mark {
+  background: var(--orbit-tone);
+}
+
+.cluster-orbit-agent[data-flight="away"] .cluster-orbit-mark {
+  border-color: var(--accent);
+}
+
+/* Interrupts the line, and hides the body that leaves from behind it. */
+.cluster-orbit-label {
+  z-index: 3;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  margin-left: 3px;
+  padding: 0 7px 0 4px;
+  border-radius: 4px;
+  color: var(--muted);
+  background: var(--orbit-paper);
+  white-space: nowrap;
+}
+
+.cluster-orbit-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cluster-orbit-agent:is([data-state="running"], [data-state="completed"], [data-state="failed"], :hover, :focus-visible) .cluster-orbit-name {
+  color: var(--text);
+}
+
+.cluster-orbit-agent[data-state="running"] .cluster-orbit-name {
+  font-weight: 600;
+}
+
+.cluster-orbit-agent[aria-current] .cluster-orbit-name,
+.cluster-orbit-agent[data-state="running"] .cluster-orbit-tier {
+  color: var(--accent);
+}
+
+:is(.cluster-orbit-tier, .cluster-orbit-state, .cluster-orbit-more) {
+  flex: none;
+  font-size: 11px;
+}
+
+/* Gives way before the name does. */
+.cluster-orbit-more {
+  flex-shrink: 1000;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cluster-orbit-agent:not(:hover, :focus-visible, [aria-current]) .cluster-orbit-more,
+.cluster-orbit-more:empty {
+  display: none;
+}
+
+/* What it is doing right now, as far as there is room before the end of its line. */
+.cluster-orbit-step {
+  z-index: 3;
+  flex: 1;
+  container: orbit-step / inline-size;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.cluster-orbit-step > span {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  padding-right: 7px;
+  overflow: hidden;
+  background: var(--orbit-paper);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container orbit-step (max-width: 52px) {
+  .cluster-orbit-step > span { display: none; }
+}
+
+.cluster-orbit-state {
+  display: flex;
+  gap: 5px;
+}
+
+.cluster-orbit-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.cluster-orbit-agent[data-state="failed"] .cluster-orbit-state {
+  color: var(--status-danger);
+}
+
+.cluster-orbit-agent:focus-visible {
+  outline: none;
+}
+
+.cluster-orbit-agent:focus-visible .cluster-orbit-label {
+  outline: 2px solid var(--focus-ring);
+}
+
+/* ----------------------------------------------------------- main agent */
+
+.cluster-orbit-core {
+  position: absolute;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--orbit-hole-text);
+}
+
+.cluster-orbit-hole {
+  fill: var(--orbit-hole);
+}
+
+.cluster-orbit-ring {
+  fill: none;
+  stroke: var(--orbit-ink);
+  stroke-width: 0.8px;
+}
+
+:root[data-color-scheme="dark"] .cluster-orbit-ring {
+  stroke: var(--accent);
+}
+
+button.cluster-orbit-core:hover .cluster-orbit-ring {
+  stroke: var(--accent);
+  stroke-width: 2px;
+}
+
+.cluster-orbit-core-name {
+  position: absolute;
+  z-index: 3;
+  top: 54%;
+  left: 0;
+  width: 100%;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  text-align: center;
+  transform: translateY(-50%);
+}
+
+/* ----------------------------------------------------------- animations */
+
+@media (prefers-reduced-motion: no-preference) {
+  .cluster-orbit-track {
+    transition: opacity 220ms var(--ease-out);
+  }
+
+  .cluster-orbit-track > path:first-child {
+    transition: stroke 500ms var(--ease-out), stroke-width 500ms var(--ease-out);
+  }
+
+  .cluster-orbit-agent[data-state="completed"][data-flight="landed"] .cluster-orbit-mark {
+    animation: clusterOrbitLand 420ms var(--ease-out);
+  }
+
+  .cluster-orbit-step > span {
+    animation: clusterOrbitStep 320ms var(--ease-out);
+  }
+}
+
+@keyframes clusterOrbitStep {
+  from { color: transparent; }
+}
+
+@keyframes clusterOrbitLand {
+  40% { transform: scale(1.7); }
+}

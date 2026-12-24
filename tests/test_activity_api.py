@@ -98,14 +98,15 @@ def test_running_chats_report_the_tail_of_their_own_turn(host):
     store.update_context_usage(handle.turn_id, {"used_tokens": 5})
     profile = host.manager.main_profile
     named = create_web_chat_session(
-        resolve_session_bot_id(host.manager, "main"), "main", 1, profile.working_dir, "Review",
+        resolve_session_bot_id(host.manager, "main"), "main", 1, profile.working_dir, "Review", selected_cli_type="codex",
     )
     _named_store, named_handle = _start(named, _reads(2, start=100))
 
     (bot,) = _read(host)
 
     main, review = bot["chats"]
-    assert (main["id"], main["title"], review["id"], review["title"]) == ("main", "主 Agent", named.web_session_id, "Review")
+    assert (main["id"], main["title"], main["cli_type"]) == ("main", "主 Agent", "claude")
+    assert (review["id"], review["title"], review["cli_type"]) == (named.web_session_id, "Review", "codex")
     assert (main["turn_id"], main["assistant_message_id"]) == (handle.turn_id, handle.assistant_message_id)
     assert main["trace_count"] == CHAT_TRACE_EVENTS + 6
     assert [_files(event) for event in main["trace"]] == [f"/src/{index}.py" for index in range(6, 30)]

@@ -13,6 +13,8 @@ export type MockChatScript = {
   clusterTeam?: ClusterTeam;
   /** Tasks of that team; with them the mock also reports a cluster run in progress. */
   clusterTasks?: ClusterAgentTask[];
+  /** What the running ones have done, by task. */
+  clusterTraces?: Record<string, ChatTraceEvent[]>;
 };
 
 export function readMockChatScript(): MockChatScript | null {

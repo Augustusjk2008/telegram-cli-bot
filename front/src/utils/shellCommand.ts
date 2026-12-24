@@ -8,6 +8,8 @@ export type CommandReading = {
   kind: "read" | "edit" | "run";
   /** The file it works on, or the program when no file is named. */
   target: string;
+  /** What this program was given, or the script it runs. Missing where nothing says what the command is about. */
+  args?: string[];
 };
 
 /** Lines counted from 1. A negative `from` counts from the end, and `to` may be `Infinity`. */
@@ -33,6 +35,13 @@ const SETUP = new Set([
 ]);
 /** Run another program that follows them. */
 const PREFIXES = new Set(["!", "sudo", "env", "time", "nohup", "nice", "command", "builtin", "xargs", "stdbuf", "setsid", "npx", "uv", "uvx"]);
+/** Options of theirs that are followed by a value, which is not that program yet. */
+const PREFIX_VALUES: Record<string, RegExp> = {
+  env: /^(?:-[uC]|--unset|--chdir)$/,
+  sudo: /^-[ughpCDRT]$/,
+  nice: /^-n$/,
+  xargs: /^-[nIPLdsaE]$/,
+};
 const READERS = new Set([
   "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "ag", "find", "fd", "ls", "tree", "wc", "stat",
   "file", "diff", "cmp", "du", "df", "awk", "gawk", "jq", "nl", "sort", "uniq", "cut", "tr", "which", "whereis", "type",
@@ -194,15 +203,14 @@ function withoutPrefixes(words: string[]) {
       while (rest.length > 0 && (/^-/.test(rest[0]) || /^[\d.]+[smhd]?$/.test(rest[0]))) rest = rest.slice(1);
     } else if (PREFIXES.has(name) && rest.length > 1) {
       rest = rest.slice(1);
-      while (rest.length > 0 && rest[0].startsWith("-")) rest = rest.slice(1);
+      while (rest.length > 0 && rest[0].startsWith("-")) rest = rest.slice(PREFIX_VALUES[name]?.test(rest[0]) ? 2 : 1);
     } else {
       return rest;
     }
   }
 }
 
-function readOne({ words, writes }: Command): CommandReading | null {
-  const rest = withoutPrefixes(words);
+function readOne(rest: string[], writes: string): CommandReading | null {
   if (rest.length === 0) return writes ? { kind: "edit", target: writes } : null;
   const program = programName(rest[0]);
   const args = rest.slice(1);
@@ -234,9 +242,12 @@ const cache = new Map<string, CommandReading>();
 export function readCommandLine(script: string): CommandReading {
   let reading = cache.get(script);
   if (!reading) {
-    const found = splitCommands(script).flatMap((command) => {
-      const one = readOne(command);
-      return one ? [one] : [];
+    const found = splitCommands(script).flatMap(({ words, writes }) => {
+      const rest = withoutPrefixes(words);
+      const one = readOne(rest, writes);
+      if (!one) return [];
+      const file = rest.indexOf(one.target);
+      return [{ ...one, args: file > 0 && one.kind !== "run" ? [] : rest.slice(Math.max(0, file) + 1) }];
     });
     // The strongest action names the step; among equals the first one does.
     reading = found.reduce<CommandReading | null>(

@@ -12,11 +12,13 @@ test.each([
   ["git commit -m 'rm old.ts'", "run", "git"],
   ["npx vitest run src/a.test.ts 2>&1 | tail -20", "run", "vitest"],
   ["CI=1 timeout 60 python3 scripts/build.py > /dev/null", "run", "scripts/build.py"],
+  ["env -u HTTP_PROXY -u HTTPS_PROXY git status --short", "read", "git"],
+  ["sudo -u web systemctl restart orbit", "run", "systemctl"],
   ["ls -la dist; rm dist/old.js", "edit", "dist/old.js"],
   ["echo done", "run", "shell"],
   ["for i in 1 2 3; do [ -s out.txt ] && break; sleep 2; done; ! grep -q Error out.txt", "read", "out.txt"],
 ])("tells what a command does: %s", (script, kind, target) => {
-  expect(readCommandLine(script)).toEqual({ kind, target });
+  expect(readCommandLine(script)).toMatchObject({ kind, target });
 });
 
 test.each([

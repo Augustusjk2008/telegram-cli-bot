@@ -1,23 +1,22 @@
 import type { ReactNode } from "react";
-import type { HouseScheme } from "./art/schemes";
-import { Bust } from "./Bust";
+import { Face } from "./Face";
+import type { Palette } from "./stage/palette";
 import { lineText, roomLine, type Resident } from "./words";
 
-/** Everybody in the house, one press away: the way from room to room without going outside. */
-export function Rail({ residents, current, scheme, doorButton, children, onOpen }: {
+/** Everybody, one press away: the way from one agent to another without going back to the wall. */
+export function Rail({ residents, current, palette, back, onOpen }: {
   residents: readonly Resident[];
   current: string;
-  scheme: HouseScheme;
-  doorButton: ReactNode;
-  children: ReactNode;
+  palette: Palette;
+  back: ReactNode;
   onOpen: (alias: string) => void;
 }) {
   return (
     <nav className="house-rail" aria-label="智能体">
-      {doorButton}
+      {back}
       <ul>
         {residents.map((resident) => {
-          const { bot, name, home, busy, unread } = resident;
+          const { bot, name, place, busy, unread, life } = resident;
           const line = roomLine(resident);
           return (
             <li key={bot.alias}>
@@ -27,18 +26,16 @@ export function Rail({ residents, current, scheme, doorButton, children, onOpen 
                 aria-label={`${name}，${lineText(line)}`}
                 aria-current={bot.alias === current || undefined}
                 title={lineText(line)}
-                data-lit={busy || undefined}
+                data-state={line.tone === "plea" ? "plea" : busy ? "busy" : unread ? "new" : undefined}
                 onClick={() => onOpen(bot.alias)}
               >
-                <Bust look={home.look} lit={busy} height={28} scheme={scheme} />
+                <Face girl={life.chats[0]?.girl ?? life.state.girl} place={place} awake={busy || unread || life.state.rest === "rest"} size={30} palette={palette} />
                 <span>{name}</span>
-                {line.tone === "plea" ? <i className="house-seal">问</i> : unread ? <i className="house-seal">新</i> : null}
               </button>
             </li>
           );
         })}
       </ul>
-      {children}
     </nav>
   );
 }

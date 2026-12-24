@@ -1,889 +1,366 @@
-import {
-  AXLE, CRANK, drawBrushStand, drawCoveredDesk, drawCoveredMachine, drawCrank, drawDesk, drawDoor, drawFascia, drawInkStone, drawLantern, drawLowTable,
-  drawPastime, drawPicture, drawPile, drawShelf, drawStool, drawWindow, MACHINES,
-} from "../art/furniture";
-import { box, Carvings, dab, ink, INK, path, piece, ring, rings, shade, type Press } from "../art/press";
-import { drawCat, drawPigeon } from "../art/props";
-import type { Look } from "../art/puppet";
-import { Actor, HURRY, STRIDE, STROLL, type Script } from "./actor";
-import { FLOOR, planRoom, ROOM_HEIGHT, seatHelpers, type Household, type Plan } from "./plan";
+import { lookOf, printProp, type GirlId } from "../girls/cast";
+import { clamp, lerp, smoothstep, type P } from "../girls/geo";
+import type { Act } from "./act";
+import type { Palette } from "./palette";
+import { SANS, write } from "./shapes";
+import { ease, HEIGHT, Station, type Attention, type Ended, type Rest } from "./station";
 
-/** What somebody is doing. Everything but the rest comes from a real step of the agent. */
-export type Doing = "think" | "read" | "run" | "edit" | "web" | "team" | "say" | "plea";
+/*
+ * One terminal pane: the agent at work, and beside her a smaller pane for every other chat of hers and
+ * for every helper. As in a terminal the pane splits when there is more to show.
+ */
 
-export type WorkerState = {
-  /** The chat this person works for. */
+export { HEIGHT };
+export type { Attention, Ended, Rest };
+
+/** Units below the floor, for the edge of the stickers. */
+export const FLOOR = 2.6;
+
+export type WorkerState = Act & {
+  /** The chat she works in. */
   key: string;
-  doing: Doing;
-  /** Changes with every step, so that two readings in a row are two readings. */
-  step: string;
-  /** Seconds the step has been going on. */
-  age: number;
-  /** The message has only just come in. */
+  title: string;
+  girl: GirlId;
+  /** The message has only just come in; what it says, if the page knows. */
   fresh: boolean;
+  asked: string;
 };
 
 export type HelperStatus = "queued" | "working" | "done" | "failed" | "cancelled";
-export type HelperState = { key: string; look: Look; status: HelperStatus; doing: Doing; step: string };
-
-export type Rest = "tea" | "pastime" | "sleep" | "away";
+export type HelperState = Act & { key: string; name: string; tier: string; girl: GirlId; place: number; status: HelperStatus };
 
 export type RoomState = {
+  /** The girl of the agent's CLI. */
+  girl: GirlId;
   workers: readonly WorkerState[];
   helpers: readonly HelperState[];
   rest: Rest;
-  /** How full the agent's memory is, 0 to 1: the pile on the desk. */
-  pile: number;
-  /** Somebody is writing to the agent right now. */
-  attention: boolean;
+  /** How the turn went that has just ended. */
+  ended: Ended;
+  attention: Attention;
 };
 
-/** The house by night or by day; only the unlit parts of a room change with it. */
-export type Scheme = {
-  /** Lines of furniture and of people where no lamp is lit. */
-  edge: string;
-  figure: string;
-  base: string;
-  /** Seen through the windows. */
-  sky: string;
-  moon: string;
+type Rect = { x: number; y: number; w: number; h: number };
+type Box = {
+  key: string;
+  station: Station;
+  name: string;
+  tier: string;
+  /** Another chat of the agent, not a helper. */
+  chat: boolean;
+  tone: "work" | "wait" | "plea" | "done" | "failed";
+  /** Where it is, and where it will be. */
+  rect: Rect;
+  goal: Rect;
+  scale: number;
+  open: number;
+  /** Seconds until it closes; Infinity while there is work in it. */
+  left: number;
+  /** The result has still to be handed over. */
+  brings: boolean;
 };
+/** A card on its way from the agent to a box, or an answer on its way back. */
+type Flight = { box: Box; back: boolean; t: number };
 
-type Light = { x: number; y: number; r: number; goal: number };
-type Flight = { from: readonly [number, number]; to: readonly [number, number]; t: number; time: number; letter: boolean; wait: number };
+const { min, max, ceil, floor, PI, sin } = Math;
+const GAP = 4;
+/** A helper is smaller than the one she works for. */
+const HELPER = 0.76;
+/** From the floor to over her head, and the width she takes up. */
+const [TALL, WIDE] = [108, 60];
 
-/** The light of a lamp in five rings, from the edge to the middle. Every room burns its own oil. */
-const LIGHTS = [
-  ["#e9a856", "#f2c274", "#f8d999", "#fcebc1", "#fff7e0"],
-  ["#ddb05c", "#eac97e", "#f4dea2", "#faeec8", "#fffae8"],
-  ["#e69f6b", "#f0bb89", "#f7d4aa", "#fce9ce", "#fff6e6"],
-];
-/** Reach of each ring of light, as a share of the whole. */
-const REACH = [1, 0.8, 0.58, 0.38, 0.2];
-const SILK = "#fff0c9";
-/** Time a lamp takes to fill the room. */
-const KINDLE = 0.34;
-const HELPER_SIZE = 0.74;
-/** From a helper to the candle on the low table in front of them. */
-const ARM = 24;
-/** Floor that somebody takes up next to somebody else. */
-const SPACE = 37;
-/** Height of the stool, and of the chair behind the desk. */
-const STOOL = 30;
-const CHAIR = 37;
-/** Nothing holds them in their place: they move on by themselves. */
-const PACING = /^(think|say):/;
+const atWork = ({ workers, helpers }: RoomState) => workers.length > 0 || helpers.some(({ status }) => status === "working" || status === "queued");
 
-type Lead = { actor: Actor; act: string; next: WorkerState | null; leaving: boolean };
-type Helper = { actor: Actor; seat: number; status: HelperStatus; act: string; next: HelperState | null; table: number; candle: Light; leaving: boolean };
-
-/** One room and everybody in it. Time only passes in `update`; `draw` changes nothing. */
-export class RoomScene {
-  readonly plan: Plan;
-  private readonly leads = new Map<string, Lead>();
-  private readonly helpers = new Map<string, Helper>();
-  private readonly lamp: Light;
-  private readonly candle: Light;
-  private readonly rays: readonly string[];
-  private flights: Flight[] = [];
-  private resident = "";
-  private rest: Rest | "" = "";
-  private state: RoomState | null = null;
-  private wheel = 0;
-  private spin = 0;
-  private pile = 0;
-  private sheets = 0;
-  private door = 0;
-  private time: number;
-  private changed = true;
-  private pastimeOut = false;
-  /** Nobody has been here for long: dust sheets lie over the furniture until a lamp is lit again. */
-  private covered = false;
-
-  constructor(readonly name: string, readonly home: Household, width: number) {
-    this.plan = planRoom(width);
-    this.time = home.seed;
-    const { lamp, candle } = this.plan;
-    this.lamp = { ...lamp, r: 0, goal: 0 };
-    this.candle = { ...candle, r: 0, goal: 0 };
-    this.rays = LIGHTS[home.seed % LIGHTS.length];
-  }
-
-  /** Radius at which the lantern lights the whole room. */
-  private get far() {
-    const { width, lamp } = this.plan;
-    return Math.hypot(Math.max(lamp.x, width - lamp.x), -lamp.y + FLOOR) + 4;
-  }
-
-  private random() {
-    this.time = (this.time * 16807 + 11) % 2147483647;
-    return this.time / 2147483647;
-  }
-
-  // ---------------------------------------------------------------- what is wanted
-
-  /** Tells the room what is really going on. The first call sets the scene without any walking. */
-  show(next: RoomState) {
-    const first = !this.state;
-    this.state = next;
-    this.changed = true;
-    if (first) this.pile = next.pile;
-    this.showWorkers(next, first);
-    this.showHelpers(next, first);
-    const working = next.workers.length > 0;
-    this.lamp.goal = working ? this.far : 0;
-    this.candle.goal = !working && next.rest === "tea" ? 84 : 0;
-    if (first) for (const light of [this.lamp, this.candle]) light.r = light.goal;
-  }
-
-  private showWorkers({ workers, rest }: RoomState, first: boolean) {
-    const { plan } = this;
-    if (!this.resident) {
-      // The one who lives here takes up whichever chat is running.
-      this.resident = workers[0]?.key ?? "main";
-      const actor = new Actor(this.home.look, plan.stool, 1, this.home.seed % 97);
-      this.leads.set(this.resident, { actor, act: "", next: null, leaving: false });
-    }
-    if (workers.length > 0 && !workers.some(({ key }) => key === this.resident)) {
-      const free = workers.find(({ key }) => !this.leads.has(key)) ?? workers[0];
-      const lead = this.leads.get(this.resident)!;
-      this.leads.delete(this.resident);
-      this.leads.delete(free.key);
-      this.resident = free.key;
-      this.leads.set(free.key, lead);
-    }
-    for (const worker of workers) {
-      let lead = this.leads.get(worker.key);
-      if (!lead) {
-        const actor = new Actor(this.home.look, plan.door, 0.96, this.leads.size * 3 + 1);
-        lead = { actor, act: "", next: null, leaving: false };
-        this.leads.set(worker.key, lead);
-        if (!first) this.door = 1.4;
-      }
-      if (lead.leaving) {
-        lead.leaving = false;
-        lead.actor.shown = 1;
-      }
-      if (lead.act !== `${worker.doing}:${worker.step}`) lead.next = worker;
-      if (first) {
-        this.cast(lead, worker);
-        this.settle(lead.actor);
-      }
-    }
-    for (const [key, lead] of this.leads) {
-      if (key === this.resident || workers.some((worker) => worker.key === key) || lead.leaving) continue;
-      lead.leaving = true;
-      lead.next = null;
-      lead.actor.play(this.leave(lead.actor));
-    }
-    const lead = this.leads.get(this.resident)!;
-    if (workers.length === 0) {
-      const attention = Boolean(this.state?.attention);
-      const act = attention ? "listen" : `rest:${rest}`;
-      if (lead.act !== act) {
-        const worked = !first && this.rest === "" && !attention;
-        lead.next = null;
-        lead.act = act;
-        this.rest = rest;
-        lead.actor.play(attention ? this.listen(lead.actor) : this.relax(lead.actor, rest, worked));
-        if (first) this.settle(lead.actor);
-      }
-    } else this.rest = "";
-  }
-
-  private showHelpers({ helpers }: RoomState, first: boolean) {
-    for (const helper of helpers) {
-      if (this.helpers.has(helper.key)) continue;
-      if (helper.status !== "queued" && helper.status !== "working") continue;
-      const actor = new Actor(helper.look, this.plan.door, HELPER_SIZE, this.helpers.size * 2 + 3);
-      this.helpers.set(helper.key, {
-        actor, seat: 0, status: "queued", act: "", next: null, table: 0, leaving: false,
-        candle: { x: 0, y: -14, r: 0, goal: 0 },
-      });
-    }
-    const seated = [...this.helpers.values()].filter((helper) => !helper.leaving);
-    const seats = seatHelpers(this.plan, seated.length);
-    seated.forEach((helper, index) => {
-      if (Math.abs(helper.seat - seats[index]) < 1) return;
-      const moved = helper.seat > 0;
-      helper.seat = seats[index];
-      if (moved && helper.act) helper.act = "";
-      helper.next ??= { key: "", look: helper.actor.look, status: helper.status, doing: "think", step: "seat" };
-    });
-    let waiting = 0;
-    for (const [key, helper] of this.helpers) {
-      const wanted = helpers.find((item) => item.key === key);
-      if (helper.leaving) continue;
-      if (!wanted || wanted.status === "done" || wanted.status === "failed" || wanted.status === "cancelled") {
-        helper.leaving = true;
-        helper.next = null;
-        helper.actor.play(this.report(helper, wanted?.status ?? "done"));
-        continue;
-      }
-      helper.status = wanted.status;
-      if (helper.act !== `${wanted.status}:${wanted.doing}:${wanted.step}`) helper.next = wanted;
-      if (!helper.act && !first) {
-        helper.actor.play(this.enter(waiting * 0.5));
-        helper.act = "enter";
-        waiting += 1;
-      }
-      if (first) {
-        this.castHelper(helper, wanted);
-        this.settle(helper.actor);
-        helper.table = 1;
-        helper.candle.x = helper.actor.x + ARM;
-        helper.candle.r = helper.candle.goal;
-      }
-    }
-  }
-
-  /** Lets a script run up to where it only waits, without showing the way there. */
-  private settle(actor: Actor) {
-    // Whoever has just arrived still has to sit down and take something up.
-    for (let time = 0, idle = 0; time < 60 && idle < 3; time += 0.05) {
-      actor.update(0.05);
-      idle = actor.walking ? 0 : idle + 0.05;
-    }
-    actor.stand(actor.x);
-  }
-
-  // ---------------------------------------------------------------- places
-
-  /** The place at `x`, or one beside it if another chat's figure is there already. */
-  private beside(actor: Actor, x: number, pacing = false) {
-    const taken = [...this.leads.values()].flatMap(({ actor: other, act, leaving }) => (
-      other === actor || leaving || !other.shown || (!pacing && PACING.test(act)) ? [] : [other.place]
-    ));
-    if (taken.every((place) => Math.abs(place - x) >= SPACE)) return x;
-    let best = x;
-    let least = Infinity;
-    for (let place = this.plan.shelfSpot; place <= this.plan.machineSpot; place += 3) {
-      const crowd = taken.reduce((sum, other) => sum + Math.max(0, SPACE - Math.abs(other - place)), 0);
-      const cost = Math.abs(place - x) + crowd * 4;
-      if (cost < least) [best, least] = [place, cost];
-    }
-    return best;
-  }
-
-  /** Where somebody paces up and down: everybody who is here has their own part of the floor. */
-  private lane(actor: Actor) {
-    const [from, to] = this.plan.lane;
-    const present = [...this.leads.values()].filter(({ leaving }) => !leaving);
-    const share = (to - from) / present.length;
-    const start = from + share * present.findIndex((lead) => lead.actor === actor);
-    return [start, start + share] as const;
-  }
-
-  // ---------------------------------------------------------------- scripts
-
-  private cast(lead: Lead, worker: WorkerState) {
-    const begins = lead.act === "" || lead.act.startsWith("rest:") || lead.act === "listen";
-    lead.act = `${worker.doing}:${worker.step}`;
-    lead.next = null;
-    lead.actor.play(this.work(lead.actor, worker, begins && worker.fresh));
-  }
-
-  private *work(actor: Actor, worker: WorkerState, letter: boolean): Script {
-    actor.asleep = false;
-    actor.still = false;
-    this.pastimeOut = false;
-    yield* this.arrive(actor);
-    if (letter) yield* this.receive(actor);
-    if (actor.prop && actor.prop !== "brush") {
-      if ((actor.prop === "scroll" || actor.prop === "book") && worker.doing === "read") yield 0.12;
-      actor.prop = null;
-    }
-    switch (worker.doing) {
-      case "read": return yield* this.read(actor);
-      case "edit": return yield* this.write(actor);
-      case "run": return yield* this.turn(actor, worker.age);
-      case "web": return yield* this.ask(actor);
-      case "team": return yield* this.lead(actor);
-      case "say": return yield* this.speak(actor);
-      case "plea": return yield* this.plead(actor);
-      default: return yield* this.think(actor);
-    }
-  }
-
-  private *receive(actor: Actor): Script {
-    const spot = this.beside(actor, this.plan.windowSpot);
-    this.flights.push({ from: [this.plan.window, -96], to: [spot + 22, -78], t: 0, time: 1.1, letter: true, wait: 0.15 });
-    yield* actor.go(spot, HURRY);
-    actor.dir = 1;
-    actor.pose = "reach";
-    actor.grip = () => ({ x: spot + 24, y: -76 });
-    yield 0.55;
-    actor.grip = null;
-    actor.prop = "letter";
-    actor.pose = "read";
-    yield 1.3;
-    actor.prop = null;
-  }
-
-  private *read(actor: Actor): Script {
-    const { shelf, shelfSpot } = this.plan;
-    const spot = this.beside(actor, shelfSpot);
-    actor.pose = "stand";
-    yield* actor.go(spot, STRIDE);
-    for (;;) {
-      const x = shelf + 6 + this.random() * 16;
-      const y = -98 + this.random() * 44;
-      actor.prop = null;
-      if (spot === shelfSpot) {
-        actor.dir = -1;
-        actor.grip = () => ({ x, y });
-        actor.pose = "reach";
-      }
-      yield 0.5;
-      actor.prop = this.random() < 0.6 ? "scroll" : "book";
-      actor.grip = null;
-      actor.pose = "read";
-      actor.dir = 1;
-      yield 0.8;
-      yield -(7 + this.random() * 6);
-    }
-  }
-
-  private *write(actor: Actor): Script {
-    if (actor.pose !== "write") {
-      actor.pose = "stand";
-      yield* actor.go(this.beside(actor, this.plan.deskSpot), STRIDE);
-      actor.dir = 1;
-      actor.prop = "brush";
-      actor.pose = "write";
-      yield 0.9;
-    }
-    for (;;) {
-      this.sheets += 1;
-      yield 0.5;
-      yield -6;
-    }
-  }
-
-  private *turn(actor: Actor, age: number): Script {
-    const { machine, machineSpot } = this.plan;
-    actor.pose = "stand";
-    if (age < 40) {
-      const spot = this.beside(actor, machineSpot);
-      yield* actor.go(spot, STRIDE);
-      actor.dir = 1;
-      if (spot === machineSpot) {
-        actor.pose = "crank";
-        actor.grip = () => ({ x: machine + Math.cos(this.wheel) * CRANK, y: -AXLE + Math.sin(this.wheel) * CRANK });
-        yield 1;
-        yield -Math.max(1, 11 - age);
-        actor.grip = null;
-      }
-      actor.pose = "watch";
-      yield -Math.max(1, 24 - Math.max(0, age - 11));
-    }
-    // It runs on by itself; there is time to sit down, and after a while to nod off.
-    yield* this.sit(actor);
-    yield 0.5;
-    if (age < 150) {
-      yield -8;
-      actor.prop = "fan";
-      actor.pose = "fan";
-      yield -Math.max(10, 90 - age);
-      actor.prop = null;
-      actor.pose = "sit";
-      yield -20;
-    }
-    actor.asleep = true;
-    actor.pose = "doze";
-    yield -Infinity;
-  }
-
-  private *ask(actor: Actor): Script {
-    actor.pose = "stand";
-    yield* actor.go(this.beside(actor, this.plan.windowSpot), STRIDE);
-    yield* this.send(actor);
-    yield 0.8;
-    yield -Infinity;
-  }
-
-  /** Lets a pigeon fly out through the window. */
-  private *send(actor: Actor): Script {
-    actor.dir = 1;
-    actor.prop = "letter";
-    actor.pose = "give";
-    yield 0.6;
-    actor.prop = null;
-    this.flights.push({ from: [actor.x + 26, -72], to: [this.plan.window, -98], t: 0, time: 1, letter: true, wait: 0 });
-    actor.pose = "listen";
-  }
-
-  /** Sits down on the stool, or behind the desk if somebody is on it. */
-  private *sit(actor: Actor): Script {
-    const { stool, deskSpot } = this.plan;
-    const free = this.beside(actor, stool) === stool;
-    yield* actor.go(free ? stool : this.beside(actor, deskSpot), STROLL, "behind");
-    actor.dir = 1;
-    actor.seat = free ? STOOL : CHAIR;
-    actor.pose = "sit";
-  }
-
-  private *lead(actor: Actor): Script {
-    actor.pose = "stand";
-    yield* actor.go(this.beside(actor, this.plan.front), STRIDE);
-    actor.dir = 1;
-    actor.prop = "sheet";
-    actor.pose = "give";
-    yield 0.9;
-    actor.prop = null;
-    actor.pose = "point";
-    yield -5;
-    actor.pose = "watch";
-    yield -9;
-    yield* this.sit(actor);
-    yield -6;
-    actor.prop = "cup";
-    actor.pose = "sip";
-    yield -Infinity;
-  }
-
-  private *speak(actor: Actor): Script {
-    actor.grip = null;
-    actor.pose = this.random() < 0.5 ? "point" : "give";
-    yield 1.1;
-    yield -4;
-    yield* this.think(actor);
-  }
-
-  private *plead(actor: Actor): Script {
-    actor.pose = "stand";
-    yield* actor.go(this.beside(actor, this.plan.front), HURRY);
-    actor.dir = this.home.mirrored ? -1 : 1;
-    actor.prop = "plea";
-    actor.pose = "plea";
-    yield -Infinity;
-  }
-
-  private *think(actor: Actor): Script {
-    actor.grip = null;
-    actor.pose = "chin";
-    yield 0.3;
-    yield -1.4;
-    for (;;) {
-      const [from, to] = this.lane(actor);
-      const far = actor.x < (from + to) / 2 ? to : from;
-      const goal = far + (actor.x - far) * this.random() * 0.45;
-      yield* actor.go(this.beside(actor, goal, true), STROLL, "behind");
-      const pick = this.random();
-      actor.pose = pick < 0.5 ? "chin" : pick < 0.8 ? "behind" : "stand";
-      yield 0.2;
-      yield -(1.6 + this.random() * 2.8);
-    }
-  }
-
-  private *listen(actor: Actor): Script {
-    actor.asleep = false;
-    actor.prop = null;
-    actor.grip = null;
-    actor.dir = this.home.mirrored ? -1 : 1;
-    actor.pose = "listen";
-    yield 0.6;
-    yield -Infinity;
-  }
-
-  /** The time without work: nothing here claims to be anything but rest. */
-  private *relax(actor: Actor, rest: Rest, worked: boolean): Script {
-    const { plan, home } = this;
-    actor.still = false;
-    if (worked) {
-      // The answer goes out through the window.
-      actor.prop = null;
-      actor.pose = "stand";
-      yield* actor.go(plan.windowSpot, STRIDE);
-      yield* this.send(actor);
-      yield 1.1;
-    }
-    actor.prop = null;
-    actor.asleep = false;
-    if (rest === "away") {
-      yield* this.leave(actor);
-      this.covered = true;
-      return;
-    }
-    yield* this.arrive(actor);
-    this.covered = false;
-    actor.pose = "stand";
-    yield* actor.go(plan.deskSpot, STROLL, "behind");
-    actor.dir = 1;
-    actor.seat = CHAIR;
-    if (rest === "sleep") {
-      actor.asleep = true;
-      actor.pose = "sleep";
-      yield 1.2;
-      for (;;) {
-        actor.still = true;
-        yield -(14 + this.random() * 18);
-        actor.still = false;
-        yield -2;
-      }
-    }
-    const tea = rest === "tea";
-    this.pastimeOut = !tea;
-    const hobby = home.pastime === "zither" ? "play" : home.pastime === "go" ? "place" : home.pastime === "tea" ? "sip" : "tend";
-    for (;;) {
-      const pick = this.random();
-      const pose = tea ? (pick < 0.7 ? "sip" : "sit") : pick < 0.6 ? hobby : pick < 0.8 ? "leaf" : "fan";
-      actor.prop = pose === "sip" ? "cup" : pose === "leaf" ? "book" : pose === "fan" ? "fan" : pose === "place" ? "stone" : pose === "tend" && home.pastime === "bonsai" ? "can" : null;
-      actor.pose = pose;
-      yield 0.8;
-      for (let beats = 3 + Math.floor(this.random() * 4); beats > 0; beats -= 1) {
-        yield -(pose === "play" ? 5 : 2.4);
-        actor.still = true;
-        yield -(tea ? 2 : 6 + this.random() * 10);
-        actor.still = false;
-      }
-    }
-  }
-
-  /** Comes back from wherever they have been. */
-  private *arrive(actor: Actor): Script {
-    if (actor.shown) return;
-    this.door = 1.2;
-    actor.shown = 1;
-    actor.pose = "stand";
-    yield 0.3;
-  }
-
-  private *leave(actor: Actor): Script {
-    actor.prop = null;
-    actor.pose = "stand";
-    yield* actor.go(this.plan.door + 2, STRIDE);
-    this.door = 1.2;
-    actor.shown = 0;
-    yield 0.4;
-  }
-
-  private *enter(delay: number): Script {
-    yield delay + 0.01;
-    this.door = 1.2;
-    yield 0.2;
-  }
-
-  private castHelper(helper: Helper, wanted: HelperState) {
-    helper.act = `${wanted.status}:${wanted.doing}:${wanted.step}`;
-    helper.next = null;
-    helper.candle.goal = wanted.status === "working" ? 34 : 0;
-    helper.actor.play(this.help(helper, wanted));
-  }
-
-  private *help(helper: Helper, { status, doing }: HelperState): Script {
-    const { actor } = helper;
-    if (Math.abs(actor.x - helper.seat) > 2) {
-      actor.prop = "sheet";
-      actor.pose = "stand";
-      yield* actor.go(helper.seat, STRIDE, "carry");
-      actor.prop = null;
-      actor.dir = 1;
-      helper.table = 1;
-    }
-    if (status === "queued") {
-      actor.pose = "kneel";
-      yield 0.5;
-      yield -Infinity;
-    }
-    if (doing === "read" || doing === "web") {
-      actor.prop = "scroll";
-      actor.pose = "kneelRead";
-    } else if (doing === "edit" || doing === "say") {
-      actor.prop = "brush";
-      actor.pose = "kneelWrite";
-    } else if (doing === "run") {
-      actor.prop = null;
-      actor.pose = "kneelTurn";
-    } else {
-      actor.prop = null;
-      actor.pose = "kneelThink";
-    }
-    yield 0.9;
-    yield -Infinity;
-  }
-
-  /** Brings the result to the one who gave the task, and goes. */
-  private *report({ actor, candle }: Helper, status: HelperStatus): Script {
-    candle.goal = 0;
-    actor.grip = null;
-    actor.pose = "stand";
-    actor.prop = status === "cancelled" ? null : status === "failed" ? "slip" : "sheet";
-    yield 0.6;
-    const lead = this.leads.get(this.resident);
-    if (lead && status !== "cancelled" && !lead.leaving && lead.actor.shown) {
-      const side = actor.x < lead.actor.x ? -1 : 1;
-      yield* actor.go(lead.actor.x + side * 30, STRIDE, "carry");
-      actor.dir = side < 0 ? 1 : -1;
-      actor.pose = "bow";
-      yield 0.9;
-      actor.prop = null;
-    }
-    yield* this.leave(actor);
-  }
-
-  // ---------------------------------------------------------------- time
-
-  /** Returns whether the room looks any different from the last time it was drawn. */
-  update(dt: number) {
-    let moving = this.changed;
-    this.changed = false;
-    if (!this.state) return moving;
-
-    for (const [key, lead] of this.leads) {
-      if (lead.next && !lead.leaving && lead.actor.free) this.cast(lead, lead.next);
-      moving = lead.actor.update(dt) || moving;
-      if (lead.leaving && lead.actor.gone) this.leads.delete(key);
-    }
-    for (const [key, helper] of this.helpers) {
-      const { actor, candle } = helper;
-      if (helper.next && !helper.leaving && actor.free) this.castHelper(helper, helper.next);
-      actor.update(dt);
-      candle.x = actor.x + ARM;
-      candle.r += (candle.goal - candle.r) * Math.min(1, dt * 5);
-      if (helper.leaving) helper.table = Math.max(0, helper.table - dt * 4);
-      if (helper.leaving && actor.gone) this.helpers.delete(key);
-      moving = true;
-    }
-    for (const light of [this.lamp, this.candle]) {
-      if (light.r === light.goal) continue;
-      light.r += (light.goal - light.r) * (1 - Math.exp(-dt / KINDLE));
-      if (Math.abs(light.goal - light.r) < 1.5) light.r = light.goal;
-      moving = true;
-    }
-    if (this.lamp.r >= this.far) this.covered = false;
-    const running = [...this.leads.values()].some(({ act, actor }) => act.startsWith("run:") && !actor.walking && actor.pose !== "stand")
-      || [...this.leads.values()].some(({ act, actor }) => act.startsWith("run:") && this.spin > 0.2 && actor.pose === "stand");
-    this.spin += ((running ? 3.4 : 0) - this.spin) * Math.min(1, dt * (running ? 2.4 : 1.5));
-    if (this.spin > 0.02) {
-      this.wheel += this.spin * dt;
-      moving = true;
-    }
-    if (this.door > 0) {
-      this.door = Math.max(0, this.door - dt);
-      moving = true;
-    }
-    if (Math.abs(this.state.pile - this.pile) > 0.004) {
-      this.pile += (this.state.pile - this.pile) * Math.min(1, dt * 2);
-      moving = true;
-    }
-    if (this.flights.length > 0) {
-      for (const flight of this.flights) {
-        if (flight.wait > 0) flight.wait -= dt;
-        else flight.t += dt / flight.time;
-      }
-      this.flights = this.flights.filter(({ t }) => t < 1);
-      moving = true;
-    }
-    return moving;
-  }
-
-  /** Whether the room is lit by the lantern: then it is worth more frames. */
-  get lit() {
-    return this.lamp.goal > 0 || this.lamp.r > 0 || this.helpers.size > 0;
-  }
-
-  /** Where a remark of this person belongs, in units of the room; nowhere while they are out. */
-  headOf(key: string) {
-    const lead = this.leads.get(key);
-    return lead?.actor.shown ? { x: this.home.mirrored ? this.plan.width - lead.actor.headX : lead.actor.headX, y: lead.actor.headY } : undefined;
-  }
-
-  // ---------------------------------------------------------------- drawing
-
-  /** Draws the room with its floor line at y = 0 and its left wall at x = 0. */
-  draw(c: CanvasRenderingContext2D, carvings: Carvings, scheme: Scheme) {
-    const { width } = this.plan;
-    c.save();
-    if (this.home.mirrored) {
-      c.translate(width, 0);
-      c.scale(-1, 1);
-    }
-    const area = box(0, -ROOM_HEIGHT, width, ROOM_HEIGHT + FLOOR);
-    c.clip(area);
-    const lights = [this.lamp, this.candle, ...(this.lamp.r >= this.far ? [] : [...this.helpers.values()].map(({ candle }) => candle))].filter(({ r }) => r > 1);
-    if (this.lamp.r < this.far) this.layers({ c, lit: false, fine: 1 / carvings.scale, silk: SILK, edge: scheme.edge, base: scheme.base }, carvings, scheme, []);
-    if (lights.length > 0) {
-      c.save();
-      const reach = new Path2D();
-      for (const { x, y, r } of lights) reach.addPath(ring(x, y, r));
-      if (this.lamp.r < this.far) c.clip(reach);
-      this.layers({ c, lit: true, fine: 1 / carvings.scale, silk: SILK, edge: INK, base: scheme.base }, carvings, scheme, lights);
-      c.restore();
-    }
-    c.restore();
-  }
-
-  private layers(p: Press, carvings: Carvings, scheme: Scheme, lights: readonly Light[]) {
-    const { c } = p;
-    const { plan, home, name } = this;
-    const { look } = home;
-    const { width } = plan;
-    const whole = [0, -ROOM_HEIGHT, width, FLOOR] as const;
-    const figures = p.lit ? p : { ...p, edge: scheme.figure };
-
-    // Most of the time the light does not change; then wall, light and furniture are a single picture.
-    if (!p.lit || this.lamp.r >= this.far) {
-      carvings.still(p, `${name} wall`, whole, (press) => {
-        this.shine(press, lights);
-        this.furnish(press, scheme);
-      });
-    } else {
-      this.shine(p, lights);
-      carvings.still(p, `${name} back`, whole, (press) => this.furnish(press, scheme));
-    }
-    const open = Math.round(Math.min(1, this.door > 0.3 ? (1.4 - this.door) * 4 : this.door / 0.3) * 6) / 6;
-    carvings.place(p, `door ${look.trim} ${look.dye} ${this.door > 0 ? open : 0}`, [-19, -126, 19, 2], (press) => drawDoor(press, look.trim, look.dye, this.door > 0 ? open : 0), plan.door, 0);
-    this.drawMachine(p, carvings);
-    for (const { actor } of this.leads.values()) actor.draw(figures, carvings);
-    carvings.still(p, `${name} desk`, this.reach(carvings, plan.desk - 42, -54, plan.desk + 42, 2), (press) => {
-      press.c.translate(plan.desk, 0);
-      drawDesk(press, look.dye, look.trim);
-    });
-    if (this.covered && !p.lit) {
-      carvings.place(p, "covered desk", [-47, -73, 47, 2], drawCoveredDesk, plan.desk, 0);
-      carvings.place(p, "covered machine", [-33, -86, 42, 2], drawCoveredMachine, plan.machine, 0);
-    } else this.drawDeskTop(p, carvings);
-    for (const flight of this.flights) this.drawFlight(figures, flight);
-    for (const { actor, table, candle } of this.helpers.values()) {
-      if (table > 0) {
-        c.save();
-        c.translate(candle.x - 2, 0);
-        c.scale(HELPER_SIZE * 0.96, HELPER_SIZE * 0.96 * table);
-        carvings.place(p, `table ${actor.look.trim}`, [-15, -19, 15, 2], (press) => drawLowTable(press, actor.look.trim), 0, 0);
-        c.restore();
-      }
-      actor.draw(figures, carvings);
-      if (table > 0 && candle.goal > 0) this.drawFlame(p, candle.x + 4, -17);
-    }
-    if (p.lit) this.darken(c);
-    carvings.still(p, `${name} floor`, this.reach(carvings, 0, -2, width, FLOOR), (press) => drawFloor(press, width, look.dye));
-    carvings.still(p, `${name} fascia`, this.reach(carvings, 0, -ROOM_HEIGHT, width, -ROOM_HEIGHT + 38), (press) => {
-      press.c.translate(0, -ROOM_HEIGHT);
-      drawFascia(press, width, look.dye);
-    });
-  }
-
-  /** A part of the room in whole pixels, so that it is put back exactly where it was cut out. */
-  private reach({ scale }: Carvings, left: number, top: number, right: number, bottom: number) {
-    const x = (value: number) => Math.floor(value * scale) / scale;
-    const y = (value: number) => Math.floor((value + ROOM_HEIGHT) * scale) / scale - ROOM_HEIGHT;
-    return [x(left), y(top), right, bottom] as const;
-  }
-
-  /** The wall, and on it the rings of every lamp and candle. */
-  private shine({ c, lit, base }: Press, lights: readonly Light[]) {
-    c.fillStyle = lit ? this.rays[0] : base;
-    c.fillRect(0, -ROOM_HEIGHT, this.plan.width, ROOM_HEIGHT + FLOOR);
-    REACH.forEach((share, index) => {
-      if (index === 0) return;
-      c.fillStyle = this.rays[index];
-      for (const { x, y, r } of lights) c.fill(ring(x, y, r * share));
-    });
-  }
-
-  /** What stands against the wall and never moves. */
-  private furnish(p: Press, scheme: Scheme) {
-    const { plan, home } = this;
-    const { c } = p;
-    const at = (x: number, y: number, draw: () => void, size = 1) => {
-      c.save();
-      c.translate(x, y);
-      if (size !== 1) c.scale(size, size);
-      draw();
-      c.restore();
-    };
-    at(plan.window, -95, () => drawWindow(p, home.window, scheme.sky, scheme.moon), Math.min(1, 0.84 + (plan.width - 262) / 300));
-    at(plan.shelf, 0, () => drawShelf(p, home.shelf, home.seed));
-    if (home.cat) at(plan.shelf + 4, -112.6, () => drawCat(p, home.seed % 2 ? "#e08a2c" : "#4a4048", 0, true));
-    if (plan.picture !== null) at(plan.picture, -ROOM_HEIGHT + 26, () => drawPicture(p, home.picture));
-    at(plan.stool, 0, () => drawStool(p, home.look.trim));
-    at(plan.lamp.x, -ROOM_HEIGHT + 8, () => drawLantern(p, home.look.dye, LIGHTS[0][4]));
-    at(plan.machine, 0, () => MACHINES[home.machine].base(p, home.look.dye));
-  }
-
-  private drawMachine(p: Press, carvings: Carvings) {
-    const { machine: x } = this.plan;
-    const { machine: kind, look } = this.home;
-    MACHINES[kind].wheels.forEach(({ x: dx, y, r, ratio, draw }, index) => {
-      carvings.place(p, `wheel ${kind} ${index} ${look.dye}`, [-r - 1, -r - 1, r + 1, r + 1], (press) => draw(press, look.dye), x + dx, y, this.wheel * ratio);
-    });
-    p.c.save();
-    p.c.translate(x, -AXLE);
-    drawCrank(p, this.wheel);
-    p.c.restore();
-  }
-
-  private drawDeskTop(p: Press, carvings: Carvings) {
-    const { desk, candle } = this.plan;
-    const { look, pastime, seed } = this.home;
-    const height = Math.round(this.pile * 12) / 12 * 27;
-    if (height > 0) carvings.place(p, `pile ${seed} ${height.toFixed(1)}`, [-11, -30, 11, 1], (press) => drawPile(press, height, seed), desk - 27, -47);
-    if (this.pastimeOut && this.lamp.goal === 0) {
-      carvings.place(p, `pastime ${pastime} ${look.dye}`, [-27, -30, 28, 6], (press) => drawPastime(press, pastime, look.dye), desk + 13, -47);
-      return;
-    }
-    carvings.place(p, "stand", [-12, -23, 12, 2], drawBrushStand, desk + 27, -47);
-    carvings.place(p, "stone", [-7, -5, 7, 1], drawInkStone, desk + 11, -47);
-    // The sheet that is being written hangs over the edge of the desk; a column for every change.
-    if (this.sheets > 0 && this.lamp.goal > 0) {
-      const { c } = p;
-      piece(p, path(`M${desk - 8}-47.6H${desk + 7}L${desk + 7.6}-31C${desk + 3}-29.4 ${desk - 3}-32.6 ${desk - 8.4}-31Z`), "#fff3dc", { band: 0.5, gap: 0 });
-      for (let index = 0; index < ((this.sheets - 1) % 5) + 1; index += 1) ink(p, path(`M${desk + 4.6 - index * 2.7}-43V${-35 - (index % 2) * 3}`), 0.8, "#4a3a36");
-    }
-    if (this.candle.r > 1) this.drawFlame(p, candle.x - 14, -52);
-  }
-
-  private drawFlame(p: Press, x: number, y: number) {
-    piece(p, box(x - 1.3, y, 2.6, 5), "#c22a1e", { band: 0.3, gap: 0 });
-    piece(p, path(`M${x} ${y - 7}C${x + 3} ${y - 3} ${x + 2} ${y} ${x} ${y}S${x - 3} ${y - 3} ${x} ${y - 7}Z`), "#fffbe9", { band: 0.4, gap: 0 });
-  }
-
-  private drawFlight(p: Press, { from, to, t, letter, wait }: Flight) {
-    if (wait > 0) return;
-    const { c } = p;
-    const u = t * t * (3 - 2 * t);
-    const x = from[0] + (to[0] - from[0]) * u;
-    const y = from[1] + (to[1] - from[1]) * u - Math.sin(Math.PI * u) * 12;
-    // Small in the distance beyond the window, large in the room.
-    const near = to[1] > from[1] ? u : 1 - u;
-    c.save();
-    c.globalAlpha *= Math.min(1, near * 5 + 0.1);
-    c.translate(x, y);
-    const size = 0.34 + 0.62 * near;
-    c.scale(to[0] < from[0] ? -size : size, size);
-    drawPigeon(p, t * 5, letter);
-    c.restore();
-  }
-
-  /** Less light at the ends of the room: the rings lie over everything in it. */
-  private darken(c: CanvasRenderingContext2D) {
-    const { lamp } = this.plan;
-    const { r } = this.lamp;
-    if (r < 2) return;
-    c.save();
-    c.globalCompositeOperation = "multiply";
-    for (const [share, color] of [[REACH[1], "#f3d2a2"], [REACH[2], "#fbeacb"]] as const) {
-      const outer = ring(lamp.x, lamp.y, r);
-      outer.moveTo(lamp.x + r * share, lamp.y);
-      outer.arc(lamp.x, lamp.y, r * share, 0, Math.PI * 2, true);
-      c.fillStyle = color;
-      c.fill(outer);
-    }
-    c.restore();
-  }
+/** Width that is left to the agent beside so many others. */
+function share(width: number, others: number, chats: number) {
+  if (!others) return width;
+  if (others === 1 && chats === 1) return width / 2;
+  return width < 236 ? 72 : clamp(width * 0.4, 84, 180);
 }
 
-function drawFloor(p: Press, width: number, dye: string) {
-  if (p.lit) {
-    p.c.fillStyle = "#4a231d";
-    p.c.fillRect(0, 0, width, FLOOR);
-    p.c.fillStyle = shade(dye, 0.9);
-    p.c.fillRect(0, 1.6, width, 1.5);
-  } else {
-    p.c.fillStyle = p.base;
-    p.c.fillRect(0, 0, width, FLOOR);
+export class RoomScene {
+  time = 0;
+  private lead!: Station;
+  private leadKey = "";
+  private boxes: Box[] = [];
+  private flights: Flight[] = [];
+  private state: RoomState | null = null;
+  /** 0 is dim, 1 is lit: a pane is repainted from top to bottom, as a terminal does it. */
+  private glow = 0;
+  private hidden = 0;
+  private count = 0;
+
+  /** `em` is the smallest size, in units, at which letters can be read; the clothes go by the `place` of the agent. */
+  constructor(readonly width: number, private readonly em: number, private readonly place: number) {
+    this.seed = place + 2;
   }
-  ink(p, path(`M0 0H${width}`), 0.8, INK);
-  for (let x = 8; x < width; x += 16) dab(p, rings(x, 5, 1.4, 1), "#e9b14a");
+  private readonly seed: number;
+
+  /** Somebody is at work here. */
+  get lit() { return this.state !== null && atWork(this.state); }
+  /** Work, its outcome and an answer that waits stand in full light. */
+  private get bright() { return this.lit || this.lead.ending || this.state?.rest === "answer"; }
+  get asleep() { return this.state?.rest === "sleep" && !this.lit && !this.state.attention; }
+
+  /** Everybody whose picture is needed. */
+  get cast(): GirlId[] { return [...new Set([this.lead?.look.id ?? "claude", ...this.boxes.map(({ station }) => station.look.id)])]; }
+
+  // ------------------------------------------------------------------ what is wanted
+
+  /** Tells the pane what is really going on. The first call sets the scene without any walking. */
+  show(next: RoomState) {
+    const last = this.state;
+    this.state = next;
+    const [worker] = next.workers;
+    const look = lookOf(worker?.girl ?? next.girl, this.place);
+    const others = [...next.workers.slice(1).map((other) => ({ ...other, chat: true })), ...next.helpers.map((helper) => ({ ...helper, chat: false }))];
+    this.invite(others, !last);
+    if (this.lead?.look !== look) this.lead = new Station(look, this.width, this.em, this.seed, this.lead?.actor.girl.x);
+    this.arrange();
+    this.direct(next, last);
+    if (!last) {
+      this.glow = this.bright ? 1 : 0;
+      this.lead.gone = next.rest === "away" && !this.lit;
+      this.lead.settle(this.lit ? 2.6 : 5);
+      for (const box of this.boxes) {
+        box.open = 1;
+        box.rect = box.goal;
+        box.station.settle(2.6);
+      }
+    }
+  }
+
+  private direct(next: RoomState, last: RoomState | null) {
+    const { lead } = this;
+    const [worker] = next.workers;
+    const helped = atWork(next);
+    lead.others = this.boxes.length ? () => this.newest() : null;
+    if (worker) {
+      if (worker.fresh && this.leadKey !== worker.key && last) lead.greet(worker.asked);
+      lead.work(worker);
+      this.leadKey = worker.key;
+      return;
+    }
+    this.leadKey = "";
+    if (helped) {
+      lead.oversee();
+      return;
+    }
+    if (last && atWork(last)) lead.finish(() => this.state!.ended);
+    lead.relax(next.rest, next.attention);
+  }
+
+  /** The box that has come last, seen from the agent. */
+  private newest(): P {
+    const { goal } = this.boxes.at(-1) ?? { goal: { x: this.width, y: -60, w: 0, h: 0 } };
+    return [goal.x + goal.w / 2, goal.y + goal.h / 2];
+  }
+
+  // ------------------------------------------------------------------ the others
+
+  private invite(others: readonly ((WorkerState | HelperState) & { chat: boolean })[], first: boolean) {
+    const present = new Set(others.map(({ key }) => key));
+    const most = this.width < 236 ? 4 : 6;
+    for (const box of this.boxes) if (!present.has(box.key) && box.left === Infinity) this.part(box, box.chat ? "done" : "wait");
+    this.hidden = 0;
+    for (const other of others) {
+      const status = "status" in other ? other.status : "working";
+      const over = status === "done" || status === "failed" || status === "cancelled";
+      let box = this.boxes.find(({ key }) => key === other.key);
+      if (!box) {
+        // Whoever had finished before anybody looked is not sent for again.
+        if (over) continue;
+        if (this.boxes.filter(({ left }) => left === Infinity).length >= most) {
+          this.hidden += 1;
+          continue;
+        }
+        const helper = "tier" in other ? other : null;
+        box = {
+          key: other.key, name: helper?.name ?? (other as WorkerState).title, tier: helper?.tier ?? "", chat: other.chat, tone: "work",
+          station: new Station(lookOf(other.girl, helper?.place ?? this.place), 100, this.em, this.seed + (this.count += 1) * 3),
+          rect: { x: 0, y: 0, w: 0, h: 0 }, goal: { x: 0, y: 0, w: 0, h: 0 }, scale: 1, open: first ? 1 : 0, left: Infinity, brings: helper !== null,
+        };
+        this.boxes.push(box);
+        if (!first && helper) this.hand(box);
+      }
+      if (box.left !== Infinity) continue;
+      if (over) this.part(box, status === "done" ? "done" : status === "failed" ? "failed" : "wait");
+      else {
+        box.tone = status === "queued" ? "wait" : other.doing === "plea" ? "plea" : "work";
+        if (status === "queued") box.station.relax("rest");
+        else box.station.work(other);
+      }
+    }
+  }
+
+  /** The agent throws a card, and where it lands a pane opens. */
+  private hand(box: Box) {
+    box.open = -0.5;
+    this.flights.push({ box, back: false, t: 0 });
+  }
+
+  private part(box: Box, tone: "done" | "failed" | "wait") {
+    box.tone = tone;
+    box.left = tone === "wait" ? 0 : 3.6;
+    if (tone !== "wait") box.station.finish(() => tone === "done" ? "ok" : "bad", 0);
+  }
+
+  /** Splits the pane between everybody who is there. */
+  private arrange() {
+    const { boxes, width } = this;
+    const count = boxes.length;
+    const chats = boxes.filter(({ chat }) => chat).length;
+    const own = share(width, count, chats);
+    this.lead.reshape(own, this.em);
+    if (!count) return;
+    const across = count === 1 ? 1 : count <= 4 && !(width >= 236 && count === 3) ? 2 : 3;
+    const down = ceil(count / across);
+    const [left, top] = [own + 1, -HEIGHT + 5];
+    const w = (width - left - 3 - GAP * (across - 1)) / across;
+    const h = (-FLOOR - top - GAP * (down - 1)) / down;
+    boxes.forEach((box, i) => {
+      box.goal = { x: left + (i % across) * (w + GAP), y: top + floor(i / across) * (h + GAP), w, h };
+      const label = this.label;
+      box.scale = min(box.chat ? 1 : HELPER, (h - label - 1.5) / TALL, w / WIDE);
+      box.station.reshape(w / box.scale, this.em / box.scale, (h - label - 3) / box.scale);
+      if (!box.rect.w) box.rect = box.goal;
+    });
+  }
+  /** Height of the line with a name on it. */
+  private get label() { return this.em * 1.6; }
+
+  // ------------------------------------------------------------------ time
+
+  settle(seconds: number) { for (let t = 0; t < seconds; t += 1 / 20) this.update(1 / 20); }
+
+  /** Lets time pass; tells whether anything has moved by more than `least` units since it was drawn. */
+  update(dt: number, least = 0) {
+    // Quick movements need short steps, whatever the time between two pictures.
+    const steps = max(1, ceil(dt * 24 - 0.25));
+    for (let i = 0; i < steps; i += 1) this.step(dt / steps);
+    return this.moved(least);
+  }
+
+  private step(dt: number) {
+    this.time += dt;
+    this.lead.update(dt);
+    this.glow = clamp(this.glow + (this.bright ? dt / 0.5 : -dt / 0.9));
+    const pull = ease(dt, 9);
+    for (const box of this.boxes) {
+      const { rect, goal } = box;
+      box.rect = { x: lerp(rect.x, goal.x, pull), y: lerp(rect.y, goal.y, pull), w: lerp(rect.w, goal.w, pull), h: lerp(rect.h, goal.h, pull) };
+      box.left -= dt;
+      if (box.left > 0) {
+        box.open = min(1, box.open + dt * (box.open < 0 ? 1 : 5));
+        if (box.brings && box.left < 0.9) {
+          box.brings = false;
+          if (box.tone === "done") this.flights.push({ box, back: true, t: 0 });
+        }
+      } else box.open = max(0, box.open - dt * 5);
+      if (box.open > 0) box.station.update(dt);
+    }
+    const staying = this.boxes.filter(({ left, open }) => left > 0 || open > 0);
+    if (staying.length < this.boxes.length) {
+      this.boxes = staying;
+      this.arrange();
+      // Somebody who had to wait outside comes in now.
+      if (this.hidden) this.show(this.state!);
+    }
+    for (const flight of this.flights) flight.t += dt / 0.55;
+    this.flights = this.flights.filter(({ t }) => t < 1);
+  }
+
+  private drawn: number[] = [];
+  private moved(least: number) {
+    const now: number[] = [this.glow * HEIGHT];
+    this.lead.trace(now);
+    for (const box of this.boxes) {
+      now.push(box.open * box.rect.w, box.rect.x, box.rect.y, box.rect.w, box.rect.h);
+      const from = now.length;
+      box.station.trace(now);
+      for (let i = from; i < now.length; i += 1) now[i] *= box.scale;
+    }
+    if (this.flights.length) now.push(floor(this.time * 30));
+    const { drawn } = this;
+    if (drawn.length === now.length && now.every((value, i) => Math.abs(value - drawn[i]) <= least)) return false;
+    this.drawn = now;
+    return true;
+  }
+
+  get lively() {
+    return this.lead.lively || this.flights.length > 0 || (this.glow > 0 && this.glow < 1) || this.boxes.some(({ open, station }) => open < 1 || station.lively);
+  }
+
+  /** The top of the head of whoever works in this chat. */
+  headOf(key: string): P | null {
+    if (key === this.leadKey) return this.lead.gone ? null : this.lead.head;
+    const box = this.boxes.find((item) => item.key === key);
+    if (!box || box.open < 1) return null;
+    const [x, y] = box.station.head;
+    return [box.rect.x + x * box.scale, box.rect.y + box.rect.h - 1.5 + y * box.scale];
+  }
+
+  /** The window whoever works in this chat has open, for words that should not cover it. */
+  windowOf(key: string) { return key === this.leadKey ? this.lead.window : undefined; }
+
+  // ------------------------------------------------------------------ drawing
+
+  /** Draws the pane with its floor at y = 0; `k` is the size of a unit in device pixels. */
+  draw(c: CanvasRenderingContext2D, palette: Palette, k: number) {
+    const { width, glow, lead } = this;
+    c.clearRect(-1, -HEIGHT - 2, width + 2, HEIGHT + FLOOR + 4);
+    lead.draw(c, palette, k);
+    // Dim, until the line of light has come by.
+    if (glow < 1) {
+      const down = -HEIGHT + (HEIGHT + FLOOR) * smoothstep(glow);
+      c.save();
+      c.globalCompositeOperation = "source-atop";
+      c.globalAlpha = this.asleep ? 0.42 : 0.16;
+      c.fillStyle = palette.bg;
+      c.fillRect(0, down, width, FLOOR - down);
+      c.restore();
+      if (glow > 0 && this.bright) {
+        c.fillStyle = palette.accent;
+        c.fillRect(0, down, width, 1.2);
+      }
+    }
+    for (const box of this.boxes) if (box.open > 0) this.drawBox(c, palette, k, box);
+    if (this.hidden) write(c, `+${this.hidden}`, width - 4, -4, { size: this.em * 1.15, color: palette.muted, align: "right" });
+    for (const { box: { goal }, back, t } of this.flights) {
+      const u = smoothstep(back ? 1 - t : t);
+      const [x, y] = lead.actor.girl.room([18, -52]);
+      printProp(lead.look, c, { name: back ? "answer" : "code", x: lerp(x, goal.x + goal.w / 2, u), y: lerp(y, goal.y + goal.h / 2, u) - 12 * sin(PI * u), turn: 0.4 * sin(PI * 2 * u), size: 0.62 }, { border: 1.1, cut: palette.cut });
+    }
+  }
+
+  private drawBox(c: CanvasRenderingContext2D, palette: Palette, k: number, { rect: { x, y, w, h }, open, scale, station, name, tier, tone }: Box) {
+    const u = smoothstep(open);
+    const line = max(0.8, 1.4 / k);
+    const color = { work: palette.accent, wait: palette.border, plea: palette.warn, done: palette.green, failed: palette.red }[tone];
+    c.save();
+    c.beginPath();
+    c.rect(x + w * (1 - u) / 2, y, w * u, h);
+    c.clip();
+    c.fillStyle = palette.panel;
+    c.fillRect(x, y, w, h);
+    c.save();
+    c.translate(x + w / 2 - station.width * scale / 2, y + h - 1.5 - line);
+    c.scale(scale, scale);
+    station.draw(c, palette, k * scale);
+    c.restore();
+    // Who it is and which tier stays readable at every size, however high she jumps; without room for both the tier moves to the corner below.
+    const size = this.em;
+    c.font = `${size}px ${SANS}`;
+    const [own, other] = [c.measureText(name).width, tier ? c.measureText(tier).width + size : 0];
+    const below = own + other > w - size;
+    c.fillStyle = palette.panel;
+    c.fillRect(x, y, w, this.label);
+    if (tier && below) c.fillRect(x + w - other, y + h - this.label, other, this.label);
+    write(c, name, x + size / 2, y + size * 1.18, { size, color: palette.fg, font: SANS, most: w - size });
+    if (tier) write(c, tier, x + w - size / 2, below ? y + h - size * 0.5 : y + size * 1.18, { size, color: palette.accent, font: SANS, align: "right" });
+    c.strokeStyle = color;
+    c.lineWidth = line;
+    c.strokeRect(x + line / 2, y + line / 2, w - line, h - line);
+    c.restore();
+  }
 }

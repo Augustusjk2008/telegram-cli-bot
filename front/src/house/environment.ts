@@ -1,15 +1,14 @@
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
-import type { HouseScheme } from "./art/schemes";
 
 function subscribeResize(listener: () => void) {
   window.addEventListener("resize", listener);
   return () => window.removeEventListener("resize", listener);
 }
 
-/** Browser zoom changes this too; pictures are always made for the pixels of the screen. */
+/** Pixels of the screen to one of the page, which the zoom changes too; a picture never needs more than two. */
 export function useDevicePixelRatio() {
-  return useSyncExternalStore(subscribeResize, () => Math.min(3, window.devicePixelRatio || 1));
+  return useSyncExternalStore(subscribeResize, () => Math.min(2, window.devicePixelRatio || 1));
 }
 
 function useMedia(query: string) {
@@ -23,7 +22,7 @@ function useMedia(query: string) {
   );
 }
 
-/** The room above the conversation instead of beside it: phones and narrow windows. */
+/** The stage above the conversation instead of beside it: phones and narrow windows. */
 export function usePortrait() {
   return useMedia("(max-width: 860px)");
 }
@@ -36,35 +35,9 @@ function prefersReducedMotion() {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-const SCHEME_STORAGE_KEY = "house:scheme";
-
-function readScheme(): HouseScheme | null {
-  try {
-    const value = localStorage.getItem(SCHEME_STORAGE_KEY);
-    return value === "day" || value === "night" ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Night or day; night is when a shadow play is best seen, so it is the first choice. */
-export function useHouseScheme(): [HouseScheme, () => void] {
-  const [scheme, setScheme] = useState<HouseScheme>(() => readScheme() ?? "night");
-  const toggle = useCallback(() => {
-    const next = scheme === "day" ? "night" : "day";
-    setScheme(next);
-    try {
-      localStorage.setItem(SCHEME_STORAGE_KEY, next);
-    } catch {
-      // The choice then lasts until the page is closed.
-    }
-  }, [scheme]);
-  return [scheme, toggle];
-}
-
 /**
- * Walks into a room, or out of the house again: the picture of the room grows into its place while the
- * house around it comes nearer. `update` changes the address of the page, `room` is what is entered.
+ * Opens an agent, or goes back to all of them: its pane grows into its place, as a split of a terminal
+ * does when it is zoomed. `update` changes the address of the page, `room` is the pane.
  */
 export function changeRooms(update: () => void, room?: Element | null) {
   if (!document.startViewTransition || prefersReducedMotion() || document.visibilityState === "hidden") {

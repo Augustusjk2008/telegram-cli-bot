@@ -16,9 +16,8 @@ import { readStoredChatEnterToSend } from "../theme";
 import { hasCapability, isGuest } from "../utils/capabilities";
 import { Feed } from "../utils/feed";
 import type { Report } from "./activity";
-import type { HouseScheme } from "./art/schemes";
 import { reshape } from "./environment";
-import type { Household } from "./stage/plan";
+import type { Palette } from "./stage/palette";
 import type { Theatre } from "./stage/theatre";
 import { turnInView } from "./turns";
 import { WorkPane } from "./WorkPane";
@@ -67,22 +66,24 @@ function useReading(feed: Feed<ChatTranscript | null>) {
   return { reading, onScroll };
 }
 
-export const Room = memo(function Room({ client, session, accountKey, bot, name, home, reports, scheme, theatre, still, active, portrait, bar, onResult, onUnsaved }: {
+/** One agent, opened: her pane with the steps of a turn, and beside it the usual tools. */
+export const Room = memo(function Room({ client, session, accountKey, bot, name, place, reports, palette, themeId, theatre, still, active, portrait, bar, onResult, onUnsaved }: {
   client: WebBotClient;
   session: SessionState;
   accountKey: string;
   bot: BotSummary;
   name: string;
-  home: Household;
-  /** What the host says about everybody's work, again and again; only the picture of the room listens. */
+  place: number;
+  /** What the host says about everybody's work, again and again; only the pane listens. */
   reports: Feed<Report>;
-  scheme: HouseScheme;
+  palette: Palette;
+  themeId: string;
   theatre: Theatre;
   still: boolean;
   active: boolean;
   portrait: boolean;
-  /** Controls in front of and behind the tabs. */
-  bar: { start?: ReactNode; end?: ReactNode };
+  /** In front of the tabs. */
+  bar: ReactNode;
   onResult: (alias: string, completedAt?: string, unread?: boolean) => void;
   onUnsaved: (alias: string, unsaved: boolean) => void;
 }) {
@@ -95,7 +96,7 @@ export const Room = memo(function Room({ client, session, accountKey, bot, name,
   const [draft] = useState(() => new Feed(""));
   const { reading, onScroll } = useReading(feed);
   const [enterToSend] = useState(readStoredChatEnterToSend);
-  /** On a phone the room is a strip above the conversation until it is opened over it. */
+  /** On a phone the pane is a strip above the conversation until it is opened over it. */
   const unfolded = portrait && stepsOpen;
   const remote = bot.remoteWorkspace;
   const workspace = remote?.root || bot.workingDir;
@@ -107,7 +108,7 @@ export const Room = memo(function Room({ client, session, accountKey, bot, name,
   };
   const reportUnsaved = useCallback((unsaved: boolean) => onUnsaved(bot.alias, unsaved), [bot.alias, onUnsaved]);
   const room = useRef<HTMLDivElement>(null);
-  // Whoever comes in can begin to talk, as soon as the conversation has been read and unless they
+  // Whoever comes here can begin to write, as soon as the conversation has been read and unless they
   // have turned to something else by then. Where one types on glass this would bring up the keyboard.
   useEffect(() => {
     if (!active || window.matchMedia("(pointer: coarse)").matches) return;
@@ -152,7 +153,7 @@ export const Room = memo(function Room({ client, session, accountKey, bot, name,
       <WorkPane
         bot={bot}
         name={name}
-        home={home}
+        place={place}
         reports={reports}
         feed={feed}
         reading={reading}
@@ -160,29 +161,28 @@ export const Room = memo(function Room({ client, session, accountKey, bot, name,
         allowTrace={access.allowTrace}
         shape={!portrait ? "pane" : stepsOpen ? "page" : "strip"}
         active={active}
-        scheme={scheme}
+        palette={palette}
         theatre={theatre}
         still={still}
       >
         {portrait ? (
           <button type="button" className="house-unfold" aria-expanded={stepsOpen} onClick={() => reshape(() => setStepsOpen(!stepsOpen))}>
-            <span>{stepsOpen ? "收起" : "步骤"}</span>
+            {stepsOpen ? "收起" : "步骤"}
           </button>
         ) : null}
       </WorkPane>
       <section className="house-side" aria-label={`${name} 的工作台`}>
         <header className="house-bar">
-          {bar.start}
+          {bar}
           <h1>{name}</h1>
           <div className="house-tabs" role="tablist" aria-label="工具">
             {access.tabs.map((id) => (
               <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => showTab(id)}>{TAB_NAMES[id]}</button>
             ))}
           </div>
-          {bar.end}
         </header>
-        {/* As in the classic interface, only wide pages use the compact control sizes. */}
-        <div className={portrait ? "house-bench" : "house-bench utility-controls"} onScrollCapture={onScroll}>
+        {/* On wide pages the screens look as they do in the workbench, and use its compact controls. */}
+        <div className={portrait ? "house-bench" : "house-bench desktop-workbench-root utility-controls"} onScrollCapture={onScroll}>
           <Suspense fallback={<p className="house-bench-note" role="status">正在加载…</p>}>
             {layer("chat", true, () => (
               <ChatDraftContext.Provider value={draft.publish}>
@@ -238,7 +238,7 @@ export const Room = memo(function Room({ client, session, accountKey, bot, name,
                 isVisible={active}
                 preferredWorkingDir={workspace}
                 remote={Boolean(remote)}
-                themeName={`house-${scheme}`}
+                themeName={themeId}
                 disabledReason={access.terminalReason}
               />
             ))}

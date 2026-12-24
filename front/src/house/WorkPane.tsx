@@ -8,43 +8,34 @@ import { useTurnTrace } from "../chat/useTurnTrace";
 import { readSteps } from "../chat/workSteps";
 import type { TraceEventDetailLoader } from "../components/TraceEventDetail";
 import type { BotSummary } from "../services/types";
+import { parseUserMessageDisplay } from "../utils/chatUserMessage";
 import type { Feed } from "../utils/feed";
-import { keepSame, Observer, type LiveChat, type Report, type RoomLife } from "./activity";
-import { Carvings } from "./art/press";
-import type { HouseScheme } from "./art/schemes";
-import { Bust } from "./Bust";
+import { keepSame, Observer, stepName, type LiveChat, type Report, type RoomLife } from "./activity";
 import { LineText, useRemark } from "./Captions";
 import { useDevicePixelRatio } from "./environment";
+import { Face } from "./Face";
+import { MOST_WIDTH } from "./layout";
 import { useLineCounts } from "./lineCounts";
-import { countSteps, Slips, StepLegend, totalSteps } from "./Slips";
-import { FLOOR, LEAST_WIDTH, ROOM_HEIGHT, type Household } from "./stage/plan";
-import { frameSize, RoomCanvas, type Frame } from "./stage/RoomCanvas";
+import { frameSize, RoomCanvas, TALL, type Frame } from "./stage/RoomCanvas";
+import type { Palette } from "./stage/palette";
 import type { Theatre } from "./stage/theatre";
+import { countSteps, StepLegend, StepList, totalSteps } from "./StepList";
 import { formatSeconds, listTurns, turnSeconds, type Turn } from "./turns";
 import { deedLine, helperLine, roomLine } from "./words";
 
 /** Beside the conversation; on a phone a strip above it; and on a phone opened over it. */
 export type PaneShape = "pane" | "strip" | "page";
 
-const WHOLE = ROOM_HEIGHT + FLOOR;
-/** A room wider than this has too much floor for one person. */
-const MOST_FLOOR = 460;
-/** On a phone the strip shows people from head to foot, and nothing above them. */
-const STRIP = { height: 124, units: 122 };
+/** Units with which there is room for a window on either side of her. */
+const WANTED_WIDTH = 240;
+/** Height of the strip in CSS pixels. */
+const STRIP = 132;
 const WRITING_MS = 12_000;
 
 export function stageFrame({ width, height }: { width: number; height: number }, shape: PaneShape, dpr: number): Frame {
-  let unit: number;
-  let crop = 0;
-  if (shape === "strip") {
-    unit = Math.min(STRIP.height / STRIP.units, width / LEAST_WIDTH);
-    crop = WHOLE - STRIP.height / unit;
-  } else {
-    const high = (shape === "page" ? Math.min(250, height * 0.36) : Math.min(430, Math.max(170, height * 0.43))) / WHOLE;
-    unit = Math.min(width / LEAST_WIDTH, Math.max(high, Math.min(high * 1.25, width / MOST_FLOOR)));
-  }
-  const pixel = unit * dpr;
-  return { unit, dpr, crop: Math.max(0, Math.round(crop * pixel)) / pixel, width: Math.floor(Math.min(MOST_FLOOR, width / unit) * pixel) / pixel };
+  const high = shape === "strip" ? STRIP : shape === "page" ? Math.min(250, height * 0.36) : Math.min(430, Math.max(170, height * 0.43));
+  const unit = Math.min(high / TALL, Math.max(1.7, width / WANTED_WIDTH));
+  return { unit, dpr, width: Math.floor(Math.min(MOST_WIDTH, width / unit)) };
 }
 
 /** Somebody is writing to the agent; after a while without a new letter they are not. */
@@ -78,33 +69,27 @@ function Elapsed({ turn, running }: { turn: Turn; running: boolean }) {
   return seconds > 0 ? <span className="house-elapsed">{running ? "" : "用时 "}{formatSeconds(seconds)}</span> : null;
 }
 
-function Stage({ alias, home, life, silent, frame, scheme, theatre, still, active }: {
-  alias: string;
-  home: Household;
+function Stage({ life, place, silent, frame, palette, theatre, still, active }: {
   life: RoomLife;
+  place: number;
   /** There is no space over the heads for what they say. */
   silent: boolean;
   frame: Frame;
-  scheme: HouseScheme;
+  palette: Palette;
   theatre: Theatre;
   still: boolean;
   active: boolean;
 }) {
-  const { unit, dpr } = frame;
-  const carvings = useMemo(() => new Carvings(unit * dpr), [dpr, scheme, unit]);
   const speaker = silent ? undefined : life.chats.find(({ remark }) => remark);
   const { follow, bubble } = useRemark({ remark: speaker?.remark ?? "", speaker: speaker?.id ?? "", frame, most: 300, lines: 3 });
   const { across, down } = frameSize(frame);
-
   return (
-    <div className="house-stage" style={{ width: across / dpr, height: down / dpr }}>
+    <div className="house-stage" style={{ width: across / frame.dpr, height: down / frame.dpr }}>
       <RoomCanvas
-        name={alias}
-        home={home}
         state={life.state}
+        place={place}
         frame={frame}
-        scheme={scheme}
-        carvings={carvings}
+        palette={palette}
         theatre={theatre}
         still={still}
         style={active ? { viewTransitionName: "house-stage" } as CSSProperties : undefined}
@@ -115,10 +100,10 @@ function Stage({ alias, home, life, silent, frame, scheme, theatre, still, activ
   );
 }
 
-export function WorkPane({ bot, name, home, reports, feed, reading, draft, allowTrace, shape, active, scheme, theatre, still, children }: {
+export function WorkPane({ bot, name, place, reports, feed, reading, draft, allowTrace, shape, active, palette, theatre, still, children }: {
   bot: BotSummary;
   name: string;
-  home: Household;
+  place: number;
   reports: Feed<Report>;
   feed: Feed<ChatTranscript | null>;
   /** The earlier turn someone is reading in the conversation, if any. */
@@ -128,9 +113,10 @@ export function WorkPane({ bot, name, home, reports, feed, reading, draft, allow
   allowTrace: boolean;
   shape: PaneShape;
   active: boolean;
-  scheme: HouseScheme;
+  palette: Palette;
   theatre: Theatre;
   still: boolean;
+  /** At the end of the line under the picture. */
   children?: ReactNode;
 }) {
   const { alias } = bot;
@@ -166,18 +152,18 @@ export function WorkPane({ bot, name, home, reports, feed, reading, draft, allow
 
   const writing = useWriting(draft);
   const [observer] = useState(() => new Observer());
-  // In the read-only view of a child agent the conversation is not the one of the person who lives here.
+  // The read-only view of a child agent does not show a conversation of this agent.
   const chatId = transcript && !transcript.loading && transcript.agentId === "main" ? transcript.sessionId || "main" : "";
   const live: LiveChat | undefined = chatId ? {
     chatId,
-    turn: runningTurn ? { id: runningTurn.id, startedAt: runningTurn.answer.createdAt, steps: liveSteps, usage: runningTurn.answer.meta?.contextUsage }
+    turn: runningTurn ? { id: runningTurn.id, startedAt: runningTurn.answer.createdAt, asked: runningTurn.question, steps: liveSteps, usage: runningTurn.answer.meta?.contextUsage }
       // The message is on its way, and there is no answer yet that anything could be written into.
-      : transcript?.streaming ? { id: "", startedAt: lastMessage?.createdAt ?? "", steps: [] }
+      : transcript?.streaming ? { id: "", startedAt: lastMessage?.createdAt ?? "", asked: lastMessage?.role === "user" ? parseUserMessageDisplay(lastMessage.text).visibleText : "", steps: [] }
         : null,
     answered: transcript?.streaming ? "" : turns.at(-1)?.id ?? "",
   } : undefined;
   const lastLife = useRef<RoomLife | undefined>(undefined);
-  const life = keepSame(lastLife.current, observer.room(bot, report, { now: Date.now(), unread: false, attention: writing, live }));
+  const life = keepSame(lastLife.current, observer.room(bot, report, { now: Date.now(), unread: false, attention: writing ? "spoken" : "", live }));
   lastLife.current = life;
 
   const pane = useRef<HTMLElement>(null);
@@ -226,28 +212,29 @@ export function WorkPane({ bot, name, home, reports, feed, reading, draft, allow
   const [chat] = life.chats;
   const line = chat && !life.vague ? { ...deedLine(chat), ...(chat.headline ? { subject: chat.headline } : {}) } : roomLine({ bot, busy, unread: false, life });
   return (
-    <section ref={pane} className="house-work" data-shape={shape} aria-label={`${name} 的房间`}>
+    <section ref={pane} className="house-work" data-shape={shape} aria-label={`${name} 的工作`}>
       {frame ? (
         <Stage
-          alias={alias}
-          home={home}
           life={life}
+          place={place}
           silent={folded}
           frame={frame}
-          scheme={scheme}
+          palette={palette}
           theatre={theatre}
           still={still}
           active={active}
         />
       ) : null}
-      <div className="house-plate" data-now data-lit={busy || undefined}>
+      <div className="house-plate" data-lit={busy || undefined}>
         {folded ? <strong>{name}</strong> : null}
+        {chat && chatId && chat.id !== chatId ? <em>{chat.title || "主 Agent"}</em> : null}
         <LineText line={line} />
         {folded && life.chats.length > 1 ? <span className="house-notes">{life.chats.length} 个会话</span> : null}
         {runningTurn ? <Elapsed turn={runningTurn} running /> : null}
+        {children}
       </div>
       {folded || life.vague ? null : life.chats.slice(1).map((other) => (
-        <div key={other.id} className="house-plate" data-now data-lit>
+        <div key={other.id} className="house-plate">
           <em>{other.title || "主 Agent"}</em>
           <LineText line={deedLine(other)} />
           {other.since > 0 ? <span className="house-elapsed">{formatSeconds((Date.now() - other.since) / 1000)}</span> : null}
@@ -257,7 +244,7 @@ export function WorkPane({ bot, name, home, reports, feed, reading, draft, allow
         <ul className="house-team" aria-label="帮手" data-many={life.helpers.length > 4 || undefined}>
           {life.helpers.map((helper) => (
             <li key={helper.key} data-status={helper.status}>
-              <Bust look={helper.look} lit={helper.status === "working"} height={26} scheme={scheme} />
+              <Face girl={helper.girl} place={helper.place} awake={helper.status === "working"} size={26} palette={palette} />
               <strong>{helper.name}</strong>
               <span>{helper.tier}</span>
               <LineText line={helperLine(helper)} />
@@ -274,7 +261,9 @@ export function WorkPane({ bot, name, home, reports, feed, reading, draft, allow
             {total > 0 ? (
               <div className="house-turn-work">
                 <StepLegend counts={counts} />
-                {changed.added || changed.removed ? <span>{changed.partial ? "至少 " : ""}<ins>+{changed.added}</ins> <del>−{changed.removed}</del></span> : null}
+                {changed.added || changed.removed ? (
+                  <span>{changed.partial ? "至少 " : ""}{changed.added ? <ins>+{changed.added}</ins> : null} {changed.removed ? <del>−{changed.removed}</del> : null}</span>
+                ) : null}
               </div>
             ) : null}
             {turn ? (
@@ -291,18 +280,17 @@ export function WorkPane({ bot, name, home, reports, feed, reading, draft, allow
               </div>
             ) : null}
           </header>
-          <Slips
+          <StepList
             turnId={turnId}
             steps={steps}
             linesOf={linesOf}
             running={running}
-            shown={running && chat ? steps.findIndex(({ id }) => id === chat.step) : -1}
+            shown={running && chat ? steps.map(stepName).lastIndexOf(chat.step) : -1}
             load={loadEvent}
             onOpen={setLooking}
           />
         </>
       )}
-      {children}
     </section>
   );
 }

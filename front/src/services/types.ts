@@ -1801,6 +1801,8 @@ export type ChatActivity = {
   /** `main` for the default chat, otherwise the ID of a named one. */
   id: string;
   title: string;
+  /** The CLI it runs, which a named chat may have chosen for itself; older hosts leave it out. */
+  cliType?: string;
   /** Empty while the turn is being prepared. */
   turnId: string;
   /** The message that takes the answer. */

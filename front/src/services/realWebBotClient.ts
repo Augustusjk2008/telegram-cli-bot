@@ -825,6 +825,7 @@ type RawActivitySnapshot = {
     chats?: {
       id?: string;
       title?: string;
+      cli_type?: string;
       turn_id?: string;
       assistant_message_id?: string;
       started_at?: string;
@@ -4727,6 +4728,7 @@ function mapActivitySnapshot(raw: RawActivitySnapshot): ActivitySnapshot {
       chats: (item.chats || []).map((chat) => ({
         id: chat.id || "main",
         title: chat.title || "",
+        ...(chat.cli_type ? { cliType: chat.cli_type } : {}),
         turnId: chat.turn_id || "",
         answerId: chat.assistant_message_id || "",
         startedAt: chat.started_at || "",

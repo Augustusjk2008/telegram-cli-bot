@@ -7,10 +7,12 @@ import {
   isClusterMemberBusy,
   resolveClusterMembers,
 } from "../utils/clusterTeam";
-import { ClusterOrbitView } from "./ClusterOrbitView";
+import type { ActivitySource } from "../utils/pollActivity";
+import { ClusterOrbitView } from "./cluster-orbit/ClusterOrbitView";
 import { toolbarButtonClass } from "./ToolbarButton";
 
 type Props = {
+  client?: ActivitySource;
   team?: ClusterTeam | null;
   capacity: number;
   tasks?: ClusterAgentTask[];
@@ -36,6 +38,7 @@ function readTeamView(): TeamView {
 }
 
 export function ClusterTeamPanel({
+  client,
   team,
   capacity,
   tasks,
@@ -127,8 +130,9 @@ export function ClusterTeamPanel({
       {expanded && view === "orbit" ? (
         <div id={assignmentsId}>
           <ClusterOrbitView
+            client={client}
             members={members}
-            capacity={safeCapacity}
+            tasks={tasks}
             activeAgentId={activeAgentId}
             mainWorking={mainWorking}
             navigationDisabled={navigationDisabled}

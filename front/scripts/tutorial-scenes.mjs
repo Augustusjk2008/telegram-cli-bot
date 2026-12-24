@@ -104,12 +104,14 @@ const DEMO_CLUSTER_TEAM = {
   ],
 };
 
+const secondsAgo = (seconds) => new Date(FIXED_TIME.getTime() - seconds * 1000).toISOString();
+
 // One role at work, one waiting for its slot and one done.
 const DEMO_CLUSTER_TASKS = [
-  ["implementer", "running", "high"],
-  ["tester", "queued", "medium"],
-  ["reviewer", "completed", "medium"],
-].map(([agentId, status, modelTier]) => ({
+  ["implementer", "running", "high", secondsAgo(96), ""],
+  ["tester", "queued", "medium", "", ""],
+  ["reviewer", "completed", "medium", secondsAgo(410), secondsAgo(262)],
+].map(([agentId, status, modelTier, startedAt, completedAt]) => ({
   taskId: `demo-${agentId}`,
   agentId,
   assignmentRevision: 1,
@@ -118,10 +120,31 @@ const DEMO_CLUSTER_TASKS = [
   cliType: "codex",
   allowWrite: false,
   createdAt: FIXED_TIME.toISOString(),
-  startedAt: "",
-  completedAt: "",
+  startedAt,
+  completedAt,
   error: "",
 }));
+
+const DEMO_CLUSTER_TRACES = {
+  "demo-implementer": [{
+    id: "demo-team-1",
+    kind: "tool_call",
+    toolName: "apply_patch",
+    callId: "demo-team-call-1",
+    summary: "修改 LoginScreen.tsx",
+    source: "codex",
+    payload: {
+      input: [
+        "*** Begin Patch",
+        "*** Update File: front/src/screens/LoginScreen.tsx",
+        "@@",
+        "-navigate(\"/\");",
+        "+navigate(from);",
+        "*** End Patch",
+      ].join("\n"),
+    },
+  }],
+};
 
 const DEMO_PRESETS = [
   { title: "代码审查", content: "审查当前改动，按严重程度列出问题，并给出修改建议。" },
@@ -192,11 +215,12 @@ async function sendDemoQuestion(page) {
 async function openDemoTeam(page) {
   await page.evaluate((script) => {
     window.__ORBIT_MOCK_CHAT_SCRIPT__ = script;
-  }, { ...DEMO_CHAT_SCRIPT, clusterTeam: DEMO_CLUSTER_TEAM, clusterTasks: DEMO_CLUSTER_TASKS });
+  }, { ...DEMO_CHAT_SCRIPT, clusterTeam: DEMO_CLUSTER_TEAM, clusterTasks: DEMO_CLUSTER_TASKS, clusterTraces: DEMO_CLUSTER_TRACES });
   await exact(page, "历史会话").click();
   await exact(page, "新会话").first().click();
   await exact(page, "展开集群编组").click();
   await page.locator('[data-testid="cluster-orbit-agent"][data-state="running"]').waitFor();
+  await page.getByText("修改 LoginScreen.tsx", { exact: true }).waitFor();
 }
 
 const lastAssistantRow = (page) => chatPane(page).getByTestId("chat-message-row").last();

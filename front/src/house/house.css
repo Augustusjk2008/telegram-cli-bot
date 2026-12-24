@@ -1,41 +1,15 @@
 /*
- * The house. This file is only loaded at /house, and the few rules that reach the classic screens
- * inside a room go through `.house-side`.
- *
- * Paper and leather: square corners, flat colours, hard edges. Light is the only thing that glows, and
- * it does so in rings.
+ * The wall of terminal panes at /house. This file is only loaded there, and every colour in it is one
+ * of the theme that the account has chosen: a pane is a terminal, everything around it the workbench.
  */
 
 html[data-ui="house"] {
-  --font-ui: "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", "Source Han Sans SC", system-ui, sans-serif;
-  /* Brush writing, for names in large letters only. */
-  --house-brush: "Palatino Linotype", Palatino, "Book Antiqua", "Noto Serif", "Liberation Serif", "AR PL UKai CN", KaiTi, "Kaiti SC", STKaiti, "Noto Serif CJK SC", "Source Han Serif SC", serif;
-  --house-red: #c22a1e;
-  --house-seal-ink: #fff4dc;
-  --house-hairline: color-mix(in srgb, var(--house-ink) 17%, transparent);
-  --house-gutter: 30px;
-
-  --house-lamp: #ffe2a4;
-  --house-lamp-soft: #eebb6c;
-  --house-dark: #bdb190;
-  --house-dark-soft: #938b6d;
-  --house-read: #86bdd9;
-  --house-run: #e9b14a;
-  --house-edit: #f27b64;
-  --house-web: #7fc4a6;
-  --house-team: #cda0d6;
-}
-
-html[data-ui="house"][data-house-scheme="day"] {
-  --house-lamp: #2a1c18;
-  --house-lamp-soft: #95431f;
-  --house-dark: #5f5046;
-  --house-dark-soft: #736557;
-  --house-read: #2c6e8f;
-  --house-run: #a8690b;
-  --house-edit: #c22a1e;
-  --house-web: #2f7d5a;
-  --house-team: #7a4a80;
+  --house-mono: var(--code-font-family), "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", Consolas, monospace;
+  --house-line: color-mix(in srgb, var(--border-strong) 52%, transparent);
+  --house-pane: color-mix(in srgb, var(--pane-bg) 95%, transparent);
+  --house-corner: min(var(--radius-panel), 8px);
+  --house-side: 14px;
+  --house-gap: 8px;
 }
 
 html[data-ui="house"],
@@ -43,18 +17,17 @@ html[data-ui="house"] body,
 html[data-ui="house"] #root {
   height: 100%;
   overflow: hidden;
-  background: var(--house-wall);
-  color: var(--house-ink);
+  color: var(--text);
 }
 
-:is(.house-front, .house-inside, .house-door) [hidden],
+:is(.house-front, .house-inside) [hidden],
 :is(.house-front, .house-inside)[hidden] {
   display: none !important;
 }
 
 /* The page's own buttons. Those of the classic screens and step details keep their classes. */
-:where(.house-front, .house-rail, .house-bar, .house-letter, .house-turn) button,
-:where(.house-slip, .house-unfold) {
+:where(.house-front, .house-rail, .house-bar, .house-login, .house-turn) button,
+:where(.house-step, .house-unfold) {
   border: 0;
   background: none;
   color: inherit;
@@ -62,15 +35,15 @@ html[data-ui="house"] #root {
   cursor: pointer;
 }
 
-:where(.house-front, .house-rail, .house-bar, .house-letter, .house-turn) :is(button, a, input):focus-visible,
+:where(.house-front, .house-rail, .house-bar, .house-login, .house-turn) :is(button, a, input):focus-visible,
 .house-unfold:focus-visible {
-  outline: 2px solid var(--house-accent);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
 .house-link {
   padding: 4px 0;
-  color: inherit;
+  color: var(--muted);
   font-size: 13px;
   text-decoration: none;
   white-space: nowrap;
@@ -83,191 +56,324 @@ html[data-ui="house"] #root {
 }
 
 .house-link:hover {
-  text-decoration: underline;
-  text-underline-offset: 4px;
+  color: var(--text);
 }
 
-/* ------------------------------------------------------ in front of the house */
+/* ------------------------------------------------------------- the wall */
 
 .house-front {
   position: fixed;
-  overflow: auto;
+  z-index: 1;
   inset: 0;
-  background: var(--house-wall);
-  scrollbar-width: none;
-}
-
-:is(.house-front, .house-view)::-webkit-scrollbar {
-  display: none;
-}
-
-/* The head lies on the sky, moves with it, and lets everything between its parts through. */
-.house-head {
-  position: absolute;
-  z-index: 2;
-  inset: 0 0 auto;
   display: flex;
-  align-items: center;
-  gap: 12px 24px;
-  padding: 12px var(--house-gutter);
-  pointer-events: none;
+  flex-direction: column;
 }
 
-.house-head > * {
-  pointer-events: auto;
+/* The status line of the terminal. */
+.house-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px 18px;
+  min-height: 40px;
+  margin: 10px var(--house-side) var(--house-gap);
+  padding: 0 14px 0 12px;
+  border: 1px solid var(--house-line);
+  border-radius: var(--house-corner);
+  background: var(--house-pane);
+  color: var(--pane-fg);
+  font-size: 13px;
 }
 
 .house-mark {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: 9px;
-  font-size: 14px;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
   font-weight: 650;
+}
+
+.house-sum {
+  display: flex;
+  flex: none;
+  gap: 14px;
+  margin: 0;
+  color: var(--pane-muted);
   white-space: nowrap;
+}
+
+.house-sum b {
+  font-variant-numeric: tabular-nums;
+}
+
+.house-sum [data-tone="work"] b { color: var(--pane-accent); }
+.house-sum [data-tone="plea"] { color: var(--pane-warn); }
+.house-sum [data-tone="new"] b { color: var(--pane-green); }
+
+/* Whom the pointer or the search is on, and where that agent works. A long path keeps its end. */
+.house-where {
+  display: flex;
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-end;
+  gap: 12px;
+  margin: 0;
+  color: var(--pane-muted);
+  font-family: var(--house-mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.house-where [dir="rtl"] {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 
 .house-head nav {
   display: flex;
-  order: 3;
-  gap: 22px;
-  margin-left: auto;
+  flex: none;
+  gap: 18px;
 }
 
 .house-search {
-  width: 160px;
+  width: 168px;
   min-width: 0;
-  padding: 4px 1px;
+  padding: 3px 0;
   border: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--house-ink) 45%, transparent);
+  border-bottom: 1px solid var(--house-line);
   border-radius: 0;
   background: none;
+  caret-color: var(--pane-cursor);
   color: inherit;
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .house-search::placeholder {
-  color: var(--house-faint);
+  color: var(--pane-muted);
   opacity: 1;
 }
 
 .house-front .house-search:focus-visible {
-  border-bottom-color: var(--house-ink);
+  border-bottom-color: var(--pane-accent);
   outline: none;
 }
 
 .house-view {
   position: relative;
-  height: 100%;
+  overflow: hidden auto;
+  min-height: 0;
+  flex: 1;
+  margin: 0 var(--house-side) var(--house-side);
+  scrollbar-width: none;
 }
 
-.house-world {
-  position: relative;
-  overflow: hidden;
+.house-view::-webkit-scrollbar {
+  display: none;
 }
 
-.house-scenery,
-.house-river {
-  position: absolute;
-  top: 0;
-  left: 0;
-  display: block;
-}
-
-.house-world > ul {
-  margin: 0;
+.house-wall {
+  display: grid;
+  min-height: 100%;
+  align-content: center;
+  gap: var(--house-gap);
+  margin: 0 auto;
   padding: 0;
   list-style: none;
 }
 
-.house-world > ul > li {
-  position: absolute;
+.house-wall[data-phone] {
+  align-content: start;
+  grid-auto-flow: dense;
 }
 
-.house-front .house-room-front {
-  display: block;
+.house-wall > li {
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Focus and edges are drawn inside, because the wall ends where its panes do. */
+.house-front .house-pane {
+  --edge: var(--house-line);
+  --tone: var(--pane-muted);
+  display: flex;
+  overflow: hidden;
   width: 100%;
+  height: 100%;
+  flex-direction: column;
   padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: var(--house-corner);
+  background: var(--house-pane);
+  color: var(--pane-fg);
+  font-size: 12px;
   text-align: left;
+  transition: border-color 200ms;
+}
+
+.house-front .house-pane[data-state="busy"] { --edge: var(--pane-accent); --tone: var(--pane-accent); }
+.house-front .house-pane[data-state="new"] { --edge: var(--pane-green); --tone: var(--pane-green); }
+.house-front .house-pane[data-state="plea"] { --edge: var(--pane-warn); --tone: var(--pane-warn); }
+
+.house-front .house-pane:hover {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.house-front .house-pane:is([data-state="busy"], [data-state="new"], [data-state="plea"]):hover {
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+
+.house-front .house-pane:focus-visible {
+  outline: 2px solid var(--pane-accent);
+  outline-offset: -2px;
+}
+
+.house-pane > * {
   transition: opacity 180ms;
 }
 
-.house-room-front[data-faded] {
+.house-pane[data-faded] {
+  border-color: var(--house-line);
+}
+
+.house-pane[data-faded] > * {
   opacity: 0.2;
 }
 
-.house-front .house-room-front:focus-visible {
-  outline: 2px solid var(--house-lamp);
-  outline-offset: 0;
-}
-
-/* The board under a room: whose it is, and what is going on. */
-.house-plate {
+.house-pane-head,
+.house-pane-foot {
   display: flex;
   overflow: hidden;
+  height: 23px;
+  flex: none;
   align-items: center;
   gap: 8px;
-  padding: 0 8px 2px;
-  color: var(--house-dark-soft);
-  font-size: 13px;
-  line-height: 18px;
+  padding: 0 9px;
+  color: var(--pane-muted);
   white-space: nowrap;
 }
 
-.house-plate strong {
+/* What does not fit moves to a second line, which nobody sees: the name needs the space most. */
+.house-pane-head {
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--house-line);
+  line-height: 22px;
+}
+
+.house-pane-head strong {
   overflow: hidden;
-  max-width: calc(100% - 3.4em);
-  flex: none;
-  color: var(--house-dark);
-  font-weight: 650;
+  max-width: 100%;
+  color: var(--pane-fg);
+  font-weight: 600;
   text-overflow: ellipsis;
 }
 
+.house-pane-head > :is(small, em) {
+  flex: none;
+  margin-left: auto;
+  font-size: inherit;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.house-pane-head > em {
+  color: var(--pane-green);
+}
+
+
+.house-pane[data-state="plea"] .house-pane-head {
+  background: var(--pane-warn);
+}
+
+.house-pane[data-state="plea"] .house-pane-head,
+.house-pane[data-state="plea"] .house-pane-head strong {
+  color: var(--pane-bg);
+}
+
+.house-pane-foot {
+  border-top: 1px solid color-mix(in srgb, var(--edge) 60%, transparent);
+  font-family: var(--house-mono);
+}
+
+.house-pane-stage {
+  position: relative;
+  overflow: hidden;
+  min-height: 0;
+  flex: 1;
+}
+
+.house-wall[data-phone] .house-pane-stage {
+  flex: none;
+}
+
+/* The picture has the size a working pane needs and stands on the middle of the floor: a pane that grows only uncovers more of it. */
+.house-pane-scene {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* What somebody does, after the prompt of a terminal. */
 .house-line {
+  display: flex;
   overflow: hidden;
   min-width: 0;
-  flex: 0 1 auto;
-  font-size: 0.93em;
-  text-overflow: ellipsis;
+  flex: 1 1 auto;
+  gap: 0.6em;
   white-space: nowrap;
 }
 
 .house-line b {
-  font-weight: 400;
-}
-
-.house-line b + span {
-  margin-left: 0.45em;
-}
-
-.house-notes {
   flex: none;
+  font-weight: 600;
 }
 
-.house-room-front:is(:hover, :focus-visible) .house-plate strong,
-:is([data-lit], .house-plate[data-lit]) strong {
-  color: var(--house-lamp);
+.house-line > span {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 
-:is([data-lit], .house-plate[data-lit]) :is(.house-line, .house-notes) {
-  color: var(--house-lamp-soft);
+.house-line small {
+  display: inline-flex;
+  flex: none;
+  gap: 0.6em;
+  margin-left: auto;
+  font-size: inherit;
 }
 
-.house-line[data-tone="plea"] b,
-.house-line[data-tone="new"] b {
-  color: var(--house-lamp);
-  font-weight: 650;
+:is(.house-pane-foot, .house-plate) .house-line::before {
+  flex: none;
+  color: var(--pane-muted);
+  content: "❯";
 }
 
-/* What somebody says, on a strip of paper over their head. */
+.house-line[data-tone="work"] b { color: var(--pane-accent); }
+.house-line[data-tone="plea"] b { color: var(--pane-warn); }
+.house-line[data-tone="new"] b { color: var(--pane-green); }
+.house-line[data-tone="rest"] b { font-weight: 400; }
+
+:is(.house-line, .house-turn-work, .house-step) :is(ins, del) {
+  text-decoration: none;
+}
+
+:is(.house-line, .house-turn-work, .house-step) ins { color: var(--pane-add); }
+:is(.house-line, .house-turn-work, .house-step) del { color: var(--pane-del); }
+
+/* What somebody says, in inverse video over their head. */
 .house-remark {
   position: absolute;
   z-index: 1;
   top: 0;
   left: 0;
   width: max-content;
-  padding: 7px 12px 8px;
-  background: #fffaf0;
-  color: #2a1c18;
+  padding: 6px 11px 7px;
+  background: var(--pane-fg);
+  color: var(--pane-bg);
   font-size: 13px;
   line-height: 19px;
   pointer-events: none;
@@ -285,129 +391,59 @@ html[data-ui="house"] #root {
 .house-remark::after {
   position: absolute;
   top: 100%;
-  left: calc(var(--house-tail, 20px) - 6px);
-  border: 6px solid transparent;
-  border-top-color: #fffaf0;
+  left: calc(var(--house-tail, 20px) - 5px);
+  border: 5px solid transparent;
+  border-top-color: var(--pane-fg);
   border-bottom: 0;
   content: "";
 }
 
-.house-room-front .house-remark {
+.house-pane .house-remark {
   padding: 3px 8px 4px;
   font-size: 12px;
   line-height: 16px;
 }
 
-.house-room-front .house-remark > span {
+.house-pane .house-remark > span {
   -webkit-line-clamp: 2;
-}
-
-/* A seal is pressed on what still has to be read. */
-.house-seal {
-  flex: none;
-  width: 17px;
-  height: 17px;
-  margin-left: auto;
-  background: var(--house-red);
-  color: var(--house-seal-ink);
-  font-size: 12px;
-  font-style: normal;
-  font-weight: 650;
-  line-height: 17px;
-  text-align: center;
-}
-
-/* Written into the empty part of the sky, as on a painting. */
-.house-inscription {
-  position: absolute;
-  overflow: hidden;
-  color: var(--house-ink);
-  font-size: 13px;
-  line-height: 20px;
-  pointer-events: none;
-  text-align: right;
-}
-
-.house-inscription h2 {
-  overflow: hidden;
-  margin: 0 0 3px;
-  font-family: var(--house-brush);
-  font-size: 30px;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  line-height: 40px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.house-inscription :is(p, li) {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0 14px;
-  margin: 0;
-  color: var(--house-faint);
-  white-space: nowrap;
-}
-
-.house-inscription ul {
-  margin: 5px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.house-inscription em {
-  overflow: hidden;
-  color: var(--house-ink);
-  font-style: normal;
-  text-overflow: ellipsis;
-}
-
-.house-inscription .house-line {
-  color: var(--house-lamp-soft);
-  font-size: inherit;
-}
-
-.house-inscription .house-line[data-tone="rest"] {
-  color: var(--house-faint);
-}
-
-/* A long path keeps its end, where the name of the project is. */
-.house-path {
-  overflow: hidden;
-  min-width: 0;
-  direction: rtl;
-  text-overflow: ellipsis;
 }
 
 .house-note {
   position: absolute;
   top: 42%;
-  right: 0;
-  left: 0;
+  left: 50%;
   margin: 0;
-  font-size: 15px;
-  text-align: center;
+  padding: 10px 18px;
+  border: 1px solid var(--house-line);
+  border-radius: var(--house-corner);
+  background: var(--house-pane);
+  color: var(--pane-fg);
+  font-size: 14px;
+  transform: translateX(-50%);
 }
 
-/* --------------------------------------------------------------- inside */
+/* ------------------------------------------------------- an opened agent */
 
 .house-inside {
-  --house-rail: 134px;
-  --house-room-width: max(270px, calc((100vw - var(--house-rail)) * var(--house-share, 0.39)));
+  /* From the left edge of the page to the pane. */
+  --house-rail: 170px;
+  --house-room-width: max(280px, calc((100vw - var(--house-rail)) * var(--house-share, 0.39)));
   position: fixed;
+  z-index: 1;
   inset: 0;
   display: grid;
-  grid-template-columns: var(--house-rail) minmax(0, 1fr);
-  background: var(--house-wall);
+  gap: var(--house-gap);
+  padding: 10px var(--house-side) var(--house-side);
+  grid-template-columns: calc(var(--house-rail) - var(--house-side) - var(--house-gap)) minmax(0, 1fr);
 }
 
 .house-divider {
   position: absolute;
   z-index: 4;
-  top: 0;
-  bottom: 0;
-  left: calc(var(--house-rail) + var(--house-room-width) - 4px);
-  width: 9px;
+  top: 10px;
+  bottom: var(--house-side);
+  left: calc(var(--house-rail) + var(--house-room-width));
+  width: var(--house-gap);
   cursor: col-resize;
   touch-action: none;
 }
@@ -419,51 +455,46 @@ html[data-ui="house"] #root {
 }
 
 .house-divider:is(:hover, :active, :focus-visible)::after {
-  background: var(--house-accent);
+  background: var(--pane-accent);
 }
 
 .house-divider:focus-visible {
   outline: none;
 }
 
-.house-inside[data-portrait] {
-  grid-template-columns: minmax(0, 1fr);
+:is(.house-rail, .house-work, .house-side) {
+  overflow: hidden;
+  border: 1px solid var(--house-line);
+  border-radius: var(--house-corner);
 }
 
 .house-rail {
   display: flex;
   min-height: 0;
   flex-direction: column;
-  gap: 6px;
-  padding: 0 0 10px;
+  background: var(--house-pane);
+  color: var(--pane-fg);
 }
 
-.house-rail > .house-link {
-  align-self: flex-start;
-  margin-left: 16px;
-}
-
-.house-out {
+.house-back {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 9px;
-  min-height: 48px;
+  gap: 10px;
+  min-height: 42px;
   padding: 0 14px;
-  font-size: 14px;
+  font-size: 13px;
   white-space: nowrap;
 }
 
-.house-out svg {
+.house-back svg {
   fill: none;
   stroke: currentColor;
-  stroke-linejoin: round;
   stroke-width: 1.5;
 }
 
-.house-out:hover span {
-  text-decoration: underline;
-  text-underline-offset: 4px;
+.house-back:hover {
+  color: var(--pane-accent);
 }
 
 .house-rail ul {
@@ -471,20 +502,20 @@ html[data-ui="house"] #root {
   min-height: 0;
   flex: 1;
   margin: 0;
-  padding: 0;
+  padding: 0 0 8px;
+  border-top: 1px solid var(--house-line);
   list-style: none;
   scrollbar-width: none;
 }
 
 .house-neighbour {
-  position: relative;
   display: flex;
   width: 100%;
   height: 34px;
-  align-items: flex-end;
-  gap: 4px;
-  padding: 0 8px 0 9px;
-  color: var(--house-dark);
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 8px;
+  color: var(--pane-muted);
   font-size: 13px;
   text-align: left;
 }
@@ -493,32 +524,41 @@ html[data-ui="house"] #root {
   overflow: hidden;
   min-width: 0;
   flex: 1;
-  line-height: 30px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.house-neighbour .house-seal {
-  align-self: center;
-}
-
-.house-neighbour[data-lit],
 .house-neighbour:hover {
-  color: var(--house-lamp);
+  color: var(--pane-fg);
 }
 
-.house-neighbour[data-lit] {
-  font-weight: 650;
+/* The cursor of the pane: filled while the agent works. */
+.house-neighbour[data-state]::after {
+  width: 6px;
+  height: 13px;
+  flex: none;
+  background: var(--pane-accent);
+  content: "";
 }
 
-/* The open room: its row stands on the floor of the picture beside it. */
+.house-neighbour[data-state="new"]::after { background: var(--pane-green); }
+.house-neighbour[data-state="plea"]::after { background: var(--pane-warn); }
+
+.house-neighbour[data-state] {
+  color: var(--pane-fg);
+}
+
 .house-neighbour[aria-current] {
-  background: var(--house-paper);
-  box-shadow: inset 3px 0 0 var(--house-accent);
-  color: var(--house-ink);
+  background: color-mix(in srgb, var(--pane-accent) 15%, transparent);
+  box-shadow: inset 2px 0 0 var(--pane-accent);
+  color: var(--pane-fg);
 }
 
-.house-bust {
+.house-rail .house-neighbour:focus-visible {
+  outline-offset: -2px;
+}
+
+.house-face {
   display: block;
   flex: none;
 }
@@ -526,7 +566,8 @@ html[data-ui="house"] #root {
 .house-room {
   display: grid;
   min-height: 0;
-  height: 100dvh;
+  height: calc(100dvh - 10px - var(--house-side));
+  gap: var(--house-gap);
   grid-row: 1;
   grid-column: -2 / -1;
   grid-template-columns: var(--house-room-width) minmax(0, 1fr);
@@ -535,10 +576,11 @@ html[data-ui="house"] #root {
 .house-work {
   position: relative;
   display: flex;
-  overflow: hidden;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
+  background: var(--house-pane);
+  color: var(--pane-fg);
 }
 
 .house-stage {
@@ -547,34 +589,40 @@ html[data-ui="house"] #root {
   margin: 0 auto;
 }
 
-.house-plate[data-now] {
+.house-plate {
+  display: flex;
+  min-height: 34px;
   flex: none;
-  min-height: 38px;
+  align-items: center;
   gap: 12px;
-  padding: 0 18px;
-  border-bottom: 1px solid var(--house-hairline);
-  font-size: 13px;
+  padding: 0 14px;
+  border-top: 1px solid var(--house-line);
+  color: var(--pane-muted);
+  font-family: var(--house-mono);
+  font-size: 12.5px;
+  white-space: nowrap;
 }
 
-.house-plate[data-now] .house-line {
-  flex: 1 1 auto;
-  font-size: 13px;
+.house-plate[data-lit] {
+  border-top-color: var(--pane-accent);
 }
 
-.house-plate[data-now][data-lit] .house-line b {
-  color: var(--house-lamp);
-  font-weight: 650;
+.house-plate + .house-plate {
+  border-top-color: var(--house-line);
 }
 
-.house-plate[data-now] em {
+.house-plate :is(strong, em) {
   overflow: hidden;
   max-width: 45%;
   flex: none;
-  color: var(--house-ink);
+  color: var(--pane-fg);
+  font-family: var(--font-ui, inherit);
   font-style: normal;
+  font-weight: 600;
   text-overflow: ellipsis;
 }
 
+.house-notes,
 .house-elapsed {
   flex: none;
   font-variant-numeric: tabular-nums;
@@ -585,8 +633,8 @@ html[data-ui="house"] #root {
   max-height: 172px;
   flex: none;
   margin: 0;
-  padding: 5px 18px 5px 10px;
-  border-bottom: 1px solid var(--house-hairline);
+  padding: 5px 14px 5px 10px;
+  border-top: 1px solid var(--house-line);
   font-size: 13px;
   list-style: none;
   scrollbar-width: thin;
@@ -601,11 +649,10 @@ html[data-ui="house"] #root {
 .house-team li {
   display: flex;
   min-width: 0;
-  align-items: flex-end;
-  gap: 10px;
   height: 30px;
-  color: var(--house-faint);
-  line-height: 26px;
+  align-items: center;
+  gap: 9px;
+  color: var(--pane-muted);
   white-space: nowrap;
 }
 
@@ -613,33 +660,30 @@ html[data-ui="house"] #root {
   overflow: hidden;
   min-width: 4em;
   flex: 0 1 auto;
-  margin-left: -6px;
-  color: var(--house-ink);
-  font-weight: 650;
+  color: var(--pane-fg);
+  font-weight: 600;
   text-overflow: ellipsis;
 }
 
-.house-team li > span {
+.house-team li > span:not(.house-line) {
   flex: none;
+  color: var(--pane-accent);
 }
 
 .house-team li > .house-line {
   flex: 1 1 0;
-  color: var(--house-lamp-soft);
-  font-size: 13px;
-}
-
-.house-team li > .house-line[data-tone="rest"] {
-  color: var(--house-faint);
+  font-family: var(--house-mono);
+  font-size: 12px;
 }
 
 .house-team li[data-status="failed"] > .house-line {
-  color: var(--house-edit);
+  color: var(--pane-red);
 }
 
 .house-turn {
   flex: none;
-  padding: 11px 18px 9px;
+  padding: 11px 14px 9px;
+  border-top: 1px solid var(--house-line);
   font-size: 12px;
   line-height: 20px;
 }
@@ -660,10 +704,10 @@ html[data-ui="house"] #root {
 }
 
 .house-turn-status {
-  color: var(--house-faint);
+  color: var(--pane-muted);
 }
 
-.house-turn-status button {
+.house-turn .house-turn-status button {
   padding: 0 0 0 6px;
   text-decoration: underline;
 }
@@ -674,7 +718,7 @@ html[data-ui="house"] #root {
   flex-wrap: wrap;
   gap: 0 14px;
   margin-top: 3px;
-  color: var(--house-faint);
+  color: var(--pane-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -688,33 +732,21 @@ html[data-ui="house"] #root {
   margin-left: auto;
 }
 
-.house-turn-pages button {
+.house-turn .house-turn-pages button {
   width: 22px;
   margin-left: -7px;
-  color: var(--house-ink);
+  color: var(--pane-fg);
   font-size: 17px;
   line-height: 20px;
 }
 
-.house-turn-pages button:last-of-type {
+.house-turn .house-turn-pages button:last-of-type {
   margin-left: 0;
 }
 
-.house-turn-pages button:disabled {
+.house-turn .house-turn-pages button:disabled {
   opacity: 0.3;
   cursor: default;
-}
-
-:is(.house-turn-work, .house-slip) :is(ins, del) {
-  text-decoration: none;
-}
-
-:is(.house-turn-work, .house-slip) ins {
-  color: var(--house-web);
-}
-
-:is(.house-turn-work, .house-slip) del {
-  color: var(--house-edit);
 }
 
 .house-legend {
@@ -724,195 +756,164 @@ html[data-ui="house"] #root {
 .house-legend li {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .house-legend b {
-  color: var(--house-ink);
-  font-weight: 650;
+  color: var(--pane-fg);
+  font-weight: 600;
 }
 
-[data-kind="read"] { --house-kind: var(--house-read); }
-[data-kind="run"] { --house-kind: var(--house-run); }
-[data-kind="edit"] { --house-kind: var(--house-edit); }
-[data-kind="web"] { --house-kind: var(--house-web); }
-[data-kind="team"] { --house-kind: var(--house-team); }
-[data-kind="say"] { --house-kind: var(--house-faint); }
+/* Every kind of step has one of the colours of the terminal. */
+[data-kind="read"] { --house-kind: var(--pane-cyan); }
+[data-kind="run"] { --house-kind: var(--pane-yellow); }
+[data-kind="edit"] { --house-kind: var(--pane-green); }
+[data-kind="web"] { --house-kind: var(--pane-blue); }
+[data-kind="team"] { --house-kind: var(--pane-magenta); }
+[data-kind="say"] { --house-kind: var(--pane-muted); }
 
-/* A drop of the colour of its kind, and the ring around it. */
-.house-ring {
+.house-kind {
   display: block;
-  flex: none;
-  width: 11px;
-  height: 11px;
-  border: 1.5px solid var(--house-kind);
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--house-kind) 0 1.9px, transparent 2.4px);
-}
-
-[data-kind="say"] > .house-slip .house-ring {
   width: 5px;
-  height: 5px;
-  margin: 0 3px;
-  border: 0;
+  height: 11px;
+  flex: none;
   background: var(--house-kind);
 }
 
-/* Slips of bamboo, one for each step, tied together by two threads. */
-.house-roll {
+[data-kind="say"] > .house-step .house-kind {
+  height: 5px;
+}
+
+.house-steps {
   overflow: hidden auto;
   min-height: 0;
   flex: 1;
   margin: 0;
-  padding: 0 0 18px;
+  padding: 0 0 14px;
+  border-top: 1px solid var(--house-line);
   list-style: none;
-  scrollbar-color: color-mix(in srgb, var(--house-ink) 34%, transparent) transparent;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
   scrollbar-width: thin;
 }
 
-.house-roll > li {
-  position: relative;
-  border-top: 1px solid color-mix(in srgb, var(--house-ink) 11%, transparent);
-}
-
-.house-roll > li:last-child {
-  border-bottom: 1px solid color-mix(in srgb, var(--house-ink) 11%, transparent);
-}
-
-.house-roll > li::before {
-  position: absolute;
-  z-index: 1;
-  top: -1px;
-  bottom: 0;
-  left: 40px;
-  width: 1px;
-  background: color-mix(in srgb, var(--house-red) 62%, transparent);
-  content: "";
-  pointer-events: none;
-}
-
-.house-slip {
+.house-step {
   display: flex;
   width: 100%;
-  height: 29px;
+  height: 28px;
   align-items: center;
   gap: 9px;
-  padding: 0 18px;
-  color: var(--house-ink);
+  padding: 0 14px;
+  color: var(--pane-fg);
   font-size: 12.5px;
   text-align: left;
   white-space: nowrap;
 }
 
-.house-slip > b {
+.house-step > b {
   flex: none;
-  margin-left: 14px;
   color: var(--house-kind);
-  font-weight: 650;
+  font-weight: 600;
 }
 
-.house-slip > span {
+.house-step > span {
   overflow: hidden;
   min-width: 0;
   flex: 1;
-  font-family: var(--code-font-family);
+  font-family: var(--house-mono);
   font-size: 12px;
   text-overflow: ellipsis;
 }
 
-[data-kind="say"] > .house-slip > span {
-  margin-left: 14px;
-  color: var(--house-faint);
+[data-kind="say"] > .house-step > span {
+  color: var(--pane-muted);
   font-family: inherit;
   font-size: 12.5px;
 }
 
-.house-slip small {
+.house-step small {
   display: inline-flex;
   flex: none;
   gap: 6px;
+  font-family: var(--house-mono);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
-.house-slip em {
+.house-step em {
   flex: none;
-  color: var(--house-edit);
+  color: var(--pane-red);
   font-style: normal;
-  font-weight: 650;
+  font-weight: 600;
 }
 
-.house-slip:is(:hover, :focus-visible),
-.house-slip[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--house-ink) 8%, transparent);
+.house-step:is(:hover, :focus-visible),
+.house-step[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--pane-fg) 8%, transparent);
 }
 
-.house-slip:focus-visible {
-  outline: 2px solid var(--house-accent);
+.house-step:focus-visible {
+  outline: 2px solid var(--pane-accent);
   outline-offset: -2px;
 }
 
-/* The slip that is being written on lies in the light. */
-.house-roll > li[data-shown] > .house-slip {
-  background: color-mix(in srgb, var(--house-lamp-soft) 20%, transparent);
+/* The step she is acting. */
+.house-steps > li[data-shown] > .house-step {
+  background: color-mix(in srgb, var(--pane-accent) 17%, transparent);
+  box-shadow: inset 2px 0 0 var(--pane-accent);
 }
 
-.house-slip-detail {
-  position: relative;
-  z-index: 2;
+.house-step-detail {
   overflow: hidden auto;
   max-height: min(56vh, 520px);
-  padding: 12px 18px 14px;
-  background: var(--house-paper);
-  color: var(--house-ink);
+  padding: 12px 14px 14px;
+  background: var(--surface);
+  color: var(--text);
   font-size: 13px;
   line-height: 1.6;
 }
 
-.house-slip-detail h4 {
+.house-step-detail h4 {
   margin: 0 0 2px;
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
-.house-slip-detail p {
+.house-step-detail p {
   margin: 0;
 }
 
-/* The open step is named by its slip already. */
+/* The open step is named by its line already. */
 .house-step-card > summary {
   list-style: none;
   pointer-events: none;
 }
 
-/* ---------------------------------------------------------- beside the room */
+/* ------------------------------------------------------- beside the pane */
 
 .house-side {
   display: flex;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  background: var(--house-paper);
+  background: color-mix(in srgb, var(--island-solid, var(--surface)) 96%, transparent);
 }
 
 .house-bar {
   display: flex;
+  min-height: 42px;
   flex: none;
   align-items: center;
   gap: 24px;
-  min-height: 48px;
-  padding: 0 22px;
-  border-bottom: 1px solid var(--house-hairline);
+  padding: 0 18px;
+  border-bottom: 1px solid var(--house-line);
 }
 
 .house-bar h1 {
   overflow: hidden;
   min-width: 0;
   margin: 0;
-  font-family: var(--house-brush);
-  font-size: 21px;
-  font-weight: 500;
-  letter-spacing: 0.03em;
+  font-size: 15px;
+  font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -924,21 +925,21 @@ html[data-ui="house"] #root {
   margin-left: auto;
 }
 
-.house-tabs button {
+.house-bar .house-tabs button {
   position: relative;
   padding: 0 11px;
-  color: var(--house-faint);
-  font-size: 14px;
+  color: var(--muted);
+  font-size: 13.5px;
   white-space: nowrap;
 }
 
-.house-tabs button:hover {
-  color: var(--house-ink);
+.house-bar .house-tabs button:hover {
+  color: var(--text);
 }
 
-.house-tabs button[aria-selected="true"] {
-  color: var(--house-ink);
-  font-weight: 650;
+.house-bar .house-tabs button[aria-selected="true"] {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .house-tabs button[aria-selected="true"]::after {
@@ -946,26 +947,28 @@ html[data-ui="house"] #root {
   right: 11px;
   bottom: -1px;
   left: 11px;
-  height: 3px;
-  background: var(--house-accent);
+  height: 2px;
+  background: var(--accent);
   content: "";
 }
 
-.house-bench {
+/* The class of the workbench is on it as well, and with it everything the screens look like there. */
+html[data-ui="house"] .house-bench {
   position: relative;
   overflow: hidden;
   min-height: 0;
   flex: 1;
+  animation: none;
 }
 
-.house-layer {
+html[data-ui="house"] .house-bench > .house-layer {
   position: absolute;
   inset: 0;
 }
 
 .house-bench-note {
   padding: 24px;
-  color: var(--house-faint);
+  color: var(--muted);
   font-size: 13px;
 }
 
@@ -976,54 +979,11 @@ html[data-ui="house"] #root {
   width: fit-content;
   margin: 0 auto;
   padding: 6px 14px;
-  background: var(--house-ink);
-  color: var(--house-paper);
+  border-radius: var(--radius-control);
+  background: var(--text);
+  color: var(--surface);
   font-size: 13px;
   pointer-events: none;
-}
-
-/* A question is a letter: writing paper with the red frame of its margin. */
-html[data-ui="house"] .house-side .chat-user-message {
-  --text: var(--house-letter-ink);
-  --muted: color-mix(in srgb, var(--house-letter-ink) 74%, var(--house-letter));
-  padding: 12px 18px;
-  border: 0;
-  border-radius: 0;
-  background: var(--house-letter);
-  box-shadow: none;
-  color: var(--house-letter-ink);
-  outline: 1px solid color-mix(in srgb, var(--house-red) 58%, var(--house-letter));
-  outline-offset: -6px;
-}
-
-html[data-ui="house"] .house-side .chat-composer-delight {
-  padding: 4px 14px 14px;
-  border-top: 0;
-  background: var(--house-paper);
-}
-
-html[data-ui="house"] .house-side .chat-composer-input-surface {
-  padding: 9px 8px 7px 15px;
-  border: 1px solid var(--house-hairline);
-  border-radius: 0;
-  background: var(--house-raised);
-  box-shadow: none;
-}
-
-html[data-ui="house"] .house-side .chat-composer-input-surface:focus-within {
-  border-color: var(--house-accent);
-}
-
-html[data-ui="house"] .house-side .chat-composer-delight[data-layout="mobile"] {
-  padding: 2px 10px 10px;
-}
-
-html[data-ui="house"] .house-side .chat-composer-delight[data-layout="mobile"] .chat-composer-input-surface {
-  padding: 5px 5px 5px 9px;
-}
-
-html[data-ui="house"] .house-side .chat-compact-select {
-  background-color: transparent;
 }
 
 /* The preview was made for phones; on a wide page its buttons would fall back to the page's size. */
@@ -1031,113 +991,124 @@ html[data-ui="house"] .house-bench .mobile-preview-control {
   font-size: 13px;
 }
 
-html[data-ui="house"] .house-side .chat-composer-send {
-  background: var(--house-accent);
-  color: var(--house-accent-text);
-}
-
-html[data-ui="house"] .house-side .chat-composer-send:hover {
-  background: color-mix(in srgb, var(--house-accent) 86%, var(--house-ink));
-}
-
-/* Between the parts of the chat a hairline is enough. */
-html[data-ui="house"] .house-side :is(.chat-action-header, [data-testid="cluster-team-dock"]),
-html[data-ui="house"] .house-side div:has(> .chat-composer-delight) {
-  border-color: var(--house-hairline);
-}
-
-html[data-ui="house"] .house-side .chat-action-header {
-  padding-inline: 14px;
-}
-
-html[data-ui="house"] .house-side .chat-answer-action:not(:hover) {
-  border-color: transparent;
-  background: none;
-}
-
-/* ---------------------------------------------------------------- the door */
+/* ----------------------------------------------------------- signing in */
 
 .house-door {
   position: fixed;
+  z-index: 1;
   inset: 0;
   display: grid;
-  overflow: hidden;
+  overflow: auto;
+  padding: 16px;
   place-items: center;
-  background: var(--house-wall);
 }
 
-.house-letter {
+.house-login {
+  display: grid;
+  width: min(420px, 100%);
+}
+
+/* Tails and hair reach beyond the pane they stand on. */
+.house-audience {
   position: relative;
+  z-index: 1;
+  display: block;
+  max-width: calc(100% + 30px);
+  height: auto !important;
+  margin: 0 -15px -3px;
+  justify-self: center;
+}
+
+.house-login-pane {
   display: grid;
-  width: min(360px, calc(100vw - 32px));
   gap: 14px;
-  padding: 36px 40px 30px;
-  background: var(--house-letter);
-  color: var(--house-letter-ink);
+  padding: 0 22px 18px;
+  border: 1px solid var(--pane-accent);
+  border-radius: var(--house-corner);
+  background: var(--house-pane);
+  color: var(--pane-fg);
   font-size: 13px;
-  outline: 1px solid color-mix(in srgb, var(--house-red) 58%, var(--house-letter));
-  outline-offset: -9px;
 }
 
-.house-letter h1 {
-  margin: 0 0 4px;
-  font-family: var(--house-brush);
-  font-size: 25px;
-  font-weight: 500;
+.house-login-pane h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 -22px 2px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--house-line);
+  font-size: 13px;
+  font-weight: 600;
 }
 
-.house-letter label {
+.house-login-pane label {
   display: grid;
-  gap: 5px;
+  align-items: baseline;
+  gap: 12px;
+  grid-template-columns: 3.4em minmax(0, 1fr);
 }
 
-.house-letter input {
+.house-login-pane label > span {
+  color: var(--pane-muted);
+}
+
+.house-login-pane input {
   width: 100%;
-  padding: 8px 2px;
+  padding: 7px 2px;
   border: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--house-letter-ink) 45%, transparent);
+  border-bottom: 1px solid var(--house-line);
   border-radius: 0;
   background: none;
+  caret-color: var(--pane-cursor);
   color: inherit;
+  font-family: var(--house-mono);
   font-size: 15px;
 }
 
-.house-letter input:focus-visible {
-  border-bottom-color: var(--house-red);
+.house-login .house-login-pane input:focus-visible {
+  padding-bottom: 6px;
+  border-bottom: 2px solid var(--pane-accent);
   outline: none;
-  box-shadow: 0 1px 0 var(--house-red);
 }
 
-.house-letter p {
+.house-login-pane p {
   margin: 0;
 }
 
-.house-letter [role="alert"] {
-  color: #a81f14;
+.house-login-pane [role="alert"] {
+  color: var(--pane-red);
 }
 
-.house-letter .house-primary {
-  margin-top: 6px;
-  padding: 10px;
-  background: var(--house-red);
-  color: #fff4dc;
-  font-size: 15px;
+.house-login .house-primary {
+  margin-top: 4px;
+  padding: 9px;
+  border-radius: var(--radius-control);
+  background: var(--pane-accent);
+  color: var(--pane-accent-text);
+  font-size: 14px;
+  font-weight: 600;
 }
 
-.house-letter .house-primary:disabled {
+.house-login .house-primary:disabled {
   opacity: 0.55;
 }
 
-.house-letter-more {
+.house-login-more {
   display: flex;
   justify-content: space-between;
 }
 
-/* --------------------------------------------------------- in and out again */
+/* ------------------------------------------------------------- movement */
 
 @media (prefers-reduced-motion: no-preference) {
+  .house-wall:not([data-phone]) {
+    transition: 500ms cubic-bezier(0.3, 0.8, 0.3, 1);
+    transition-property: grid-template-columns, grid-template-rows, max-width;
+  }
+
+  /* A split is zoomed: its picture grows into its place while the others make way. */
   ::view-transition-group(house-stage) {
-    animation-duration: 560ms;
+    animation-duration: 460ms;
     animation-timing-function: cubic-bezier(0.32, 0.82, 0.24, 1);
   }
 
@@ -1145,33 +1116,33 @@ html[data-ui="house"] .house-side .chat-answer-action:not(:hover) {
   ::view-transition-new(house-stage) {
     width: 100%;
     height: 100%;
-    animation-duration: 240ms;
+    animation-duration: 200ms;
     object-fit: cover;
     object-position: 50% 100%;
   }
 
   ::view-transition-old(root),
   ::view-transition-new(root) {
-    animation-duration: 300ms;
+    animation-duration: 260ms;
   }
 
   html[data-house-move="in"]::view-transition-old(root) {
-    animation: house-near 480ms cubic-bezier(0.4, 0.4, 0.3, 1) both;
+    animation: house-near 420ms cubic-bezier(0.4, 0.4, 0.3, 1) both;
     transform-origin: var(--house-from-x, 50%) var(--house-from-y, 50%);
   }
 
   html[data-house-move="in"]::view-transition-new(root) {
-    animation: house-come 420ms 120ms ease-out both;
+    animation: house-come 360ms 100ms ease-out both;
   }
 
   html[data-house-move="out"]::view-transition-new(root) {
-    animation: house-far 480ms cubic-bezier(0.3, 0.8, 0.3, 1) both;
+    animation: house-far 420ms cubic-bezier(0.3, 0.8, 0.3, 1) both;
     transform-origin: var(--house-from-x, 50%) var(--house-from-y, 50%);
   }
 }
 
 @keyframes house-near {
-  to { opacity: 0; transform: scale(2.4); }
+  to { opacity: 0; transform: scale(1.7); }
 }
 
 @keyframes house-come {
@@ -1179,34 +1150,37 @@ html[data-ui="house"] .house-side .chat-answer-action:not(:hover) {
 }
 
 @keyframes house-far {
-  from { opacity: 0; transform: scale(1.7); }
+  from { opacity: 0; transform: scale(1.4); }
 }
 
 /* ------------------------------------------------- phones and narrow windows */
 
 @media (max-width: 860px) {
   html[data-ui="house"] {
-    --house-gutter: 16px;
+    --house-side: 8px;
     --house-bar-height: 44px;
   }
 
-  .house-front {
-    display: grid;
-    overflow: hidden;
-    grid-template-rows: auto minmax(0, 1fr);
+  .house-head {
+    flex-wrap: wrap;
+    margin-top: 8px;
+    padding-block: 7px;
   }
 
-  .house-head {
-    position: relative;
+  .house-where {
+    display: none;
+  }
+
+  .house-sum {
+    min-width: 0;
+    flex: 1 1 auto;
     flex-wrap: wrap;
-    padding-block: 10px;
+    gap: 0 12px;
   }
 
   .house-head nav {
     min-width: 0;
-    flex: 1 1 0;
-    justify-content: flex-end;
-    gap: 15px;
+    gap: 14px;
   }
 
   .house-link[data-account] {
@@ -1214,32 +1188,30 @@ html[data-ui="house"] .house-side .chat-answer-action:not(:hover) {
   }
 
   .house-search {
-    order: 4;
     width: 100%;
+    order: 4;
     font-size: 16px;
   }
 
-  .house-view {
-    overflow: auto;
-    height: auto;
-    scrollbar-width: none;
+  .house-inside {
+    padding: 0;
+    gap: 0;
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .house-inscription h2 {
-    font-size: 24px;
-    line-height: 32px;
-  }
-
-  .house-inscription ul {
-    display: none;
+  :is(.house-work, .house-side) {
+    border-width: 0 0 1px;
+    border-radius: 0;
   }
 
   .house-room {
+    height: 100dvh;
+    gap: 0;
     grid-template-rows: auto minmax(0, 1fr);
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* The opened room leaves the tabs in reach; the conversation below keeps its size and place. */
+  /* The opened pane leaves the tabs in reach; the conversation below keeps its size and place. */
   .house-room[data-unfolded] {
     grid-template-rows: minmax(0, 1fr) var(--house-bar-height);
   }
@@ -1248,53 +1220,40 @@ html[data-ui="house"] .house-side .chat-answer-action:not(:hover) {
     overflow: hidden;
   }
 
-  .house-room[data-unfolded] .house-bench {
-    height: calc(100dvh - 156px - var(--house-bar-height));
+  html[data-ui="house"] .house-room[data-unfolded] .house-bench {
+    height: calc(100dvh - 166px - var(--house-bar-height));
     flex: none;
     visibility: hidden;
   }
 
-  .house-plate[data-now] {
+  .house-plate {
     min-height: 32px;
-    padding: 0 84px 0 14px;
+    padding: 0 12px;
   }
 
-  /* The whole strip opens the room. */
   .house-unfold {
+    align-self: stretch;
+    margin: 0 -12px 0 auto;
+    padding: 0 12px;
+    color: var(--pane-accent);
+    font-family: var(--font-ui, inherit);
+    font-size: 13px;
+  }
+
+  /* The whole strip opens the pane. */
+  .house-unfold::after {
     position: absolute;
     z-index: 3;
-    top: 0;
-    right: 0;
-    padding: 0;
+    content: "";
   }
 
-  .house-unfold[aria-expanded="false"] {
+  .house-unfold[aria-expanded="false"]::after {
     inset: 0;
   }
 
-  .house-unfold > span {
-    position: absolute;
-    right: 12px;
-    bottom: 6px;
-    font-size: 13px;
-    line-height: 20px;
-    text-decoration: underline;
-    text-underline-offset: 4px;
-    white-space: nowrap;
-  }
-
-  .house-work[data-shape="page"] .house-unfold > span {
-    top: 10px;
-    bottom: auto;
-    padding: 4px 11px;
-    background: #fffaf0;
-    color: #2a1c18;
-    text-decoration: none;
-  }
-
   .house-bar {
-    gap: 8px;
     min-height: var(--house-bar-height);
+    gap: 8px;
     padding: 0 12px;
   }
 
@@ -1302,7 +1261,7 @@ html[data-ui="house"] .house-side .chat-answer-action:not(:hover) {
     display: none;
   }
 
-  .house-out {
+  .house-back {
     min-height: 0;
     padding: 4px;
   }
@@ -1314,7 +1273,7 @@ html[data-ui="house"] .house-side .chat-answer-action:not(:hover) {
     scrollbar-width: none;
   }
 
-  .house-tabs button {
+  .house-bar .house-tabs button {
     padding: 0 7px;
   }
 }

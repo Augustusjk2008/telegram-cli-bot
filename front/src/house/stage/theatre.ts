@@ -1,11 +1,12 @@
 /*
  * One clock for everything that moves on the page. A frame costs more than what is drawn in it, so
- * nothing asks for the browser's sixty a second: working rooms get thirty, resting ones fifteen, and
- * while nobody moves there are no frames at all, only a look every now and then.
+ * nothing asks for the browser's sixty a second: a quick movement gets thirty, any other one fifteen,
+ * whoever sits still is looked at half as often, and whoever sleeps four times a second.
  */
 
 export const LIVELY = 1000 / 30;
 export const CALM = 1000 / 15;
+export const RESTING = 1000 / 7.5;
 export const ASLEEP = 250;
 
 /** Lets `dt` seconds pass, draws if anything has changed, and tells when to be asked again, in ms. */

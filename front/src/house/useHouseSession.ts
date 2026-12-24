@@ -27,6 +27,7 @@ export function useHouseSession(createClient: () => WebBotClient) {
   const client = connection?.client ?? null;
   const session = connection?.session ?? null;
   const accountKey = (session?.accountId || session?.username || "").trim();
+  /** For what the page asks before anybody has signed in. */
   const [idleClient] = useState(createClient);
 
   useEffect(() => {
@@ -90,7 +91,7 @@ export function useHouseSession(createClient: () => WebBotClient) {
   });
   const { flush, mode } = readSync;
 
-  /** The room on screen; its answers count as read while the page is looked at. */
+  /** The agent on screen; its answers count as read while the page is looked at. */
   const openAlias = useRef("");
   const reconcile = useCallback(() => {
     if (!accountKey || !bots || mode === "pending") return;
@@ -123,20 +124,20 @@ export function useHouseSession(createClient: () => WebBotClient) {
     if (!isUnread) void flush().catch(() => undefined);
   }, [accountKey, applyUnread, flush]);
 
-  /** Tells the hook which room is open and marks its answers as read. */
+  /** Tells the hook which agent is open and marks its answers as read. */
   const enterRoom = useCallback((alias: string) => {
     openAlias.current = alias;
     if (alias) recordCompletion(alias, "", false);
   }, [recordCompletion]);
 
   return useMemo(() => ({
-    client, session, accountKey, restoring, busy, error, bots, botsError, unread,
+    client, idleClient, session, accountKey, restoring, busy, error, bots, botsError, unread,
     login: (input: { username: string; password: string }) => connect((next) => next.login(input)),
     loginGuest: () => connect((next) => next.loginGuest()),
     logout, refreshBots, recordCompletion, enterRoom,
     applyRemoteReads: readSync.applyRemoteReads,
   }), [
-    accountKey, bots, botsError, busy, client, connect, enterRoom, error, logout, readSync.applyRemoteReads,
+    accountKey, bots, botsError, busy, client, connect, enterRoom, error, idleClient, logout, readSync.applyRemoteReads,
     recordCompletion, refreshBots, restoring, session, unread,
   ]);
 }

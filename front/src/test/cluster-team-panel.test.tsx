@@ -1,8 +1,12 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { readSteps } from "../chat/workSteps";
 import { ClusterTeamPanel } from "../components/ClusterTeamPanel";
-import type { ClusterAgentTask } from "../services/types";
+import { wordStep } from "../components/cluster-orbit/useAgentSteps";
+import type { ChatTraceEvent, ClusterAgentTask } from "../services/types";
+import { toolCall } from "./traceEvents";
 
 function task(
   taskId: string,
@@ -43,7 +47,35 @@ const team = {
   ],
 };
 
-beforeEach(() => window.localStorage.clear());
+/** Where the orbit view has drawn an agent; jsdom itself draws nothing. */
+const discs: number[][] = [];
+
+function Orbit({ taskId = "task-1", status, members = team.assignments, ...props }: Partial<ComponentProps<typeof ClusterTeamPanel>> & {
+  taskId?: string;
+  status?: ClusterAgentTask["status"];
+  members?: typeof team.assignments;
+}) {
+  return (
+    <ClusterTeamPanel
+      capacity={4}
+      team={{ version: 1, assignments: members }}
+      activeAgentId="main"
+      onSelectAgent={() => undefined}
+      tasks={status ? [task(taskId, "cluster-slot-1", status, 2)] : []}
+      {...props}
+    />
+  );
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  discs.length = 0;
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(360);
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(new Proxy({}, {
+    get: (_context, name) => (x: number, y: number) => { if (name === "arc") discs.push([x, y]); },
+    set: () => true,
+  }) as never);
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -237,54 +269,131 @@ test("a role shows the tier of its latest task, and none before the host knows o
 
 test("orbit draws frames only while an agent is under way in sight", () => {
   vi.useFakeTimers();
-  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(360);
   const requestFrame = vi.spyOn(window, "requestAnimationFrame");
-  const panel = (status?: ClusterAgentTask["status"], visible = true) => (
-    <ClusterTeamPanel
-      capacity={4}
-      team={team}
-      activeAgentId="main"
-      visible={visible}
-      onSelectAgent={() => undefined}
-      tasks={status ? [task("task-1", "cluster-slot-1", status, 2)] : []}
-    />
-  );
-  const framesAndMovement = () => {
-    // Long enough for every change of place to finish.
-    act(() => { vi.advanceTimersByTime(5000); });
+  const watch = () => {
+    // Long enough for everything to come to rest.
+    act(() => { vi.advanceTimersByTime(6000); });
     requestFrame.mockClear();
-    const agent = screen.getByRole("button", { name: "查看前端审查对话" });
-    const position = () => agent.querySelector<HTMLElement>(".cluster-orbit-runner")?.style.transform;
-    const before = position();
+    discs.length = 0;
     act(() => { vi.advanceTimersByTime(1000); });
-    return { drawing: requestFrame.mock.calls.length > 0, moved: position() !== before };
+    return { drawing: requestFrame.mock.calls.length > 0, moving: new Set(discs.map(String)).size > 2 };
   };
-  const { rerender } = render(panel());
+  const still = { drawing: false, moving: false };
+  const lively = { drawing: true, moving: true };
+  const { rerender } = render(<Orbit />);
   fireEvent.click(screen.getByRole("button", { name: "展开集群编组" }));
-  expect(framesAndMovement()).toEqual({ drawing: false, moved: false });
+  expect(watch()).toEqual(still);
 
-  rerender(panel("running"));
-  expect(framesAndMovement()).toEqual({ drawing: true, moved: true });
-  rerender(panel("running", false));
-  expect(framesAndMovement()).toEqual({ drawing: false, moved: false });
-  rerender(panel("running"));
-  expect(framesAndMovement()).toEqual({ drawing: true, moved: true });
+  rerender(<Orbit status="running" />);
+  expect(watch()).toEqual(lively);
+  rerender(<Orbit status="running" visible={false} />);
+  expect(watch()).toEqual(still);
+  rerender(<Orbit status="running" />);
+  expect(watch()).toEqual(lively);
+  rerender(<Orbit status="completed" />);
+  expect(watch()).toEqual(still);
 
-  rerender(panel("completed"));
-  expect(framesAndMovement()).toEqual({ drawing: false, moved: false });
+  // The team is changed while it is on its way, and its orbit is gone.
+  const [first, second] = team.assignments;
+  rerender(<Orbit taskId="task-2" status="running" members={[second, first]} />);
+  expect(watch()).toEqual(lively);
+  rerender(<Orbit taskId="task-2" status="running" members={[second]} />);
+  expect(watch()).toEqual(still);
+});
 
-  rerender(panel("running"));
-  expect(framesAndMovement()).toEqual({ drawing: true, moved: true });
-  rerender(
-    <ClusterTeamPanel
-      capacity={4}
-      team={{ version: 1, assignments: team.assignments.slice(1) }}
-      activeAgentId="main"
-      onSelectAgent={() => undefined}
-      tasks={[]}
-    />,
-  );
-  requestFrame.mockClear();
-  act(() => { vi.advanceTimersByTime(1000); });
-  expect(requestFrame).not.toHaveBeenCalled();
+test("a result is ticked off when it reaches the main agent, or at once if nobody can see it on its way", () => {
+  vi.useFakeTimers();
+  const flight = () => screen.getByRole("button", { name: "查看前端审查对话" }).dataset.flight;
+  const { rerender } = render(<Orbit status="running" />);
+  fireEvent.click(screen.getByRole("button", { name: "展开集群编组" }));
+  rerender(<Orbit status="completed" />);
+  expect(flight()).toBe("away");
+  act(() => { vi.advanceTimersByTime(4000); });
+  expect(flight()).toBe("landed");
+
+  rerender(<Orbit taskId="task-2" status="running" />);
+  expect(flight()).toBeUndefined();
+  rerender(<Orbit taskId="task-2" status="completed" />);
+  expect(flight()).toBe("away");
+  rerender(<Orbit taskId="task-2" status="completed" visible={false} />);
+  expect(flight()).toBeUndefined();
+});
+
+test("every result comes in once, whatever an old list or another conversation says", () => {
+  vi.useFakeTimers();
+  const flight = () => screen.getByRole("button", { name: "查看前端审查对话" }).dataset.flight;
+  const { rerender } = render(<Orbit tasks={[]} />);
+  fireEvent.click(screen.getByRole("button", { name: "展开集群编组" }));
+  const show = (tasks: Record<string, ClusterAgentTask["status"]>, ms: number) => {
+    rerender(<Orbit tasks={Object.entries(tasks).map(([id, status]) => task(id, "cluster-slot-1", status, 2))} />);
+    act(() => { vi.advanceTimersByTime(ms); });
+    return flight();
+  };
+  show({ a: "running" }, 3000);
+  expect(show({ a: "completed" }, 4000)).toBe("landed");
+  // The list is old for a moment after a message has been sent.
+  show({ a: "running" }, 500);
+  expect(show({ a: "completed" }, 500)).toBeUndefined();
+
+  // The first result arrives while the second one is on its way.
+  show({ a: "completed", b: "running" }, 3000);
+  expect(show({ a: "completed", b: "completed" }, 1000)).toBe("away");
+  show({ a: "completed", b: "completed", c: "running" }, 300);
+  expect(show({ a: "completed", b: "completed", c: "completed" }, 1500)).toBe("away");
+  expect(show({ a: "completed", b: "completed", c: "completed" }, 4000)).toBe("landed");
+
+  show({ d: "running" }, 3000);
+  expect(show({ d: "completed" }, 500)).toBe("away");
+  expect(show({ elsewhere: "completed" }, 0)).toBeUndefined();
+  expect(show({ elsewhere: "completed" }, 4000)).toBeUndefined();
+});
+
+test("orbit tells the latest step of an agent at work, and asks the host only then", async () => {
+  vi.useFakeTimers();
+  const activity = (...trace: ChatTraceEvent[]) => ({
+    now: "2026-08-12T00:01:00Z",
+    items: [{ alias: "main", chats: [], tasks: [{
+      taskId: "task-1", name: "前端审查", chatId: "main", status: "running", modelTier: "high", cliType: "claude", startedAt: "", trace,
+    }] }],
+  });
+  const getActivity = vi.fn(async () => activity(...toolCall("Bash", { command: "cd front && npx vitest run src/a.test.ts 2>&1 | tail" })));
+  const client = { getActivity };
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const { rerender } = render(<Orbit client={client} status="queued" />);
+  fireEvent.click(screen.getByRole("button", { name: "展开集群编组" }));
+  await pass(5000);
+  expect(getActivity).not.toHaveBeenCalled();
+
+  rerender(<Orbit client={client} status="running" />);
+  await pass(100);
+  const step = screen.getByText("运行 vitest run src/a.test.ts");
+  // The host could not read the steps this time.
+  getActivity.mockResolvedValueOnce(activity());
+  await pass(2000);
+  expect(step).toBeInTheDocument();
+  getActivity.mockResolvedValue(activity(...toolCall("Edit", { file_path: "/srv/src/App.tsx", old_string: "a", new_string: "b" })));
+  await pass(2000);
+  expect(screen.getByText("修改 App.tsx")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "查看前端审查对话" })).toHaveAccessibleDescription(/修改 App\.tsx/);
+
+  getActivity.mockClear();
+  rerender(<Orbit client={client} status="running" visible={false} />);
+  await pass(5000);
+  expect(getActivity).not.toHaveBeenCalled();
+  rerender(<Orbit client={client} status="completed" />);
+  await pass(5000);
+  expect(getActivity).not.toHaveBeenCalled();
+  expect(screen.queryByText("修改 App.tsx")).not.toBeInTheDocument();
+});
+
+test.each([
+  ["Bash", { command: "env -u HTTP_PROXY git status --short 2>/dev/null; ls" }, "查看 git status --short"],
+  ["Bash", { command: "cd src && grep -rn \"open\\|close\" . | head" }, "查看 grep -rn open\\|close ."],
+  ["Bash", { command: "echo \"== npm ==\"; CI=1 npm test -- -t \"a b\" 2>&1 | tail" }, "运行 npm test -- -t a b"],
+  ["Bash", { command: "python3 scripts/build.py --version 3" }, "运行 build.py --version 3"],
+  ["Bash", { command: "rg -n useStore src/app/App.tsx -C 2 | head" }, "查看 App.tsx"],
+  ["Glob", { pattern: "**/*.css" }, "查看 **/*.css"],
+  ["Read", { file_path: "." }, "查看 ."],
+])("a step is told by what says most about it: %s %j", (tool, input, words) => {
+  expect(wordStep(readSteps(toolCall(tool, input))[0])).toBe(words);
 });

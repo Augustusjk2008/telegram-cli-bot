@@ -6303,6 +6303,7 @@ function ChatScreenView({
         >
           <div className={embedded ? "mx-auto w-full max-w-5xl" : "w-full"}>
             <ClusterTeamPanel
+              client={client}
               team={clusterTeamView.team}
               capacity={clusterTeamView.capacity}
               tasks={clusterTaskStatus?.tasks || clusterTeamView.tasks}

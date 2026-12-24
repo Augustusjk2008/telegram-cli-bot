@@ -14,6 +14,8 @@ export type ClusterMember = {
   tierLabel: string;
   /** Empty until a task has reported the CLI it runs on. */
   cliLabel: string;
+  /** The task its state comes from. */
+  task?: { id: string; startedAt: string; completedAt: string };
 };
 
 /** Labels in the order a summary lists them. */
@@ -46,11 +48,14 @@ export function isClusterMemberBusy(member: ClusterMember) {
   return member.state === "queued" || member.state === "running";
 }
 
-function stateFromTasks(tasks: ClusterAgentTask[]): ClusterMemberState {
-  if (tasks.some((task) => task.status === "running")) return "running";
-  if (tasks.some((task) => task.status === "queued")) return "queued";
-  const latest = tasks.at(-1)?.status;
-  return latest === "completed" || latest === "failed" || latest === "cancelled" ? latest : "idle";
+/** The task that tells what a member is doing: a running one before one that waits, or else the latest. */
+function currentTask(tasks: ClusterAgentTask[]) {
+  return tasks.find((task) => task.status === "running") || tasks.find((task) => task.status === "queued") || tasks.at(-1);
+}
+
+function stateOf(task: ClusterAgentTask | undefined): ClusterMemberState {
+  const status = task?.status || "idle";
+  return status in CLUSTER_MEMBER_STATE_LABELS ? status as ClusterMemberState : "idle";
 }
 
 /** Combines a team with its tasks (or, on a host that reports none, with its slot states). */
@@ -65,6 +70,7 @@ export function resolveClusterMembers(
       && (typeof task.assignmentRevision !== "number" || task.assignmentRevision === assignment.assignmentRevision)
     ));
     const newestFirst = [...own].reverse();
+    const current = currentTask(own);
     const slotStatus = slots.find((slot) => slot.agentId === assignment.agentId)?.status;
     // The host forgets tasks when it restarts, but not what the latest one ran on.
     const modelTier = newestFirst.find((task) => task.modelTier)?.modelTier || assignment.lastModelTier || "";
@@ -74,12 +80,13 @@ export function resolveClusterMembers(
       assignmentRevision: assignment.assignmentRevision,
       name: assignment.name || assignment.agentId,
       state: tasks !== undefined
-        ? stateFromTasks(own)
+        ? stateOf(current)
         : slotStatus === "queued" || slotStatus === "running" ? slotStatus : "idle",
       completedCount: own.filter((task) => task.status === "completed").length,
       modelTier,
       tierLabel: CLUSTER_TIER_LABELS[modelTier as ClusterModelTier] || modelTier,
       cliLabel: CLI_LABELS[cliType] || cliType,
+      ...(current ? { task: { id: current.taskId, startedAt: current.startedAt, completedAt: current.completedAt } } : {}),
     };
   });
 }

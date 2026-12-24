@@ -14,7 +14,7 @@ function readShare() {
   }
 }
 
-/** The edge between the room and the workbench. Dragging it only moves a CSS property until it is let go. */
+/** The edge between the pane and the workbench. Dragging it only moves a CSS property until it is let go. */
 export function Divider() {
   const handle = useRef<HTMLDivElement>(null);
   const [share, setShare] = useState(readShare);
@@ -54,11 +54,11 @@ export function Divider() {
       role="separator"
       tabIndex={0}
       aria-orientation="vertical"
-      aria-label="房间宽度"
+      aria-label="左侧宽度"
       aria-valuemin={LEAST}
       aria-valuemax={MOST}
       aria-valuenow={Math.round(share)}
-      title="拖动调整房间宽度，双击复原"
+      title="拖动调整宽度，双击复原"
       onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
       onPointerMove={onPointerMove}
       onLostPointerCapture={keep}
