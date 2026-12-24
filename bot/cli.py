@@ -71,6 +71,7 @@ class CliStreamParseResult:
     truncated: bool
     terminal_usage: Optional[Dict[str, Any]] = None
     terminal_status: Optional[str] = None
+    # What the CLI's own events gave as the reason; ``error_text`` can also be a plain line of another program.
     terminal_error: Optional[str] = None
     denied_actions: Optional[List[Any]] = None
     model: Optional[str] = None
@@ -546,6 +547,10 @@ def _parse_claude_result_cost(
     return index, costs
 
 
+# "Reconnecting... 2/5 (<error>)": the error that ends the turn says the same once more.
+_CODEX_RETRY_RE = re.compile(r"Reconnecting\.\.\. \d+/\d+")
+
+
 class CodexJsonStreamParser:
     def __init__(
         self,
@@ -557,6 +562,7 @@ class CodexJsonStreamParser:
         self._completed = _BoundedText(final_text_max_bytes)
         self._delta = _BoundedText(final_text_max_bytes)
         self._errors = _BoundedText(raw_tail_max_bytes)
+        self._retry = _BoundedText(raw_tail_max_bytes)
         self._plain = _BoundedText(raw_tail_max_bytes)
         self.session_id: Optional[str] = None
         self.terminal_usage: Optional[Dict[str, Any]] = None
@@ -584,7 +590,9 @@ class CodexJsonStreamParser:
             self._completed.replace(parsed["completed_text"])
         if parsed["delta_text"]:
             self._delta.append(parsed["delta_text"])
-        if parsed["error_text"]:
+        if parsed["error_text"] and _CODEX_RETRY_RE.match(parsed["error_text"]):
+            self._retry.replace(parsed["error_text"])
+        elif parsed["error_text"]:
             self._errors.append(parsed["error_text"], separator="\n")
         if not stripped.startswith("{"):
             self._plain.append(stripped, separator="\n")
@@ -592,14 +600,14 @@ class CodexJsonStreamParser:
 
     @property
     def preview_text(self) -> Optional[str]:
-        value = self._delta.text or self._errors.text or self._plain.text
+        value = self._delta.text or self._errors.text or self._retry.text or self._plain.text
         return value.strip() or None
 
     def result(self) -> CliStreamParseResult:
         selected = next(
             (
                 item
-                for item in (self._completed, self._delta, self._errors, self._plain)
+                for item in (self._completed, self._delta, self._errors, self._retry, self._plain)
                 if item.text.strip()
             ),
             None,
@@ -607,8 +615,8 @@ class CodexJsonStreamParser:
         final_text = selected.text.strip() if selected is not None else "(无输出)"
         if selected is not None and selected.truncated:
             final_text = f"[回复前部已截断]\n{final_text}"
-        error_text = self._errors.text.strip() or self._plain.text.strip() or None
-        if error_text and (self._errors.truncated or self._plain.truncated):
+        error_text = self._errors.text.strip() or self._retry.text.strip() or self._plain.text.strip() or None
+        if error_text and (self._errors.truncated or self._retry.truncated or self._plain.truncated):
             error_text = f"[错误输出前部已截断]\n{error_text}"
         return CliStreamParseResult(
             final_text=final_text,
@@ -619,8 +627,9 @@ class CodexJsonStreamParser:
             terminal_usage=self.terminal_usage,
             truncated=any(
                 item.truncated
-                for item in (self._raw_tail, self._completed, self._delta, self._errors, self._plain)
+                for item in (self._raw_tail, self._completed, self._delta, self._errors, self._retry, self._plain)
             ),
+            terminal_error=self._errors.text.strip() or self._retry.text.strip() or None,
         )
 
 
@@ -695,6 +704,10 @@ class _ClaudeReplySegments:
         return self._bound(CLAUDE_RESULT_SEGMENT_SEPARATOR.join(parts))
 
 
+# Claude Code 随正常输出打印的提示，例如模型名称不在它的列表中，并不是错误。
+CLAUDE_NOTICE_PREFIX = "[claude-code:"
+
+
 class ClaudeJsonStreamParser:
     def __init__(
         self,
@@ -715,6 +728,8 @@ class ClaudeJsonStreamParser:
         # 一次调用可产生多个 result（后台任务通知会再次唤醒），按 result_index 去重后累加。
         self._result_costs: Dict[Any, Dict[str, float]] = {}
         self._result_cost_missing = False
+        # 最后一个 result 自己说明的失败原因（正文即错误，例如接口拒绝请求）。
+        self._result_error = ""
         self.total_bytes = 0
 
     def consume_line(self, line: str, *, parsed_event: Dict[str, Any] | None = None) -> Dict[str, Optional[str]]:
@@ -753,6 +768,7 @@ class ClaudeJsonStreamParser:
             self.session_id = parsed["session_id"]
         result_event = _claude_result_event(stripped, parsed_event)
         if result_event is not None:
+            self._result_error = str(result_event.get("result") or "").strip() if result_event.get("is_error") else ""
             self._completed.close(result_event, parsed["completed_text"])
         elif parsed["completed_text"]:
             self._completed.observe_completed(parsed["completed_text"])
@@ -760,7 +776,7 @@ class ClaudeJsonStreamParser:
             self._delta.append(parsed["delta_text"])
         if parsed["error_text"]:
             self._errors.append(parsed["error_text"], separator="\n")
-        if not stripped.startswith("{"):
+        if not stripped.startswith(("{", CLAUDE_NOTICE_PREFIX)):
             self._plain.append(stripped, separator="\n")
         return parsed
 
@@ -810,7 +826,8 @@ class ClaudeJsonStreamParser:
         final_text = selected[0].strip() if selected is not None else "(无输出)"
         if selected is not None and selected[1].truncated:
             final_text = f"[回复前部已截断]\n{final_text}"
-        error_text = self._errors.text.strip() or self._plain.text.strip() or None
+        # 普通文本行（合并进来的 stderr 警告等）只在 result 没有说明原因时作为错误。
+        error_text = self._errors.text.strip() or ("" if self._result_error else self._plain.text.strip()) or None
         if error_text and (self._errors.truncated or self._plain.truncated):
             error_text = f"[错误输出前部已截断]\n{error_text}"
         return CliStreamParseResult(
@@ -828,6 +845,7 @@ class ClaudeJsonStreamParser:
             rate_limit_observed_at=self.rate_limit_observed_at,
             context_windows=dict(self.context_windows) if self.context_windows else None,
             reported_cost=self.reported_cost,
+            terminal_error=self._result_error or self._errors.text.strip() or None,
         )
 
 

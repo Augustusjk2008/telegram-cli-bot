@@ -297,6 +297,14 @@ def _build_deepseek_catalog_command(resolved_cli: str) -> list[str] | None:
     ]
 
 
+def resolve_dsh_runtime(resolved_cli: str) -> tuple[str, str] | None:
+    """Return Node and the installed Harness entry, whose bundled libraries can be loaded."""
+    command = _build_deepseek_catalog_command(resolved_cli)
+    if command is None:
+        return None
+    return command[0], command[3] if command[2] == "--desktop" else command[2]
+
+
 def _fallback_deepseek_catalog(params: dict[str, Any] | None = None, diagnostic: str = "") -> dict[str, Any]:
     current = params or {}
     provider = str(current.get("provider") or "").strip()

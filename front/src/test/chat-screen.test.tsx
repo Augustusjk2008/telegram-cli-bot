@@ -10,6 +10,7 @@ import {
   type BotOverview,
   type ChatMessage,
   type ChatQueueMessage,
+  type CliParamsPayload,
   type ConversationListResult,
 } from "../services/types";
 import type { WebBotClient } from "../services/webBotClient";
@@ -1775,10 +1776,10 @@ test("DeepSeek selects provider, model, and thinking atomically while retaining 
     }),
   });
   await client.updateBotCli("main", "deepseek", "dsh");
-  const updateSelection = vi.spyOn(client, "updateDeepSeekSelection");
+  const updateSelection = vi.spyOn(client, "updateCliSelection");
   const upload = vi.spyOn(client, "uploadChatAttachment");
   render(<ChatScreen botAlias="main" client={client} />);
-  const provider = await screen.findByRole("combobox", { name: "Provider" });
+  const provider = await screen.findByRole("combobox", { name: "供应商" });
   const model = await screen.findByRole("combobox", { name: "模型" });
   const thinking = screen.getByRole("combobox", { name: "思考深度" });
   // Nothing chosen yet: no "默认" entry, the custom entry stands in with an empty box.
@@ -1792,6 +1793,7 @@ test("DeepSeek selects provider, model, and thinking atomically while retaining 
   await userEvent.selectOptions(model, "deepseek-v4-pro");
   await waitFor(() => expect(model).toHaveValue("deepseek-v4-pro"));
   expect(updateSelection).toHaveBeenLastCalledWith("main", {
+    cliType: "deepseek",
     provider: "deepseek",
     model: "deepseek-v4-pro",
     reasoningEffort: null,
@@ -1800,6 +1802,7 @@ test("DeepSeek selects provider, model, and thinking atomically while retaining 
     await userEvent.selectOptions(thinking, effort);
     await waitFor(() => expect(thinking).toHaveValue(effort));
     expect(updateSelection).toHaveBeenLastCalledWith("main", {
+      cliType: "deepseek",
       provider: "deepseek",
       model: "deepseek-v4-pro",
       reasoningEffort: effort,
@@ -1809,11 +1812,11 @@ test("DeepSeek selects provider, model, and thinking atomically while retaining 
   await userEvent.selectOptions(provider, "siliconflow");
   await waitFor(() => expect(provider).toHaveValue("siliconflow"));
   expect(updateSelection).toHaveBeenLastCalledWith("main", {
+    cliType: "deepseek",
     provider: "siliconflow",
     model: "deepseek-v4-pro",
     reasoningEffort: "high",
   });
-  expect(await screen.findByTestId("deepseek-selection-notice")).toHaveTextContent("下一轮将建立新会话");
   // Any name can be typed, for the model and for the thinking depth.
   await userEvent.selectOptions(model, "自定义…");
   const customModel = screen.getByRole("textbox", { name: "自定义模型" });
@@ -1821,6 +1824,7 @@ test("DeepSeek selects provider, model, and thinking atomically while retaining 
   await userEvent.clear(customModel);
   await userEvent.type(customModel, "my-private-model{Enter}");
   await waitFor(() => expect(updateSelection).toHaveBeenLastCalledWith("main", {
+    cliType: "deepseek",
     provider: "siliconflow",
     model: "my-private-model",
     reasoningEffort: "high",
@@ -1836,6 +1840,7 @@ test("DeepSeek selects provider, model, and thinking atomically while retaining 
   await userEvent.clear(screen.getByRole("textbox", { name: "自定义模型" }));
   await userEvent.tab();
   await waitFor(() => expect(updateSelection).toHaveBeenLastCalledWith("main", {
+    cliType: "deepseek",
     provider: "siliconflow",
     model: null,
     reasoningEffort: "ultra",
@@ -1884,7 +1889,7 @@ test("DeepSeek keeps an editable model input when the selected provider has no m
     selectedProvider: "deepseek",
     schema: { ...base.schema, model: { ...base.schema.model, enum: ["none"] } },
   });
-  const updateSelection = vi.spyOn(client, "updateDeepSeekSelection");
+  const updateSelection = vi.spyOn(client, "updateCliSelection");
 
   render(<ChatScreen botAlias="main" client={client} mobileLayout />);
   await userEvent.click(await screen.findByRole("button", { name: "聊天选项" }));
@@ -1893,9 +1898,62 @@ test("DeepSeek keeps an editable model input when the selected provider has no m
   await userEvent.tab();
 
   await waitFor(() => expect(updateSelection).toHaveBeenCalledWith("main", {
+    cliType: "deepseek",
     provider: "deepseek",
     model: "deepseek-custom",
     reasoningEffort: null,
+  }));
+});
+
+test("a turn that stopped at a limit goes on at another service, once that one is saved", async () => {
+  const user = userEvent.setup();
+  const services = {
+    cliType: "claude", params: { provider: "official" }, defaults: {}, schema: {}, selectedProvider: "official",
+    providerOptions: [{ id: "official", label: "Claude 账号" }, { id: "rnncode", label: "RNN Code", defaultModel: "claude-opus-5-6" }],
+    modelOptionsByProvider: { official: [{ id: "opus" }], rnncode: [{ id: "claude-opus-5-6" }] },
+  } as CliParamsPayload;
+  const failed = (id: string, createdAt: string): ChatMessage => ({
+    id, role: "assistant", text: "You've hit your limit", createdAt, state: "error",
+    meta: { completionState: "error", failure: { kind: "usage_limit", provider: "official" } },
+  });
+  const updateCliSelection = vi.fn<WebBotClient["updateCliSelection"]>()
+    .mockRejectedValueOnce(new Error("供应商配置无法保存"))
+    .mockResolvedValue({ ...services, selectedProvider: "rnncode" });
+  const sendMessage = vi.fn<WebBotClient["sendMessage"]>()
+    .mockResolvedValueOnce(failed("a2", "2026-12-24T01:00:03Z"))
+    .mockResolvedValue({ id: "a3", role: "assistant", text: "fertig", createdAt: "", state: "done" });
+  render(<ChatScreen botAlias="main" client={createClient({
+    getCliParams: async () => services,
+    listMessages: async () => ({
+      items: [
+        { id: "u1", role: "user", text: "eins", createdAt: "2026-12-24T01:00:00Z", state: "done" },
+        failed("a1", "2026-12-24T01:00:01Z"),
+      ],
+    }),
+    updateCliSelection, sendMessage,
+  })} />);
+  await screen.findByRole("button", { name: "改用 RNN Code 继续" });
+  await user.type(screen.getByPlaceholderText("输入消息"), "zwei");
+  await user.click(screen.getByRole("button", { name: "发送" }));
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+
+  // This turn failed while the page was open. Only the latest answer can be continued.
+  const button = await screen.findByRole("button", { name: "改用 RNN Code 继续" });
+  await user.click(button);
+  expect(await screen.findByText("供应商配置无法保存")).toBeInTheDocument();
+  expect(sendMessage).toHaveBeenCalledTimes(1);
+
+  await user.click(button);
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
+  expect(sendMessage.mock.calls[1][1]).toBe("Continue");
+  expect(updateCliSelection).toHaveBeenLastCalledWith("main", {
+    cliType: "claude", provider: "rnncode", model: "claude-opus-5-6", reasoningEffort: null,
+  });
+  // The host names no model for the account, so Claude Code's own settings decide.
+  updateCliSelection.mockResolvedValue(services);
+  await user.selectOptions(screen.getByRole("combobox", { name: "供应商" }), "official");
+  await waitFor(() => expect(updateCliSelection).toHaveBeenLastCalledWith("main", {
+    cliType: "claude", provider: "official", model: null, reasoningEffort: null,
   }));
 });
 

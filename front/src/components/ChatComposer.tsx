@@ -2,7 +2,7 @@ import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
 import { createPortal } from "react-dom";
 import { ChevronDown, LoaderCircle, Paperclip, Plus, Send, Settings, Square, Trash2, X } from "lucide-react";
 import { ChatDraftContext } from "../chat/chatHost";
-import type { DeepSeekProviderOption, FileUploadProgress, PromptPreset } from "../services/types";
+import type { CliProviderOption, FileUploadProgress, PromptPreset } from "../services/types";
 import { formatTransferDetail } from "../utils/transferProgress";
 import { TransferProgressBar } from "./TransferProgressBar";
 import { ChatAttachmentImageTile } from "./ChatAttachmentImage";
@@ -54,7 +54,7 @@ type Props = {
   onCancelAttachmentUpload?: () => void;
   placeholder?: string;
   modelDescription?: string;
-  providerOptions?: DeepSeekProviderOption[];
+  providerOptions?: CliProviderOption[];
   selectedProvider?: string;
   providerDescription?: string;
   providerDisabled?: boolean;
@@ -704,57 +704,58 @@ export function ChatComposer({
               className={inputTextareaClassName}
             />
           </div>
-          <div data-testid="chat-composer-toolbar" className={mobileLayout ? "order-3 flex shrink-0 items-center gap-0.5" : "flex min-w-0 items-center gap-0.5"}>
+          {/* The fields share what is left between their smallest and largest width, and wrap once that is too little. */}
+          <div data-testid="chat-composer-toolbar" className={mobileLayout ? "order-3 flex shrink-0 items-center gap-0.5" : "flex min-w-0 flex-wrap items-center gap-0.5"}>
             {!mobileLayout ? attachmentControl : null}
             {!mobileLayout && providerOptions.length > 1 ? (
-              <div className="relative min-w-[4.75rem] max-w-[8.5rem] flex-[0_1_8.5rem]">
+              <div className="relative min-w-0 max-w-[8.5rem] flex-[3_1_4.75rem]">
                 <select
-                  aria-label="Provider"
-                  title={providerDescription || "Provider"}
+                  aria-label="供应商"
+                  title={providerDescription || "供应商"}
                   value={selectedProvider}
                   disabled={inputDisabled || providerDisabled || !onProviderChange}
                   onChange={(event) => onProviderChange?.(event.target.value)}
                   className={compactSelectClassName}
                 >
-                  {!selectedProvider ? <option value="">默认 Provider</option> : null}
+                  {!selectedProvider ? <option value="">默认供应商</option> : null}
                   {providerOptions.map((provider) => <option key={provider.id} value={provider.id}>{provider.label}</option>)}
                 </select>
                 <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-0.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--muted)]" />
               </div>
             ) : !mobileLayout && providerOptions.length === 1 ? (
-              <span aria-label="Provider" title={providerDescription || "Provider"} className="max-w-[8rem] truncate px-1.5 text-xs font-medium text-[var(--muted)]">
+              <span aria-label="供应商" title={providerDescription || "供应商"} className="max-w-[8rem] truncate px-1.5 text-xs font-medium text-[var(--muted)]">
                 {providerOptions[0].label}
               </span>
             ) : null}
             {modelDescription ? <span className="truncate text-xs text-[var(--muted)]" title={modelDescription}>{modelDescription}</span> : null}
             {modelOptions.length > 0 || modelEditable ? (
-              <div className={mobileLayout ? "hidden" : "flex min-w-0 flex-[0_1_auto] items-center gap-0.5"}>
+              <div className={mobileLayout ? "hidden" : "contents"}>
                 <CustomOptionSelect
                   label="模型"
                   value={selectedModel}
                   options={modelOptions}
                   disabled={inputDisabled || modelDisabled || !onModelChange}
                   onCommit={(model) => onModelChange?.(model)}
-                  className="relative block min-w-[4.25rem] max-w-[8.5rem] flex-[0_1_8.5rem]"
+                  className="relative block min-w-0 max-w-max flex-[3_1_4.25rem]"
                   customClassName="relative block w-[4.75rem] flex-none"
-                  selectClassName={compactSelectClassName}
-                  inputClassName={`${compactInputClassName} min-w-[4.25rem] max-w-[8.5rem] flex-[1_1_4.25rem]`}
+                  selectClassName={`${compactSelectClassName} max-w-[8.5rem]`}
+                  inputClassName={`${compactInputClassName} min-w-0 max-w-[8.5rem] flex-[3_1_4.25rem]`}
                   selectAdornment={<ChevronDown aria-hidden="true" className="pointer-events-none absolute right-0.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--muted)]" />}
                 />
               </div>
             ) : null}
             {reasoningEffortOptions.length > 0 ? (
-              <div className={mobileLayout ? "hidden" : "flex min-w-0 flex-[0_1_auto] items-center gap-0.5"}>
+              <div className={mobileLayout ? "hidden" : "contents"}>
                 <CustomOptionSelect
                   label="思考深度"
                   value={selectedReasoningEffort}
                   options={reasoningEffortOptions.map((effort) => ({ value: effort }))}
                   disabled={inputDisabled || reasoningEffortDisabled || !onReasoningEffortChange}
                   onCommit={(effort) => onReasoningEffortChange?.(effort)}
-                  className="relative block min-w-[3.75rem] max-w-[6.5rem] flex-[0_1_6.5rem]"
+                  className="relative block min-w-0 max-w-max flex-[2_1_3.75rem]"
                   customClassName="relative block w-[4.75rem] flex-none"
-                  selectClassName={compactSelectClassName}
-                  inputClassName={`${compactInputClassName} min-w-[3.75rem] max-w-[6.5rem] flex-[1_1_3.75rem]`}
+                  selectClassName={`${compactSelectClassName} max-w-[6.5rem]`}
+                  inputClassName={`${compactInputClassName} min-w-0 max-w-[6.5rem] flex-[2_1_3.75rem]`}
                   selectAdornment={<ChevronDown aria-hidden="true" className="pointer-events-none absolute right-0.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--muted)]" />}
                 />
               </div>

@@ -64,8 +64,8 @@ def test_cluster_config_normalizes_per_tier_cli_and_rejects_invalid_cli_provider
 
     with pytest.raises(ValueError, match="cli_type"):
         normalize_bot_cluster_config({"tier_configs": {"low": {"cli_type": "unknown"}}})
-    with pytest.raises(ValueError, match="provider"):
-        normalize_bot_cluster_config({"tier_configs": {"low": {"cli_type": "claude", "provider": "account"}}})
+    with pytest.raises(ValueError, match="供应商"):
+        normalize_bot_cluster_config({"tier_configs": {"low": {"cli_type": "antigravity", "provider": "account"}}})
 
 
 def test_partial_settings_save_preserves_other_tools_and_can_clear_legacy_values() -> None:

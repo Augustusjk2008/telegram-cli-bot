@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -59,14 +60,18 @@ class ClusterTierConfig:
     provider: str = ""
     model: str = ""
     reasoning_effort: str = ""
+    # The depths that ``model`` had when it was picked, by its service there, where the agent listed
+    # them. Without a depth of its own the tier takes the Bot's, and that has to be one of these.
+    model_efforts: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
-    def to_dict(self) -> dict[str, str]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "cli_type": self.cli_type,
             "cli_path": self.cli_path,
             "provider": self.provider,
             "model": self.model,
             "reasoning_effort": self.reasoning_effort,
+            **({"model_efforts": {name: list(efforts) for name, efforts in self.model_efforts.items()}} if self.model_efforts else {}),
         }
 
     @classmethod
@@ -84,19 +89,22 @@ class ClusterTierConfig:
             raise ValueError(f"不支持的 cluster tier cli_type: {raw_cli_type} (支持: {supported})")
         cli_type = raw_cli_type
         provider = _string(source.get("provider"))
-        if provider and cli_type and cli_type not in {"deepseek", "opencode"}:
-            raise ValueError("provider 只能用于 DeepSeek 或 OpenCode cluster tier")
+        if provider and cli_type == "antigravity":
+            raise ValueError("Antigravity 档位不能选择供应商")
+        efforts = source.get("model_efforts")
         return cls(
             cli_type=cli_type,
             cli_path=_string(source.get("cli_path", source.get("cliPath"))),
-            # An empty cli_type inherits the Bot CLI.  Keep provider here so
-            # an inherited DeepSeek tier can still select its provider; the
-            # resolver validates the effective CLI below.
+            # An empty cli_type inherits the Bot CLI and can still name one of its
+            # providers; the resolver validates the effective CLI below.
             provider=provider,
             model=_string(source.get("model")) or _string(legacy_model),
             reasoning_effort=_string(
                 source.get("reasoning_effort", source.get("reasoningEffort"))
             ) or _string(legacy_reasoning_effort),
+            model_efforts={
+                _string(name): tuple(map(_string, values)) for name, values in efforts.items() if isinstance(values, (list, tuple))
+            } if isinstance(efforts, dict) else {},
         )
 
 
@@ -217,12 +225,16 @@ class ClusterLeader:
     cli_path: str
 
 
-_DEEPSEEK_REASONING_EFFORTS = frozenset({"off", "low", "high", "max"})
+DEEPSEEK_REASONING_EFFORTS = frozenset({"off", "low", "high", "max"})
+DEEPSEEK_OFFICIAL_PROVIDER = "deepseek-official"
 
 
-def _accepts_reasoning_effort(cli_type: str, effort: str) -> bool:
-    # DeepSeek's Harness takes a fixed set; the other CLIs take any plain-word name.
-    return not effort or cli_type != "deepseek" or effort in _DEEPSEEK_REASONING_EFFORTS
+def accepts_reasoning_effort(cli_type: str, effort: str, provider: str = "") -> bool:
+    # DeepSeek's own models take a fixed set; the other providers and CLIs take any plain-word name.
+    return (
+        not effort or cli_type != "deepseek" or effort in DEEPSEEK_REASONING_EFFORTS
+        or provider not in {"", DEEPSEEK_OFFICIAL_PROVIDER}
+    )
 
 
 def _tier_value(value: Any) -> str:
@@ -254,7 +266,7 @@ def leader_tier_selection(
     if leader_cli_type == bot_cli_type:
         return selection
     effort = _tier_value(selection.reasoning_effort)
-    return ClusterTierConfig(reasoning_effort=effort if _accepts_reasoning_effort(leader_cli_type, effort) else "")
+    return ClusterTierConfig(reasoning_effort=effort if accepts_reasoning_effort(leader_cli_type, effort) else "")
 
 
 def configured_cluster_tier(cluster: BotClusterConfig, tier: str) -> ClusterTierConfig:
@@ -346,6 +358,8 @@ def resolve_cluster_execution(
     snapshot without observing later profile changes.
     """
 
+    from bot.agent_providers.choices import apply_tier, used_model_and_effort
+    from bot.agent_providers.launch import route_in_use
     from bot.cli_params import CliParamsConfig, antigravity_model_effort, chat_cli_params
     from bot.models import EXECUTION_MODE_CLI
 
@@ -366,25 +380,35 @@ def resolve_cluster_execution(
             # A tier on the leader's CLI runs with that chat's parameters, approval bypass included.
             setattr(params, cli_type, chat_cli_params(params, bot_cli_type, cli_type))
     target_params = params.get_params(cli_type)
-    model = _tier_value(tier_config.model) or _tier_value(target_params.get("model"))
-    reasoning_key = "reasoning_effort" if cli_type in {"codex", "codex_server", "deepseek", "opencode"} else "effort"
-    reasoning_effort = (
-        _tier_value(tier_config.reasoning_effort)
-        or _tier_value(target_params.get(reasoning_key))
+    configured_provider = _tier_value(tier_config.provider)
+    if configured_provider and cli_type == "antigravity":
+        raise ValueError("Antigravity 档位不能选择供应商")
+    folder = getattr(profile, "working_dir", None)
+    apply_tier(
+        cli_type, target_params, provider=configured_provider, model=_tier_value(tier_config.model),
+        effort=_tier_value(tier_config.reasoning_effort), folder=folder, model_efforts=tier_config.model_efforts,
     )
+    provider = _tier_value(target_params.get("provider")) if cli_type != "antigravity" else ""
+    model = _tier_value(target_params.get("model"))
+    reasoning_key = "reasoning_effort" if cli_type in {"codex", "codex_server", "deepseek", "opencode"} else "effort"
+    reasoning_effort = _tier_value(target_params.get(reasoning_key))
     if cli_type == "antigravity" and model:
         reasoning_effort = antigravity_model_effort(model) or ""
-    if not _accepts_reasoning_effort(cli_type, reasoning_effort):
-        raise ValueError("DeepSeek reasoning_effort 无效")
-    configured_provider = _tier_value(tier_config.provider)
-    if configured_provider and cli_type not in {"deepseek", "opencode"}:
-        raise ValueError("provider 只能用于 DeepSeek 或 OpenCode cluster tier")
-    provider = _tier_value(target_params.get("provider")) if cli_type in {"deepseek", "opencode"} else ""
-    if cli_type in {"deepseek", "opencode"} and configured_provider:
-        provider = configured_provider
-        target_params["provider"] = provider
+    # A Bot that chose no provider may follow a default other than DeepSeek itself.
+    service = route_in_use(cli_type, target_params, folder) if cli_type == "deepseek" else provider
+    if not accepts_reasoning_effort(cli_type, reasoning_effort, service):
+        noted = tier_config.model_efforts
+        if not _tier_value(tier_config.reasoning_effort) or _tier_value(tier_config.model) and (not noted or service in noted):
+            raise ValueError("DeepSeek reasoning_effort 无效")
+        # The tier's depth was picked for a model or a service that its Bot has left, as in ``apply_tier``.
+        reasoning_effort = ""
     target_params["model"] = model or None
     target_params[reasoning_key] = reasoning_effort or None
+    used = used_model_and_effort(cli_type, target_params)
+    if used is not None:
+        model, reasoning_effort = used
+        target_params["model"] = model or None
+        target_params[reasoning_key] = reasoning_effort or None
 
     return ClusterExecutionSnapshot(
         execution_mode=EXECUTION_MODE_CLI,

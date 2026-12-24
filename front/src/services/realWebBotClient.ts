@@ -1,5 +1,16 @@
 import { bindChatSession } from "./chatSessionClient";
 import { mapChatTranslation, mapUserTranslationUpdate } from "../utils/chatTranslation";
+import {
+  mapAgentProviderChange,
+  mapAgentProviderOffer,
+  mapAgentProviderOverview,
+  serializeAgentProviderInput,
+  type AgentProviderChange,
+  type AgentProviderCheckInput,
+  type AgentProviderInput,
+  type AgentProviderOffer,
+  type AgentProviderOverview,
+} from "./agentProviders";
 import { mapRemoteWorkspace, remoteConnectionBody } from "./remoteWorkspace";
 import { cliTypeLabel, isCodexCli } from "../utils/cliType";
 import {
@@ -22,6 +33,7 @@ import type {
   ChatTranslationConfig,
   ChatTranslationConfigInput,
   ChatTranslation,
+  ChatTurnFailure,
   ChatQueueCancelResult,
   ChatQueueInput,
   ChatQueueMessage,
@@ -142,10 +154,9 @@ import type {
   CostStatsRow,
   UsageSamplesImportResult,
   CliParamsPayload,
-  DeepSeekModelOption,
-  DeepSeekProviderOption,
-  DeepSeekSelectionRequest,
-  DeepSeekSelectionResponse,
+  CliModelOption,
+  CliProviderOption,
+  CliSelectionRequest,
   CliType,
   AgentClusterConfig,
   BotClusterConfig,
@@ -835,6 +846,7 @@ type RawActivitySnapshot = {
 type RawChatMessageMeta = {
   completion_state?: string;
   completionState?: string;
+  failure?: { kind?: string; provider?: string; resets_at?: string } | null;
   summary_kind?: string;
   summaryKind?: string;
   trace_version?: number;
@@ -1319,13 +1331,6 @@ type RawCliParamsPayload = {
   available?: unknown;
   diagnostic?: unknown;
   status?: unknown;
-  provider_changed?: unknown;
-  providerChanged?: unknown;
-  session_reset?: unknown;
-  sessionReset?: unknown;
-  selection_notice?: unknown;
-  selectionNotice?: unknown;
-  payload?: RawCliParamsPayload;
 };
 
 const RESTART_SERVICE_REQUEST_TIMEOUT_MS = 4000;
@@ -2879,6 +2884,13 @@ function mapMessageMeta(raw?: RawChatMessageMeta | null): ChatMessageMetaInfo | 
   if (raw.completion_state || raw.completionState) {
     meta.completionState = raw.completion_state || raw.completionState;
   }
+  if (raw.failure?.kind) {
+    meta.failure = {
+      kind: raw.failure.kind as ChatTurnFailure["kind"],
+      ...(raw.failure.provider ? { provider: raw.failure.provider } : {}),
+      ...(raw.failure.resets_at ? { resetsAt: raw.failure.resets_at } : {}),
+    };
+  }
   if (raw.summary_kind || raw.summaryKind) {
     meta.summaryKind = raw.summary_kind || raw.summaryKind;
   }
@@ -3063,7 +3075,7 @@ function mapFavoriteAnswerItem(raw: RawFavoriteAnswerItem): FavoriteAnswerItem {
   };
 }
 
-function mapDeepSeekModelOption(raw: unknown): DeepSeekModelOption | null {
+function mapCliModelOption(raw: unknown): CliModelOption | null {
   if (typeof raw === "string") {
     const id = raw.trim();
     return id ? { id, label: id } : null;
@@ -3085,12 +3097,12 @@ function mapDeepSeekModelOption(raw: unknown): DeepSeekModelOption | null {
   return {
     id,
     label,
-    ...(reasoningEfforts?.length ? { reasoningEfforts } : {}),
+    ...(reasoningEfforts ? { reasoningEfforts } : {}),
     ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
   };
 }
 
-function mapDeepSeekProviderOption(raw: unknown): DeepSeekProviderOption | null {
+function mapCliProviderOption(raw: unknown): CliProviderOption | null {
   if (typeof raw === "string") {
     const id = raw.trim();
     return id ? { id, label: id } : null;
@@ -3105,7 +3117,7 @@ function mapDeepSeekProviderOption(raw: unknown): DeepSeekProviderOption | null 
   }
   const models = item.model_options ?? item.modelOptions ?? item.models;
   const modelOptions = Array.isArray(models)
-    ? models.map(mapDeepSeekModelOption).filter((model): model is DeepSeekModelOption => Boolean(model))
+    ? models.map(mapCliModelOption).filter((model): model is CliModelOption => Boolean(model))
     : undefined;
   const rawReasoningEfforts = item.reasoning_efforts ?? item.reasoningEfforts;
   const reasoningEfforts = Array.isArray(rawReasoningEfforts)
@@ -3124,18 +3136,18 @@ function mapDeepSeekProviderOption(raw: unknown): DeepSeekProviderOption | null 
   };
 }
 
-function mapDeepSeekModelOptionsByProvider(raw: unknown): Record<string, DeepSeekModelOption[]> {
+function mapCliModelOptionsByProvider(raw: unknown): Record<string, CliModelOption[]> {
   if (!raw || typeof raw !== "object") {
     return {};
   }
-  const result: Record<string, DeepSeekModelOption[]> = {};
+  const result: Record<string, CliModelOption[]> = {};
   for (const [provider, models] of Object.entries(raw as Record<string, unknown>)) {
     if (!Array.isArray(models)) {
       continue;
     }
     const normalized = models
-      .map(mapDeepSeekModelOption)
-      .filter((model): model is DeepSeekModelOption => Boolean(model));
+      .map(mapCliModelOption)
+      .filter((model): model is CliModelOption => Boolean(model));
     result[provider] = normalized;
   }
   return result;
@@ -3145,10 +3157,10 @@ function mapCliParamsPayload(raw: RawCliParamsPayload): CliParamsPayload {
   const rawProviderOptions = raw.provider_options ?? raw.providerOptions;
   const providerOptions = Array.isArray(rawProviderOptions)
     ? rawProviderOptions
-      .map(mapDeepSeekProviderOption)
-      .filter((provider): provider is DeepSeekProviderOption => Boolean(provider))
+      .map(mapCliProviderOption)
+      .filter((provider): provider is CliProviderOption => Boolean(provider))
     : undefined;
-  const modelOptionsByProvider = mapDeepSeekModelOptionsByProvider(raw.model_options_by_provider ?? raw.modelOptionsByProvider);
+  const modelOptionsByProvider = mapCliModelOptionsByProvider(raw.model_options_by_provider ?? raw.modelOptionsByProvider);
   for (const provider of providerOptions || []) {
     if (!Object.prototype.hasOwnProperty.call(modelOptionsByProvider, provider.id)) {
       modelOptionsByProvider[provider.id] = provider.modelOptions || [];
@@ -3174,16 +3186,6 @@ function mapCliParamsPayload(raw: RawCliParamsPayload): CliParamsPayload {
     ...(selectedProvider ? { selectedProvider } : {}),
     ...(catalogStatus ? { catalogStatus } : {}),
     ...(catalogDiagnostic ? { catalogDiagnostic } : {}),
-  };
-}
-
-function mapDeepSeekSelectionResponse(raw: RawCliParamsPayload): DeepSeekSelectionResponse {
-  const payload = raw.payload || raw;
-  return {
-    ...mapCliParamsPayload(payload),
-    ...(raw.provider_changed ?? raw.providerChanged ? { providerChanged: Boolean(raw.provider_changed ?? raw.providerChanged) } : {}),
-    ...(raw.session_reset ?? raw.sessionReset ? { sessionReset: Boolean(raw.session_reset ?? raw.sessionReset) } : {}),
-    ...(raw.selection_notice ?? raw.selectionNotice ? { selectionNotice: String(raw.selection_notice ?? raw.selectionNotice) } : {}),
   };
 }
 
@@ -9050,15 +9052,14 @@ export class RealWebBotClient implements WebBotClient {
     return mapCliParamsPayload(data);
   }
 
-  async updateDeepSeekSelection(botAlias: string, selection: DeepSeekSelectionRequest): Promise<DeepSeekSelectionResponse> {
-    const cliType = selection.cliType === "opencode" ? "opencode" : "deepseek";
+  async updateCliSelection(botAlias: string, selection: CliSelectionRequest): Promise<CliParamsPayload> {
     const data = await this.requestJson<RawCliParamsPayload>(`${this.chatBasePath(botAlias)}/cli-params`, {
       method: "PATCH",
       headers: {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        cli_type: cliType,
+        cli_type: selection.cliType,
         selection: {
           provider: selection.provider,
           model: selection.model,
@@ -9067,7 +9068,67 @@ export class RealWebBotClient implements WebBotClient {
         },
       }),
     });
-    return mapDeepSeekSelectionResponse(data);
+    return mapCliParamsPayload(data);
+  }
+
+  private agentProviderRequest(path = "", method = "GET", body?: object): Promise<unknown> {
+    return this.requestJson<unknown>(`/api/admin/agent-providers${path}`, {
+      method,
+      ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+    }, async () => {
+      // The page is newer than the running host, which happens after every update of the files.
+      throw new Error("后端还是旧版本，重启后端后即可使用");
+    });
+  }
+
+  async getAgentProviders(fresh = false): Promise<AgentProviderOverview> {
+    return mapAgentProviderOverview(await this.agentProviderRequest(fresh ? "?fresh=1" : ""));
+  }
+
+  async checkAgentProvider(input: AgentProviderCheckInput): Promise<AgentProviderOffer> {
+    return mapAgentProviderOffer(await this.agentProviderRequest("/check", "POST", input));
+  }
+
+  async createAgentProvider(input: AgentProviderInput): Promise<AgentProviderChange> {
+    return mapAgentProviderChange(await this.agentProviderRequest("", "POST", serializeAgentProviderInput(input)));
+  }
+
+  async updateAgentProvider(providerId: string, input: AgentProviderInput): Promise<AgentProviderChange> {
+    return mapAgentProviderChange(
+      await this.agentProviderRequest(`/${encodeURIComponent(providerId)}`, "PATCH", serializeAgentProviderInput(input)),
+    );
+  }
+
+  async deleteAgentProvider(providerId: string): Promise<AgentProviderChange> {
+    return mapAgentProviderChange(await this.agentProviderRequest(`/${encodeURIComponent(providerId)}`, "DELETE"));
+  }
+
+  async setAgentProviderAgents(providerId: string, agentIds: string[]): Promise<AgentProviderChange> {
+    return mapAgentProviderChange(
+      await this.agentProviderRequest(`/${encodeURIComponent(providerId)}/agents`, "PUT", { agents: agentIds }),
+    );
+  }
+
+  async testAgentProvider(providerId: string, agentId: string): Promise<AgentProviderOverview> {
+    return mapAgentProviderOverview(
+      await this.agentProviderRequest(`/${encodeURIComponent(providerId)}/test`, "POST", { agent: agentId }),
+    );
+  }
+
+  async setAgentDefaultProvider(agentId: string, providerId: string): Promise<AgentProviderChange> {
+    return mapAgentProviderChange(
+      await this.agentProviderRequest(`/agents/${encodeURIComponent(agentId)}/default`, "PUT", { provider: providerId }),
+    );
+  }
+
+  async startAgentSignIn(agentId: string, terminalOwnerId?: string): Promise<AgentProviderOverview> {
+    return mapAgentProviderOverview(await this.agentProviderRequest(
+      `/agents/${encodeURIComponent(agentId)}/sign-in`, "POST", terminalOwnerId ? { owner_id: terminalOwnerId } : undefined,
+    ));
+  }
+
+  async cancelAgentSignIn(agentId: string): Promise<AgentProviderOverview> {
+    return mapAgentProviderOverview(await this.agentProviderRequest(`/agents/${encodeURIComponent(agentId)}/sign-in`, "DELETE"));
   }
 
   async resetCliParams(botAlias: string, cliType?: string): Promise<CliParamsPayload> {

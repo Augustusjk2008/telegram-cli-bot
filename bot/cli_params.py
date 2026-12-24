@@ -101,6 +101,7 @@ def get_cli_output_limits(env: Mapping[str, str] | None = None) -> CliOutputLimi
 # ============ 各 CLI 的默认参数配置 ============
 
 DEFAULT_CLAUDE_PARAMS = {
+    "provider": None,                # 供应商，None 跟随 CLI 自身的默认配置
     # 基础参数
     "yolo": False,                   # --dangerously-skip-permissions
     "effort": "max",                 # --effort: max/xhigh/high/medium/low
@@ -114,6 +115,7 @@ DEFAULT_CLAUDE_PARAMS = {
 }
 
 DEFAULT_CODEX_PARAMS = {
+    "provider": None,                # 供应商，None 跟随 CLI 自身的默认配置
     # 基础参数 (exec 子命令)
     "yolo": False,                   # --dangerously-bypass-approvals-and-sandbox
     "skip_git_check": True,          # --skip-git-repo-check
@@ -209,6 +211,7 @@ PARAM_SCHEMA_MAP = {
         },
     },
     "claude": {
+        "provider": {"type": "string", "description": "供应商，留空使用 Claude Code 的默认配置", "nullable": True},
         "yolo": {"type": "boolean", "description": "跳过权限确认"},
         "effort": {
             "type": "string",
@@ -224,6 +227,7 @@ PARAM_SCHEMA_MAP = {
         "extra_args": {"type": "string_list", "description": "额外参数"},
     },
     "codex": {
+        "provider": {"type": "string", "description": "供应商，留空使用 Codex 的默认配置", "nullable": True},
         "yolo": {"type": "boolean", "description": "绕过审批和沙箱"},
         "skip_git_check": {"type": "boolean", "description": "跳过 Git 仓库检查"},
         "reasoning_effort": {
@@ -396,6 +400,19 @@ def normalize_cli_model_options(options: Optional[List[str]]) -> List[str]:
         add_option(option)
 
     return normalized
+
+
+# Orbit's own notes next to a Codex or Claude selection: the model and depth last used with
+# each provider, and the provider the current ones were chosen for.
+PROVIDER_MEMORY_KEY = "provider_selections"
+PROVIDER_CHOSEN_FOR_KEY = "provider_chosen_for"
+
+
+def visible_params(params: Mapping[str, Any]) -> Dict[str, Any]:
+    """A copy of the parameters for a client, without the notes."""
+    return copy.deepcopy({
+        key: value for key, value in params.items() if key not in (PROVIDER_MEMORY_KEY, PROVIDER_CHOSEN_FOR_KEY)
+    })
 
 
 def normalize_deepseek_value(value: Any) -> Optional[str]:
@@ -673,8 +690,11 @@ def build_cli_args_from_config(
     Returns:
         Tuple[List[str], bool]: (命令列表, 是否使用 stdin)
     """
+    # 延迟导入：供应商模块依赖本模块的参数定义。
+    from bot.agent_providers.launch import launch_params
+
     cli_type = cli_type.lower().strip()
-    params = params_config.get_params(cli_type)
+    params = launch_params(cli_type, params_config.get_params(cli_type), session_id=session_id, folder=working_dir)
     
     # 检测 CLI 原生子命令（以 / 开头且为单个词）
     is_cli_subcommand = user_text.startswith("/") and len(user_text.split()) == 1
@@ -896,6 +916,8 @@ def _build_claude_args(
         else:
             cmd.extend(["--session-id", session_id])
     
+    cmd.extend(params.get("provider_args") or [])
+
     extra_args = params.get("extra_args", [])
     if extra_args:
         if task_mode == "plan":
@@ -975,6 +997,8 @@ def _build_codex_args(
     # JSON 输出
     if params.get("json_output"):
         exec_options.append("--json")
+
+    exec_options.extend(params.get("provider_args") or [])
     
     # Keep all options at the exec level: Codex replaces global -c values when
     # they also appear after resume, dropping earlier MCP configuration.

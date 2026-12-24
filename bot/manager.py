@@ -3,31 +3,32 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import math
 import os
 import threading
-import zlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from bot import app_settings
 from bot.cli import resolve_cli_executable, validate_cli_type
-from bot.chat_identity import chat_session_user_id
 from bot.chat_rename import ChatRenamePending, has_legacy_collision, migrate_chat_ownership, rename_default_permissions
 from bot.cli_params import (
     CliParamsConfig,
     coerce_param_value,
-    get_default_params,
     normalize_deepseek_selection,
-    normalize_deepseek_value,
     normalize_opencode_selection,
 )
 from bot.cluster import ClusterToolError
-from bot.cluster.config import ClusterLeader, ClusterTierConfig, normalize_bot_cluster_config, with_cluster_tier
+from bot.cluster.config import (
+    MODEL_TIER_KEYS, ClusterLeader, ClusterTierConfig, configured_cluster_tier, normalize_bot_cluster_config,
+    with_cluster_tier,
+)
 from bot.cluster.tier_selection import check_tier_revision
 from bot.config import BOT_ALIAS_RE, CLI_TYPE, RESERVED_ALIASES, WORKING_DIR, _DOTENV_VALUES
 from bot.models import (
@@ -52,59 +53,6 @@ from bot.profile_store import (
 from bot.sessions import get_bot_sessions, update_bot_working_dir
 
 logger = logging.getLogger(__name__)
-
-
-def _clear_deepseek_session_binding(alias: str, user_id: int, agent_id: str) -> bool:
-    """Clear one shared chat binding in memory and in the durable session store."""
-    normalized_alias = str(alias or "").strip().lower()
-    normalized_user_id = chat_session_user_id(user_id)
-    normalized_agent_id = str(agent_id or "main").strip().lower() or "main"
-    bot_id = -int(zlib.adler32(f"web:{normalized_alias}".encode("utf-8")))
-
-    from bot.sessions import get_bot_sessions
-
-    for session in get_bot_sessions(normalized_alias):
-        if chat_session_user_id(session.user_id) != normalized_user_id:
-            continue
-        if session.storage_scope != normalized_agent_id:
-            continue
-        with session._lock:
-            if session.is_processing or session._lifecycle_operation:
-                # An admitted turn owns its thread until completion. The next turn
-                # checks the provider stored with the conversation before resuming.
-                return False
-            had_binding = bool(session.deepseek_session_id)
-            session.deepseek_session_id = None
-        if had_binding:
-            session.persist()
-        return had_binding
-
-    from bot.session_store import load_session, save_session
-
-    stored = load_session(bot_id, normalized_user_id, agent_id=normalized_agent_id, bot_alias=normalized_alias)
-    if not isinstance(stored, dict) or not stored.get("deepseek_session_id"):
-        return False
-    save_session(
-        bot_id=bot_id,
-        user_id=normalized_user_id,
-        agent_id=normalized_agent_id,
-        codex_session_id=stored.get("codex_session_id"),
-        claude_session_id=stored.get("claude_session_id"),
-        antigravity_conversation_id=stored.get("antigravity_conversation_id"),
-        working_dir=stored.get("working_dir"),
-        browse_dir=stored.get("browse_dir"),
-        message_count=stored.get("message_count"),
-        last_activity=stored.get("last_activity"),
-        local_history_backend=stored.get("local_history_backend"),
-        session_epoch=stored.get("session_epoch"),
-        active_conversation_id=stored.get("active_conversation_id"),
-        agent_prompt_hash_seen=stored.get("agent_prompt_hash_seen"),
-        queued_chat_message=stored.get("queued_chat_message"),
-        web_session_id=stored.get("web_session_id", ""),
-        web_session_title=stored.get("web_session_title", ""),
-        bot_alias=normalized_alias,
-    )
-    return True
 
 
 async def _close_codex_server_runtimes(
@@ -167,12 +115,26 @@ class MultiBotManager:
     def _load_profiles(self) -> None:
         self.managed_profiles = load_managed_profiles(self.storage_file)
 
-    def _save_profiles(self, *, removed_alias: str = "") -> None:
+    def _save_profiles(self, *, removed_alias: str = "", archived: Mapping[str, BotProfile] | None = None) -> None:
         with self._rename_lock:
-            save_managed_profiles(self.storage_file, self.managed_profiles, removed_alias=removed_alias)
+            profiles = {**self.managed_profiles, **(archived or {})}
+            save_managed_profiles(self.storage_file, profiles, removed_alias=removed_alias)
 
     def load_archived_profiles(self) -> dict[str, BotProfile]:
         return load_managed_profiles(self.storage_file, archived=True)
+
+    def every_profile(self) -> list[BotProfile]:
+        """All Bots; the archived ones come from the file, so a change to them lasts only once it is saved."""
+        archived: dict[str, BotProfile] = {}
+        with contextlib.suppress(OSError, ValueError):
+            # The log says why they cannot be read.
+            archived = self.load_archived_profiles()
+        return [self.main_profile, *self.managed_profiles.values(), *archived.values()]
+
+    async def settled_profiles(self) -> list[BotProfile]:
+        """All Bots once no change to them is under way; one that is being archived is in no list."""
+        async with self._lock:
+            return self.every_profile()
 
     def bot_workspaces(self) -> dict[str, str]:
         """Include every Bot that reserves an alias or workspace."""
@@ -248,6 +210,10 @@ class MultiBotManager:
 
     def _apply_persisted_git_commit_cli_configs(self) -> None:
         self._git_commit_cli_config = self._load_git_commit_cli_config_store()
+        if self._git_commit_cli_config is not None:
+            from bot.agent_providers.choices import leave_lost_services
+
+            leave_lost_services(self._git_commit_cli_config.cli_params)
 
     def _persist_git_commit_cli_config(self, config: GitCommitMessageCliConfig | None) -> None:
         self._save_git_commit_cli_config_store(config)
@@ -781,35 +747,21 @@ class MultiBotManager:
                 return profile.cli_params.get_params(cli_type)
             return profile.cli_params.to_dict()
 
-    async def _record_deepseek_provider_change(
-        self, profile: BotProfile, next_provider: str | None, *, agent_id: str = "main",
-    ) -> bool:
-        from bot.web.api_common import resolve_session_bot_id
-        from bot.web.chat_store import ChatStore
+    async def set_bot_cli_param(
+        self, alias: str, cli_type: str, key: str, value,
+        *, depths_by_model: Mapping[str, Mapping[str, Sequence[str]]] | None = None, listing: str = "",
+    ) -> None:
+        from bot.agent_providers.choices import set_cli_param
 
-        previous = normalize_deepseek_value(profile.cli_params.get_param("deepseek", "provider"))
-        if previous == next_provider:
-            return False
-        if profile.remote_workspace:
-            return True
-        # Commit the old identity first. If history is unavailable the profile
-        # still has its previous provider, and retrying the update is safe.
-        await asyncio.to_thread(
-            ChatStore(profile.working_dir).record_legacy_deepseek_provider,
-            bot_id=resolve_session_bot_id(self, profile.alias), bot_alias=profile.alias,
-            user_id=chat_session_user_id(), working_dir=profile.working_dir, agent_id=agent_id, provider=previous,
-        )
-        return True
-
-    async def set_bot_cli_param(self, alias: str, cli_type: str, key: str, value) -> None:
         normalized_alias = str(alias or "").strip().lower()
         normalized_cli_type = str(cli_type or "").strip().lower()
         async with self._lock:
             profile = self._get_profile_for_update(normalized_alias)
             coerced_value = coerce_param_value(normalized_cli_type, key, value)
-            if normalized_cli_type == "deepseek" and key == "provider":
-                await self._record_deepseek_provider_change(profile, coerced_value)
-            profile.cli_params.set_param(normalized_cli_type, key, coerced_value)
+            set_cli_param(
+                normalized_cli_type, profile.cli_params.get_params(normalized_cli_type), key, coerced_value,
+                profile.working_dir, depths_by_model, listing,
+            )
             if normalized_alias == self.main_profile.alias:
                 self._persist_main_profile()
             else:
@@ -822,20 +774,19 @@ class MultiBotManager:
         model: Any,
         reasoning_effort: Any,
         *,
-        user_id: int | None = None,
-        agent_id: str = "main",
         allowed_providers: Sequence[str] | None = None,
         default_models_by_provider: Mapping[str, str] | None = None,
+        depths_by_model: Mapping[str, Mapping[str, Sequence[str]]] | None = None,
     ) -> dict[str, Any]:
         """Persist a DeepSeek provider/model/effort selection atomically.
 
         The provider must be a known one, but the model and thinking depth accept any
-        name: the catalog only suggests values, and users may type their own.
+        name: the catalog only suggests values, and users may type their own. The Harness
+        continues its sessions at another provider with their history.
         """
+        from bot.agent_providers.choices import complete_selection
+
         normalized_alias = str(alias or "").strip().lower()
-        normalized_agent_id = str(agent_id or "main").strip().lower() or "main"
-        if normalized_agent_id.startswith("@"):
-            raise ValueError("此设置仅接受 Bot 的 agent ID")
         requested = normalize_deepseek_selection(provider, model, reasoning_effort)
 
         async with self._lock:
@@ -854,37 +805,18 @@ class MultiBotManager:
             ):
                 raise ValueError(f"DeepSeek provider 不可用: {selected_provider}")
 
-            if (
-                selected_provider != current["provider"]
-                and requested["model"] is None
-                and default_models_by_provider
-            ):
-                requested["model"] = normalize_deepseek_selection(
-                    model=default_models_by_provider.get(selected_provider or "")
-                )["model"]
-
-            provider_changed = await self._record_deepseek_provider_change(
-                profile, selected_provider, agent_id=normalized_agent_id,
+            complete_selection(
+                "deepseek", {**current_params, **current}, requested, profile.working_dir,
+                default_models_by_provider or {}, depths_by_model,
             )
+
             profile.cli_params.deepseek.update(requested)
             if normalized_alias == self.main_profile.alias:
                 self._persist_main_profile()
             else:
                 self._save_profiles()
 
-            session_invalidated = False
-            if provider_changed and user_id is not None and profile.cli_type == "deepseek":
-                session_invalidated = _clear_deepseek_session_binding(
-                    normalized_alias,
-                    user_id,
-                    normalized_agent_id,
-                )
-
-            return {
-                "params": dict(profile.cli_params.get_params("deepseek")),
-                "provider_changed": provider_changed,
-                "session_invalidated": session_invalidated,
-            }
+            return dict(profile.cli_params.get_params("deepseek"))
 
     async def update_opencode_selection(
         self,
@@ -894,12 +826,15 @@ class MultiBotManager:
         reasoning_effort: Any,
         *,
         default_models_by_provider: Mapping[str, str] | None = None,
+        depths_by_model: Mapping[str, Mapping[str, Sequence[str]]] | None = None,
     ) -> dict[str, Any]:
         """Persist an OpenCode V2 provider/model/effort selection atomically.
 
         OpenCode sessions allow switching provider and model across turns without
         invalidating `opencode_session_id`.
         """
+        from bot.agent_providers.choices import complete_selection
+
         normalized_alias = str(alias or "").strip().lower()
         requested = normalize_opencode_selection(provider, model, reasoning_effort)
         if requested["reasoning_effort"] is not None:
@@ -919,15 +854,10 @@ class MultiBotManager:
                 model=current_params.get("model"),
                 reasoning_effort=current_params.get("reasoning_effort"),
             )
-            selected_provider = requested["provider"]
-            if (
-                selected_provider != current["provider"]
-                and requested["model"] is None
-                and default_models_by_provider
-            ):
-                requested["model"] = normalize_opencode_selection(
-                    model=default_models_by_provider.get(selected_provider or "")
-                )["model"]
+            complete_selection(
+                "opencode", {**current_params, **current}, requested, profile.working_dir,
+                default_models_by_provider or {}, depths_by_model,
+            )
 
             profile.cli_params.opencode.update(requested)
             if normalized_alias == self.main_profile.alias:
@@ -935,18 +865,107 @@ class MultiBotManager:
             else:
                 self._save_profiles()
 
-            return {
-                "params": dict(profile.cli_params.get_params("opencode")),
-                "provider_changed": False,
-                "session_invalidated": False,
-            }
+            return dict(profile.cli_params.get_params("opencode"))
+
+    async def update_provider_selection(
+        self, alias: str, cli_type: str, *, provider: Any = None, model: Any = None, reasoning_effort: Any = None,
+    ) -> None:
+        """Persist the service of a Codex or Claude Bot together with its model and thinking depth."""
+        from bot.agent_providers.choices import apply_selection
+
+        effort_key = "effort" if cli_type == "claude" else "reasoning_effort"
+        effort = coerce_param_value(cli_type, effort_key, reasoning_effort)
+        async with self._lock:
+            profile = self._get_profile_for_update(alias)
+            apply_selection(
+                cli_type, profile.cli_params.get_params(cli_type), provider=provider, model=model, effort=effort,
+            )
+            if profile is self.main_profile:
+                self._persist_main_profile()
+            else:
+                self._save_profiles()
+
+    async def leave_agent_provider(
+        self, cli_types: Sequence[str], provider_id: str, models: Collection[str] = (),
+        tiers: Mapping[tuple[str, str], tuple[ClusterTierConfig, bool]] | None = None, *,
+        service_stays: bool = False, instead: str = "",
+    ) -> list[Path]:
+        """Return the Bots, cluster tiers and commit messages on a service that goes away to the agent's default.
+
+        ``provider_id`` is its name in the agent's own configuration. ``tiers`` are those that
+        were at the service, by Bot and tier, and whether they name it themselves. With
+        ``service_stays`` only ``models`` go, and ``instead`` is the one of the service that takes
+        their place; whoever uses another one stays. Otherwise ``models`` are those that no other
+        service offers.
+
+        Returns the files that could not be saved; the change then holds until the host restarts.
+        """
+        from bot.agent_providers.catalog import MANAGED_CLI_TYPES
+        from bot.agent_providers.choices import leave_service, left_with, runs_at
+
+        leave = partial(
+            leave_service, cli_types, route=provider_id, models=models, service_stays=service_stays, instead=instead,
+        )
+        async with self._lock:
+            changed: list[BotProfile] = []
+            for profile in self.every_profile():
+                touched, cluster = leave(profile.cli_params), profile.cluster
+                for tier in MODEL_TIER_KEYS:
+                    selection = configured_cluster_tier(cluster, tier)
+                    cli_type = selection.cli_type or profile.cli_type
+                    name, _, depth = selection.model.partition("#")
+                    gone = name in models or name.removeprefix(f"{provider_id}/") in models
+                    before, named = (tiers or {}).get((profile.alias, tier), (None, False))
+                    if cli_type not in cli_types:
+                        continue
+                    # Nobody noted for which service of Codex or Claude a model alone was chosen.
+                    unknown = cli_type in MANAGED_CLI_TYPES and not selection.provider
+                    if gone and unknown or before == selection and (gone or not service_stays):
+                        settings = left_with(cli_type, provider_id, instead, selection.reasoning_effort or depth or None)
+                        # OpenCode takes a name with a slash for one that begins with its service.
+                        named = named or cli_type == "opencode" and "/" in instead
+                        cluster = with_cluster_tier(cluster, tier, replace(
+                            selection, provider=(named and settings["provider"]) or "", model=settings["model"] or "",
+                            reasoning_effort=settings["reasoning_effort"] or "",
+                            # Nobody chose this model, so a depth of the Bot has to be one that it surely has.
+                            model_efforts={provider_id: ()} if settings["model"] else {},
+                        ))
+                    elif before == selection and not runs_at(
+                        cli_type, profile.cli_params.get_params(cli_type), provider_id, provider=selection.provider,
+                        model=selection.model, folder=profile.working_dir, noted=selection.model_efforts,
+                    ):
+                        # Its Bot or the agent's default led there and went elsewhere.
+                        cluster = with_cluster_tier(cluster, tier, replace(selection, provider=provider_id))
+                if cluster is not profile.cluster:
+                    profile.cluster = cluster
+                    touched = True
+                if touched:
+                    changed.append(profile)
+            others = {profile.alias: profile for profile in changed if profile is not self.main_profile}
+            archived = {alias: profile for alias, profile in others.items() if profile.archived}
+            # Once saved, these settings are a copy of the main Bot's.
+            commit = self._git_commit_cli_config
+            unsaved = []
+            for needed, path, save in (
+                (len(others) < len(changed), self.app_settings_file, self._persist_main_profile),
+                (bool(others), self.storage_file, partial(self._save_profiles, archived=archived)),
+                (
+                    commit is not None and leave(commit.cli_params), self.git_commit_cli_config_file,
+                    partial(self._persist_git_commit_cli_config, commit),
+                ),
+            ):
+                try:
+                    if needed:
+                        save()
+                except (OSError, ValueError):
+                    logger.warning("无法保存 %s", path, exc_info=True)
+                    unsaved.append(Path(path))
+            return unsaved
 
     async def reset_bot_cli_params(self, alias: str, cli_type: Optional[str] = None) -> None:
         normalized_alias = str(alias or "").strip().lower()
         async with self._lock:
             profile = self._get_profile_for_update(normalized_alias)
-            if cli_type is None or cli_type.strip().lower() == "deepseek":
-                await self._record_deepseek_provider_change(profile, get_default_params("deepseek")["provider"])
             profile.cli_params.reset_to_default(cli_type)
             if normalized_alias == self.main_profile.alias:
                 self._persist_main_profile()

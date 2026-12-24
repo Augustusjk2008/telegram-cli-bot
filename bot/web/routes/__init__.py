@@ -2,6 +2,7 @@
 
 from . import (
     admin_routes,
+    agent_provider_routes,
     announcement_routes,
     auth_routes,
     bot_settings_routes,

@@ -1,5 +1,5 @@
 import { WebApiClientError } from "./types";
-import type { DeepSeekSelectionResponse } from "./types";
+import type { CliParamsPayload } from "./types";
 import type { WebBotClient } from "./webBotClient";
 
 const chatMethods = new Set<keyof WebBotClient>([
@@ -15,14 +15,14 @@ const unsupportedMethods = new Set<keyof WebBotClient>([
   "listAgents", "prepareClusterSetup", "connectCodexVoice", "resetSession",
 ]);
 
-const cliControlMethods = new Set<keyof WebBotClient>(["getCliParams", "updateCliParam", "updateDeepSeekSelection"]);
+const cliControlMethods = new Set<keyof WebBotClient>(["getCliParams", "updateCliParam", "updateCliSelection"]);
 const cliControlKeys = new Set(["model", "provider", "effort", "reasoning_effort"]);
 
 function controlFields<T>(fields: Record<string, T>): Record<string, T> {
   return Object.fromEntries(Object.entries(fields).filter(([key]) => cliControlKeys.has(key)));
 }
 
-function chatCliControls(payload: DeepSeekSelectionResponse, legacy: boolean): DeepSeekSelectionResponse {
+function chatCliControls(payload: CliParamsPayload, legacy: boolean): CliParamsPayload {
   const { cliPath, diagnostic, catalogDiagnostic, ...controls } = payload;
   return {
     ...controls,

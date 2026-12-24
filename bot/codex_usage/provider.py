@@ -17,6 +17,8 @@ except ImportError:  # pragma: no cover - exercised on Python 3.10 only
 
 
 _CONFIG_ASSIGNMENT_RE = re.compile(r"^\s*([^=]+?)\s*=")
+# How a launch asks for the official account although the configuration names another service.
+OFFICIAL_ACCOUNT_OVERRIDE = 'model_provider="openai"'
 
 
 def get_root_config_path(
@@ -165,7 +167,10 @@ def has_unsupported_provider_override(argv: Sequence[str] | str | None) -> bool:
             config_value = argument.split("=", 1)[1]
         elif argument.startswith("-c") and argument != "-c":
             config_value = argument[2:]
-        if config_value is not None and _config_value_affects_provider(config_value):
+        if (
+            config_value is not None and config_value != OFFICIAL_ACCOUNT_OVERRIDE
+            and _config_value_affects_provider(config_value)
+        ):
             return True
         index += 1
     return False
@@ -176,7 +181,7 @@ class CodexProviderResolver:
 
     def __init__(self, *, home_dir: Path | str | None = None) -> None:
         self._home_dir = Path(home_dir).expanduser() if home_dir is not None else None
-        self._cache: dict[Path, tuple[tuple[Path, int, int], ProviderInfo]] = {}
+        self._cache: dict[tuple[Path, bool], tuple[tuple[int, int], ProviderInfo]] = {}
 
     def resolve(
         self,
@@ -186,26 +191,28 @@ class CodexProviderResolver:
     ) -> ProviderInfo:
         if has_unsupported_provider_override(argv):
             return _unknown("unsupported_override")
+        arguments = shlex.split(argv) if isinstance(argv, str) else list(argv or ())
+        official = OFFICIAL_ACCOUNT_OVERRIDE in arguments
         path = get_root_config_path(env, home_dir=self._home_dir).resolve()
         try:
             stat = path.stat()
         except FileNotFoundError:
-            self._cache.pop(path, None)
+            self._cache.pop((path, official), None)
             return _official("config_missing")
         except OSError:
-            self._cache.pop(path, None)
+            self._cache.pop((path, official), None)
             return _unknown("config_invalid")
-        cache_key = (path, stat.st_mtime_ns, stat.st_size)
-        cached = self._cache.get(path)
-        if cached is not None and cached[0] == cache_key:
+        version = (stat.st_mtime_ns, stat.st_size)
+        cached = self._cache.get((path, official))
+        if cached is not None and cached[0] == version:
             return cached[1]
         try:
             config = _load_toml(path)
         except (OSError, ValueError, tomllib.TOMLDecodeError):
             result = _unknown("config_invalid")
         else:
-            result = self._resolve_config(config)
-        self._cache[path] = (cache_key, result)
+            result = self._resolve_config({**config, "model_provider": "openai"} if official else config)
+        self._cache[path, official] = (version, result)
         return result
 
     @staticmethod

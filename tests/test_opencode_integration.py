@@ -3,12 +3,15 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 
 import pytest
 
+from bot import opencode_cli
 from bot.cli import (
     OpenCodeJsonStreamParser,
     build_cli_command,
@@ -44,6 +47,44 @@ def _write_fake_cli(path: Path, version_output: str) -> Path:
     script.write_text(f"#!/bin/sh\necho '{version_output}'\n", encoding="utf-8")
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
     return script
+
+
+@pytest.mark.parametrize(("answer", "code", "chat", "default"), [
+    ('{"data": {"id": "ses_1", "model": {"id": "vendor/one", "providerID": "gate"}}}', 0, ("gate", "vendor/one"), ("", "")),
+    ('{"data": {"id": "ses_1", "model": {"id": "gate/own", "providerID": "gate"}}}', 0, ("gate", "gate/gate/own"), ("", "")),
+    ('{"data": {"id": "ses_1"}}', 0, ("", ""), ("", "")),
+    ('{"data": {"id": "one", "providerID": "gate"}}', 0, ("", ""), ("gate", "one")),
+    ('{"data": {"id": "one", "providerID": "gate"}}', 1, None, ("", "")),
+    ('{"data": null}', 0, None, ("", "")),
+    ("not found", 0, None, ("", "")),
+])
+def test_opencode_says_which_model_a_chat_and_a_new_one_use(monkeypatch, answer, code, chat, default):
+    asked = []
+
+    def run(command, **_options):
+        asked.append(command[command.index("api"):])
+        return subprocess.CompletedProcess(command, code, answer.encode(), b"")
+
+    monkeypatch.setattr(opencode_cli.subprocess, "run", run)
+    monkeypatch.setattr(opencode_cli.time, "sleep", lambda _seconds: None)
+    assert opencode_cli.opencode_chat_model("/fake/opencode", "ses_1", "/work") == chat
+    assert opencode_cli.opencode_default_model("/fake/opencode", "/work") == default
+    assert asked[:2] == [["api", "--standalone", "GET", "/api/session/ses_1"], ["api", "GET", "/api/model/default"]]
+
+
+def test_the_default_of_opencode_counts_once_it_has_settled(monkeypatch):
+    """A service that has just started names none, then for a moment one that the settings turned off."""
+    named = [None, ("opencode", "free"), ("gate", "one"), ("gate", "one"), ("gate", "late")]
+    answers = iter(named)
+
+    def ask(*_args):
+        found = next(answers)
+        return json.dumps({"data": found and {"providerID": found[0], "id": found[1]}})
+
+    monkeypatch.setattr(opencode_cli, "_ask_opencode", ask)
+    monkeypatch.setattr(opencode_cli.time, "sleep", lambda _seconds: None)
+    assert opencode_cli.opencode_default_model("/fake/opencode", "/work") == ("gate", "one")
+    assert list(answers) == named[4:]
 
 
 def test_executable_discovery_skips_opencode_v1_and_selects_v2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -146,12 +187,96 @@ def test_catalog_parser_whitelists_fields_strips_secrets_and_caches_limits_and_p
     assert fallback_list["selected_model"] == "claude-opus-4-6"
 
 
+def test_a_model_named_after_its_own_service_is_listed_by_its_full_name() -> None:
+    clear_opencode_caches_for_tests()
+    names = ("groq/compound", "compound", "vendor/one")
+    models = [{"id": name, "providerID": "groq", "type": "chat", "limit": {"context": 1000 + at}} for at, name in enumerate(names)]
+    for catalog in (
+        parse_opencode_model_catalog_json(json.dumps({"data": models})),
+        parse_opencode_models_list_text("".join(f"groq/{name}\n" for name in names)),
+    ):
+        listed = catalog["model_options_by_provider"]["groq"]
+        assert [model["id"] for model in listed] == ["groq/groq/compound", "compound", "vendor/one"]
+        assert [model["label"] for model in listed] == list(names)
+    windows = [get_opencode_model_context_window(name, "groq") for name in ("groq/groq/compound", "compound", "groq/compound")]
+    assert windows == [1000, 1001, 1001]
+    clear_opencode_caches_for_tests()
+
+
+def test_a_catalog_read_right_after_a_configuration_change_is_not_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clear_opencode_caches_for_tests()
+    cli = _write_fake_cli(tmp_path / "bin" / "opencode", "opencode v2.5.1")
+    settings = tmp_path / "config" / "opencode" / "opencode.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(opencode_cli, "require_opencode_v2_executable", lambda _path: None)
+    listed = iter(["old/one", "new/one", "new/two", "new/three"])
+
+    def run(command, **_kwargs):
+        if command[-1] == "/api/model":
+            return subprocess.CompletedProcess(command, 1, b"", b"")
+        return subprocess.CompletedProcess(command, 0, next(listed).encode(), b"")
+
+    monkeypatch.setattr(opencode_cli.subprocess, "run", run)
+    long_ago = time.time() - 60
+    os.utime(cli, (long_ago, long_ago))
+
+    def models():
+        catalog = opencode_cli.discover_opencode_catalog(str(cli), str(tmp_path))
+        return [f"{name}/{item['id']}" for name, items in catalog["model_options_by_provider"].items() for item in items]
+
+    # The background service may still answer with the configuration from before the change.
+    assert [models(), models()] == [["old/one"], ["new/one"]]
+    os.utime(settings, (long_ago, long_ago))
+    assert [models(), models()] == [["new/two"], ["new/two"]]
+    assert opencode_cli.known_opencode_models() == opencode_cli.known_opencode_models(current=True) == {"new": {"two"}}
+    settings.write_text('{"model": "new/one"}', encoding="utf-8")
+    assert [opencode_cli.known_opencode_models(current=current) for current in (False, True)] == [{"new": {"two"}}, {}]
+    clear_opencode_caches_for_tests()
+
+
+@pytest.mark.parametrize(("second", "depths"), [
+    ([("opencode", "big-pickle", []), ("gate", "glm-5.4", ["low", "max"])], ["low", "max"]),
+    # For a moment a service that has just started knows only OpenCode's own models. The names alone then say
+    # nothing about depths.
+    ([("opencode", "big-pickle", [])], None),
+])
+def test_a_service_that_has_just_started_is_asked_again_for_the_depths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second, depths) -> None:
+    clear_opencode_caches_for_tests()
+    cli = _write_fake_cli(tmp_path / "bin" / "opencode", "opencode v2.5.1")
+    monkeypatch.setattr(opencode_cli, "require_opencode_v2_executable", lambda _path: None)
+    answers = iter([[], second])
+
+    def run(command, **_kwargs):
+        if command[-1] != "/api/model":
+            return subprocess.CompletedProcess(command, 0, b"opencode/big-pickle\ngate/glm-5.4\n", b"")
+        models = [
+            {"providerID": provider, "id": model, "variants": [{"id": depth} for depth in variants]}
+            for provider, model, variants in next(answers)
+        ]
+        return subprocess.CompletedProcess(command, 0, json.dumps({"data": models}).encode(), b"")
+
+    monkeypatch.setattr(opencode_cli.subprocess, "run", run)
+    catalog = opencode_cli.discover_opencode_catalog(str(cli), str(tmp_path))
+    if depths is None:
+        assert catalog["names_only"] and opencode_cli._fallback_opencode_catalog({"provider": "gate", "model": "glm-5.4"})["names_only"]
+        depths = ["minimal", "low", "medium", "high", "xhigh", "max"]
+    else:
+        assert "names_only" not in catalog
+    assert catalog["model_options_by_provider"]["gate"][0]["reasoning_efforts"] == depths
+    clear_opencode_caches_for_tests()
+
+
 def test_command_builder_permissions_and_unsafe_clamping(tmp_path: Path) -> None:
     clear_opencode_caches_for_tests()
     v2_bin = _write_fake_cli(tmp_path / "opencode-cli", "opencode v2.5.1")
 
     assert format_opencode_model_spec({"provider": "openai", "model": "gpt-6.2-sol", "reasoning_effort": "xhigh"}) == "openai/gpt-6.2-sol#xhigh"
     assert format_opencode_model_spec({"provider": "openai", "model": "openai/gpt-6.2-sol#high", "reasoning_effort": None}) == "openai/gpt-6.2-sol#high"
+    # A name that begins with its service is a full one, also where the vendor calls its own model so.
+    for model in ("openrouter/openai/gpt-6.2-sol", "openrouter/auto", "openrouter/openrouter/auto"):
+        assert {format_opencode_model_spec({"provider": provider, "model": model}) for provider in ("openrouter", None)} == {model}
 
     with pytest.raises(ValueError, match="--orbit-"):
         coerce_param_value("opencode", "extra_args", ["--orbit-opencode-archived"])

@@ -299,6 +299,11 @@ def get_github_data_dir() -> Path:
     return get_app_data_root() / "github"
 
 
+def get_agent_providers_dir() -> Path:
+    """Model providers of the local agents; API keys are encrypted at rest."""
+    return get_app_data_root() / "agent_providers"
+
+
 def get_auth_username_index_path() -> Path:
     return get_app_data_root() / "auth" / "username_index.json"
 

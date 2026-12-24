@@ -496,7 +496,7 @@ async def test_inherited_exec_and_app_server_keep_separate_conversations_and_nat
 
 
 @pytest.mark.asyncio
-async def test_pinned_deepseek_resumes_only_for_matching_provider(chat_bot, monkeypatch):
+async def test_pinned_deepseek_resumes_its_thread_at_another_provider(chat_bot, monkeypatch):
     from tests.test_cli_streaming import _DeepSeekProcess, _deepseek_events
 
     chat_bot.main_profile.cli_params.deepseek["provider"] = "account-a"
@@ -506,15 +506,12 @@ async def test_pinned_deepseek_resumes_only_for_matching_provider(chat_bot, monk
     monkeypatch.setattr("bot.cli_params.build_deepseek_invocation", lambda path, params: [path])
     processes = [
         _DeepSeekProcess([{"type": "orbit_model", "provider": provider, "model": "deepseek-flash"},
-                          *_deepseek_events(thread, text=prompt)])
-        for provider, thread, prompt in [
-            ("account-a", "thread-a", "first"), ("account-a", "thread-a", "resume"),
-            ("account-b", "thread-b", "switch"), ("account-b", "thread-b", "again"),
-        ]
+                          *_deepseek_events("thread-a", text=prompt)])
+        for provider, prompt in [("account-a", "first"), ("account-a", "resume"), ("account-b", "switch")]
     ]
     spawn = Mock(side_effect=processes)
     monkeypatch.setattr(api.subprocess, "Popen", spawn)
-    for prompt, expected in [("first", None), ("resume", "thread-a"), ("switch", None), ("again", "thread-b")]:
+    for prompt, expected in [("first", None), ("resume", "thread-a"), ("switch", "thread-a")]:
         if prompt == "switch":
             await chat_bot.set_bot_cli_param("main", "deepseek", "provider", "account-b")
         target = resolve_named_chat_target(chat_bot, "main", 1, chat.session.web_session_id)

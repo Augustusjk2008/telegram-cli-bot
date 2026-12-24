@@ -34,7 +34,7 @@
 </p>
 
 > [!NOTE]
-> Orbit Safe Claw 把本机 AI CLI、工作区和开发工具接入一个可远程访问的 Web 工作台，让多个仓库、Bot、会话和子 Agent 统一管理。模型服务及其认证由所选 CLI 配置提供。
+> Orbit Safe Claw 把本机 AI CLI、工作区和开发工具接入一个可远程访问的 Web 工作台，让多个仓库、Bot、会话和子 Agent 统一管理。模型服务及其认证由所选 CLI 配置提供，可在[智能体接入](#智能体接入)页面设置。
 
 ## 一眼看懂
 
@@ -185,6 +185,18 @@ bash install.sh
 - Web session 按 Bot、共享用户域和 Agent 隔离；获准访问同一 Bot 的 Web 账号共享对应 Agent 对话。
 - Codex（exec / app-server）、Claude、Antigravity、DeepSeek Harness 和 OpenCode 的 CLI 会话保留流式正文、状态、trace 和完成态；模型列表及参数按 CLI 类型独立保存。
 
+### 智能体接入
+
+管理员在「管理中心 → 智能体接入」设置各智能体使用官方账号还是第三方供应商。左侧是账号和供应商，右侧是智能体，连线表示谁在使用谁；某个服务暂时不能用时连线断开，并写明原因，例如额度用尽、余额不足或 Key 不可用。窄屏上显示为列表。
+
+- **官方账号**：Codex 用链接和验证码登录，在手机上也能完成；Claude 和 Antigravity 在页面内的终端运行各自的官方登录命令。
+- **第三方供应商**：RNN Code、DeepSeek、智谱 GLM、Kimi、OpenRouter、OpenAI API 和 Anthropic API 只需填写 API Key，其他服务填写接口地址和 Key。Orbit 会查出它的接口、模型和能使用它的智能体，再通过真实的智能体发一个短问题测试。Codex 需要 Responses 接口，Claude 需要 Anthropic 接口，OpenCode 和 DeepSeek Harness 还支持 Chat Completions 接口，Antigravity 只能使用 Google 账号。OpenCode 自己登录过同一服务，或环境变量里有它的 Key 时，会优先使用那个 Key；保存供应商时页面会说明怎样改用这里填写的。
+- **默认供应商**：写入智能体自己的配置文件，因此在普通终端里启动的智能体同样使用它。没有单独选择的 Bot 随默认一起改变，OpenCode 项目自己的模型设置优先于默认。新添加的供应商只会自动成为还不能工作的智能体的默认，例如尚未登录的智能体。OpenCode 自己的配置里没有设置模型时由它自行选择：先用最近一次指定过的模型，否则通常是所有供应商里最新的模型，也可能选中刚接入的供应商；选定默认供应商后即固定。
+- **单独选择**：每个 Bot 可在聊天输入框下方选择「供应商」，集群的每个档位也可以单独选择，只影响由 Orbit 启动的任务。
+- **出错时**：回答因额度、余额、登录、Key 或模型失败时，消息下方给出处理按钮，例如重新登录、更换 Key 或改用另一个供应商继续。Orbit 不会自动切换供应商。
+- **切换后继续对话**：Claude、OpenCode 和 DeepSeek Harness 沿用原会话。Codex 的会话不能更换供应商，Orbit 会在同一聊天中新建会话，带上已有消息和最近三次回答的执行步骤。
+- **恢复**：删除供应商后恢复原来的配置，之后手动改过的其他内容保持不变；选用它的 Bot、集群档位、提交信息和翻译设置改用默认供应商；无法自动移除或恢复的设置会在页面上列出。每次改动前的配置文件备份在应用数据目录的 `agent_providers/backups/` 中。
+
 ### 无尽模式
 
 在可继续的回答操作中选择「无尽模式」后，Orbit 会在可重试的未完成或错误结果后按配置间隔自动发送 `Continue`。遇到不可重试错误或用户终止后，自动续接会结束。
@@ -275,7 +287,7 @@ HTML 文件上限为 1 MiB，其他单个资源上限为 16 MiB；只提供允�
 - 聊天工具栏的「下载对话」按钮（手机上在「聊天选项」中）会把当前会话的全部问答保存为 Markdown 文件，包括聊天页尚未加载的早期轮次。文件只含用户提问和 Agent 的最终回答，不含工具调用等执行过程；提问使用用户原文，回答有已完成的译文时使用译文。
 - 集群开关、并发规模、子 Agent 写入策略、默认超时和模型档位在设置页的「集群模式」或智能体管理中配置。
 - 集群工具覆盖动态编组、状态查询、子 Agent 新会话、异步任务创建、按 `task_id` 精确取消、轮询和消息等待；主 Agent 取消一个子任务时不会停止同一 run 中的其他子任务。
-- 所有 CLI 共用 1–20 个并发槽位和低、中、高、专业四个子 Agent 档位。每档可分别设置 CLI 类型、模型和思考深度，留空时继承所选后端的配置。CLI 类型留空的档位使用委派方的工具：主 Agent 委派时用 Bot 当前的工具，独立 Agent 委派时用它自己的工具和可执行文件，是否绕过审批和沙箱也与它一致。独立 Agent 的工具与 Bot 不同时，该档为 Bot 工具设置的路径、Provider 和模型不生效，思考深度照常沿用（DeepSeek 不支持的名称除外）。只有用户明确要求使用专业档时，主 Agent 才会用它委派任务。
+- 所有 CLI 共用 1–20 个并发槽位和低、中、高、专业四个子 Agent 档位。每档可分别设置 CLI 类型、供应商、模型和思考深度，留空时继承所选后端的配置。CLI 类型留空的档位使用委派方的工具：主 Agent 委派时用 Bot 当前的工具，独立 Agent 委派时用它自己的工具和可执行文件，是否绕过审批和沙箱也与它一致。独立 Agent 的工具与 Bot 不同时，该档为 Bot 工具设置的路径、供应商和模型不生效，思考深度照常沿用（DeepSeek 不支持的名称除外）。只有用户明确要求使用专业档时，主 Agent 才会用它委派任务。
 - 子 Agent 只收到任务正文，不能再创建子 Agent：宿主不给它挂载集群工具，并关闭各 CLI 自带的子代理工具。Antigravity 没有按单次运行关闭自带子代理的开关。
 - 在聊天里可以让主 Agent “列出各档使用的 CLI、模型和思考深度”，或“把低档改为 Claude，思考深度设为 low”。主 Agent 通过 `get_agent_tiers` 查询当前配置和可选值，通过 `update_agent_tier` 保存用户要求的 Bot 级档位修改。在工具与 Bot 不同的独立 Agent 中修改 CLI 类型留空的档位时，模型或思考深度须连同 CLI 类型一起指定，否则这项设置也会作用于其他 Agent 的工具。宿主检查实际可执行程序、模型、可用思考深度和配置版本。新入队的任务使用新配置，已排队和运行中的任务沿用原配置。
 - 启用 Bot 级集群后，主 Agent 通过统一的 `tcb-cluster` 工具面委派子任务。Codex（exec / app-server）和 Claude 自动注入 stdio MCP；Antigravity 自动配置工作区 MCP；DeepSeek Harness 和 OpenCode 分别在集群轮次通过 `--patch` 和 `OPENCODE_CONFIG_CONTENT` 环境变量加载 MCP，不修改用户配置。
@@ -377,6 +389,7 @@ WEIXIN_ALLOWED_USER_IDS=<微信私聊用户 ID，逗号分隔>
 - 公网访问应经过可信反向代理、防火墙和 TLS；反向代理必须支持 WebSocket。
 - `.env`、真实 `managed_bots.json` 和 `~/.tcb/` 运行数据不得提交到仓库。
 - 建议将 `TCB_DATA_DIR` 放在工作区之外，使应用数据与项目文件分开。
+- 供应商的 API Key 在 Orbit 中加密保存，之后不再显示。智能体需要读取自己使用的 Key，因此它还以明文保存在智能体的配置文件中，只有运行 Orbit 的系统用户可读；能让智能体执行命令的账号也可能读到它。
 - 终端标签关闭时会终止对应 shell；Web 服务重启后，旧后台终端会话不会继续保留。
 
 ## 基本配置
@@ -408,13 +421,13 @@ CLI 选择和默认命令如下；`CLI_PATH` / `cli_path` 也可填写对应可�
 
 DeepSeek Harness 同时支持 npm 版和官方 Desktop 版。npm 版通过 `npm install -g @deepseek-ai/dsh` 安装并使用本机 Node.js；Desktop 版安装官方 Windows 应用后，可在 `Manage dsh Command → Install` 注册命令（见官方 [Terminal command](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#terminal-command) 说明），也可以在 Orbit 中填写完整路径，例如 `D:\Programs\dsh\resources\runtime\cli\bin\dsh.cmd`。Desktop CLI 使用应用内置运行时，关闭 Desktop 窗口后仍可执行 headless 任务。
 
-Orbit 的路径优先级为显式完整路径、PATH、Windows npm 目录和 Desktop 安装注册信息。双安装环境下，已填写的 Desktop 完整路径会保持为 Desktop wrapper；provider、模型、思考深度、权限、JSONL 和 session 续接沿用同一套调用契约。聊天选项会读取 dsh profile 的 provider catalog；provider 可用时按 provider 列出模型和思考深度，列表末尾的「自定义…」可输入任意名称（不在 catalog 中的名称由 Harness 自行判断），留空则使用 Harness 配置；只配置 provider 时同样可直接输入模型。选择结果按 Bot 保存，并通过本次调用的临时 patch 应用，保留 Harness 全局配置。切换 provider 会清理当前 Web 用户和 agent 的 DeepSeek session 绑定；同一 provider 内切换模型继续复用 session。
+Orbit 的路径优先级为显式完整路径、PATH、Windows npm 目录和 Desktop 安装注册信息。双安装环境下，已填写的 Desktop 完整路径会保持为 Desktop wrapper；provider、模型、思考深度、权限、JSONL 和 session 续接沿用同一套调用契约。聊天选项会读取 dsh profile 的 provider catalog；provider 可用时按 provider 列出模型和思考深度，列表末尾的「自定义…」可输入任意名称（不在 catalog 中的名称由 Harness 自行判断），留空则使用 Harness 配置；只配置 provider 时同样可直接输入模型。选择结果按 Bot 保存，并通过本次调用的临时 patch 应用，保留 Harness 全局配置。切换 provider 或模型后沿用当前 session 及其历史。
 
 Desktop 模式会临时桥接 Desktop profile 的 `agent-default-model`、`credentials`、`llm-pi-ai` 和 `llm-deepseek` 配置 entry 到 headless 调用。catalog、API、标准输出、错误输出和历史只保留 provider、模型、思考深度及默认值等元数据，不返回凭据内容。catalog 读取失败时保留当前选择和静态模型候选，并在聊天选项中显示诊断。
 
 Desktop 的集群和远程轮次会在启动前用 `--dump-config` 确认 MCP 条目已进入 headless 配置，未进入时明确拒绝并保留普通聊天能力。Desktop 上的 MCP 轮次尚未在 Windows 实机重新验证。
 
-OpenCode 需要 V2（2.0 及以上）。默认命令 `opencode` 会跳过 `PATH` 中的 V1，并查找 OpenCode 的常见安装目录和 Desktop 应用自带的 `opencode-cli`；也可以填写完整路径。聊天选项按 Provider、模型和思考深度依次选择，切换时沿用当前 OpenCode 会话。未开启「跳过权限确认」（`yolo`）时，本地编辑和 shell 工具被禁用，`.env` 文件不可读取，Orbit 提供的 MCP 工具仍可调用。聊天会话也会出现在 OpenCode Desktop 中，集群子任务、聊天翻译和提交说明生成的会话则直接归档。
+OpenCode 需要 V2（2.0 及以上）。默认命令 `opencode` 会跳过 `PATH` 中的 V1，并查找 OpenCode 的常见安装目录和 Desktop 应用自带的 `opencode-cli`；也可以填写完整路径。聊天选项按供应商、模型和思考深度依次选择，切换时沿用当前 OpenCode 会话。未开启「跳过权限确认」（`yolo`）时，本地编辑和 shell 工具被禁用，`.env` 文件不可读取，Orbit 提供的 MCP 工具仍可调用。聊天会话也会出现在 OpenCode Desktop 中，集群子任务、聊天翻译和提交说明生成的会话则直接归档。
 
 Git 提交说明生成可在本地 CLI 与 LLM API 之间选择；选择 CLI 时可使用 Codex、codex server、Claude 或 OpenCode，暂不支持 Antigravity 和 DeepSeek Harness。模型须返回固定结构的 JSON（`type`、`scope`、`subject`、`body`），由程序拼成 Conventional Commits 提交说明；格式不符时报错终止，智能提交不会暂存或提交任何改动。聊天翻译也可在 LLM API 与本地 CLI 之间切换；翻译使用的 CLI 类型、路径和参数在管理中心的翻译页单独配置，不跟随各 Bot 的 CLI，六种 CLI 类型均可选择。翻译提示词由程序内置（`bot/web/translation_prompt.py`），翻译页只为提问和回答分别选择目标语言；模型须返回固定的 JSON 对象，格式不符时保留原文。提问翻译失败（含超时，不含模型判定无需翻译）时默认直接发送原文，也可设为等待：网页发起的提问会暂停，由用户在消息上选择重新翻译、按原文发送或终止任务；Telegram、微信和定时任务始终直接发送原文。
 
@@ -521,7 +534,7 @@ python -m scripts.archive_pytest_history report --batch-dir $batch
 
 上下文详情弹窗显示按 `bot/data/model_prices.csv` 计算的费用总额。CSV 单价单位为每百万 token，`currency` 为币种代码（DeepSeek 使用人民币 CNY，其余默认模型使用 USD）；普通输入、缓存读取、缓存写入和输出分别计价，reasoning 不重复计入输出。Claude 的 `cache_write_per_million` 对应 5 分钟缓存写入，可选 `cache_write_1h_per_million` 对应 1 小时；上游未区分缓存时长时使用普通缓存写入单价。
 
-模型按 CSV 的 `model` 精确匹配。新模型、别名或带日期的模型 ID 可直接新增一行。未匹配、价格表无效或用量不完整时不显示费用。也可通过 `.env` 的 `MODEL_PRICES_FILE` 指定自己的 CSV 路径；修改 CSV 后下一次计价自动读取，已保存消息保留当时的费用快照。
+模型按 CSV 的 `model` 精确匹配。新模型、别名或带日期的模型 ID 可直接新增一行。未匹配、价格表无效或用量不完整时不显示费用；在[智能体接入](#智能体接入)中选用第三方供应商的 Codex 和 Claude 轮次也不显示费用，不计入 Cost 页面。也可通过 `.env` 的 `MODEL_PRICES_FILE` 指定自己的 CSV 路径；修改 CSV 后下一次计价自动读取，已保存消息保留当时的费用快照。
 
 Codex exec 每轮费用按该轮自身的 token 计价：读取本机 Codex 会话日志中本轮开始前后累计 token 计数的增量，并按本轮模型的单价计算，因此被手动停止的轮次只计其已完成的模型响应（停在首个响应之前则没有费用记录），也不会影响下一轮；中途切换模型时各轮按各自模型计价。读取不到会话日志（例如远程工作区）时退回旧算法：按 `turn.completed` 上报的会话累计用量计价，消息详情显示相对同一会话上一笔累计金额的差值，跳过没有费用的轮次，并扣除其间已单独显示的每轮金额；金额回落时显示当前值。app-server 模式本来就按每轮用量计价。Claude 直接采用 Claude Code 自报的费用（USD），不读取价格表：累加同一次 CLI 调用内每个 `result` 事件的增量金额，因此包含后台任务通知后的续跑、子代理和所用的全部模型；旧版 Claude Code 不提供该金额时退回按价格表对终态用量计价，中断且未收到任何 `result` 时保留按价格表得出的部分估算。DeepSeek Harness 在每轮结束时按去重后的步骤用量计价，普通输入与缓存读取分别计费，支持显式选择或继承 Harness 默认模型；中断或失败时保留可计价的已上报用量并标记为部分估算。OpenCode 累加本轮各步骤自报的费用（USD）；没有自报金额时按 OpenCode 模型目录中的单价计价，目录中没有单价再使用价格表。Antigravity 不提供费用估算。集群子 agent 的费用保存在各自回复里，不额外汇入主回复。
 
@@ -605,7 +618,7 @@ server {
 <details>
 <summary><strong>Codex CLI 用量统计</strong></summary>
 
-管理中心的 Usage 页面可即时开启或关闭采集。功能默认关闭，只统计启用后由 Orbit 启动的普通 Codex CLI 进程，不回填历史，也不统计 Claude、行内补全或手工终端进程。
+管理中心的 Usage 页面可即时开启或关闭采集。功能默认关闭，只统计启用后由 Orbit 启动的普通 Codex CLI 进程，不回填历史，也不统计 Claude、行内补全、手工终端进程和选用第三方供应商的轮次。
 
 统计按日期、Provider 和模型聚合，数据默认保存在 `~/.tcb/orbit-safe-claw/codex-usage/usage.sqlite3`，不会保存逐轮提示词、认证头或 API 密钥。
 

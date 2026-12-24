@@ -70,6 +70,9 @@ const CostPanel = lazy(() => import("../components/admin/CostPanel").then((modul
 const UsagePanel = lazy(() => import("../components/admin/UsagePanel").then((module) => ({
   default: module.UsagePanel,
 })));
+const AgentProvidersPanel = lazy(() => import("../components/agents/AgentProvidersPanel").then((module) => ({
+  default: module.AgentProvidersPanel,
+})));
 
 type Props = {
   client: WebBotClient;
@@ -96,6 +99,7 @@ type AdminCenterTab =
   | "usage"
   | "cost"
   | "schedules"
+  | "agent-providers"
   | "network-updates"
   | "announcements"
   | "notifications"
@@ -113,6 +117,7 @@ const ADMIN_TAB_META: Record<AdminCenterTab, { label: string; description: strin
   storage: { label: "数据迁移", description: "将运行数据迁移到新的存储目录" },
   users: { label: "用户", description: "账号角色、能力授权与可操作的 Bot" },
   invites: { label: "邀请", description: "生成和管理注册邀请码" },
+  "agent-providers": { label: "智能体接入", description: "各智能体使用的官方账号与第三方供应商" },
   "inline-completion": { label: "补全", description: "编辑器 AI 行内补全服务" },
   "chat-translation": { label: "翻译", description: "聊天消息翻译服务" },
   usage: { label: "Usage", description: "各 CLI 的额度与用量趋势" },
@@ -128,7 +133,7 @@ const ADMIN_TAB_META: Record<AdminCenterTab, { label: string; description: strin
 const ADMIN_TAB_GROUPS: Array<{ label: string; tabs: AdminCenterTab[] }> = [
   { label: "系统", tabs: ["global", "env", "network-updates", "storage"] },
   { label: "成员", tabs: ["users", "invites"] },
-  { label: "智能与服务", tabs: ["inline-completion", "chat-translation", "usage", "cost", "schedules"] },
+  { label: "智能与服务", tabs: ["agent-providers", "inline-completion", "chat-translation", "usage", "cost", "schedules"] },
   { label: "消息", tabs: ["announcements", "notifications", "weixin", "lan-chat"] },
   { label: "诊断", tabs: ["cli-errors"] },
 ];
@@ -362,6 +367,7 @@ export function AdminCenterScreen({
   const [notificationSettings, setNotificationSettings] = useState<NotificationSettingsStatus | null>(null);
   const [weixinPanelKey, setWeixinPanelKey] = useState(0);
   const [schedulesRefreshKey, setSchedulesRefreshKey] = useState(0);
+  const [agentProvidersRefreshKey, setAgentProvidersRefreshKey] = useState(0);
   const [chatTranslationPanelKey, setChatTranslationPanelKey] = useState(0);
   const [inlineCompletionPanelKey, setInlineCompletionPanelKey] = useState(0);
   const [testingPushPlus, setTestingPushPlus] = useState(false);
@@ -394,6 +400,7 @@ export function AdminCenterScreen({
     usage: false,
     cost: false,
     schedules: false,
+    "agent-providers": false,
     "network-updates": false,
     announcements: false,
     notifications: false,
@@ -437,7 +444,7 @@ export function AdminCenterScreen({
       "cli-errors",
       "usage",
       "cost",
-      ...(canManageEnvConfig ? (["schedules"] as AdminCenterTab[]) : []),
+      ...(canManageEnvConfig ? (["schedules", "agent-providers"] as AdminCenterTab[]) : []),
       "network-updates",
       "announcements",
       "notifications",
@@ -781,6 +788,11 @@ export function AdminCenterScreen({
       // The panel loads and polls on its own; a manual refresh re-reads it without closing the editor.
       setLoadedTabs((prev) => ({ ...prev, schedules: true }));
       if (refresh) setSchedulesRefreshKey((previous) => previous + 1);
+      setLoading(false);
+      setRefreshing(false);
+    } else if (activeTab === "agent-providers" && canManageEnvConfig) {
+      setLoadedTabs((prev) => ({ ...prev, "agent-providers": true }));
+      if (refresh) setAgentProvidersRefreshKey((previous) => previous + 1);
       setLoading(false);
       setRefreshing(false);
     } else if (activeTab === "network-updates") {
@@ -1791,6 +1803,12 @@ export function AdminCenterScreen({
 
         {!loading && activeTab === "schedules" && canManageEnvConfig ? (
           <ScheduledTasksPanel client={client} refreshKey={schedulesRefreshKey} onNotice={setNotice} />
+        ) : null}
+
+        {!loading && activeTab === "agent-providers" && canManageEnvConfig ? (
+          <Suspense fallback={null}>
+            <AgentProvidersPanel client={client} refreshKey={agentProvidersRefreshKey} />
+          </Suspense>
         ) : null}
 
         {!loading && activeTab === "usage" ? (

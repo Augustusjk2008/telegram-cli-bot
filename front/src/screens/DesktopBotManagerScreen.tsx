@@ -27,6 +27,7 @@ import { BotActivitySummary } from "../components/BotActivitySummary";
 import { ClusterModelTiersPanel } from "../components/ClusterModelTiersPanel";
 import { ClusterSetupPanel } from "../components/ClusterSetupPanel";
 import { DirectoryPickerDialog } from "../components/DirectoryPickerDialog";
+import { effortNames, modelNames } from "../utils/cliSelection";
 import { clusterDraftEquals } from "../utils/clusterDraft";
 import { WebApiClientError } from "../services/types";
 import { getBotIdentityTextStyle } from "../utils/botVisual";
@@ -302,7 +303,7 @@ function EditPanel({
   }, [bot.alias, bot.cliType, manager.client]);
 
   function clusterReasoningOptions(model: string): string[] {
-    return cliParams?.schema.reasoning_effort?.enum ?? cliParams?.schema.effort?.enum ?? [];
+    return cliParams ? effortNames(cliParams, model) : [];
   }
 
   async function submit(options: UpdateBotWorkdirOptions = {}) {
@@ -667,7 +668,7 @@ function EditPanel({
             <ClusterModelTiersPanel
               value={clusterDraft.modelTiers}
               reasoningEfforts={clusterDraft.reasoningEfforts}
-              modelOptions={cliParams?.schema.model?.enum ?? []}
+              modelOptions={cliParams ? modelNames(cliParams) : []}
               reasoningOptions={clusterReasoningOptions}
               disabled={!canConfigureBot || clusterSaving}
               onChange={(modelTiers) => setClusterDraft((current) => ({ ...current, modelTiers }))}

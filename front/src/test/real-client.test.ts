@@ -385,12 +385,10 @@ describe("RealWebBotClient", () => {
       },
       selected_provider: "siliconflow",
       catalog_status: "ready",
-      provider_changed: true,
-      session_reset: true,
-      selection_notice: "下一轮建立新会话",
     }));
 
-    const result = await new RealWebBotClient().updateDeepSeekSelection("deepseek", {
+    const result = await new RealWebBotClient().updateCliSelection("deepseek", {
+      cliType: "deepseek",
       provider: "siliconflow",
       model: "deepseek-v4-pro",
       reasoningEffort: "high",
@@ -406,13 +404,46 @@ describe("RealWebBotClient", () => {
       cliType: "deepseek",
       selectedProvider: "siliconflow",
       catalogStatus: "ready",
-      providerChanged: true,
-      sessionReset: true,
-      selectionNotice: "下一轮建立新会话",
       modelOptionsByProvider: {
         siliconflow: [{ id: "deepseek-v4-pro", label: "DeepSeek V4 Pro", reasoningEfforts: ["low", "high"] }],
       },
     });
+  });
+
+  test("manages the agents' services, and an older host is named as the reason when it cannot", async () => {
+    const client = new RealWebBotClient();
+    fetchMock.mockImplementation(async () => jsonOk({
+      revision: 3, provider: "gate", problems: { codex: "未能写入" }, agents: [], presets: [],
+      providers: [{ id: "gate", name: "Gate", key_hint: "77ab", models: [{ id: "glm-5.4", context: 512000 }], agent_models: { claude: "glm-5.4" } }],
+    }));
+
+    const change = await client.createAgentProvider({
+      preset: "glm", key: "sk-1", models: [{ id: "glm-5.4" }], agentModels: { claude: "glm-5.4" }, agents: ["claude"],
+    });
+    expect(change).toMatchObject({
+      revision: 3, provider: "gate", problems: { codex: "未能写入" },
+      providers: [{ keyHint: "77ab", models: [{ id: "glm-5.4", context: 512000 }], agentModels: { claude: "glm-5.4" } }],
+    });
+    await client.setAgentProviderAgents("gate", ["claude"]);
+    expect((await client.setAgentDefaultProvider("codex", "")).problems).toEqual({ codex: "未能写入" });
+    await client.startAgentSignIn("claude", "sign-in-1");
+    await client.deleteAgentProvider("gate");
+    expect(fetchMock.mock.calls.map(([url, init]) => [init.method, url, init.body ? JSON.parse(init.body) : undefined])).toEqual([
+      ["POST", "/api/admin/agent-providers", {
+        preset: "glm", key: "sk-1", models: [{ id: "glm-5.4" }], agent_models: { claude: "glm-5.4" }, agents: ["claude"],
+      }],
+      ["PUT", "/api/admin/agent-providers/gate/agents", { agents: ["claude"] }],
+      ["PUT", "/api/admin/agent-providers/agents/codex/default", { provider: "" }],
+      ["POST", "/api/admin/agent-providers/agents/claude/sign-in", { owner_id: "sign-in-1" }],
+      ["DELETE", "/api/admin/agent-providers/gate", undefined],
+    ]);
+
+    // Hosts answer an address they do not know with the app itself.
+    fetchMock.mockResolvedValue(new Response(
+      '<!doctype html><html><head><title>Orbit Safe Claw</title></head><body><div id="root"></div></body></html>',
+      { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } },
+    ));
+    await expect(client.getAgentProviders()).rejects.toThrow("后端还是旧版本，重启后端后即可使用");
   });
 
   test("creates a scoped voice WebSocket and cleans up after remote close", async () => {

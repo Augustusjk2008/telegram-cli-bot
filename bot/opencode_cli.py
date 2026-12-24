@@ -44,6 +44,11 @@ _VERSION_CACHE: dict[tuple[str, int, int], tuple[int | None, str]] = {}
 _CATALOG_CACHE_LOCK = threading.Lock()
 _CATALOG_CACHE: dict[tuple[str, str, tuple[tuple[str, int, int], ...]], tuple[float, dict[str, Any]]] = {}
 _CATALOG_CACHE_TTL_SECONDS = 60.0
+# The background service reads a changed configuration a moment later; a list read before
+# that still shows the old one and must not be kept.
+_CONFIG_SETTLE_SECONDS = 3.0
+# How long to wait before each question about its default, until two answers in a row are the same.
+_DEFAULT_MODEL_PAUSES = (0.0, 0.5, 0.5, 0.5, 1.0)
 _CATALOG_TIMEOUT_SECONDS = 12.0
 _CATALOG_MAX_OUTPUT_BYTES = 6 * 1024 * 1024
 
@@ -61,6 +66,21 @@ def clear_opencode_caches_for_tests() -> None:
         _MODEL_META_CACHE.clear()
 
 
+def known_opencode_models(*, current: bool = False) -> dict[str, set[str]]:
+    """The models that OpenCode listed lately, by service, whatever the folder.
+
+    With ``current`` only by the lists that its settings have not changed since.
+    """
+    known: dict[str, set[str]] = {}
+    with _CATALOG_CACHE_LOCK:
+        for (executable, folder, settings), (_read_at, catalog) in _CATALOG_CACHE.items():
+            if current and settings != _opencode_catalog_fingerprint(executable, folder):
+                continue
+            for provider, models in catalog["model_options_by_provider"].items():
+                known.setdefault(provider, set()).update(model["id"] for model in models)
+    return known
+
+
 def normalize_opencode_value(value: Any) -> str | None:
     if value is None:
         return None
@@ -68,6 +88,15 @@ def normalize_opencode_value(value: Any) -> str | None:
     if not text or text.lower() == "none":
         return None
     return text
+
+
+def opencode_name(provider: str, model: str) -> str:
+    """The name of a model beside its service, as lists offer it and settings keep it.
+
+    There a name that begins with its service is a full one. Some services put themselves in front of
+    their own models, such as OpenRouter in ``openrouter/auto``, so these need their full name.
+    """
+    return f"{provider}/{model}" if model.startswith(f"{provider}/") else model
 
 
 def normalize_opencode_selection(
@@ -90,11 +119,11 @@ def normalize_opencode_selection(
             cand_provider, _, rest_model = norm_model.partition("/")
             if cand_provider.strip() and rest_model.strip():
                 norm_provider = cand_provider.strip()
-                norm_model = rest_model.strip()
+                norm_model = opencode_name(norm_provider, rest_model.strip())
         elif norm_model.startswith(f"{norm_provider}/"):
             stripped = norm_model[len(norm_provider) + 1 :].strip()
             if stripped:
-                norm_model = stripped
+                norm_model = opencode_name(norm_provider, stripped)
 
     return {
         "provider": norm_provider,
@@ -522,6 +551,7 @@ def _fallback_opencode_catalog(
         "reasoning_efforts_by_provider": efforts_by_provider,
         "selected_provider": selected_provider or None,
         "selected_model": selected_model or None,
+        "names_only": True,
     }
 
 
@@ -585,11 +615,12 @@ def parse_opencode_model_catalog_json(
             models_by_provider[provider_id] = []
             efforts_by_provider[provider_id] = []
 
-        if any(existing["id"] == model_id for existing in models_by_provider[provider_id]):
+        name = opencode_name(provider_id, model_id)
+        if any(existing["id"] == name for existing in models_by_provider[provider_id]):
             continue
 
         model_record: dict[str, Any] = {
-            "id": model_id,
+            "id": name,
             "label": f"{display_name} ({model_id})" if display_name != model_id else model_id,
             "reasoning_efforts": efforts,
         }
@@ -634,7 +665,10 @@ def parse_opencode_models_list_text(
     raw_text: str,
     params: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Fallback parser for `opencode models --standalone` (`provider/model` lines)."""
+    """Fallback parser for `opencode models --standalone` (`provider/model` lines).
+
+    The names say nothing about depths, so every model gets the usual ones (`names_only`).
+    """
     providers_order: list[str] = []
     models_by_provider: dict[str, list[dict[str, Any]]] = {}
     efforts_by_provider: dict[str, list[str]] = {}
@@ -653,9 +687,10 @@ def parse_opencode_models_list_text(
             providers_order.append(provider_id)
             models_by_provider[provider_id] = []
             efforts_by_provider[provider_id] = list(default_efforts)
-        if not any(existing["id"] == model_id for existing in models_by_provider[provider_id]):
+        name = opencode_name(provider_id, model_id)
+        if not any(existing["id"] == name for existing in models_by_provider[provider_id]):
             models_by_provider[provider_id].append({
-                "id": model_id,
+                "id": name,
                 "label": model_id,
                 "reasoning_efforts": list(default_efforts),
             })
@@ -686,7 +721,78 @@ def parse_opencode_models_list_text(
         "reasoning_efforts_by_provider": efforts_by_provider,
         "selected_provider": selected_provider,
         "selected_model": selected_model,
+        "names_only": True,
     }
+
+
+def _ask_opencode(invocation: list[str], cwd: str, path: str, *flags: str) -> str:
+    """What OpenCode's own interface answers to a request, or an empty string."""
+    try:
+        completed = subprocess.run(
+            [*invocation, "api", *flags, "GET", path],
+            cwd=cwd,
+            capture_output=True,
+            timeout=_CATALOG_TIMEOUT_SECONDS,
+            **build_hidden_process_kwargs(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    output = completed.stdout or b""
+    if completed.returncode != 0 or len(output) > _CATALOG_MAX_OUTPUT_BYTES:
+        return ""
+    return output.decode("utf-8", errors="replace").strip()
+
+
+def _read_rich_catalog(invocation: list[str], cwd: str, params: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """What the background service says: per-model variants, context window and pricing.
+
+    ``None`` without such a service. One that has just started answers with an empty list.
+    """
+    try:
+        return parse_opencode_model_catalog_json(_ask_opencode(invocation, cwd, "/api/model"), params=params)
+    except ValueError:
+        return None
+
+
+def _service_and_model(named: Mapping[str, Any] | None) -> tuple[str, str]:
+    if not named:
+        return "", ""
+    provider = str(named["providerID"])
+    return provider, opencode_name(provider, str(named["id"]))
+
+
+def opencode_chat_model(resolved_cli: str, session_id: str, working_dir: str) -> tuple[str, str] | None:
+    """The service and model that an open chat keeps; both empty when it follows the default.
+
+    ``None`` when OpenCode cannot tell.
+    """
+    # A private server is enough: the answer comes from the stored chat.
+    answer = _ask_opencode(
+        build_executable_invocation(resolved_cli), working_dir, f"/api/session/{session_id}", "--standalone",
+    )
+    try:
+        return _service_and_model(json.loads(answer)["data"].get("model"))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
+def opencode_default_model(resolved_cli: str, working_dir: str) -> tuple[str, str]:
+    """The service and model of a new chat, from the background service; both empty when it cannot tell.
+
+    For a moment after its start, and after a change of the settings, it names none or a wrong one.
+    """
+    invocation, last = build_executable_invocation(resolved_cli), ("", "")
+    for pause in _DEFAULT_MODEL_PAUSES:
+        time.sleep(pause)
+        answer = _ask_opencode(invocation, working_dir, "/api/model/default")
+        try:
+            named = _service_and_model(json.loads(answer)["data"])
+        except (KeyError, TypeError, ValueError):
+            break
+        if all(named) and named == last:
+            return named
+        last = named
+    return "", ""
 
 
 def discover_opencode_catalog(
@@ -724,35 +830,12 @@ def discover_opencode_catalog(
             return base
 
     invocation = build_executable_invocation(resolved_cli)
-    parsed: dict[str, Any] | None = None
-
-    # Primary: rich `/api/model` metadata (includes per-model variants, context window & pricing).
-    try:
-        api_completed = subprocess.run(
-            [*invocation, "api", "GET", "/api/model"],
-            cwd=cwd,
-            capture_output=True,
-            timeout=_CATALOG_TIMEOUT_SECONDS,
-            **build_hidden_process_kwargs(),
-        )
-        stdout_bytes = api_completed.stdout or b""
-        if (
-            api_completed.returncode == 0
-            and stdout_bytes.strip()
-            and len(stdout_bytes) <= _CATALOG_MAX_OUTPUT_BYTES
-        ):
-            candidate = parse_opencode_model_catalog_json(
-                stdout_bytes.decode("utf-8", errors="replace"),
-                params=params,
-            )
-            if candidate.get("catalog_status") == "ready":
-                parsed = candidate
-    except (OSError, subprocess.SubprocessError, ValueError, json.JSONDecodeError):
-        parsed = None
+    parsed = _read_rich_catalog(invocation, cwd, params)
 
     # Fallback when background service is disabled or returned an empty list before cold warmup:
     # `opencode models --standalone` awaits provider initialization and lists `provider/model` lines.
-    if parsed is None:
+    if parsed is None or parsed["catalog_status"] != "ready":
+        warming_up = parsed is not None
         try:
             models_completed = subprocess.run(
                 [*invocation, "models", "--standalone"],
@@ -775,8 +858,13 @@ def discover_opencode_catalog(
             m_stdout.decode("utf-8", errors="replace"),
             params=params,
         )
+        # The service has had time to start; for a moment it knew only OpenCode's own models.
+        rich = _read_rich_catalog(invocation, cwd, params) if warming_up else None
+        if rich is not None and set(parsed["model_options_by_provider"]) <= set(rich["model_options_by_provider"]):
+            parsed = rich
 
-    if parsed.get("catalog_status") == "ready":
+    changed_ns = max((modified_ns for _path, modified_ns, _size in fingerprint), default=0)
+    if parsed.get("catalog_status") == "ready" and time.time() - changed_ns / 1e9 > _CONFIG_SETTLE_SECONDS:
         with _CATALOG_CACHE_LOCK:
             _CATALOG_CACHE[cache_key] = (time.monotonic(), json.loads(json.dumps(parsed)))
     return parsed

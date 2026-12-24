@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import subprocess
+from collections.abc import Mapping
 from typing import Any
 from uuid import uuid4
 
@@ -150,6 +151,25 @@ async def run_cli_prompt(
     working_dir: str | None,
     timeout_seconds: float,
 ) -> tuple[str, int]:
+    """Ask a CLI one question and return its answer with the exit code."""
+    raw_output, returncode = await run_cli_prompt_raw(
+        cli_type=cli_type, cli_path=cli_path, cli_params=cli_params, prompt_text=prompt_text,
+        working_dir=working_dir, timeout_seconds=timeout_seconds,
+    )
+    return parse_cli_prompt_output(raw_output, cli_type), returncode
+
+
+async def run_cli_prompt_raw(
+    *,
+    cli_type: str,
+    cli_path: str,
+    cli_params: dict[str, Any] | None,
+    prompt_text: str,
+    working_dir: str | None,
+    timeout_seconds: float,
+    extra_env: Mapping[str, str] | None = None,
+) -> tuple[str, int]:
+    """Like ``run_cli_prompt``, with everything the CLI printed."""
     normalized_type = str(cli_type or "").strip().lower()
     cwd = str(working_dir or os.getcwd()).strip() or os.getcwd()
     resolved_cli = resolve_cli_executable(str(cli_path or "").strip(), cwd)
@@ -167,7 +187,7 @@ async def run_cli_prompt(
                 oc_extra.append(internal_flag)
         oc_params["opencode"]["extra_args"] = oc_extra
         params_config = CliParamsConfig.from_dict(oc_params)
-    env = _build_env()
+    env = {**_build_env(), **(extra_env or {})}
     if normalized_type == "codex_server":
         raw_output, returncode = await asyncio.wait_for(
             _run_codex_server(
@@ -202,4 +222,4 @@ async def run_cli_prompt(
             env=env,
             timeout_seconds=timeout_seconds,
         )
-    return parse_cli_prompt_output(raw_output, normalized_type), returncode
+    return raw_output, returncode

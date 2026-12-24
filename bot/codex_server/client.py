@@ -22,6 +22,9 @@ from bot.platform.subprocess_streams import close_process_streams
 class CodexServerError(RuntimeError):
     """A protocol/transport failure; requests with unknown outcomes are not retried."""
 
+    # What the app-server answered when it refused a request.
+    server_message = ""
+
 
 class CodexServerUnknownOutcome(CodexServerError):
     """A realtime control request timed out; the shared runtime remains usable."""
@@ -189,9 +192,10 @@ class CodexServerClient:
                     if future is not None and not future.done():
                         if "error" in packet:
                             error = packet["error"]
-                            future.set_exception(CodexServerError(
-                                f"app-server 请求失败（协议基准 {APP_SERVER_VERSION}）: {error}"
-                            ))
+                            refusal = CodexServerError(f"app-server 请求失败（协议基准 {APP_SERVER_VERSION}）: {error}")
+                            if isinstance(error, dict):
+                                refusal.server_message = str(error.get("message") or "")
+                            future.set_exception(refusal)
                         elif isinstance(packet.get("result"), dict):
                             future.set_result(packet["result"])
                         else:

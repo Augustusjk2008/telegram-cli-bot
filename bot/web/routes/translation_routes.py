@@ -25,7 +25,7 @@ def register(app: web.Application, server, *, service: TranslationService | None
         await server._with_capability(request, CAP_ADMIN_OPS)
         body = await server._parse_json(request)
         try:
-            data = translation_service.config_store.update(body)
+            data = await asyncio.to_thread(translation_service.config_store.update, body)
         except TranslationConfigError as exc:
             raise WebApiError(exc.status, exc.code, exc.message) from None
         return web.json_response({"ok": True, "data": data})

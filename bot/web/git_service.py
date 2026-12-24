@@ -30,6 +30,8 @@ from bot.cli import (
     resolve_cli_executable,
 )
 from bot import config
+from bot.agent_providers.choices import look_up_services, set_cli_param
+from bot.agent_providers.store import saves_choice
 from bot.cli_params import CliParamsConfig, coerce_param_value, with_global_extra_args
 from bot.opencode_cli import ORBIT_OPENCODE_ARCHIVED_FLAG, ORBIT_OPENCODE_NO_SNAPSHOTS_FLAG
 from bot.codex_usage import (
@@ -2127,6 +2129,14 @@ def get_git_commit_message_cli_config(manager: MultiBotManager, alias: str) -> d
     return build_git_commit_cli_config(profile, config)
 
 
+def _set_commit_cli_param(params: CliParamsConfig, cli_type: str, key: str, value: Any) -> None:
+    try:
+        set_cli_param(cli_type, params.get_params(cli_type), key, coerce_param_value(cli_type, key, value))
+    except ValueError as exc:
+        _raise(400, "invalid_param_value", str(exc))
+
+
+@saves_choice
 async def update_git_commit_message_cli_config(
     manager: MultiBotManager,
     alias: str,
@@ -2140,6 +2150,10 @@ async def update_git_commit_message_cli_config(
     value: Any = None,
 ) -> dict[str, Any]:
     profile = get_profile_or_raise(manager, alias)
+    if params or key:
+        # This takes a while, so the settings to change are read after it.
+        asked = cli_type or manager.get_git_commit_cli_config(alias).cli_type or profile.cli_type
+        await asyncio.to_thread(look_up_services, str(asked).strip().lower(), profile.working_dir)
     current = manager.get_git_commit_cli_config(alias)
     next_cli_type = str(cli_type or current.cli_type or profile.cli_type).strip().lower()
     next_cli_path = str(cli_path if cli_path is not None else current.cli_path).strip()
@@ -2162,19 +2176,11 @@ async def update_git_commit_message_cli_config(
             key_text = str(param_key or "").strip()
             if not key_text:
                 continue
-            try:
-                coerced_value = coerce_param_value(next_cli_type, key_text, param_value)
-            except ValueError as exc:
-                _raise(400, "invalid_param_value", str(exc))
-            next_params.set_param(next_cli_type, key_text, coerced_value)
+            _set_commit_cli_param(next_params, next_cli_type, key_text, param_value)
 
     key_text = str(key or "").strip()
     if key_text:
-        try:
-            coerced_value = coerce_param_value(next_cli_type, key_text, value)
-        except ValueError as exc:
-            _raise(400, "invalid_param_value", str(exc))
-        next_params.set_param(next_cli_type, key_text, coerced_value)
+        _set_commit_cli_param(next_params, next_cli_type, key_text, value)
 
     try:
         await manager.set_git_commit_cli_config(

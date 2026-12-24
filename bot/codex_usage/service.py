@@ -38,14 +38,21 @@ from .transfer import (
 logger = logging.getLogger(__name__)
 
 
+def _command_arguments(argv: Sequence[str] | str | None) -> list[str]:
+    return shlex.split(argv) if isinstance(argv, str) else [str(item) for item in argv or ()]
+
+
 def _command_executable(argv: Sequence[str] | str | None) -> str:
-    if isinstance(argv, str):
-        arguments = shlex.split(argv)
-    elif argv is None:
-        arguments = []
-    else:
-        arguments = [str(item) for item in argv]
-    return arguments[0] if arguments else "codex"
+    return next(iter(_command_arguments(argv)), "codex")
+
+
+def _claude_settings_arguments(argv: Sequence[str] | str | None) -> tuple[str, ...]:
+    """The settings a launch adds, which can decide the account it uses; the last ones count."""
+    arguments = _command_arguments(argv)
+    for index in range(len(arguments) - 2, 0, -1):
+        if arguments[index] == "--settings":
+            return ("--settings", arguments[index + 1])
+    return ()
 
 
 def _codex_home(env: Mapping[str, str] | None) -> Path:
@@ -116,11 +123,13 @@ class ClaudeQuotaCapture:
         enabled: bool,
         executable: str,
         environment: Mapping[str, str] | None,
+        account_arguments: tuple[str, ...] = (),
     ) -> None:
         self._service = service
         self.enabled = enabled
         self.executable = executable
         self.environment = dict(environment) if environment is not None else None
+        self.account_arguments = account_arguments
         self._attempted = False
 
     async def record_once(self, parsed_result: Any = None, **_: Any) -> bool:
@@ -138,6 +147,7 @@ class ClaudeQuotaCapture:
             sampled_at=observed_at,
             executable=self.executable,
             environment=self.environment,
+            account_arguments=self.account_arguments,
         )
 
 
@@ -266,6 +276,7 @@ class CodexUsageService:
             enabled=await self.get_enabled("claude"),
             executable=_command_executable(command) if command else "claude",
             environment=env,
+            account_arguments=_claude_settings_arguments(command),
         )
 
     async def _record_claude_rate_limit_info(
@@ -275,12 +286,14 @@ class CodexUsageService:
         sampled_at: datetime,
         executable: str,
         environment: Mapping[str, str] | None,
+        account_arguments: tuple[str, ...] = (),
     ) -> bool:
         try:
             auth_status = await asyncio.to_thread(
                 self._claude_auth_status_reader.read,
                 executable=executable,
                 env=environment,
+                **({"arguments": account_arguments} if account_arguments else {}),
             )
             provider = resolve_claude_provider(env=environment, auth_status=auth_status)
         except Exception as exc:

@@ -5,7 +5,7 @@ import { ChatSessionSelector, chatSessionTitle, type ChatSessionSelectorProps } 
 import { cliTypeLabel } from "../utils/cliType";
 import { toolbarButtonClass } from "./ToolbarButton";
 import { CustomOptionSelect } from "./CustomOptionSelect";
-import type {  DeepSeekProviderOption } from "../services/types";
+import type {  CliProviderOption } from "../services/types";
 
 type Props = {
   planMode: boolean;
@@ -37,7 +37,7 @@ type Props = {
   onResetChatZoom?: () => void;
   mobileLayout?: boolean;
   modelDescription?: string;
-  providerOptions?: DeepSeekProviderOption[];
+  providerOptions?: CliProviderOption[];
   selectedProvider?: string;
   providerDescription?: string;
   providerDisabled?: boolean;
@@ -237,7 +237,7 @@ export function ChatActionBar({
       : "";
     const tool = sessionSelector?.activeCliType || chat?.effectiveCliType;
     const selectedModelLabel = modelDescription || modelOptions.find((option) => option.value === selectedModel)?.label || selectedModel || "模型";
-    const selectedProviderLabel = providerOptions.find((option) => option.id === selectedProvider)?.label || selectedProvider || "默认 Provider";
+    const selectedProviderLabel = providerOptions.find((option) => option.id === selectedProvider)?.label || selectedProvider || "默认供应商";
     const optionsSummary = [
       namedTitle,
       tool === "unknown" ? "未知工具" : cliTypeLabel(tool || "CLI"),
@@ -318,22 +318,22 @@ export function ChatActionBar({
             {sessionSelector && <ChatSessionSelector {...sessionSelector} inOptionsPanel />}
             {providerOptions.length > 1 ? (
               <label className="mb-2 block text-xs text-[var(--muted)]">
-                Provider
+                供应商
                 <select
-                  aria-label="Provider"
+                  aria-label="供应商"
                   value={selectedProvider}
                   disabled={providerDisabled || !onProviderChange}
                   onChange={(event) => onProviderChange?.(event.target.value)}
                   className="mt-1 h-8 w-full rounded-md border border-[var(--border)] bg-[var(--workbench-panel-bg)] px-2 text-xs text-[var(--text)]"
                 >
-                  {!selectedProvider ? <option value="">默认 Provider</option> : null}
+                  {!selectedProvider ? <option value="">默认供应商</option> : null}
                   {providerOptions.map((provider) => <option key={provider.id} value={provider.id}>{provider.label}</option>)}
                 </select>
                 {providerDescription ? <span className="mt-1 block text-[11px]">{providerDescription}</span> : null}
               </label>
             ) : providerOptions.length === 1 ? (
-              <p className="mb-2 text-xs text-[var(--muted)]" aria-label="Provider">
-                Provider：{providerOptions[0].label}
+              <p className="mb-2 text-xs text-[var(--muted)]" aria-label="供应商">
+                供应商：{providerOptions[0].label}
                 {providerDescription ? <span className="ml-1">· {providerDescription}</span> : null}
               </p>
             ) : null}

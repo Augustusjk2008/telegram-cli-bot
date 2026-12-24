@@ -1660,11 +1660,11 @@ async def test_deepseek_failure_never_succeeds_or_replays(usage_manager, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_deepseek_provider_change_during_preparation_keeps_launch_and_binding_together(usage_manager, monkeypatch):
+async def test_deepseek_provider_change_applies_to_the_next_turn_and_keeps_the_thread(usage_manager, monkeypatch):
     from bot.web.chat_targets import create_chat_session, resolve_named_chat_target
 
     _patch_deepseek_runtime(usage_manager, monkeypatch, [
-        _DeepSeekProcess(_deepseek_events(thread)) for thread in ("thread-a", "thread-a", "thread-b", "thread-b")
+        _DeepSeekProcess(_deepseek_events("thread-a")) for _ in range(3)
     ])
     usage_manager.main_profile.cli_params.set_param("deepseek", "provider", "a")
     launch = []
@@ -1694,13 +1694,8 @@ async def test_deepseek_provider_change_during_preparation_keeps_launch_and_bind
     finally:
         resume.set()
         await asyncio.wait_for(first, 5)
-    session = api_service.get_session_for_alias(usage_manager, "main", 1001)
-    store = api_service._get_chat_store(session)
-    binding = store.get_conversation_native_session(session.active_conversation_id)
-    assert binding == {"session_id": "thread-a", "meta": {"deepseek_provider": "a"}}
     await api_service.run_chat(usage_manager, "main", 1001, "second")
-    await api_service.run_chat(usage_manager, "main", 1001, "third")
-    assert launch == [("a", None), ("a", "thread-a"), ("b", None), ("b", "thread-b")]
+    assert launch == [("a", None), ("a", "thread-a"), ("b", "thread-a")]
 
 
 @pytest.mark.asyncio

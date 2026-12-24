@@ -12,6 +12,11 @@ from bot.runtime_paths import normalize_workspace_dir
 from bot.web.chat_store import ChatStore
 
 _ERROR_RULES: list[tuple[str, tuple[str, ...]]] = [
+    # The turn already named the cause (bot/agent_providers/failures.py).
+    ("balance", ("cli_balance",)),
+    ("rate_limit", ("cli_usage_limit", "cli_busy")),
+    ("auth", ("cli_auth",)),
+    ("model", ("cli_model",)),
     ("auth", ("authentication_failed", "unauthorized", "invalid api key")),
     ("rate_limit", ("429", "rate limit")),
     ("server_5xx", ("500", "502", "503", "upstream error")),

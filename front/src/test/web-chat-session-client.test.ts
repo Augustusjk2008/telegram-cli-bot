@@ -160,7 +160,7 @@ describe("named Web chat client", () => {
       ["GET", "", (c) => c.getBotOverview("bot")],
       ["GET", "/cli-params?cli_type=antigravity", (c) => c.getCliParams("bot", "antigravity")],
       ["PATCH", "/cli-params", (c) => c.updateCliParam("bot", "effort", "low", "antigravity")],
-      ["PATCH", "/cli-params", (c) => c.updateDeepSeekSelection("bot", { provider: "p", model: "m", reasoningEffort: "high" })],
+      ["PATCH", "/cli-params", (c) => c.updateCliSelection("bot", { cliType: "deepseek", provider: "p", model: "m", reasoningEffort: "high" })],
       ["GET", "/history/delta?after_id=last&limit=5&revision=8", (c) => c.listMessageDelta("bot", "last", 5, { revision: 8 })],
       ["GET", "/history/m%2F1/trace?payload=compact", (c) => c.getMessageTrace("bot", "m/1")],
       ["GET", "/history/m%2F1/trace/event?id=t", (c) => c.getMessageTraceEvent!("bot", "m/1", { id: "t" })],
@@ -203,7 +203,7 @@ describe("named Web chat client", () => {
     const fetchMock = vi.fn(async (url: string, _init: RequestInit) => {
       if (url.endsWith("/sessions")) return ok(catalog);
       if (url.includes("/sessions/models/")) return ok({
-        cli_type: "deepseek", params: selection, provider_changed: true,
+        cli_type: "deepseek", params: selection,
         provider_options: [{ id: "p", label: "Pinned provider" }],
       });
       return ok({
@@ -223,8 +223,8 @@ describe("named Web chat client", () => {
     });
     expect(await review.updateCliParam(alias, "effort", "low", "antigravity")).toEqual(payload);
     const deepseek = root.forChatSession(alias, "models");
-    expect(await deepseek.updateDeepSeekSelection(alias, selection)).toMatchObject({
-      cliType: "deepseek", providerChanged: true, providerOptions: [{ id: "p", label: "Pinned provider" }],
+    expect(await deepseek.updateCliSelection(alias, { cliType: "deepseek", ...selection })).toMatchObject({
+      cliType: "deepseek", providerOptions: [{ id: "p", label: "Pinned provider" }],
     });
     expect(await root.getCliParams(alias)).toMatchObject({ cliPath: "/private/agy", params: { extra_args: ["private"] } });
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
@@ -283,7 +283,7 @@ describe("named Web chat client", () => {
     expect(saved.schema).not.toHaveProperty("extra_args");
     expect(await root.getCliParams("main", "claude")).toMatchObject({ params: { effort: "low" }, schema: { extra_args: {} } });
     await expect(view.getCliParams("main", "codex")).rejects.toMatchObject({ code: "session_cli_mismatch" });
-    await expect(view.updateDeepSeekSelection("main", { provider: "p", model: "m", reasoningEffort: null }))
+    await expect(view.updateCliSelection("main", { cliType: "deepseek", provider: "p", model: "m", reasoningEffort: null }))
       .rejects.toMatchObject({ code: "session_cli_mismatch" });
     await expect(view.updateCliParam("main", "extra_args", []))
       .rejects.toMatchObject({ code: "invalid_chat_cli_param" });

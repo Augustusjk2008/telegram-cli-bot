@@ -20,6 +20,7 @@ from .models import (
     SQLITE_INT64_MAX,
     normalize_credits_balance,
 )
+from .provider import OFFICIAL_ACCOUNT_OVERRIDE
 
 
 _APP_SERVER_TIMEOUT_SECONDS = 5.0
@@ -131,7 +132,7 @@ def resolve_account_rate_limits(
     deadline = time.monotonic() + _APP_SERVER_TIMEOUT_SECONDS
     try:
         process = subprocess.Popen(
-            [executable_text, "app-server", "--stdio"],
+            [executable_text, "app-server", "--stdio", "-c", OFFICIAL_ACCOUNT_OVERRIDE],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

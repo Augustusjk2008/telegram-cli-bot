@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from collections.abc import Mapping
 from typing import Union
 
 from bot.platform.agent_cgroups import limit_process_tree
@@ -111,6 +112,13 @@ class PtyWrapper:
             return self.process.isalive()
         return self.process.poll() is None
 
+    def exit_code(self) -> int | None:
+        """How the process ended, or ``None`` while it runs."""
+        if self.isalive():
+            return None
+        # winpty has its own name for what ``subprocess`` calls the return code.
+        return getattr(self.process, "exitstatus" if hasattr(self.process, "exitstatus") else "returncode", None)
+
     def terminate(self) -> None:
         if self.is_pty:
             try:
@@ -165,6 +173,10 @@ class PosixPtyProcess:
 
     def isalive(self) -> bool:
         return self._process.poll() is None
+
+    @property
+    def returncode(self) -> int | None:
+        return self._process.returncode
 
     def terminate(self) -> None:
         terminate_process_tree_sync(self._process)
@@ -221,6 +233,54 @@ def _validate_posix_shell_argv(argv: list[str]) -> None:
         return
     if shutil.which(command) is None:
         raise TerminalLaunchError(f"终端 shell 未找到: {command}")
+
+
+def _spawn_posix_pty(argv: list[str], cwd: str, env: Mapping[str, str], cols: int, rows: int) -> PtyWrapper:
+    import pty
+
+    master_fd, slave_fd = pty.openpty()
+    try:
+        process = subprocess.Popen(
+            argv,
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            cwd=cwd,
+            env={**env, "FORCE_COLOR": "1", "TERM": "xterm-256color"},
+            **build_subprocess_group_kwargs(),
+        )
+    except OSError as exc:
+        os.close(master_fd)
+        os.close(slave_fd)
+        raise TerminalLaunchError(_format_launch_error(argv, exc)) from exc
+    os.close(slave_fd)
+    limit_process_tree(process.pid, "terminal")
+    pty_process = PosixPtyProcess(process, master_fd)
+    pty_process.resize(cols, rows)
+    return PtyWrapper(pty_process, is_pty=True, read_timeout_supported=True)
+
+
+def create_command_process(argv: list[str], cwd: str, env: Mapping[str, str]) -> PtyWrapper:
+    """Run one command in a terminal of its own, which ends with the command."""
+    cols, rows = _normalize_terminal_size(None, None)
+    if sys.platform != "win32":
+        return _spawn_posix_pty(argv, cwd, env, cols, rows)
+    windows_env = {**env, "FORCE_COLOR": "1", "TERM": "xterm-256color"}
+    try:
+        if _WINPTY_AVAILABLE and PtyProcess is not None:
+            return PtyWrapper(PtyProcess.spawn(argv, cwd=cwd, dimensions=(rows, cols), env=windows_env), is_pty=True)
+        return PtyWrapper(subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            cwd=cwd,
+            env=windows_env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            bufsize=0,
+        ))
+    except OSError as exc:
+        raise TerminalLaunchError(_format_launch_error(argv, exc)) from exc
 
 
 def create_shell_process(
@@ -285,30 +345,9 @@ def create_shell_process(
         return PtyWrapper(process, is_pty=False)
 
     if use_pty:
-        import pty
-
         argv = _build_posix_shell_argv(cmdline)
         _validate_posix_shell_argv(argv)
-        master_fd, slave_fd = pty.openpty()
-        try:
-            process = subprocess.Popen(
-                argv,
-                stdin=slave_fd,
-                stdout=slave_fd,
-                stderr=slave_fd,
-                cwd=cwd,
-                env={**os.environ, "FORCE_COLOR": "1", "TERM": "xterm-256color"},
-                **build_subprocess_group_kwargs(),
-            )
-        except OSError as exc:
-            os.close(master_fd)
-            os.close(slave_fd)
-            raise TerminalLaunchError(_format_launch_error(argv, exc)) from exc
-        os.close(slave_fd)
-        limit_process_tree(process.pid, "terminal")
-        pty_process = PosixPtyProcess(process, master_fd)
-        pty_process.resize(cols, rows)
-        return PtyWrapper(pty_process, is_pty=True, read_timeout_supported=True)
+        return _spawn_posix_pty(argv, cwd, os.environ, cols, rows)
 
     argv = _build_posix_shell_argv(cmdline)
     _validate_posix_shell_argv(argv)

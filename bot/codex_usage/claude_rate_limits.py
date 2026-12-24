@@ -171,20 +171,25 @@ class ClaudeAuthStatusReader:
         self._cache_seconds = cache_seconds
         self._clock = clock
         self._lock = threading.Lock()
-        self._cache: dict[tuple[str, str], tuple[float, ClaudeAuthStatus | None]] = {}
+        self._cache: dict[tuple[str, str, tuple[str, ...]], tuple[float, ClaudeAuthStatus | None]] = {}
 
-    def read(self, *, executable: str, env: Mapping[str, str] | None) -> ClaudeAuthStatus | None:
+    def read(
+        self, *, executable: str, env: Mapping[str, str] | None, arguments: tuple[str, ...] = (),
+    ) -> ClaudeAuthStatus | None:
+        """``arguments`` are the ones of a launch that decide which account it uses."""
         executable_text = str(executable or "").strip()
         if not executable_text:
             return None
-        key = (executable_text, str(claude_config_dir(env)))
+        key = (executable_text, str(claude_config_dir(env)), arguments)
         now = self._clock()
         with self._lock:
             cached = self._cache.get(key)
             if cached is not None and now - cached[0] < self._cache_seconds:
                 return cached[1]
         try:
-            raw = self._runner(executable=executable_text, env=env)
+            raw = self._runner(
+                executable=executable_text, env=env, **({"arguments": arguments} if arguments else {}),
+            )
         except Exception:
             raw = None
         status = _parse_auth_status(raw) if raw else None
@@ -200,10 +205,12 @@ class ClaudeAuthStatusReader:
         return next((status for _, status in entries if status is not None), None)
 
 
-def _run_auth_status(*, executable: str, env: Mapping[str, str] | None) -> str | None:
+def _run_auth_status(
+    *, executable: str, env: Mapping[str, str] | None, arguments: tuple[str, ...] = (),
+) -> str | None:
     try:
         completed = subprocess.run(
-            [shutil.which(executable) or executable, "auth", "status", "--json"],
+            [shutil.which(executable) or executable, *arguments, "auth", "status", "--json"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

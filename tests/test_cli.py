@@ -429,6 +429,27 @@ class TestIncrementalCliParsers:
         assert parser.result().final_text == expected
         assert parse_claude_stream_json_output("\n".join(lines))[0] == expected
 
+    def test_claude_parser_leaves_notices_out_of_the_reason_for_a_failure(self):
+        parser = ClaudeJsonStreamParser(raw_tail_max_bytes=1024, final_text_max_bytes=1024)
+        parser.consume_line("[claude-code:unknown_model] glm-5.4 is not a known model")
+        assert parser.result().error_text is None
+
+        parser.consume_line("warning: from the shell")
+        parser.consume_line(json.dumps({"type": "result", "is_error": True, "result": "API Error: 401 invalid token"}))
+
+        assert (parser.result().final_text, parser.result().error_text) == ("API Error: 401 invalid token", None)
+
+    def test_codex_parser_shows_the_error_behind_its_retries_once(self):
+        parser = CodexJsonStreamParser(raw_tail_max_bytes=1024, final_text_max_bytes=1024)
+        reason = "unexpected status 402 Payment Required: Insufficient Balance"
+        for attempt in range(1, 6):
+            parser.consume_line(json.dumps({"type": "error", "message": f"Reconnecting... {attempt}/5 ({reason})"}))
+        assert parser.result().error_text == f"Reconnecting... 5/5 ({reason})"
+
+        parser.consume_line(json.dumps({"type": "turn.failed", "error": {"message": reason}}))
+
+        assert (parser.result().final_text, parser.result().error_text) == (reason, reason)
+
     def test_codex_parser_keeps_final_text_and_bounded_raw_tail(self):
         parser = CodexJsonStreamParser(raw_tail_max_bytes=96, final_text_max_bytes=1024)
 

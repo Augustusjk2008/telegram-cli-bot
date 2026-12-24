@@ -6,7 +6,6 @@ import threading
 from typing import Any, Callable
 
 from bot.cli import cli_data_provider
-from bot.cli_params import normalize_deepseek_value
 from bot.models import BotProfile, UserSession
 from bot.web.async_chat_store import AsyncChatStore
 from bot.web.chat_store import ChatStore, ChatTurnHandle, is_cli_history_provider
@@ -40,11 +39,6 @@ def restore_conversation_binding(profile: BotProfile, session: UserSession, conv
     elif provider == "antigravity":
         session.antigravity_conversation_id = native_id
     elif provider == "deepseek":
-        meta = conversation.get("native_session_meta") or {}
-        if "deepseek_provider" in meta:
-            selected_provider = normalize_deepseek_value(profile.cli_params.get_param("deepseek", "provider"))
-            if meta["deepseek_provider"] != selected_provider:
-                native_id = None
         session.deepseek_session_id = native_id
     elif provider == "opencode":
         session.opencode_session_id = native_id

@@ -11,6 +11,7 @@ from bot.codex_usage.claude_rate_limits import (
     ClaudeAuthStatusReader,
     samples_from_rate_limit_info,
 )
+from bot.codex_usage.provider import OFFICIAL_ACCOUNT_OVERRIDE, CodexProviderResolver
 from bot.codex_usage.service import CodexUsageService
 from bot.codex_usage.store import CodexUsageStore
 
@@ -46,8 +47,8 @@ class _AuthReader:
         self.status = status
         self.calls: list[str] = []
 
-    def read(self, *, executable, env):
-        self.calls.append(executable)
+    def read(self, *, executable, env, arguments=()):
+        self.calls.append(" ".join([executable, *arguments]))
         return self.status
 
     def cached(self):
@@ -126,6 +127,21 @@ async def test_claude_capture_records_subscription_windows_once(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_claude_capture_asks_about_the_account_its_launch_uses(tmp_path):
+    reader = _AuthReader(ClaudeAuthStatus(True, "api_key", "firstParty", None))
+    service = CodexUsageService(store=CodexUsageStore(tmp_path / "usage.sqlite3"), claude_auth_status_reader=reader)
+    await service.set_enabled(True, "claude")
+
+    # Orbit adds the first settings, and the user's own arguments come after them and win.
+    command = ["claude", "-p", "--settings", "orbit.json", "--settings", "mine.json", "--", "-"]
+    capture = await service.create_claude_capture(env={}, command=command)
+
+    assert await capture.record_once(_parsed_stream(_RATE_LIMIT_EVENT)) is False
+    assert reader.calls == ["claude --settings mine.json"]
+    service.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("enabled", "env", "status"),
     [
@@ -147,6 +163,21 @@ async def test_claude_capture_skips_non_subscription_sources(tmp_path, enabled, 
     assert await capture.record_once(parsed) is False
     assert await service.available_range("claude") == (None, None)
     service.close()
+
+
+def test_codex_quota_follows_the_account_of_the_launch_and_not_the_default(tmp_path):
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex" / "config.toml").write_text(
+        'model_provider = "gate"\n[model_providers.gate]\nbase_url = "https://gate.example/v1"\n', encoding="utf-8",
+    )
+    resolver = CodexProviderResolver(home_dir=tmp_path)
+
+    kinds = [
+        resolver.resolve(env={}, argv=["codex", "exec", *arguments]).kind
+        for arguments in ([], ["-c", OFFICIAL_ACCOUNT_OVERRIDE], ["-c", 'model_provider="other"'], [])
+    ]
+
+    assert kinds == ["base_url", "openai_official", "unknown", "base_url"]
 
 
 def test_auth_status_reader_caches_and_drops_identity_fields():

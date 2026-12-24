@@ -8,6 +8,7 @@ import re
 from typing import Any
 from uuid import uuid4
 
+from bot.agent_providers.choices import settings_form
 from bot.cli_params import (
     CliParamsConfig,
     get_cli_model_options,
@@ -70,7 +71,7 @@ def build_git_commit_cli_config(profile: BotProfile, config: GitCommitMessageCli
         "method": str(config.method or "cli").strip().lower() or "cli",
         "cli_type": resolved_cli_type,
         "cli_path": str(config.cli_path or "").strip(),
-        "params": copy.deepcopy(config.cli_params.get_params(resolved_cli_type)),
+        "params": settings_form(resolved_cli_type, config.cli_params.get_params(resolved_cli_type), schema),
         "defaults": get_default_params(resolved_cli_type),
         "schema": schema,
     }

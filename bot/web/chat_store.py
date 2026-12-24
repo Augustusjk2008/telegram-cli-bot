@@ -19,6 +19,7 @@ from threading import Lock
 from typing import Any
 import threading
 
+from bot.agent_providers.failures import failure_of_turn
 from bot.atomic_files import write_json_atomic
 from bot.cluster.team import ClusterTeamChangedError, ConversationTeam
 from bot.runtime_paths import (
@@ -2494,31 +2495,6 @@ class ChatStore:
                 (normalized_session_id or None, meta_json, now, conversation_id),
             )
 
-    def record_legacy_deepseek_provider(
-        self, *, bot_id: int, bot_alias: str, user_id: int, working_dir: str,
-        agent_id: str, provider: str | None,
-    ) -> None:
-        """Identify existing unlabeled native threads before changing this Bot's provider."""
-        conn = self._connect(create=False)
-        if conn is None:
-            return
-        with closing(conn), conn:
-            conn.execute(
-                """
-                UPDATE conversations
-                SET native_session_meta_json = json_insert(
-                    COALESCE(native_session_meta_json, '{}'), '$.deepseek_provider', ?
-                )
-                WHERE bot_id = ? AND bot_alias = ? AND user_id = ? AND working_dir = ?
-                  AND (agent_id = 'main' OR agent_id GLOB '@ses_*' OR agent_id = ?)
-                  AND COALESCE(cluster_parent_conversation_id, '') = ''
-                  AND cli_type = 'deepseek' AND native_provider = 'deepseek'
-                  AND COALESCE(native_session_id, '') != ''
-                  AND json_type(native_session_meta_json, '$.deepseek_provider') IS NULL
-                """,
-                (provider, bot_id, bot_alias, user_id, working_dir, agent_id),
-            )
-
     def list_conversations(
         self,
         *,
@@ -4853,6 +4829,10 @@ class ChatStore:
                 meta["endless_continue_count"] = sum(
                     1 for event in endless_events if str(event.get("kind") or "").strip() == "continue"
                 )
+        if is_assistant and row["completion_state"] == "error":
+            failure = failure_of_turn(row["error_code"], row["error_message"], row["completed_at"])
+            if failure is not None:
+                meta["failure"] = failure.to_payload()
         if is_assistant:
             meta.update({
                 "trace_count": int(trace_stats.get("trace_count", 0) or 0),
@@ -4945,6 +4925,9 @@ class ChatStore:
                     m.updated_revision,
                     t.seq,
                     t.completion_state,
+                    t.error_code,
+                    t.error_message,
+                    t.completed_at,
                     t.native_provider,
                     t.native_session_id,
                     t.context_usage_json,
@@ -4984,6 +4967,9 @@ class ChatStore:
                 recent.updated_revision,
                 recent.seq,
                 recent.completion_state,
+                recent.error_code,
+                recent.error_message,
+                recent.completed_at,
                 recent.native_provider,
                 recent.native_session_id,
                 recent.context_usage_json,
@@ -5009,6 +4995,9 @@ class ChatStore:
                     m.updated_revision,
                     t.seq,
                     t.completion_state,
+                    t.error_code,
+                    t.error_message,
+                    t.completed_at,
                     t.native_provider,
                     t.native_session_id,
                     t.context_usage_json,
@@ -5089,6 +5078,9 @@ class ChatStore:
                         m.updated_at,
                         m.updated_revision,
                         t.completion_state,
+                        t.error_code,
+                        t.error_message,
+                        t.completed_at,
                         t.native_provider,
                         t.native_session_id,
                         t.context_usage_json,
@@ -5141,6 +5133,25 @@ class ChatStore:
                 rows = self._list_message_rows(conn, conversation_id, limit=limit)
                 return self._messages_from_rows(conn, rows)
 
+    def list_conversation_texts(self, conversation_id: str, *, skip_turn_id: str = "") -> list[dict[str, Any]]:
+        """The bare messages of a conversation, oldest first, without one of its turns."""
+        conn = self._connect(create=False)
+        if conn is None:
+            return []
+        with closing(conn), conn:
+            rows = conn.execute(
+                """
+                SELECT m.id, m.role, m.content, t.error_code, t.error_message
+                FROM messages AS m
+                JOIN turns AS t ON t.id = m.turn_id
+                WHERE m.conversation_id = ? AND m.turn_id != ?
+                  AND t.workspace_history_discarded_at IS NULL
+                ORDER BY t.seq, CASE m.role WHEN 'user' THEN 0 ELSE 1 END, m.created_at, m.rowid
+                """,
+                (conversation_id, skip_turn_id),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def _message_rows_for_ids(
         self,
         conn: sqlite3.Connection,
@@ -5169,6 +5180,9 @@ class ChatStore:
                 m.updated_revision,
                 t.seq,
                 t.completion_state,
+                t.error_code,
+                t.error_message,
+                t.completed_at,
                 t.native_provider,
                 t.native_session_id,
                 t.context_usage_json,

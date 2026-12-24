@@ -7,6 +7,7 @@ import json
 from dataclasses import replace
 from typing import Any
 
+from bot.agent_providers.store import get_provider_store
 from bot.cluster import ClusterToolError
 from bot.cluster.config import (
     CLUSTER_CLI_TYPES, MODEL_TIER_KEYS, ClusterExecutionSnapshot, ClusterLeader, ClusterTierConfig,
@@ -58,6 +59,7 @@ def tier_revision(
         profile.alias, tier, saved.to_dict(), selector, profile.cli_type, profile.cli_path,
         default_cli_path(backend), profile.working_dir, profile.remote_workspace,
         {key: params.get(key) for key in ("provider", "model", "reasoning_effort", "effort")},
+        get_provider_store().snapshot().revision,
     ]
     if leader is not None:
         inputs.append([leader.cli_type, leader.cli_path])
@@ -85,6 +87,9 @@ def patched_tier(
     elif current.cli_type and not cli:
         current = replace(current, cli_path="")
     selection = replace(current, **patch)
+    if current.model and not selection.model and (cli or profile.cli_type) == "opencode":
+        # An OpenCode model is kept with its service, which nobody could take back here.
+        selection = replace(selection, provider="")
     if (
         leader is not None and not selection.cli_type and leader.cli_type != profile.cli_type
         and any(patch.get(name) for name in ("model", "reasoning_effort"))
@@ -126,16 +131,16 @@ def validate_tier_selection(
         raise ClusterToolError("cluster_cli_unavailable", "The selected CLI is unavailable in this workspace.", options)
     if selection.model and selection.model not in options["models"]:
         raise ClusterToolError("cluster_tier_invalid", "Choose a listed model or use an empty string to inherit.", options)
+    # The tier's own name comes first: a launch splits a full one of OpenCode's.
+    model = selection.model or execution.model
     if (
         execution.cli_type in {"deepseek", "opencode"} and options.get("catalog_status") == "ready"
-        and execution.model and options["models"] and execution.model not in options["models"]
+        and model and options["models"] and model not in options["models"]
     ):
         raise ClusterToolError(
             "cluster_tier_invalid", "The inherited model is outside this provider's catalog. Select a listed model.", options,
         )
-    efforts = options["reasoning_efforts_by_model"].get(
-        execution.model or options["default_model"], options["reasoning_efforts"],
-    )
+    efforts = options["reasoning_efforts_by_model"].get(model or options["default_model"], options["reasoning_efforts"])
     effort = selection.reasoning_effort or execution.reasoning_effort
     if effort and effort not in efforts:
         raise ClusterToolError("cluster_tier_invalid", "Choose a reasoning effort supported by the selected model.", options)

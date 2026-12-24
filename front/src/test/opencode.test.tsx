@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatScreen } from "../screens/ChatScreen";
@@ -36,7 +36,11 @@ describe("OpenCode V2 frontend integration", () => {
             { id: "anthropic", label: "anthropic", default_model: "claude-sonnet-4-6" },
           ],
           model_options_by_provider: {
-            anthropic: [{ id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", reasoning_efforts: ["low", "medium", "high", "max"] }],
+            anthropic: [
+              { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", reasoning_efforts: ["low", "medium", "high", "max"] },
+              { id: "plain", reasoning_efforts: [] },
+              "unknown",
+            ],
           },
           selected_provider: "anthropic",
           catalog_status: "ready",
@@ -63,7 +67,7 @@ describe("OpenCode V2 frontend integration", () => {
       cli_path: "opencode",
     });
 
-    const updated = await client.updateDeepSeekSelection("oc", {
+    const updated = await client.updateCliSelection("oc", {
       cliType: "opencode",
       provider: "anthropic",
       model: "claude-sonnet-4-6",
@@ -81,33 +85,40 @@ describe("OpenCode V2 frontend integration", () => {
       cliType: "opencode",
       selectedProvider: "anthropic",
     });
-    expect(updated.providerChanged).toBeFalsy();
-    expect(updated.sessionReset).toBeFalsy();
+    // A model without any depth is not one whose depths nobody knows.
+    expect(updated.modelOptionsByProvider?.anthropic.map((model) => model.reasoningEfforts)).toEqual([
+      ["low", "medium", "high", "max"], [], undefined,
+    ]);
   });
 
-  it("supports two-level Provider + Model + Reasoning Effort selection on ChatScreen without resetting the session", async () => {
+  it("supports two-level Provider + Model + Reasoning Effort selection on ChatScreen", async () => {
     const user = userEvent.setup();
     const client = new MockWebBotClient();
     await client.updateBotCli("main", "opencode", "opencode");
-    const updateSpy = vi.spyOn(client, "updateDeepSeekSelection");
+    const updateSpy = vi.spyOn(client, "updateCliSelection");
 
     render(<ChatScreen botAlias="main" client={client} />);
 
-    const providerSelect = await screen.findByRole("combobox", { name: "Provider" });
+    const providerSelect = await screen.findByRole("combobox", { name: "供应商" });
     expect(providerSelect).toHaveValue("openai");
 
     await user.selectOptions(providerSelect, "anthropic");
 
-    await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith("main", expect.objectContaining({
-        cliType: "opencode",
-        provider: "anthropic",
-        model: "claude-sonnet-4-6",
-      }));
+    // OpenCode names no usual depth: an empty one is the model's own, and the first of the list the weakest.
+    const thinkingSelect = screen.getByRole("combobox", { name: "思考深度" });
+    await waitFor(() => expect(providerSelect).toHaveValue("anthropic"));
+    expect(updateSpy).toHaveBeenLastCalledWith("main", {
+      cliType: "opencode", provider: "anthropic", model: "claude-sonnet-4-6", reasoningEffort: null,
     });
-    expect(providerSelect).toHaveValue("anthropic");
-    // OpenCode sessions support switching providers across turns without showing a session-reset notice.
-    expect(screen.queryByTestId("deepseek-selection-notice")).not.toBeInTheDocument();
+    await user.selectOptions(thinkingSelect, "high");
+    await waitFor(() => expect(thinkingSelect).toHaveValue("high"));
+    await user.selectOptions(providerSelect, "openai");
+    await waitFor(() => expect(providerSelect).toHaveValue("openai"));
+    expect(updateSpy).toHaveBeenLastCalledWith("main", {
+      cliType: "opencode", provider: "openai", model: "gpt-6.2-sol", reasoningEffort: "high",
+    });
+    await user.selectOptions(providerSelect, "anthropic");
+    await waitFor(() => expect(providerSelect).toHaveValue("anthropic"));
 
     const modelSelect = screen.getByRole("combobox", { name: "模型" });
     await user.selectOptions(modelSelect, "claude-opus-4-6");
@@ -117,6 +128,32 @@ describe("OpenCode V2 frontend integration", () => {
         provider: "anthropic",
         model: "claude-opus-4-6",
       }));
+    });
+  });
+
+  it("offers no depth at a model that has none, but lets a stored one be taken out", async () => {
+    const user = userEvent.setup();
+    const client = new MockWebBotClient();
+    await client.updateBotCli("main", "opencode", "opencode");
+    const params = await client.getCliParams("main");
+    const shown = (depth: string | null) => ({
+      ...params,
+      params: { ...params.params, provider: "openai", model: "plain", reasoning_effort: depth },
+      modelOptionsByProvider: { openai: [{ id: "plain", reasoningEfforts: [] }] },
+    });
+    vi.spyOn(client, "getCliParams").mockResolvedValue(shown("high"));
+    const updateSpy = vi.spyOn(client, "updateCliSelection").mockResolvedValue(shown(null));
+    render(<ChatScreen botAlias="main" client={client} />);
+
+    const depth = await screen.findByRole("combobox", { name: "思考深度" });
+    expect(within(depth).getAllByRole("option").map((option) => option.textContent)).toEqual(["high", "自定义…"]);
+    await user.selectOptions(depth, "自定义…");
+    await user.clear(screen.getByRole("textbox", { name: "自定义思考深度" }));
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(screen.queryByRole("combobox", { name: "思考深度" })).not.toBeInTheDocument());
+    expect(updateSpy).toHaveBeenCalledWith("main", {
+      cliType: "opencode", provider: "openai", model: "plain", reasoningEffort: null,
     });
   });
 

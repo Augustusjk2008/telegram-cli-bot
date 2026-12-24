@@ -81,14 +81,21 @@ test("cluster model tiers select a CLI and expose its parameter namespace", asyn
     inheritedCliType: "codex",
     cliParamsByType: {
       codex: { cliType: "codex", params: {}, defaults: {}, schema: { model: { type: "string", enum: ["codex-model"] } } },
-      claude: { cliType: "claude", params: {}, defaults: {}, schema: { model: { type: "string", enum: ["claude-model"] } } },
+      claude: {
+        cliType: "claude", params: { model: "plain" }, defaults: {}, schema: { model: { type: "string", enum: ["claude-model"] } },
+        selectedProvider: "official",
+        providerOptions: [{ id: "official", label: "Claude 账号", reasoningEfforts: ["low"] }, { id: "gate", label: "Gate" }],
+        modelOptionsByProvider: {
+          official: [{ id: "claude-model" }, { id: "plain", reasoningEfforts: [] }], gate: [{ id: "glm", reasoningEfforts: ["max"] }],
+        },
+      },
     },
     onTierConfigChange,
     onChange: vi.fn(),
     onReasoningChange: vi.fn(),
   } as ComponentProps<typeof ClusterModelTiersPanel>;
 
-  render(<ClusterModelTiersPanel {...props} />);
+  const { rerender } = render(<ClusterModelTiersPanel {...props} />);
   await user.selectOptions(screen.getByLabelText("低档执行 CLI"), "claude");
 
   expect(onTierConfigChange).toHaveBeenCalledWith("low", expect.objectContaining({
@@ -97,6 +104,21 @@ test("cluster model tiers select a CLI and expose its parameter namespace", asyn
     reasoningEffort: "",
   }));
   expect(screen.getByLabelText("低档模型")).toHaveValue("");
+
+  // Models and thinking depths are those of the service, and another service clears both.
+  expect(screen.queryByLabelText("低档供应商")).not.toBeInTheDocument();
+  const low = { cliType: "claude", cliPath: "", provider: "gate", model: "glm", reasoningEffort: "max" };
+  rerender(<ClusterModelTiersPanel {...props} tierConfigs={{ ...props.tierConfigs!, low }} />);
+  const names = (label: string) => within(screen.getByLabelText(label)).getAllByRole("option").slice(1).map((option) => option.textContent);
+  expect(names("低档模型")).toEqual(["glm"]);
+  expect(names("低档思考深度")).toEqual(["max"]);
+  const inherits = { ...low, provider: "", model: "", reasoningEffort: "" };
+  rerender(<ClusterModelTiersPanel {...props} tierConfigs={{ ...props.tierConfigs!, low: inherits }} />);
+  // The Bot's model, which such a tier uses, has none.
+  expect(names("低档思考深度")).toEqual([]);
+  rerender(<ClusterModelTiersPanel {...props} tierConfigs={{ ...props.tierConfigs!, low }} />);
+  await user.selectOptions(screen.getByLabelText("低档供应商"), "Claude 账号");
+  expect(onTierConfigChange).toHaveBeenLastCalledWith("low", { ...low, provider: "official", model: "", reasoningEffort: "" });
 });
 
 test("bot manager cluster edits wait for the save button and survive the enable toggle", async () => {

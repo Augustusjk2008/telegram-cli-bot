@@ -1,4 +1,11 @@
 import type {
+  AgentProviderChange,
+  AgentProviderCheckInput,
+  AgentProviderInput,
+  AgentProviderOffer,
+  AgentProviderOverview,
+} from "./agentProviders";
+import type {
   ActivitySnapshot,
   ThemeLibrary,
   ThemeCreateInput,
@@ -57,8 +64,7 @@ import type {
   UsageSamplesImportResult,
   CliParamsPayload,
   CliType,
-  DeepSeekSelectionRequest,
-  DeepSeekSelectionResponse,
+  CliSelectionRequest,
   CreateBotInput,
   DebugProfile,
   DebugState,
@@ -596,7 +602,19 @@ export interface WebBotClient {
   unarchiveBot(botAlias: string): Promise<BotSummary>;
   getCliParams(botAlias: string, cliType?: CliType): Promise<CliParamsPayload>;
   updateCliParam(botAlias: string, key: string, value: unknown, cliType?: string): Promise<CliParamsPayload>;
-  updateDeepSeekSelection(botAlias: string, selection: DeepSeekSelectionRequest): Promise<DeepSeekSelectionResponse>;
+  updateCliSelection(botAlias: string, selection: CliSelectionRequest): Promise<CliParamsPayload>;
+  /** Services and official accounts of the local agents; administrators only. `fresh` asks the agents again. */
+  getAgentProviders(fresh?: boolean): Promise<AgentProviderOverview>;
+  checkAgentProvider(input: AgentProviderCheckInput): Promise<AgentProviderOffer>;
+  createAgentProvider(input: AgentProviderInput): Promise<AgentProviderChange>;
+  updateAgentProvider(providerId: string, input: AgentProviderInput): Promise<AgentProviderChange>;
+  deleteAgentProvider(providerId: string): Promise<AgentProviderChange>;
+  setAgentProviderAgents(providerId: string, agentIds: string[]): Promise<AgentProviderChange>;
+  testAgentProvider(providerId: string, agentId: string): Promise<AgentProviderOverview>;
+  setAgentDefaultProvider(agentId: string, providerId: string): Promise<AgentProviderChange>;
+  /** Every agent but Codex asks its questions in the terminal `terminalOwnerId`. */
+  startAgentSignIn(agentId: string, terminalOwnerId?: string): Promise<AgentProviderOverview>;
+  cancelAgentSignIn(agentId: string): Promise<AgentProviderOverview>;
   resetCliParams(botAlias: string, cliType?: string): Promise<CliParamsPayload>;
   getTunnelStatus(): Promise<TunnelSnapshot>;
   startTunnel(): Promise<TunnelSnapshot>;

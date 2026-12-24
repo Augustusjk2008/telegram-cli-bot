@@ -106,6 +106,19 @@ async def test_server_exit_preserves_partial_reply_and_thread(server_chat):
 
 
 @pytest.mark.asyncio
+async def test_server_error_without_an_answer_is_shown_once(server_chat):
+    manager, runtime, _registry = server_chat
+
+    async def refuse(_prompt):
+        yield {"type": "error", "message": "402 Payment Required: Insufficient Balance"}
+
+    runtime.stream_turn, runtime.returncode = refuse, 1
+    done = [event async for event in api_service._stream_cli_chat(manager, "main", 1001, "hello")][-1]
+    assert done["message"]["meta"]["failure"]["kind"] == "balance"
+    assert done["output"].count("Insufficient Balance") == 1
+
+
+@pytest.mark.asyncio
 async def test_server_stop_interrupts_turn_and_keeps_idle_process_reusable(server_chat):
     manager, runtime, _registry = server_chat
     runtime.wait_for_interrupt = True

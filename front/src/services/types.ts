@@ -1424,8 +1424,17 @@ export type ChatEndlessEvent = {
   created_at?: string;
 };
 
+/** Why a turn could not be answered, when the way out is another service, sign-in, key or model. */
+export type ChatTurnFailure = {
+  kind: "usage_limit" | "balance" | "auth" | "model" | "busy";
+  /** The service that failed, by its ID in the chat's provider list. */
+  provider?: string;
+  resetsAt?: string;
+};
+
 export type ChatMessageMetaInfo = {
   completionState?: string;
+  failure?: ChatTurnFailure;
   summaryKind?: string;
   renderKey?: string;
   traceVersion?: number;
@@ -3322,26 +3331,28 @@ export type CliParamField = {
   integer?: boolean;
 };
 
-export type DeepSeekCatalogStatus = "ready" | "fallback" | "unavailable" | "error" | "unknown" | string;
+export type CliCatalogStatus = "ready" | "fallback" | "unavailable" | "error" | "unknown" | string;
 
-export type DeepSeekModelOption = {
+export type CliModelOption = {
   id: string;
   label?: string;
+  /** Empty when the model has none, missing when nobody knows. */
   reasoningEfforts?: string[];
   defaultReasoningEffort?: string;
 };
 
-export type DeepSeekProviderOption = {
+export type CliProviderOption = {
   id: string;
   label: string;
   defaultModel?: string;
   defaultReasoningEffort?: string;
-  modelOptions?: DeepSeekModelOption[];
+  modelOptions?: CliModelOption[];
   reasoningEfforts?: string[];
 };
 
-export type DeepSeekSelectionRequest = {
-  cliType?: "deepseek" | "opencode";
+/** A service (供应商), a model and an effort that only make sense together, saved in one step. */
+export type CliSelectionRequest = {
+  cliType: CliType;
   provider: string | null;
   model: string | null;
   reasoningEffort: string | null;
@@ -3356,17 +3367,11 @@ export type CliParamsPayload = {
   schema: Record<string, CliParamField>;
   availability?: "available" | "missing" | "unsupported" | "error" | string;
   diagnostic?: string;
-  providerOptions?: DeepSeekProviderOption[];
-  modelOptionsByProvider?: Record<string, DeepSeekModelOption[]>;
+  providerOptions?: CliProviderOption[];
+  modelOptionsByProvider?: Record<string, CliModelOption[]>;
   selectedProvider?: string;
-  catalogStatus?: DeepSeekCatalogStatus;
+  catalogStatus?: CliCatalogStatus;
   catalogDiagnostic?: string;
-};
-
-export type DeepSeekSelectionResponse = CliParamsPayload & {
-  providerChanged?: boolean;
-  sessionReset?: boolean;
-  selectionNotice?: string;
 };
 
 export type CreateBotInput = {

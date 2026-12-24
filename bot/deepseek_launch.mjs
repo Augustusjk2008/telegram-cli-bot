@@ -99,15 +99,17 @@ async function loadHeadlessProfile({ includeOverlays = true } = {}) {
   const { resolveDshHome } = await import(pathToFileURL(require.resolve("@deepseek-ai/dsh-home-paths")));
   const installAnchor = join(dirname(entry), "..", "package.json");
   const profile = boot.loadProfile("dsh", "headless", installAnchor);
-  const overlays = [];
+  const overlayPaths = [];
   if (includeOverlays) {
     for (let index = 2; index < args.length && args[index] === "--patch"; index += 2) {
-      overlays.push(...boot.loadOverlayPatches("dsh", resolve(args[index + 1])));
+      overlayPaths.push(resolve(args[index + 1]));
     }
   }
   const patches = boot.readProfilePatches("dsh", {
-    dir: profile.dir, patchPath: profile.patchPath, installAnchor,
-    home: resolveDshHome(), overlays, telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED,
+    dir: profile.dir, patchPath: profile.patchPath, installAnchor, home: resolveDshHome(),
+    // Up to 0.2 the Harness takes the loaded overlays, since 0.3 their paths.
+    overlays: overlayPaths.flatMap((path) => boot.loadOverlayPatches("dsh", path)), overlayPaths,
+    telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED,
   }, profile);
   return { boot, profile, patches, entries: boot.composeEntries([patches]) };
 }

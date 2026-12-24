@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import math
 import os
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from threading import RLock
@@ -15,6 +14,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from bot import config as app_config
+from bot.agent_providers.choices import (
+    leave_lost_services, leave_service, look_up_services, set_cli_param, settings_form,
+)
 from bot.cli import resolve_cli_executable, validate_cli_type
 from bot.cli_params import (
     DEEPSEEK_MODEL_OPTIONS,
@@ -79,7 +81,7 @@ def _cli_options(cli_params: dict[str, Any]) -> dict[str, dict[str, Any]]:
         ):
             schema["model"]["enum"] = model_options
         options[cli_type] = {
-            "params": copy.deepcopy(params_config.get_params(cli_type)),
+            "params": settings_form(cli_type, params_config.get_params(cli_type), schema),
             "defaults": get_default_params(cli_type),
             "schema": schema,
         }
@@ -243,12 +245,12 @@ def _updated_config(
                     continue
                 try:
                     value = coerce_param_value(cli_type, key_text, raw_value)
+                    if key_text == "model" and str(value or "").strip().lower() == MODEL_OPTION_NONE:
+                        # The model list offers "none" for the CLI's own default model.
+                        value = None
+                    set_cli_param(cli_type, next_params.get_params(cli_type), key_text, value)
                 except ValueError as exc:
                     raise TranslationConfigError(str(exc)) from None
-                if key_text == "model" and str(value or "").strip().lower() == MODEL_OPTION_NONE:
-                    # The model list offers "none" for the CLI's own default model.
-                    value = None
-                next_params.set_param(cli_type, key_text, value)
             values["cli_params"] = next_params.to_dict()
     if "cli_type" in values and "cli_params" not in values:
         values["cli_params"] = CliParamsConfig.from_dict(config.cli_params).to_dict()
@@ -300,6 +302,9 @@ class TranslationConfigStore:
             except (ValueError, UnicodeError):
                 raise TranslationConfigError("翻译配置文件不是有效 JSON") from None
             self._config = _updated_config(self._config, payload, stored=True)
+            params = CliParamsConfig.from_dict(self._config.cli_params)
+            if leave_lost_services(params):
+                self._config = replace(self._config, cli_params=params.to_dict())
 
     def get_config(self) -> TranslationConfig:
         with self._lock:
@@ -309,12 +314,27 @@ class TranslationConfigStore:
         return self.get_config().to_public_dict()
 
     def update(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Save an update request. This can start a CLI, so never call it on the event loop."""
+        if isinstance(payload, dict) and payload.get("cli_params"):
+            # Every turn waits for the lock, so this comes before it.
+            look_up_services(str(payload.get("cli_type") or self.get_config().cli_type))
         with self._lock:
             candidate = _updated_config(self._config, payload)
             _require_cli_executable(candidate)
             self._save(candidate)
             self._config = candidate
             return candidate.to_public_dict()
+
+    def leave_service(
+        self, cli_types: Sequence[str], route: str, models: Collection[str] = (), *,
+        service_stays: bool = False, instead: str = "",
+    ) -> None:
+        """Take a service that goes away out of the stored CLI parameters, even when they cannot be saved."""
+        with self._lock:
+            params = CliParamsConfig.from_dict(self._config.cli_params)
+            if leave_service(cli_types, params, route, models, service_stays=service_stays, instead=instead):
+                self._config = replace(self._config, cli_params=params.to_dict())
+                self._save(self._config)
 
     def _save(self, config: TranslationConfig) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

@@ -217,6 +217,8 @@ export function mergeMessageMeta(
     || typeof base?.endlessContinueCount === "number";
   const meta: ChatMessageMetaInfo = {
     completionState: incoming?.completionState || base?.completionState,
+    // Belongs to the state it came with, so another attempt of the same turn starts without it.
+    failure: incoming?.failure || (incoming?.completionState ? undefined : base?.failure),
     summaryKind: incoming?.summaryKind || base?.summaryKind,
     renderKey: incoming?.renderKey || base?.renderKey,
     traceVersion: incoming?.traceVersion ?? base?.traceVersion ?? (trace ? 1 : undefined),

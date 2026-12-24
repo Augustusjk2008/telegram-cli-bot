@@ -1085,6 +1085,18 @@ export const SCENES = [
   },
   {
     chapter: "admin",
+    shot: "agents",
+    user: "127.0.0.1",
+    async run(page) {
+      await page.getByRole("tab", { name: /^智能体接入/ }).click();
+      await page.locator(".agent-map-lines").waitFor();
+    },
+    hotspots: {
+      map: (page) => page.getByRole("region", { name: "智能体接入" }),
+    },
+  },
+  {
+    chapter: "admin",
     shot: "users",
     user: "127.0.0.1",
     async run(page) {

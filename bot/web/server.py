@@ -32,6 +32,7 @@ from aiohttp.http import WSCloseCode, WSMsgType
 from aiohttp import web
 
 from bot import config
+from bot.agent_providers.catalog import MANAGED_CLI_TYPES
 from bot.cluster.config import TIER_EDITOR_HEADER
 from bot.chat_identity import chat_session_user_id
 from bot.codex_usage import close_codex_usage_service_sync, get_codex_usage_service
@@ -204,6 +205,7 @@ _RUNTIME_ENV_BINDINGS = (
 
 from .routes import (
     admin_routes,
+    agent_provider_routes,
     announcement_routes,
     auth_routes,
     bot_settings_routes,
@@ -324,6 +326,7 @@ from .api_service import (
     update_cli_params,
     update_deepseek_selection,
     update_opencode_selection,
+    update_provider_selection,
     update_cluster_config,
     update_bot_cli,
     update_bot_execution_config,
@@ -1298,6 +1301,7 @@ class WebApiServer:
         )
         self._update_service = None
         self._github_service = None
+        self._agent_providers = None
         self._update_readiness = None
         self._update_exit_pending = False
         self._update_active_requests = 0
@@ -1637,6 +1641,14 @@ class WebApiServer:
         if self._github_service is None:
             self._github_service = get_github_service()
         return self._github_service
+
+    @property
+    def agent_providers(self):
+        if self._agent_providers is None:
+            from bot.agent_providers.service import AgentProviderService
+
+            self._agent_providers = AgentProviderService(self.manager, lambda: get_translation_service().config_store)
+        return self._agent_providers
 
     async def _get_git_backend(self, alias: str, user_id: int, *, account_id: str = ""):
         provider = None
@@ -4517,6 +4529,17 @@ class WebApiServer:
                 target=target,
             )
             return _json({"ok": True, "data": data})
+        if isinstance(selection, dict) and req_cli_type in MANAGED_CLI_TYPES:
+            data = await update_provider_selection(
+                self.manager,
+                alias=alias,
+                cli_type=req_cli_type,
+                provider=selection.get("provider"),
+                model=selection.get("model"),
+                reasoning_effort=selection.get("reasoning_effort", selection.get("reasoningEffort")),
+                target=target,
+            )
+            return _json({"ok": True, "data": data})
         data = await update_cli_params(
             self.manager,
             alias=alias,
@@ -6498,6 +6521,7 @@ class WebApiServer:
             translation_routes,
             theme_routes,
             schedule_routes,
+            agent_provider_routes,
         ):
             module.register(app, self)
         app.router.add_get("/api/admin/update/jobs/current", self.admin_get_update)
@@ -6716,6 +6740,10 @@ class WebApiServer:
         except Exception as exc:
             logger.warning("插件市场后台刷新未启动: %s", exc)
         try:
+            await self.agent_providers.start()
+        except Exception as exc:
+            logger.warning("智能体供应商服务未启动: %s", exc)
+        try:
             if self._fixed_forward_service.should_autostart():
                 fixed_snapshot = await self._fixed_forward_service.start()
                 logger.debug("固定公网转发状态: %s %s", fixed_snapshot.get("status"), fixed_snapshot.get("public_url") or "")
@@ -6826,6 +6854,8 @@ class WebApiServer:
         frontend_rebuild = getattr(self, "_frontend_rebuild", None)
         if frontend_rebuild is not None:
             await frontend_rebuild.shutdown()
+        if self._agent_providers is not None:
+            await self._agent_providers.aclose()
         await self._stop_loop_stall_watchdog()
         if self._loop_lag_task is not None:
             self._loop_lag_task.cancel()

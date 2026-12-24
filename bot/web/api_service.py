@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import functools
 import hmac
@@ -22,8 +23,8 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager, contextmanager, nullcontext
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,6 +49,7 @@ from bot.cli_params import (
     normalize_opencode_selection,
     normalize_opencode_value,
     normalize_cli_model_options,
+    visible_params,
     with_global_extra_args,
 )
 from bot.cluster.config import (
@@ -58,11 +60,13 @@ from bot.cluster.config import (
     ClusterExecutionSnapshot,
     ClusterLeader,
     ClusterTierConfig,
+    accepts_reasoning_effort,
     configured_cluster_tier,
     leader_tier_selection,
     patch_bot_cluster_config,
     resolve_cluster_cli,
     resolve_cluster_execution,
+    with_cluster_tier,
 )
 from bot.cluster.runtime import (
     ClusterRuntime,
@@ -72,6 +76,15 @@ from bot.cluster.runtime import (
     set_task_change_listener,
 )
 from bot.cluster.team_service import ClusterTeamService
+from bot.agent_providers.catalog import MANAGED_CLI_TYPES
+from bot.agent_providers.choices import (
+    apply_tier, linked_depths, look_up_services, provider_catalog, require_service, service_of_tier, used_model_and_effort,
+    usual_models,
+)
+from bot.agent_providers.failures import classify_failure
+from bot.agent_providers.launch import default_by_name, names_by_route, route_in_use
+from bot.agent_providers.store import ProviderError, get_provider_store, saves_choice
+from bot.agent_providers.turns import default_for_open_chat, find_turn_service, move_codex_thread, note_turn_result
 from bot.cluster.tier_selection import (
     check_tier_revision, patched_tier, public_tier_settings, read_tier_request, tier_summary, validate_tier_selection,
 )
@@ -1299,9 +1312,14 @@ def prepare_cluster_setup(manager: MultiBotManager, alias: str) -> dict[str, Any
 def _validate_cluster_deepseek_tiers(
     profile: BotProfile,
     cluster: Any,
+    tiers: Sequence[str] = MODEL_TIER_KEYS,
+    changed: Collection[str] = MODEL_TIER_KEYS,
 ) -> None:
-    """Validate configured DeepSeek tier selections when a catalog is available."""
-    for tier in MODEL_TIER_KEYS:
+    """Validate configured DeepSeek tier selections when a catalog is available.
+
+    A saved tier leaves out a depth that it cannot use where it runs now; nobody can choose such a one.
+    """
+    for tier in tiers:
         tier_config = (cluster.tier_configs or {}).get(tier)
         if tier_config is None:
             continue
@@ -1310,14 +1328,17 @@ def _validate_cluster_deepseek_tiers(
             continue
         provider = str(tier_config.provider or "").strip()
         model = str(tier_config.model or "").strip()
-        reasoning_effort = str(tier_config.reasoning_effort or "").strip().lower()
-        if reasoning_effort and reasoning_effort not in {"off", "low", "high", "max", "none"}:
-            raise ValueError(f"DeepSeek 档位 {tier} 的 reasoning_effort 无效")
+        reasoning_effort = (normalize_deepseek_value(tier_config.reasoning_effort) or "").lower()
         if not provider and not model and not reasoning_effort:
             continue
         candidate = copy.copy(profile)
         candidate.cli_type, candidate.cli_path = resolve_cluster_cli(profile, tier_config)
         base_params = candidate.cli_params.get_params("deepseek")
+        if reasoning_effort and tier not in changed:
+            reasoning_effort = resolve_cluster_execution(profile, tier, selection=tier_config).reasoning_effort.lower()
+        service = provider or route_in_use("deepseek", base_params, profile.working_dir)
+        if not accepts_reasoning_effort("deepseek", reasoning_effort, service):
+            raise ValueError(f"DeepSeek 档位 {tier} 的 reasoning_effort 无效")
         catalog = _get_deepseek_catalog(candidate, base_params)
         allowed_providers = {
             str(item or "").strip()
@@ -1332,29 +1353,44 @@ def _validate_cluster_deepseek_tiers(
             raise ValueError(f"DeepSeek 模型不属于 provider {provider_key or '当前 provider'}: {model}")
         model_efforts = catalog.get("_model_efforts_by_provider", {}).get(provider_key, {})
         allowed_efforts = model_efforts.get(model, catalog.get("_allowed_reasoning_efforts_by_provider", {}).get(provider_key, []))
-        if reasoning_effort and reasoning_effort != "none" and allowed_efforts:
+        if reasoning_effort and allowed_efforts:
             if reasoning_effort not in {str(item or "").strip().lower() for item in allowed_efforts}:
                 raise ValueError(f"DeepSeek provider {provider_key or '当前 provider'} 不支持思考深度: {reasoning_effort}")
 
 
 async def update_cluster_config(manager: MultiBotManager, alias: str, data: dict[str, Any]) -> dict[str, Any]:
     try:
-        async with _CLUSTER_TEAM_SERVICE.bot_lock(alias):
+        async with _CLUSTER_TEAM_SERVICE.bot_lock(alias), get_provider_store().guard.saving():
             source = data.get("cluster") if isinstance(data.get("cluster"), dict) else data
             profile = get_profile_or_raise(manager, alias)
             next_config = patch_bot_cluster_config(profile.cluster, source)
+            changed_tiers = [
+                tier for tier in MODEL_TIER_KEYS
+                if configured_cluster_tier(next_config, tier) != configured_cluster_tier(profile.cluster, tier)
+            ]
+            for tier in changed_tiers:
+                selection = await asyncio.to_thread(
+                    _as_listed, profile, tier, configured_cluster_tier(next_config, tier), from_page=True,
+                )
+                next_config = with_cluster_tier(next_config, tier, selection)
             validation_profile = copy.copy(profile)
             validation_profile.cluster = next_config
             validation_mode = EXECUTION_MODE_CLI
             if not next_config.enabled:
                 validation_profile.remote_workspace = {}
-            for tier in MODEL_TIER_KEYS:
+            # A saved tier may have lost its model or depth to a change elsewhere, and that must not
+            # keep the others from being saved.
+            enabling = next_config.enabled and not profile.cluster.enabled
+            checked_tiers = MODEL_TIER_KEYS if enabling else changed_tiers
+            for tier in checked_tiers:
                 resolve_cluster_execution(
                     validation_profile,
                     tier,
                     execution_mode=validation_mode,
                 )
-            _validate_cluster_deepseek_tiers(validation_profile, next_config)
+            await asyncio.to_thread(
+                _validate_cluster_deepseek_tiers, validation_profile, next_config, checked_tiers, changed_tiers,
+            )
             current_uses_antigravity = (
                 normalize_cli_type(profile.cli_type) == "antigravity"
                 or any(
@@ -1557,6 +1593,53 @@ def _require_current_cluster_team(manager: MultiBotManager, run: Any) -> None:
         )
 
 
+def _as_listed(
+    profile: BotProfile, tier: str, selection: ClusterTierConfig, *, from_page: bool = False,
+) -> ClusterTierConfig:
+    """What a tier saves that was changed to ``selection``.
+
+    A page can be older than the removal of a service; the main agent only picks from the present list.
+    """
+    before, cli_type = configured_cluster_tier(profile.cluster, tier), selection.cli_type or profile.cli_type
+    if (before.cli_type or profile.cli_type, before.provider, before.model) == (cli_type, selection.provider, selection.model):
+        # An older name without a service keeps its meaning while only the depth changes.
+        return selection
+    selection = _with_listed_service(profile, cli_type, replace(selection, model_efforts={}))
+    if from_page and cli_type == "opencode":
+        look_up_services(cli_type, profile.working_dir)
+        require_service(service_of_tier(
+            cli_type, profile.cli_params.opencode, provider=selection.provider, model=selection.model,
+            folder=profile.working_dir,
+        ))
+    return selection
+
+
+def _with_listed_service(profile: BotProfile, cli_type: str, selection: ClusterTierConfig) -> ClusterTierConfig:
+    """Complete an OpenCode or Harness model picked now with its depths and with the service whose list it is from.
+
+    OpenRouter names its models like ``deepseek/v4``, and to OpenCode that alone means DeepSeek itself.
+    """
+    if cli_type not in ("opencode", "deepseek") or not selection.model:
+        return selection
+    target = copy.copy(profile)
+    target.cli_type, target.cli_path = resolve_cluster_cli(profile, selection)
+    read = _get_opencode_catalog if cli_type == "opencode" else _get_deepseek_catalog
+    params = profile.cli_params.get_params(cli_type)
+    catalog = read(target, params)
+    service = selection.provider or catalog["selected_provider"]
+    if selection.model not in catalog["model_options_by_provider"].get(service, ()):
+        return selection
+    route = route_in_use(cli_type, params, profile.working_dir)
+    if cli_type == "opencode" and ("/" in selection.model or route != service):
+        # A launch could not tell the service from the model alone.
+        selection = replace(selection, provider=service)
+    depths = catalog.get("_depths_by_model", {}).get(service, {}).get(selection.model)
+    if depths is None:
+        return selection
+    # The Bot can move to another service later. The Harness finds one that nobody chose by itself, without a name here.
+    return replace(selection, model_efforts=dict.fromkeys(sorted({service, selection.provider or route}), tuple(depths)))
+
+
 def _cluster_tier_options(
     profile: BotProfile, tier: str, selection: ClusterTierConfig, *, validate: bool,
     leader: ClusterLeader | None = None,
@@ -1583,10 +1666,18 @@ def _cluster_tier_options(
         target.cli_type, target.cli_path = cli_type, cli_path
         params = profile.cli_params.get_params(cli_type)
         schema, catalog = _cli_selection_schema(target, params)
+        # What a tier inherits; at another service than the Bot's, that service decides.
+        inherited = dict(params)
+        if tier_provider := normalize_deepseek_value(effective.provider):
+            with contextlib.suppress(ValueError):
+                apply_tier(cli_type, inherited, provider=tier_provider)
+        inherited_effort = inherited.get("reasoning_effort" if "reasoning_effort" in schema else "effort")
+        if used := used_model_and_effort(cli_type, inherited):
+            inherited["model"], inherited_effort = used
         models = _deepseek_catalog_list(schema["model"]["enum"])
         efforts = _deepseek_catalog_list((schema.get("reasoning_effort") or schema["effort"])["enum"])
-        provider = normalize_deepseek_value(effective.provider) or catalog.get("selected_provider") or ""
-        default_model = normalize_deepseek_value(params.get("model")) or ""
+        provider = tier_provider or catalog.get("selected_provider") or ""
+        default_model = normalize_deepseek_value(inherited.get("model")) or ""
         if cli_type == "antigravity":
             options["reasoning_efforts_by_model"] = {
                 name: [effort] if (effort := antigravity_model_effort(name)) else []
@@ -1598,12 +1689,9 @@ def _cluster_tier_options(
                 if provider and provider not in catalog["_catalog_provider_ids"]:
                     options.update(availability="unsupported", reason=f"The configured {cli_type} provider is unavailable.")
                 models = catalog["model_options_by_provider"].get(provider, [])
-                provider_efforts = catalog["reasoning_efforts_by_provider"].get(provider) or efforts
-                options["reasoning_efforts_by_model"] = {
-                    model: [effort for effort in efforts if effort in supported]
-                    for model, supported in catalog["_model_efforts_by_provider"].get(provider, {}).items()
-                }
-                efforts = [effort for effort in efforts if effort in provider_efforts]
+                depths = catalog.get("_depths_by_model", catalog["_model_efforts_by_provider"])
+                options["reasoning_efforts_by_model"] = dict(depths.get(provider, {}))
+                efforts = catalog["reasoning_efforts_by_provider"].get(provider) or efforts
                 if not default_model and provider == catalog.get("selected_provider"):
                     default_model = catalog.get("selected_model") or ""
                 default_model = default_model or catalog["_default_models_by_provider"].get(provider, "")
@@ -1620,8 +1708,7 @@ def _cluster_tier_options(
                     known_models.append(saved.model)
                 models = _deepseek_catalog_list(known_models)
         options.update(provider=provider, default_model=default_model, models=models, reasoning_efforts=efforts)
-        default_effort = params.get("reasoning_effort") if "reasoning_effort" in schema else params.get("effort")
-        options["default_reasoning_effort"] = normalize_deepseek_value(default_effort) or ""
+        options["default_reasoning_effort"] = normalize_deepseek_value(inherited_effort) or ""
         if cli_type == "antigravity" and default_model:
             options["default_reasoning_effort"] = antigravity_model_effort(default_model) or ""
     if validate:
@@ -1670,6 +1757,8 @@ async def _cluster_tier_tool(
     if editing:
         check_tier_revision(profile, tier, payload["expected_revision"], patch.get("cli_type"), leader=leader)
     selection = patched_tier(profile, tier, patch, leader=leader)
+    if editing:
+        selection = await asyncio.to_thread(_as_listed, profile, tier, selection)
     options = await asyncio.to_thread(
         _cluster_tier_options, profile, tier, selection, validate=editing, leader=leader,
     )
@@ -1680,6 +1769,7 @@ async def _cluster_tier_tool(
         async with (
             _CLUSTER_TEAM_SERVICE.bot_lock(run.bot_alias),
             _CLUSTER_TEAM_SERVICE.conversation_lock(run.bot_alias, run.user_id, run.main_conversation_id),
+            get_provider_store().guard.saving(),
         ):
             try:
                 data["changed"] = await manager.update_cluster_tier(
@@ -2151,15 +2241,12 @@ def _normalize_deepseek_catalog(
         record["model_options"] = models
         record["reasoning_efforts"] = efforts
         record["default_model"] = default_models_by_provider.get(provider_id) or (models[0] if models else None)
-        record["default_reasoning_effort"] = (
-            default_reasoning_by_provider.get(provider_id) or (efforts[0] if efforts else None)
-        )
+        # Only what the agent says itself: the first depth of a list is often the weakest.
+        record["default_reasoning_effort"] = default_reasoning_by_provider.get(provider_id)
         model_options_by_provider[provider_id] = models
         reasoning_efforts_by_provider[provider_id] = efforts
         if record["default_model"]:
             default_models_by_provider[provider_id] = record["default_model"]
-        if record["default_reasoning_effort"]:
-            default_reasoning_by_provider[provider_id] = record["default_reasoning_effort"]
 
     selected_provider = normalize_deepseek_selection(
         provider=_deepseek_catalog_mapping_value(source, "selected_provider", "selectedProvider")
@@ -2224,7 +2311,25 @@ def _normalize_deepseek_catalog(
     }
 
 
+def _with_linked_depths(cli_type: str, listed: Mapping[str, Mapping[str, list[str]]]) -> dict[str, dict[str, list[str]]]:
+    """The depths of the models by service: what the user's own configuration says comes before the agent's list."""
+    linked = linked_depths(cli_type)
+    return {route: {**listed.get(route, {}), **linked.get(route, {})} for route in {**listed, **linked}}
+
+
+def _start_with_usual_models(cli_type: str, catalog: dict[str, Any]) -> None:
+    """Let a linked service start with the model that was set for the agent, not with the first of its list."""
+    usual, ready = usual_models(cli_type), catalog["catalog_status"] == _DEEPSEEK_CATALOG_AVAILABLE
+    for option in catalog["provider_options"]:
+        # A list from before the service was linked does not have it yet.
+        listed = option["model_options"] if ready else ()
+        if (name := usual.get(option["id"])) and (not listed or name in listed):
+            option["default_model"] = catalog["_default_models_by_provider"][option["id"]] = name
+
+
 def _get_opencode_catalog(profile: BotProfile, params: Mapping[str, Any]) -> dict[str, Any]:
+    # OpenCode lists its services without saying which one it uses when a Bot chose none.
+    params = {**params, **default_by_name("opencode", params, profile.working_dir)}
     selection = normalize_opencode_selection(
         provider=params.get("provider"),
         model=params.get("model"),
@@ -2239,6 +2344,12 @@ def _get_opencode_catalog(profile: BotProfile, params: Mapping[str, Any]) -> dic
         current_model=selection["model"],
         diagnostic=diagnostic,
     )
+    _start_with_usual_models("opencode", normalized)
+    # OpenCode lists its services by ID alone, and its own online one before those that the user added.
+    names = names_by_route("opencode")
+    normalized["provider_options"].sort(key=lambda option: option["id"] not in names)
+    for option in normalized["provider_options"]:
+        option["label"] = names.get(option["id"], option["label"])
     raw_models_by_provider = raw.get("model_options_by_provider") if isinstance(raw, Mapping) else None
     if isinstance(raw_models_by_provider, Mapping):
         rich_models: dict[str, list[dict[str, Any]]] = {}
@@ -2246,7 +2357,17 @@ def _get_opencode_catalog(profile: BotProfile, params: Mapping[str, Any]) -> dic
             if isinstance(pid, str) and isinstance(items, list):
                 rich_models[pid] = [dict(item) for item in items if isinstance(item, Mapping) and item.get("id")]
         if rich_models:
-            normalized["_rich_model_options_by_provider"] = rich_models
+            # A model listed without any depth has none, but a mere list of names says nothing about depths.
+            listed = {} if raw.get("names_only") else {
+                pid: {item["id"]: item.get("reasoning_efforts") or [] for item in items} for pid, items in rich_models.items()
+            }
+            depths = _with_linked_depths("opencode", listed)
+            for pid, items in rich_models.items():
+                for item in items:
+                    item.pop("reasoning_efforts", None)
+                    if item["id"] in depths.get(pid, {}):
+                        item["reasoning_efforts"] = depths[pid][item["id"]]
+            normalized.update({"_rich_model_options_by_provider": rich_models, "_depths_by_model": depths})
     return normalized
 
 
@@ -2257,12 +2378,23 @@ def _get_deepseek_catalog(profile: BotProfile, params: Mapping[str, Any]) -> dic
         reasoning_effort=params.get("reasoning_effort"),
     )
     raw, diagnostic = _deepseek_catalog_invocation(profile, params)
-    return _normalize_deepseek_catalog(
+    normalized = _normalize_deepseek_catalog(
         raw,
         current_provider=selection["provider"],
         current_model=selection["model"],
         diagnostic=diagnostic,
     )
+    _start_with_usual_models("deepseek", normalized)
+    depths = _with_linked_depths("deepseek", normalized["_model_efforts_by_provider"])
+    normalized["_depths_by_model"] = depths
+    # A model whose depths nobody knows stays a plain name.
+    normalized["_rich_model_options_by_provider"] = {
+        route: [
+            {"id": name, "reasoning_efforts": depths[route][name]} if name in depths.get(route, {}) else name for name in names
+        ]
+        for route, names in normalized["model_options_by_provider"].items()
+    }
+    return normalized
 
 
 def _apply_cli_model_options(
@@ -2388,9 +2520,25 @@ def _cli_selection_schema(
             [*configured_options, str(params.get("model") or "")],
         )
     else:
-        configured_options = get_cli_model_options(CLI_MODEL_OPTIONS, cli_type) or []
+        deepseek_catalog = deepseek_catalog or provider_catalog(cli_type, params)
+        if deepseek_catalog:
+            configured_options = [
+                *deepseek_catalog["model_options_by_provider"].get(deepseek_catalog["selected_provider"], []),
+                str(deepseek_catalog["selected_model"] or ""),
+            ]
+        else:
+            # Nothing to choose from: the agent uses its own account.
+            schema.pop("provider", None)
+            configured_options = get_cli_model_options(CLI_MODEL_OPTIONS, cli_type) or []
         schema = _apply_cli_model_options(schema, configured_options)
     return schema, deepseek_catalog or {}
+
+
+def _depths_in_use(catalog: Mapping[str, Any]) -> list[str] | None:
+    """The depths of the model that a Bot uses, else the ones its service has at all."""
+    service, by_model = catalog.get("selected_provider"), catalog.get("_depths_by_model", catalog.get("_model_efforts_by_provider", {}))
+    depths = by_model.get(service, {}).get(catalog.get("selected_model"))
+    return depths if depths is not None else catalog.get("reasoning_efforts_by_provider", {}).get(service) or None
 
 
 @with_chat_target
@@ -2422,16 +2570,30 @@ def get_cli_params_payload(
     payload = {
         "cli_type": resolved_cli_type,
         "cli_path": str(target_profile.cli_path or ""),
-        "params": copy.deepcopy(params),
+        "params": visible_params(params),
         "schema": schema,
         "defaults": defaults,
         "availability": "available" if resolve_cli_executable(target_profile.cli_path, target_profile.working_dir) else "missing",
     }
-    if resolved_cli_type in {"deepseek", "opencode"}:
+    if resolved_cli_type in MANAGED_CLI_TYPES:
+        if deepseek_catalog:
+            # What a launch really uses: a Bot on another default keeps its old model name.
+            payload["params"].update({
+                "model": deepseek_catalog["selected_model"],
+                ("effort" if resolved_cli_type == "claude" else "reasoning_effort"): deepseek_catalog["selected_effort"],
+            })
+        else:
+            payload["params"].pop("provider", None)
+            payload["defaults"].pop("provider", None)
+    else:
+        payload["params"].update(default_by_name(resolved_cli_type, params, target_profile.working_dir))
+    if (depths := _depths_in_use(deepseek_catalog)) is not None:
+        # The gateways offer these names as they are.
+        schema["effort" if "effort" in schema else "reasoning_effort"]["enum"] = list(dict.fromkeys(["none", *depths]))
+    if resolved_cli_type in {"deepseek", "opencode"} or deepseek_catalog:
         exported_models = (
             deepseek_catalog.get("_rich_model_options_by_provider")
-            if resolved_cli_type == "opencode" and deepseek_catalog.get("_rich_model_options_by_provider")
-            else deepseek_catalog.get("model_options_by_provider", {})
+            or deepseek_catalog.get("model_options_by_provider", {})
         )
         payload.update(
             {
@@ -2456,6 +2618,7 @@ def get_cli_params_payload(
 
 
 @with_chat_target
+@saves_choice
 async def update_cli_params(
     manager: MultiBotManager,
     alias: str,
@@ -2471,9 +2634,26 @@ async def update_cli_params(
         _raise(400, "missing_param_key", "缺少参数名")
     if target and (key.strip() not in _CHAT_CLI_PARAMS or resolved_cli_type in {"deepseek", "opencode"}):
         _raise(400, "invalid_chat_cli_param", "请使用该聊天工具的模型和思考深度设置")
+    if key.strip() == "provider" and resolved_cli_type in MANAGED_CLI_TYPES:
+        return await update_provider_selection(manager, alias, resolved_cli_type, provider=value, target=target)
 
+    depths, listing = None, ""
+    if key.strip() == "provider":
+        await asyncio.to_thread(look_up_services, resolved_cli_type, profile.working_dir)
+    if key.strip() == "model" and resolved_cli_type in {"deepseek", "opencode"}:
+        asked = copy.copy(profile)
+        asked.cli_type, asked.cli_path = resolved_cli_type, _cluster_cli_path(profile, resolved_cli_type)
+        read = _get_opencode_catalog if resolved_cli_type == "opencode" else _get_deepseek_catalog
+        catalog = await asyncio.to_thread(read, asked, profile.cli_params.get_params(resolved_cli_type))
+        depths, service = catalog.get("_depths_by_model"), catalog["selected_provider"]
+        name = str(value or "").partition("#")[0]
+        if resolved_cli_type == "opencode" and name in catalog["model_options_by_provider"].get(service, ()):
+            # The gateways offer the models of this service without its name, and OpenCode asks for both.
+            listing = service
     try:
-        await manager.set_bot_cli_param(alias, resolved_cli_type, key.strip(), value)
+        await manager.set_bot_cli_param(
+            alias, resolved_cli_type, key.strip(), value, depths_by_model=depths, listing=listing,
+        )
     except ValueError as exc:
         _raise(400, "invalid_param_value", str(exc))
 
@@ -2481,6 +2661,31 @@ async def update_cli_params(
 
 
 @with_chat_target
+async def update_provider_selection(
+    manager: MultiBotManager,
+    alias: str,
+    cli_type: str,
+    *,
+    provider: Any = None,
+    model: Any = None,
+    reasoning_effort: Any = None,
+    target: ChatTarget | None = None,
+) -> dict[str, Any]:
+    """Persist the service, model and thinking depth of a Codex or Claude Bot as one update."""
+    resolved_cli_type = _settings_cli_type(get_profile_or_raise(manager, alias), cli_type, target)
+    try:
+        await manager.update_provider_selection(
+            alias, resolved_cli_type, provider=provider, model=model, reasoning_effort=reasoning_effort,
+        )
+    except ProviderError as exc:
+        _raise(exc.status, exc.code, exc.message)
+    except ValueError as exc:
+        _raise(400, "invalid_param_value", str(exc))
+    return await asyncio.to_thread(get_cli_params_payload, manager, alias, resolved_cli_type, target=target)
+
+
+@with_chat_target
+@saves_choice
 async def update_opencode_selection(
     manager: MultiBotManager,
     alias: str,
@@ -2511,16 +2716,16 @@ async def update_opencode_selection(
             model,
             reasoning_effort,
             default_models_by_provider=catalog.get("_default_models_by_provider"),
+            depths_by_model=catalog.get("_depths_by_model"),
         )
     except ValueError as exc:
         _raise(400, "invalid_opencode_selection", str(exc))
 
-    payload = await asyncio.to_thread(get_cli_params_payload, manager, alias, "opencode", target=target)
-    payload.update({"provider_changed": False, "session_reset": False})
-    return payload
+    return await asyncio.to_thread(get_cli_params_payload, manager, alias, "opencode", target=target)
 
 
 @with_chat_target
+@saves_choice
 async def update_deepseek_selection(
     manager: MultiBotManager,
     alias: str,
@@ -2533,6 +2738,7 @@ async def update_deepseek_selection(
     target: ChatTarget | None = None,
 ) -> dict[str, Any]:
     """Validate and persist the DeepSeek selection as one user-visible update."""
+    del user_id, agent_id
     profile = target.profile if target else get_profile_or_raise(manager, alias)
     _settings_cli_type(profile, "deepseek", target)
     if profile.cli_type != "deepseek":
@@ -2544,30 +2750,19 @@ async def update_deepseek_selection(
         profile.cli_params.get_params("deepseek"),
     )
     try:
-        selection_result = await manager.update_deepseek_selection(
+        await manager.update_deepseek_selection(
             alias,
             provider,
             model,
             reasoning_effort,
-            user_id=chat_session_user_id(user_id),
-            agent_id=agent_id,
             allowed_providers=catalog.get("_allowed_providers"),
             default_models_by_provider=catalog.get("_default_models_by_provider"),
+            depths_by_model=catalog.get("_depths_by_model"),
         )
     except ValueError as exc:
         _raise(400, "invalid_deepseek_selection", str(exc))
 
-    payload = await asyncio.to_thread(get_cli_params_payload, manager, alias, "deepseek", target=target)
-    provider_changed = bool(selection_result.get("provider_changed"))
-    payload.update(
-        {
-            "provider_changed": provider_changed,
-            "session_reset": bool(selection_result.get("session_invalidated")),
-        }
-    )
-    if provider_changed:
-        payload["selection_notice"] = "已切换 DeepSeek Provider，下一轮将建立新会话。"
-    return payload
+    return await asyncio.to_thread(get_cli_params_payload, manager, alias, "deepseek", target=target)
 
 
 async def reset_cli_params(manager: MultiBotManager, alias: str, cli_type: Optional[str] = None) -> dict[str, Any]:
@@ -5660,6 +5855,7 @@ def _build_opencode_context_usage(
     session_id: str,
     model: str | None = None,
     provider: str | None = None,
+    context_window: int | None = None,
 ) -> dict[str, Any] | None:
     if not isinstance(usage, dict) or not usage:
         return None
@@ -5679,7 +5875,7 @@ def _build_opencode_context_usage(
         return None
     occupancy = usage.get("context_occupancy_tokens")
     used_tokens = int(occupancy) if isinstance(occupancy, int) and occupancy > 0 else int(values.get("total_tokens", 0) or 0)
-    window = get_opencode_model_context_window(model, provider)
+    window = context_window or get_opencode_model_context_window(model, provider)
     base: dict[str, Any] = {
         "provider": str(provider or "opencode").strip() or "opencode",
         "source": "opencode_headless",
@@ -5925,8 +6121,10 @@ async def _resolve_cli_context_usage_bounded(
         return None
 
 
-def _apply_agent_prompt_if_needed(prompt_text: str, agent: AgentProfile, session: UserSession, cli_type: str) -> str:
-    if agent.id == "main" or _current_native_session_id(session, cli_type):
+def _apply_agent_prompt_if_needed(
+    prompt_text: str, agent: AgentProfile, session: UserSession, cli_type: str, *, new_thread: bool = False,
+) -> str:
+    if agent.id == "main" or (_current_native_session_id(session, cli_type) and not new_thread):
         return prompt_text
     wrapped, prompt_hash = build_agent_prompt_input(prompt_text, agent.system_prompt)
     with session._lock:
@@ -7295,7 +7493,9 @@ async def _stream_cli_chat(
                 force_full=force_full_cluster_prompt,
             )
         if agent.id != "main" and not suppress_agent_prompt:
-            prepared = _apply_agent_prompt_if_needed(prepared, agent, session, cli_type)
+            prepared = _apply_agent_prompt_if_needed(
+                prepared, agent, session, cli_type, new_thread=moved_thread_id is not None,
+            )
         if cli_type == "codex":
             prepared = _apply_codex_exec_prompt(session, prepared)
         if getattr(profile, "remote_workspace", None):
@@ -7335,6 +7535,13 @@ async def _stream_cli_chat(
         resolved_cli = resolve_cli_executable(profile.cli_path, session.working_dir)
         if resolved_cli is None:
             _raise(400, "cli_not_found", msg("chat", "no_cli", cli_path=public_cli))
+    try:
+        turn_service = await asyncio.to_thread(
+            find_turn_service, cli_type, profile.cli_params.get_params(cli_type), session.working_dir,
+        )
+    except ProviderError as exc:
+        _raise(exc.status, exc.code, exc.message)
+    moved_thread_id: str | None = None
 
     with session._lock:
         _require_update_admission()
@@ -7405,11 +7612,6 @@ async def _stream_cli_chat(
                 deepseek_attempt = _prepare_cli_attempt_state(session, cli_type)
             if session.deepseek_session_id != previous_binding:
                 session.persist()
-            stored_deepseek_meta = conversation.get("native_session_meta") or {}
-            deepseek_meta = {
-                **stored_deepseek_meta,
-                "deepseek_provider": normalize_deepseek_value(profile.cli_params.get_param("deepseek", "provider")),
-            }
         elif cli_type == "opencode":
             conversation = service.store.get_conversation(turn_handle.conversation_id)
             with session._lock:
@@ -7463,6 +7665,20 @@ async def _stream_cli_chat(
         if not persist_input:
             user_translation = None
         base_prompt_text = build_plan_mode_prompt(execution_text, cluster_active=bool(cluster_run_id)) if is_plan_mode else execution_text
+        if cli_data_provider(cli_type) == "codex":
+            check_chat_stopped(session)
+            moved_thread_id = await move_codex_thread(
+                service.store, turn_service.launch, thread_id=session.codex_session_id,
+                conversation_id=turn_handle.conversation_id,
+                # An endless run continues in one turn, whose own request must move along.
+                skip_turn_id=turn_handle.turn_id if persist_input else "",
+                executable=resolved_cli, env=env, cwd=session.working_dir, agent_label=f"{alias}.{session.agent_id}",
+            )
+            if moved_thread_id is not None:
+                with session._lock:
+                    session.codex_session_id = moved_thread_id
+                session.persist()
+                service.store.set_conversation_native_session(turn_handle.conversation_id, moved_thread_id)
         prompt_text, done_session = prepare_prompt()
         stage_durations["db_ms"] += max(
             0,
@@ -7489,7 +7705,7 @@ async def _stream_cli_chat(
 
         cost_record_base: dict[str, Any] | None = None
         cost_previous_total: tuple[float, str] | None = None
-        if cli_data_provider(cli_type) in {"codex", "claude"}:
+        if cli_data_provider(cli_type) in {"codex", "claude"} and not turn_service.third_party:
             cost_record_base = {
                 "invocation_id": uuid.uuid4().hex,
                 "provider": cli_data_provider(cli_type),
@@ -7512,10 +7728,19 @@ async def _stream_cli_chat(
                 cluster_child=cluster_child,
             )
             turn_model = str(params_for_attempt.get_param(cli_type, "model") or "").strip()
+            if turn_service.launch is not None:
+                turn_model = turn_service.launch.model
             if cli_type == "deepseek" and turn_model == "none":
                 turn_model = ""
             elif cli_type == "opencode":
-                spec = format_opencode_model_spec(params_for_attempt.get_params("opencode"))
+                opencode_params = params_for_attempt.get_params("opencode")
+                opencode_params.update(await asyncio.to_thread(
+                    default_for_open_chat, opencode_params, session_id=attempt.cli_session_id,
+                    executable=resolved_cli, folder=session.working_dir,
+                ))
+                spec = format_opencode_model_spec({
+                    **opencode_params, **default_by_name(cli_type, opencode_params, session.working_dir),
+                })
                 turn_model = spec.partition("#")[0] if spec else ""
             output_queue: queue.Queue[Any] = queue.Queue(maxsize=_CLI_OUTPUT_LIMITS.queue_max_chunks)
             server_reader = None
@@ -7540,10 +7765,14 @@ async def _stream_cli_chat(
                 if cluster_run_id:
                     from bot.cluster.setup import get_cluster_mcp_config_path
                     server_env["TCB_CLUSTER_MCP_CONFIG"] = str(get_cluster_mcp_config_path())
-                quota_capture = await _start_codex_rate_limit_capture(
-                    env=server_env,
-                    command=[resolved_cli, "app-server", "--stdio", *params_for_attempt.get_params(cli_type).get("extra_args", [])],
-                )
+                if turn_service.uses_account:
+                    quota_capture = await _start_codex_rate_limit_capture(
+                        env=server_env,
+                        command=[
+                            resolved_cli, "app-server", "--stdio", *(turn_service.launch.args if turn_service.launch else ()),
+                            *params_for_attempt.get_params(cli_type).get("extra_args", []),
+                        ],
+                    )
                 try:
                     server_runtime = await get_codex_server_registry().open_or_create(CodexServerRuntimeRequest(
                         owner_key=_codex_server_owner(session),
@@ -7585,9 +7814,9 @@ async def _stream_cli_chat(
                     _raise(400, "invalid_cli_command", detail)
 
                 quota_capture = None
-                if cli_type == "codex":
+                if cli_type == "codex" and turn_service.uses_account:
                     quota_capture = await _start_codex_rate_limit_capture(env=env, command=cmd)
-                elif cli_type == "claude":
+                elif cli_type == "claude" and turn_service.uses_account:
                     quota_capture = await _start_claude_rate_limit_capture(env=env, command=cmd)
 
                 try:
@@ -7738,6 +7967,9 @@ async def _stream_cli_chat(
             async def with_estimated_cost(
                 context_usage: dict[str, Any] | None, *, usage_complete: bool = True,
             ) -> dict[str, Any] | None:
+                if turn_service.third_party:
+                    # Another service has its own prices, which nobody states here.
+                    return context_usage
                 parsed = preview_state.result()
                 cost_model = str(parsed.model or (context_usage or {}).get("model") or turn_model).strip()
                 cost_session_id = parsed.session_id or _current_native_session_id(session, cli_type)
@@ -7911,13 +8143,10 @@ async def _stream_cli_chat(
                                 attempt.cli_session_id = parsed_preview.session_id
                         elif cli_type == "deepseek":
                             received_session_id = preview_state.result().session_id
-                            if received_session_id and (
-                                received_session_id != session.deepseek_session_id or stored_deepseek_meta != deepseek_meta
-                            ):
+                            if received_session_id and received_session_id != session.deepseek_session_id:
                                 service.store.set_conversation_native_session(
-                                    turn_handle.conversation_id, received_session_id, deepseek_meta,
+                                    turn_handle.conversation_id, received_session_id,
                                 )
-                                stored_deepseek_meta = deepseek_meta
                                 with session._lock:
                                     session.deepseek_session_id = received_session_id
                                 session.persist()
@@ -8093,6 +8322,7 @@ async def _stream_cli_chat(
                             session_id=status_session_id,
                             model=turn_model,
                             provider=params_for_attempt.get_param("opencode", "provider"),
+                            context_window=turn_service.context_window,
                         )
                     if status_context_usage:
                         status_context_usage = _with_turn_model(status_context_usage, preview_state.result().model or turn_model)
@@ -8206,7 +8436,7 @@ async def _stream_cli_chat(
                     if error_detail:
                         response = (
                             error_detail
-                            if cli_type != "codex_server" or response == "(无输出)"
+                            if cli_type != "codex_server" or response in ("(无输出)", error_detail)
                             else f"{error_detail}\n\n{response}"
                         )
             elif cli_type == "claude":
@@ -8253,6 +8483,12 @@ async def _stream_cli_chat(
                 if returncode != 0:
                     error_detail = response
 
+            # Only the CLI's own events tell why a turn failed, because other programs write next to
+            # them. A CLI that never got to a session has nothing but what it printed, and one that
+            # something else ended (128 and more, or negative) gave no reason at all.
+            failure_texts = [parsed_result.terminal_error]
+            if not parsed_result.session_id and 0 < returncode < 128:
+                failure_texts += [parsed_result.error_text, stderr_output]
             if session.web_session_id and returncode and stderr_output and not error_detail:
                 error_detail = response = stderr_output
             response = response or msg("chat", "no_output")
@@ -8347,8 +8583,11 @@ async def _stream_cli_chat(
             if cli_type in {"deepseek", "opencode"} and session.stop_requested and parsed_result.terminal_status != "completed":
                 completion_state = "cancelled"
             limit_notice = process_lifecycle.process_tree.limit_notice if server_reader is None else ""
+            failure = None
+            if completion_state == "error" and not limit_notice:
+                failure = classify_failure(*failure_texts, provider=turn_service.choice)
             if completion_state == "error" and (limit_notice or session.web_session_id):
-                error_detail = limit_notice or named_failure
+                error_detail = limit_notice or (failure.excerpt if failure is not None else named_failure)
                 reply = "" if response == msg("chat", "no_output") else response
                 response = "\n\n".join(part for part in (error_detail, reply) if part)
             elif session.web_session_id and completion_state == "completed" and not response:
@@ -8426,6 +8665,7 @@ async def _stream_cli_chat(
                     session_id=native_session_id,
                     model=turn_model,
                     provider=params_for_attempt.get_param("opencode", "provider"),
+                    context_window=turn_service.context_window,
                 )
             context_usage = _with_turn_model(context_usage, parsed_result.model or turn_model)
             if cli_type != "deepseek":
@@ -8450,11 +8690,16 @@ async def _stream_cli_chat(
                 completion_state=completion_state,
                 content=fallback_output,
                 native_session_id=native_session_id,
-                error_code=None if completion_state == "completed" else completion_state,
-                error_message=None if completion_state == "completed" else (error_detail or response),
+                error_code=None if completion_state == "completed" else (
+                    failure.error_code if failure is not None else completion_state
+                ),
+                error_message=None if completion_state == "completed" else (
+                    error_detail or (parsed_result.terminal_error if failure is not None else None) or response
+                ),
                 context_usage=context_usage,
             )
             turn_completed = True
+            await asyncio.to_thread(note_turn_result, turn_service, completion_state, failure)
             stage_durations["db_ms"] += max(
                 0,
                 int(round((time.perf_counter() - complete_started_at) * 1000)),
@@ -8527,6 +8772,7 @@ async def _stream_cli_chat(
                    "session": build_session_snapshot(profile, session)}
     except Exception as exc:
         if (not session.web_session_id and cli_type not in {"codex_server", "deepseek", "opencode"}
+                and not isinstance(exc, ProviderError)
                 or turn_handle is None or turn_completed or completion_started):
             raise
         if active_server_reader is not None:
@@ -8535,10 +8781,11 @@ async def _stream_cli_chat(
         if persistence_buffer is not None:
             await persistence_buffer.close()
         failure_detail = str(exc)
-        if session.web_session_id and not (isinstance(exc, WebApiError) and exc.code in {
-            "cli_launch_failed", "invalid_cli_command", "cli_not_found",
-        }):
-            failure_detail = named_failure
+        failure = classify_failure(failure_detail, provider=turn_service.choice)
+        if session.web_session_id and not isinstance(exc, ProviderError) and not (
+            isinstance(exc, WebApiError) and exc.code in {"cli_launch_failed", "invalid_cli_command", "cli_not_found"}
+        ):
+            failure_detail = failure.excerpt if failure is not None else named_failure
         failure_output = failure_detail
         failure_usage = None
         failure_session_id = deepseek_attempt.cli_session_id if deepseek_attempt else _current_native_session_id(session, cli_type)
@@ -8559,6 +8806,7 @@ async def _stream_cli_chat(
                     _build_opencode_context_usage(
                         preview_state.result().terminal_usage,
                         session_id=failure_session_id,
+                        context_window=turn_service.context_window,
                     )
                     if cli_type == "opencode"
                     else _build_deepseek_context_usage(
@@ -8576,10 +8824,11 @@ async def _stream_cli_chat(
         done_message = service.complete_turn(
             turn_handle, content=failure_output, completion_state="error",
             native_session_id=failure_session_id,
-            error_code=f"{cli_type}_failed", error_message=failure_detail,
+            error_code=failure.error_code if failure is not None else f"{cli_type}_failed", error_message=failure_detail,
             context_usage=failure_usage,
         )
         turn_completed = True
+        await asyncio.to_thread(note_turn_result, turn_service, "error", failure)
         with session._lock:
             session.is_processing = False
         normal_return_for_diag = True

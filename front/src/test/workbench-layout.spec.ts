@@ -13,13 +13,13 @@ const PANES = {
 type Box = { x: number; y: number; width: number; height: number };
 type PaneBoxes = Record<keyof typeof PANES | "grid", Box>;
 
-async function openWorkbench(page: Page, viewport = { width: 1440, height: 900 }) {
+async function openWorkbench(page: Page, viewport = { width: 1440, height: 900 }, answers: Record<string, unknown> = {}) {
   const bot = { alias: "main", name: "main", cli_type: "codex", status: "running", working_dir: "C:/workspace" };
   // Keep the terminal and notification sockets away from the real host.
   await page.routeWebSocket("**/*", (socket) => socket.close());
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname.split("/api/")[1];
-    let data: unknown = {};
+    let data: unknown = answers[path] ?? {};
     if (path === "auth/me") data = {
       is_logged_in: true, username: "layout-qa", account_id: "layout-qa", role: "member", current_bot_alias: "main",
       capabilities: ["view_bots", "view_bot_status", "view_file_tree", "read_file_content", "write_files", "view_chat_history", "chat_send", "terminal_exec"],
@@ -127,6 +127,27 @@ test("the bottom panel divider resizes the terminal and the height survives a re
   await page.reload();
   await expect(page.getByTestId("desktop-workbench-columns")).toHaveAttribute("data-layout-template", "bottomPanel");
   await expectLayout(page, ({ terminal }) => Math.abs(terminal.height - 380) <= 2);
+});
+
+test("the fields under the message box wrap instead of covering each other", async ({ page }) => {
+  // Without a chosen model and depth both open a text box, which is as wide as this row gets.
+  const models = [{ id: "glm-5.4", label: "glm-5.4" }];
+  await openWorkbench(page, undefined, { "bots/main/cli-params": {
+    cli_type: "opencode", availability: "available", catalog_status: "ready", defaults: {},
+    params: { provider: "gate", model: null, reasoning_effort: null },
+    schema: { model: { type: "string", enum: ["glm-5.4"] }, reasoning_effort: { type: "string", enum: ["low", "high"] } },
+    provider_options: [{ id: "gate", label: "Gate" }, { id: "other", label: "Other" }],
+    model_options_by_provider: { gate: models, other: models }, selected_provider: "gate",
+  } });
+  const row = page.getByTestId("chat-composer-toolbar").filter({ visible: true });
+  await expect(row.getByRole("textbox")).toHaveCount(2);
+  const covered = await row.evaluate((element) => {
+    const boxes = [...element.querySelectorAll("select, input[type=text], button")].map((item) => item.getBoundingClientRect());
+    return boxes.flatMap((a, index) => boxes.slice(index + 1).filter((b) => (
+      a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1
+    ))).length;
+  });
+  expect(covered).toBe(0);
 });
 
 for (const viewport of [{ width: 1280, height: 800 }, { width: 1920, height: 1080 }]) {

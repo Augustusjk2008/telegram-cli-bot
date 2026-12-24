@@ -348,6 +348,15 @@ test("message metadata keeps endless events, timestamps, and Continue count acro
   expect(compactCompletedMessageMeta(merged)?.endlessContinueCount).toBe(1);
 });
 
+test("the reason why a turn failed stays until the next attempt", () => {
+  const failure = { kind: "balance" as const, provider: "gate" };
+  const failed = mergeMessageMeta({ completionState: "streaming", traceCount: 1 }, { completionState: "error", failure });
+
+  expect(failed?.failure).toEqual(failure);
+  expect(mergeMessageMeta(failed, { traceCount: 2 })?.failure).toEqual(failure);
+  expect(mergeMessageMeta(failed, { completionState: "streaming" })?.failure).toBeUndefined();
+});
+
 test("completed trace metadata excludes the duplicated final commentary from process count", () => {
   const compact = compactCompletedMessageMeta({
     completionState: "completed",

@@ -14,6 +14,14 @@ import {
   WebApiClientError,
 } from "./types";
 import type {
+  AgentProviderChange,
+  AgentProviderCheckInput,
+  AgentProviderInput,
+  AgentProviderOffer,
+  AgentProviderOverview,
+} from "./agentProviders";
+import { MockAgentProviders } from "./mockAgentProviders";
+import type {
   UiTheme,
   ThemeAppearance,
   ThemeLibrary,
@@ -101,9 +109,8 @@ import type {
   UsageSamplesImportResult,
   CliType,
   CliParamsPayload,
-  DeepSeekModelOption,
-  DeepSeekSelectionRequest,
-  DeepSeekSelectionResponse,
+  CliModelOption,
+  CliSelectionRequest,
   ClusterConfigUpdateInput,
   ClusterConfigUpdateResult,
   ClusterSetupPrepareResult,
@@ -512,7 +519,7 @@ function buildMockCliParams(cliType: string): CliParamsPayload {
         reasoningEfforts: ["none", "low", "high", "max"],
       },
     ];
-    const modelOptionsByProvider: Record<string, DeepSeekModelOption[]> = {
+    const modelOptionsByProvider: Record<string, CliModelOption[]> = {
       deepseek: [
         { id: "deepseek-flash", label: "DeepSeek Flash", reasoningEfforts: ["none", "off", "low", "high", "max"], defaultReasoningEffort: "off" },
         { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro", reasoningEfforts: ["none", "off", "low", "high", "max"], defaultReasoningEffort: "high" },
@@ -563,7 +570,7 @@ function buildMockCliParams(cliType: string): CliParamsPayload {
         reasoningEfforts: ["low", "medium", "high", "max"],
       },
     ];
-    const modelOptionsByProvider: Record<string, DeepSeekModelOption[]> = {
+    const modelOptionsByProvider: Record<string, CliModelOption[]> = {
       openai: [
         { id: "gpt-6.2-sol", label: "GPT-6.2 Sol (gpt-6.2-sol)", reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
         { id: "gpt-5.2-pro", label: "GPT-5.2 Pro (gpt-5.2-pro)", reasoningEfforts: ["medium", "high", "xhigh"] },
@@ -9692,14 +9699,13 @@ export class MockWebBotClient implements WebBotClient {
     return cloneCliParamsPayload(next);
   }
 
-  async updateDeepSeekSelection(botAlias: string, selection: DeepSeekSelectionRequest): Promise<DeepSeekSelectionResponse> {
+  async updateCliSelection(botAlias: string, selection: CliSelectionRequest): Promise<CliParamsPayload> {
     this.checkChatAgent(selection.agentId);
-    const targetCliType = selection.cliType === "opencode" ? "opencode" : "deepseek";
+    const targetCliType = selection.cliType;
     const payload = this.getCliParamsForType(botAlias, this.settingsCliType(botAlias, targetCliType));
     const currentProvider = String(payload.selectedProvider || payload.params.provider || "").trim();
     const nextProvider = String(selection.provider || "").trim();
     const effectiveNextProvider = nextProvider || currentProvider;
-    const providerChanged = targetCliType === "deepseek" && currentProvider !== effectiveNextProvider;
     const nextModel = !selection.model || selection.model === "none" ? null : selection.model;
     const next = {
       ...payload,
@@ -9722,12 +9728,49 @@ export class MockWebBotClient implements WebBotClient {
       },
     };
     this.cliParamsByBot.set(botAlias, { ...this.cliParamsByBot.get(botAlias), [targetCliType]: cloneCliParamsPayload(next) });
-    return {
-      ...cloneCliParamsPayload(next),
-      providerChanged,
-      sessionReset: providerChanged,
-      ...(providerChanged ? { selectionNotice: "已切换 DeepSeek Provider，下一轮将建立新会话。" } : {}),
-    };
+    return cloneCliParamsPayload(next);
+  }
+
+  readonly agentProviders = new MockAgentProviders();
+
+  async getAgentProviders(): Promise<AgentProviderOverview> {
+    return this.agentProviders.overview();
+  }
+
+  async checkAgentProvider(input: AgentProviderCheckInput): Promise<AgentProviderOffer> {
+    return this.agentProviders.check(input);
+  }
+
+  async createAgentProvider(input: AgentProviderInput): Promise<AgentProviderChange> {
+    return this.agentProviders.create(input);
+  }
+
+  async updateAgentProvider(providerId: string, input: AgentProviderInput): Promise<AgentProviderChange> {
+    return this.agentProviders.update(providerId, input);
+  }
+
+  async deleteAgentProvider(providerId: string): Promise<AgentProviderChange> {
+    return this.agentProviders.remove(providerId);
+  }
+
+  async setAgentProviderAgents(providerId: string, agentIds: string[]): Promise<AgentProviderChange> {
+    return this.agentProviders.setAgents(providerId, agentIds);
+  }
+
+  async testAgentProvider(providerId: string, agentId: string): Promise<AgentProviderOverview> {
+    return this.agentProviders.startTest(providerId, agentId);
+  }
+
+  async setAgentDefaultProvider(agentId: string, providerId: string): Promise<AgentProviderChange> {
+    return this.agentProviders.setDefault(agentId, providerId);
+  }
+
+  async startAgentSignIn(agentId: string, _terminalOwnerId?: string): Promise<AgentProviderOverview> {
+    return this.agentProviders.startSignIn(agentId);
+  }
+
+  async cancelAgentSignIn(agentId: string): Promise<AgentProviderOverview> {
+    return this.agentProviders.cancelSignIn(agentId);
   }
 
   async resetCliParams(botAlias: string, cliType?: string): Promise<CliParamsPayload> {
