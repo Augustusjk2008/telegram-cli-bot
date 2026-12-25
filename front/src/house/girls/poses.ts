@@ -5,8 +5,8 @@ import { lerp } from "./geo";
  * of an actor get her there.
  */
 
-export type Eyes = "open" | "happy" | "closed" | "tight" | "blank";
-export type Mouth = "smile" | "flat" | "open" | "o" | "cat" | "wave" | "pout" | "grin";
+type Eyes = "open" | "happy" | "closed" | "tight";
+type Mouth = "smile" | "flat" | "open" | "o" | "cat" | "wave" | "pout";
 export type Face = { eyes: Eyes; mouth: Mouth };
 
 export type Pose = {
@@ -46,8 +46,8 @@ type PoseAt = (t: number, draught: number) => Partial<Pose>;
 /** Hands from the shoulders: forward and down; an arm is 19 long. */
 export const POSES = {
   stand: (t) => ({ hip: 33 + 0.28 * sin(t * 1.9), hr: 0.02 * sin(t * 0.8) }),
-  chin: (t) => ({ nx: 9.2, ny: -1.6, fx: -9, fy: 9.6, arms: 1, hp: -0.1 + 0.02 * sin(t), hr: -0.1 + 0.03 * sin(t * 0.7), gx: 0.5, gy: -0.8, lean: -0.02 }),
-  crossed: (t) => ({ nx: 10, ny: 8, fx: -10, fy: 7, arms: 1, lid: 0.72, hp: 0.05, bx: 5, by: 1.5 * pulse(t * 7) }),
+  chin: (t) => ({ nx: 9.2, ny: -1.6, fx: -6.5, fy: 9, arms: 1, hp: -0.1 + 0.02 * sin(t), hr: -0.1 + 0.03 * sin(t * 0.7), gx: 0.5, gy: -0.8, lean: -0.02 }),
+  crossed: (t) => ({ nx: 9.5, ny: 6.5, fx: -7.5, fy: 6.5, arms: 1, lid: 0.72, hp: 0.05, bx: 5, by: 1.5 * pulse(t * 7) }),
   behind: () => ({ nx: -3, ny: 14, fx: -4, fy: 14, arms: -1, hp: 0.13, lean: 0.05, gy: 0.4 }),
   reach: () => ({ nx: -3, ny: 17, fx: 13, fy: -18, hip: 35, ay: 2, lean: 0.07, hp: -0.24, gy: -0.7, gx: 0.6 }),
   read: (t) => {
@@ -78,7 +78,8 @@ export const POSES = {
   listen: () => ({ hp: -0.12, lean: -0.05, hr: 0.06, brow: 0.3, gy: 0.1 }),
   sit: (t) => {
     const swing = 2.2 * sin(t * 3.1) * bout(t, 15, 3.4);
-    return { hip: 19, sit: 1, ax: 8 + swing, bx: 12 - swing, ay: 1, by: 1, nx: 5, ny: 14, fx: 7, fy: 14, lean: 0.03, hr: 0.06 * glance(t, 7.3), gx: 0.8 * glance(t, 4.1), gy: -0.15 + 0.35 * glance(t, 4.1, 1) };
+    const up = 0.45 * abs(swing);
+    return { hip: 19, sit: 1, ax: 8 + swing, bx: 12 - swing, ay: up, by: up, nx: 5, ny: 14, fx: 3, fy: 13.5, lean: 0.03, hr: 0.06 * glance(t, 7.3), gx: 0.8 * glance(t, 4.1), gy: -0.15 + 0.35 * glance(t, 4.1, 1) };
   },
   sitread: (t) => {
     // Eyes read in jumps, three to a line.
@@ -87,32 +88,22 @@ export const POSES = {
   },
   sip: (t) => {
     const u = bout(t, 14, 2.6);
-    return { hip: 19, sit: 1, ax: 9, bx: 12, nx: lerp(11, 9, u), ny: lerp(8, -5, u), fx: 7, fy: 13, hp: 0.05 - 0.16 * u, lid: 1 - 0.95 * u, gx: 0.7 * glance(t, 4.7), gy: 0.3 * glance(t, 4.7, 1) };
-  },
-  doze: (t) => {
-    const u = (t * 0.2) % 1;
-    const sunk = u < 0.84 ? u / 0.84 : 1 - (u - 0.84) / 0.16;
-    return { hip: 19, sit: 1, ax: 9, bx: 12, nx: 5, ny: 14, fx: 7, fy: 14, lean: 0.05 + 0.1 * sunk, hp: 0.1 + 0.26 * sunk, hr: 0.05 + 0.14 * sunk, lid: 0 };
+    return { hip: 19, sit: 1, ax: 9, bx: 12, nx: lerp(11, 9, u), ny: lerp(8, -5, u), fx: 3, fy: 13.5, hp: 0.05 - 0.16 * u, lid: 1 - 0.95 * u, gx: 0.7 * glance(t, 4.7), gy: 0.3 * glance(t, 4.7, 1) };
   },
   stretch: (t) => ({ nx: -15.5, ny: -14.5, fx: 16, fy: -15, hip: 34.6 + 0.4 * sin(t * 5), lean: -0.05, hp: -0.18, hr: 0.05 * sin(t * 2), blush: 0.8 }),
-  /** Against her cursor, as against a post. */
-  lean: (t) => ({ nx: 10, ny: 8.4, fx: -10, fy: 7.4, arms: 1, lean: -0.15, hp: 0.04, hr: -0.05 + 0.05 * glance(t, 8.2), ax: 1, bx: 8, by: 2 * abs(sin(t * 5.2)) * bout(t, 16, 2.6), gx: 0.8 * glance(t, 4.4), gy: -0.2 }),
-  /** On the floor against her cursor: awake, and asleep. */
+  /** Her weight on one leg, and the other one in front of it. */
+  lean: (t) => ({ nx: 9.5, ny: 7, fx: -7.5, fy: 7, arms: 1, lean: -0.05, hp: 0.03, hr: -0.04 + 0.05 * glance(t, 8.2), ax: 0, bx: 7, by: 2 * abs(sin(t * 5.2)) * bout(t, 16, 2.6), gx: 0.8 * glance(t, 4.4), gy: -0.2 }),
+  /** On the floor, leaning back on nothing but herself: awake, and asleep. */
   floor: (t) => {
     const swing = 1.8 * sin(t * 2.6) * bout(t, 16, 3.6);
     return { hip: 9, sit: 1, ax: 13 + swing, bx: 17 - swing, nx: 6, ny: 13, fx: 8, fy: 13, lean: -0.17, hp: -0.06, hr: -0.1 + 0.05 * glance(t, 7.7), gx: 0.6 * glance(t, 4.6), gy: -0.5 };
   },
   sleep: (t) => ({ hip: 9, sit: 1, ax: 13, bx: 17, nx: 6, ny: 13, fx: 8, fy: 13, lean: -0.2 + 0.024 * breath(t), hp: 0.16, hr: -0.22, lid: 0 }),
-  /** Sits on it, with her head sunk. */
-  nap: (t) => ({ hip: 19, sit: 1, ax: 9, bx: 12, nx: 5, ny: 14, fx: 7, fy: 14, lean: 0.1 - 0.024 * breath(t), hp: 0.28, hr: 0.17, lid: 0 }),
+  /** Sits on her cursor, with her head sunk. */
+  nap: (t) => ({ hip: 19, sit: 1, ax: 9, bx: 12, nx: 5, ny: 14, fx: 3, fy: 13.5, lean: 0.1 - 0.024 * breath(t), hp: 0.28, hr: 0.17, lid: 0 }),
   /** Holds her knees: awake, and asleep. */
-  hug: (t) => ({ hip: 9, sit: 1, ax: 11, bx: 14.5, nx: 12, ny: 7, fx: 13, fy: 8, lean: 0.08 + 0.05 * sin(t * 2.2) * bout(t, 16, 4.2), hp: 0.02, hr: 0.08 + 0.06 * glance(t, 8.1), gx: 0.7 * glance(t, 4.9), gy: -0.1 }),
-  curl: (t) => ({ hip: 9, sit: 1, ax: 11, bx: 14.5, nx: 12, ny: 7, fx: 13, fy: 8, lean: 0.15 - 0.024 * breath(t), hp: 0.3, hr: 0.2, lid: 0 }),
-  /** Sits beside it and pats it. */
-  pat: (t) => {
-    const u = t % 9;
-    return { hip: 9, sit: 1, ax: 13, bx: 16, nx: 6, ny: 13, fx: 18.5, fy: 1.5 + (u < 2.6 ? 3 * sin(PI * u / 0.65) ** 2 : 0), lean: 0.05, hp: 0.13, hr: 0.05 + 0.05 * glance(t, 7), gx: 0.7, gy: 0.5, blush: 0.95 };
-  },
+  hug: (t) => ({ hip: 9, sit: 1, ax: 11, bx: 14.5, nx: 11, ny: 13, fx: 4, fy: 12, lean: 0.08 + 0.05 * sin(t * 2.2) * bout(t, 16, 4.2), hp: 0.02, hr: 0.08 + 0.06 * glance(t, 8.1), gx: 0.7 * glance(t, 4.9), gy: -0.1 }),
+  curl: (t) => ({ hip: 9, sit: 1, ax: 11, bx: 14.5, nx: 11, ny: 13, fx: 4, fy: 12, lean: 0.15 - 0.024 * breath(t), hp: 0.3, hr: 0.2, lid: 0 }),
   /** Lies in the air as on a sofa. */
   hover: (t, draught) => ({
     lift: 12 + (draught ? 2.6 * sin(t * 1.3) : 1.6 * sin(t * 0.6)), hip: 22, sit: 0.55, ax: 6 + draught * sin(t), ay: 4, bx: 12, by: 8 + draught * sin(t * 1.2),
@@ -123,12 +114,12 @@ export const POSES = {
 export type PoseName = keyof typeof POSES;
 export const poseAt = (name: PoseName, t: number, draught: number) => (POSES[name] as PoseAt)(t, draught);
 
-export type Hand = "open" | "fist" | "point" | "palm" | "flat" | "pinch";
+type Hand = "open" | "fist" | "point" | "palm" | "flat" | "pinch";
 /** What her hands do in a pose, near and far; they hang open in all others. */
 export const HANDS: Partial<Record<PoseName, readonly [Hand, Hand]>> = {
   stand: ["open", "open"],
-  chin: ["fist", "open"], crossed: ["open", "fist"], reach: ["open", "point"], read: ["pinch", "pinch"], type: ["flat", "flat"],
+  chin: ["fist", "fist"], crossed: ["open", "fist"], reach: ["open", "point"], read: ["pinch", "pinch"], type: ["flat", "flat"],
   windup: ["flat", "fist"], strike: ["flat", "open"], cheer: ["fist", "fist"], pump: ["open", "fist"], windback: ["pinch", "open"],
   hips: ["fist", "fist"], point: ["fist", "point"], palm: ["open", "palm"], show: ["pinch", "pinch"], plea: ["open", "fist"],
-  sitread: ["pinch", "pinch"], sip: ["fist", "open"], stretch: ["fist", "fist"], lean: ["open", "fist"], pat: ["open", "flat"],
+  sitread: ["pinch", "pinch"], sip: ["fist", "open"], stretch: ["fist", "fist"], lean: ["open", "fist"],
 };

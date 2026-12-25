@@ -1,0 +1,1818 @@
+/* An opened agent: the list of everybody, her pane with the steps, and the conversation beside it. */
+
+html[data-ui="house"] {
+  --house-hair: color-mix(in srgb, var(--pane-fg) 9%, transparent);
+}
+
+[data-tone="sleep"],
+[data-tone="away"] {
+  --tone: var(--pane-muted);
+}
+
+/* The page itself no longer scrolls while one agent is open, and its head has one line. */
+html[data-ui="house"]:has(.house-inside:not([hidden])) {
+  overflow: hidden;
+}
+
+html:has(.house-inside:not([hidden])) .house-ink {
+  height: 48px;
+}
+
+/*
+ * Behind the many small words and faces of the list, and behind the steps, there is hardly anything of
+ * the picture. A dark one is a room for the stage: it can be seen behind her and is gone at her feet.
+ */
+html:has(.house-inside:not([hidden])) .house-paper { opacity: 0.8; }
+html[data-paper="dark"]:has(.house-inside:not([hidden])) .house-paper { opacity: 0.92; }
+html[data-paper="dark"]:has(.house-inside:not([hidden], [data-portrait])) .house-paper { opacity: 0; }
+
+.house-canvas::before {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--pane-bg) 80%, transparent) 204px, transparent 0),
+    linear-gradient(transparent 48px, color-mix(in srgb, var(--pane-bg) 90%, transparent) 407px);
+  content: "";
+  opacity: 0;
+}
+
+html[data-paper="dark"]:has(.house-inside:not([hidden], [data-portrait])) .house-canvas::before { opacity: 1; }
+
+.house-inside {
+  position: fixed;
+  z-index: 3;
+  inset: 0;
+}
+
+/* ------------------------------------------------------------- the list */
+
+.house-rail {
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 204px;
+  overflow: hidden;
+  color: var(--pane-fg);
+  pointer-events: auto;
+}
+
+.house-rail-head {
+  display: flex;
+  height: 48px;
+  align-items: center;
+  color: var(--bar-text);
+}
+
+.house-rail-list {
+  position: absolute;
+  inset: 48px 0 0;
+  overflow: hidden;
+}
+
+/* More people than lines that can still be read. */
+.house-rail-list[data-scrolls] {
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--scrollbar-thumb, color-mix(in srgb, var(--pane-fg) 24%, transparent)) transparent;
+  scrollbar-width: thin;
+}
+
+.house-rail ul {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.house-rail li {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.house-neighbour {
+  --tone: var(--pane-muted);
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  align-items: center;
+  padding: 0 10px 0 calc(var(--house-portrait, 42px) + 9px);
+  border: 0;
+  background: none;
+  color: var(--pane-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.house-neighbour::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--tone);
+  content: "";
+  opacity: 0;
+}
+
+.house-neighbour[data-tone="work"] { --tone: var(--pane-accent); }
+.house-neighbour[data-tone="plea"] { --tone: var(--pane-warn); }
+.house-neighbour[data-tone="plea"]::before { background: var(--pane-alarm); }
+.house-neighbour[data-tone="answer"] { --tone: var(--pane-green); }
+.house-neighbour[data-tone="failed"] { --tone: var(--pane-red); }
+.house-neighbour[data-tone="rest"] { --tone: var(--pane-fg); }
+.house-neighbour[data-tone="work"]::before,
+.house-neighbour[data-tone="plea"]::before,
+.house-neighbour[data-tone="answer"]::before,
+.house-neighbour[data-tone="failed"]::before { opacity: 0.95; }
+
+/* The ground of the one that is open is drawn by the stage, under her portrait. */
+.house-neighbour[aria-current]::before {
+  opacity: 1;
+}
+
+.house-neighbour:not([aria-current]):hover {
+  background: linear-gradient(to right, transparent var(--house-portrait, 42px), color-mix(in srgb, var(--pane-fg) 7%, transparent) 0);
+}
+
+.house-rail .house-neighbour:focus-visible {
+  z-index: 1;
+  outline: 2px solid var(--pane-accent);
+  outline-offset: -2px;
+}
+
+.house-neighbour-text {
+  display: flex;
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.house-neighbour strong {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.house-neighbour-state {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.house-neighbour-state > b {
+  flex: none;
+  color: color-mix(in srgb, var(--tone), var(--pane-fg) 5%);
+  font-weight: 600;
+}
+
+.house-neighbour:is([data-tone="rest"], [data-tone="sleep"], [data-tone="away"]) .house-neighbour-state > b {
+  color: var(--pane-muted);
+  font-weight: 400;
+}
+
+.house-neighbour-state > span {
+  overflow: hidden;
+  min-width: 0;
+  color: color-mix(in srgb, var(--pane-fg) 78%, transparent);
+  font-family: var(--house-mono);
+  text-overflow: ellipsis;
+}
+
+.house-neighbour-state > small {
+  display: inline-flex;
+  flex: none;
+  gap: 3px;
+  font-family: var(--house-mono);
+  font-size: inherit;
+}
+
+.house-neighbour-state :is(ins, del) {
+  text-decoration: none;
+}
+
+.house-neighbour-state ins { color: var(--pane-add); }
+.house-neighbour-state del { color: var(--pane-del); }
+
+.house-neighbour-state > time {
+  flex: none;
+  margin-left: auto;
+  color: var(--pane-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The line of the opened one lies on its own tone. There these small words would be too faint in some themes, so they get a little ink. */
+.house-neighbour[aria-current] .house-neighbour-state > b { color: color-mix(in srgb, var(--tone), var(--pane-fg) 20%); }
+.house-neighbour[aria-current]:is([data-tone="rest"], [data-tone="sleep"], [data-tone="away"]) .house-neighbour-state > b { color: color-mix(in srgb, var(--pane-muted), var(--pane-fg) 18%); }
+.house-neighbour[aria-current] .house-neighbour-state ins { color: color-mix(in srgb, var(--pane-add), var(--pane-fg) 16%); }
+.house-neighbour[aria-current] .house-neighbour-state del { color: color-mix(in srgb, var(--pane-del), var(--pane-fg) 15%); }
+.house-neighbour[aria-current] .house-neighbour-state > time { color: color-mix(in srgb, var(--pane-muted), var(--pane-fg) 17%); }
+
+/* In a low window a line has to do for whoever rests, and in a very low one for everybody. */
+.house-neighbour[data-single] .house-neighbour-text {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.house-neighbour[data-single] strong {
+  flex: 0 1 auto;
+}
+
+.house-neighbour[data-single] .house-neighbour-state {
+  flex: 1 0 auto;
+  justify-content: flex-end;
+}
+
+.house-neighbour[data-single] .house-neighbour-state > :is(span, small) {
+  display: none;
+}
+
+.house-back {
+  display: inline-flex;
+  height: 100%;
+  min-height: 48px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  color: var(--bar-text);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.house-back svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.house-back:hover {
+  color: var(--bar-work);
+}
+
+.house-rail-head .house-back:focus-visible,
+.house-bar :is(button, a, input):focus-visible {
+  outline-color: var(--bar-text);
+  outline-offset: -3px;
+}
+
+/* --------------------------------------------------- the bar of the room */
+
+.house-bar {
+  position: absolute;
+  z-index: 6;
+  top: 0;
+  left: 0;
+  display: grid;
+  box-sizing: border-box;
+  overflow: hidden;
+  align-items: stretch;
+  margin: 0;
+  color: var(--bar-text);
+  grid-template-columns: var(--house-pane-w, 0px) minmax(0, 1fr);
+  pointer-events: auto;
+}
+
+.house-bar-title {
+  display: flex;
+  overflow: hidden;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding-left: var(--house-edge, 18px);
+}
+
+.house-bar-name {
+  display: flex;
+  overflow: hidden;
+  min-width: 0;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.house-bar h1 {
+  overflow: hidden;
+  max-width: 100%;
+  flex: none;
+  margin: 0;
+  color: var(--bar-text);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Where there is little room, it gives way before her name does. */
+.house-bar-meta {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--bar-muted);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.house-tabs {
+  display: flex;
+  overflow: auto hidden;
+  min-width: 0;
+  height: 100%;
+  align-items: stretch;
+  scrollbar-width: none;
+}
+
+.house-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.house-tabs button {
+  --apart: 14px;
+  position: relative;
+  height: 100%;
+  min-height: 48px;
+  flex: none;
+  padding: 0 var(--apart);
+  border: 0;
+  background: none;
+  color: var(--bar-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.house-tabs button:hover {
+  color: var(--bar-text);
+}
+
+.house-tabs button[aria-selected="true"] {
+  color: var(--bar-text);
+  font-weight: 600;
+}
+
+.house-tabs button[aria-selected="true"]::after {
+  position: absolute;
+  right: var(--apart);
+  bottom: 0;
+  left: var(--apart);
+  height: 3px;
+  background: var(--pane-cursor);
+  content: "";
+}
+
+.house-tabs button:focus-visible {
+  outline: 2px solid var(--bar-text);
+  outline-offset: -3px;
+}
+
+/* ----------------------------------------------------------- her pane */
+
+.house-room {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  overflow: hidden;
+  color: var(--pane-fg);
+  pointer-events: none;
+}
+
+.house-work {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.house-pane-bay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.house-pane-bay > * {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+/* Without work of her own there is nothing for the head of the bay to say. */
+.house-pane-bay[data-idle] .house-bay-head {
+  display: none;
+}
+
+/* The turn that is being read: what was asked, the pages at the right, and below it the sums. */
+.house-turn {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  box-sizing: border-box;
+  overflow: hidden;
+  align-content: center;
+  align-items: start;
+  gap: 4px 14px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  color: var(--pane-fg);
+  pointer-events: auto;
+}
+
+.house-turn p {
+  margin: 0;
+}
+
+.house-question {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.house-turn-work {
+  display: flex;
+  overflow: hidden;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+  color: var(--pane-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  grid-column: 1 / -1;
+  line-height: 19px;
+}
+
+.house-turn-work > * {
+  white-space: nowrap;
+}
+
+.house-turn-work > p {
+  white-space: normal;
+}
+
+.house-turn-status button {
+  padding: 0 0 0 6px;
+  color: var(--pane-fg);
+  text-decoration: underline;
+}
+
+.house-turn-bad {
+  color: var(--pane-red);
+  font-weight: 600;
+}
+
+.house-turn-work :is(ins, del) {
+  margin: 0;
+}
+
+.house-turn-pages {
+  display: flex;
+  align-items: center;
+  margin-right: -7px;
+  color: var(--pane-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  grid-column: 2;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.house-turn-pages button {
+  position: relative;
+  display: inline-flex;
+  width: 22px;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pane-fg);
+  cursor: pointer;
+}
+
+/* Room for a finger, over the words between them: there nothing is cut off, and nothing moves. */
+.house-turn-pages button::after {
+  position: absolute;
+  inset: -12px -20px -12px 0;
+  content: "";
+}
+
+.house-turn-pages button:last-child::after {
+  inset: -12px 0 -12px -28px;
+}
+
+.house-turn-pages button:focus-visible {
+  outline: 2px solid var(--pane-accent);
+  outline-offset: -1px;
+}
+
+.house-turn-pages svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.house-turn-pages button[aria-disabled] {
+  cursor: default;
+}
+
+/* Only the arrow is pale: the frame round it says where the keys are. */
+.house-turn-pages button[aria-disabled] svg {
+  opacity: 0.3;
+}
+
+.house-legend {
+  display: contents;
+  list-style: none;
+}
+
+.house-legend li {
+  position: relative;
+  padding-left: 9px;
+}
+
+.house-legend .house-kind {
+  position: absolute;
+  top: 3px;
+  left: 0;
+}
+
+.house-legend b {
+  margin-left: 5px;
+  color: var(--pane-fg);
+  font-family: var(--house-mono);
+  font-weight: 600;
+}
+
+[data-kind="say"] {
+  --kind: var(--pane-muted);
+}
+
+.house-kind {
+  display: block;
+  width: 3px;
+  height: 12px;
+  flex: none;
+  background: var(--kind, var(--pane-fg));
+}
+
+/* Beside whoever rests: the question above, at the height of her head, and the course of the turn on her floor. */
+.house-turn[data-recorded] {
+  align-content: stretch;
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+/* There the way to the other turns has a line of its own. */
+.house-turn[data-recorded][data-narrow] {
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+}
+
+/* A form with a channel for every kind of step, and a mark for each of them where it happened. */
+.house-course {
+  position: relative;
+  display: grid;
+  height: 100%;
+  max-height: 164px;
+  align-self: end;
+  font-size: 12px;
+  grid-area: 3 / 1 / auto / -1;
+  grid-template-rows: 18px minmax(0, 1fr);
+}
+
+.house-turn[data-narrow] > .house-course { grid-row: 4; }
+
+.house-course > p {
+  position: relative;
+  margin-left: var(--lead);
+  color: var(--pane-muted);
+  font-family: var(--house-mono);
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+}
+
+.house-course time {
+  position: absolute;
+  left: 0;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.house-course time:nth-child(2) {
+  right: 0;
+  left: auto;
+}
+
+.house-course time[style] {
+  right: auto;
+  transform: translateX(-50%);
+}
+
+.house-course > ul {
+  display: grid;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--house-line);
+  grid-auto-rows: minmax(0, 1fr);
+  list-style: none;
+}
+
+.house-course li {
+  display: grid;
+  min-height: 0;
+  align-items: center;
+  box-shadow: inset 0 -1px 0 var(--house-line);
+  grid-template-columns: minmax(0, 1fr) auto calc(100% - var(--lead));
+}
+
+.house-course li > span {
+  position: relative;
+  padding-left: 9px;
+  color: var(--pane-muted);
+  white-space: nowrap;
+}
+
+.house-course .house-kind {
+  position: absolute;
+  top: calc(50% - 6px);
+  left: 0;
+}
+
+.house-course b {
+  padding-right: 9px;
+  font-family: var(--house-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.house-course li[aria-hidden] > span {
+  opacity: 0.55;
+}
+
+.house-course li > div {
+  position: relative;
+  height: 100%;
+}
+
+.house-course li:not([aria-hidden]) > div {
+  cursor: pointer;
+}
+
+.house-course li:not([aria-hidden]) > div:hover {
+  background: color-mix(in srgb, var(--pane-fg) 6%, transparent);
+}
+
+.house-course li > div > i {
+  position: absolute;
+  bottom: 1px;
+  height: 58%;
+  background: var(--kind);
+}
+
+/* A failed one is told by its height as well. */
+.house-course li > div > i[data-bad] {
+  z-index: 1;
+  height: 92%;
+  background: var(--pane-red);
+}
+
+/* The minutes, through all channels, and the two ends. */
+.house-course > div {
+  position: absolute;
+  inset: 13px 0 0 var(--lead);
+  border: solid var(--house-line);
+  border-width: 0 1px;
+  pointer-events: none;
+}
+
+.house-course > div > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--house-hair);
+}
+
+/* ------------------------------------------------------------ the steps */
+
+.house-steps {
+  --step-high: 26px;
+  --step-lead: 46px;
+  /* Where the text of every line begins, and with it the axis. */
+  --step-text: calc(var(--house-edge, 18px) + 54px);
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  box-sizing: border-box;
+  overflow: hidden auto;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--house-line);
+  list-style: none;
+  container-type: size;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--scrollbar-thumb, color-mix(in srgb, var(--pane-fg) 24%, transparent)) transparent;
+  scrollbar-width: thin;
+  pointer-events: auto;
+}
+
+.house-steps:empty {
+  border-top: 0;
+}
+
+.house-steps[hidden] {
+  display: none;
+}
+
+.house-steps > li {
+  flex: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Of a long turn only the lines in sight are laid out. How high a remark is nobody knows before, and the list would miss its end. */
+.house-steps > li:not([data-kind="say"]) {
+  contain-intrinsic-block-size: auto var(--step-high);
+  content-visibility: auto;
+}
+
+/* Everything in a line stands on one baseline: nothing in it has a line height of its own. */
+.house-step {
+  position: relative;
+  display: grid;
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--step-high);
+  align-content: start;
+  align-items: baseline;
+  column-gap: 8px;
+  grid-template-columns: var(--step-lead) minmax(0, 1fr) auto;
+  padding: 0 var(--house-edge, 18px);
+  border: 0;
+  background: none;
+  box-shadow: inset 0 -1px 0 var(--house-hair);
+  color: var(--pane-fg);
+  font: inherit;
+  font-size: 12px;
+  line-height: 25px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.house-steps[data-clocked] {
+  --step-lead: 58px 76px 46px;
+  --step-text: calc(var(--house-edge, 18px) + 204px);
+}
+
+.house-steps[data-axis]:not([data-bare]) .house-step:not([data-say]) {
+  grid-template-columns: var(--step-lead) minmax(0, 1fr) auto 65px;
+}
+
+.house-steps > li .house-step[data-say] {
+  height: auto;
+  grid-template-columns: var(--step-lead) minmax(0, 1fr);
+  padding-block: 5px;
+  line-height: 16px;
+}
+
+.house-step:is(:hover, [aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--pane-fg) 7%, transparent);
+}
+
+.house-step:focus-visible {
+  z-index: 2;
+  outline: 2px solid var(--pane-accent);
+  outline-offset: -2px;
+}
+
+/* The step that is on the stage. */
+.house-steps > li[data-shown] .house-step::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--pane-cursor);
+  content: "";
+}
+
+.house-step > time {
+  color: var(--pane-muted);
+  font-family: var(--house-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.house-step > b {
+  position: relative;
+  padding-left: 9px;
+  font-weight: 600;
+}
+
+.house-step .house-kind {
+  position: absolute;
+  top: calc(50% - 6px);
+  left: 0;
+}
+
+/* A remark has a dot instead of a verb; the space keeps it on the line. */
+.house-step[data-say] > b::after {
+  content: "\200b";
+}
+
+.house-step[data-say] .house-kind {
+  top: calc(50% - 2px);
+  width: 5px;
+  height: 5px;
+}
+
+.house-step > span {
+  overflow: hidden;
+  min-width: 0;
+  font-family: var(--house-mono);
+  text-overflow: ellipsis;
+}
+
+.house-step[data-say] > span {
+  display: -webkit-box;
+  font-family: inherit;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* What came of it: how many lines or that it has failed, then how long it took. */
+.house-step > small {
+  color: var(--pane-muted);
+  font-family: var(--house-mono);
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  word-spacing: -0.28em;
+}
+
+.house-step em {
+  color: var(--pane-red);
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.house-steps[data-bare] :is(.house-step-took, .house-step em > span) {
+  display: none;
+}
+
+/* Below the last step the log is an empty form: the lines for more of them, as far as the pane goes. */
+.house-steps::after {
+  --form: color-mix(in srgb, var(--pane-fg) 5%, transparent);
+  flex: 1 1 0;
+  background: linear-gradient(to top, var(--form) 1px, transparent 0) 0 0 / 100% var(--step-high);
+  content: "";
+}
+
+.house-steps[data-clocked]::after {
+  --strip: calc(var(--house-edge, 18px) + 66px);
+  background:
+    linear-gradient(var(--form) 0 0) var(--strip) 0 / 1px 100% no-repeat,
+    linear-gradient(var(--form) 0 0) calc(var(--strip) + 75px) 0 / 1px 100% no-repeat,
+    linear-gradient(to top, var(--form) 1px, transparent 0) 0 0 / 100% var(--step-high);
+}
+
+/* When it began and how long it took: the strip is as wide as the whole turn, and through all lines together it is its course. */
+.house-step-bar {
+  position: relative;
+  align-self: stretch;
+  background:
+    linear-gradient(var(--house-hair) 0 0) 0 0 / 1px 100% no-repeat,
+    linear-gradient(var(--house-hair) 0 0) 100% 0 / 1px 100% no-repeat;
+}
+
+.house-step[data-say] .house-step-bar {
+  margin-block: -5px;
+}
+
+.house-step-bar[style]::after {
+  position: absolute;
+  inset: 9px auto 9px calc(var(--from) * (100% - 3px));
+  width: max(3px, calc(var(--wide) * 100%));
+  max-width: calc(100% - var(--from) * (100% - 3px));
+  background: var(--kind, var(--pane-fg));
+  content: "";
+}
+
+.house-steps > [data-failed] .house-step-bar::after { background: var(--pane-red); }
+
+/* What is behind a line: the page of the tool, and no box around it. */
+.house-step-detail {
+  overflow: hidden auto;
+  max-height: calc(100cqh - 34px);
+  padding: 6px var(--house-edge, 18px) 14px;
+  box-shadow: inset 0 -1px 0 var(--house-line);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+[data-kind="say"] > .house-step-detail {
+  padding-left: var(--step-text);
+}
+
+[data-kind="say"] > .house-step-detail :is(.chat-final-answer-compact, .chat-final-answer-compact p) {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.house-step-detail section + section {
+  margin-top: 10px;
+}
+
+.house-step-detail h4 {
+  margin: 0;
+  color: var(--pane-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.house-step-detail p {
+  margin: 0;
+}
+
+/* The open step is named by its line already; what its CLI calls the tool is a side note. */
+.house-step-card > summary {
+  color: var(--pane-muted);
+  font-size: 12px;
+  list-style: none;
+  pointer-events: none;
+}
+
+.house-step-card > summary span {
+  color: inherit;
+  font-weight: 400;
+}
+
+.house-step-card .tool-card {
+  margin-bottom: 0;
+  border-color: color-mix(in srgb, var(--pane-fg) 34%, transparent);
+  border-radius: 0;
+}
+
+/* A long text scrolls in its own place, so that the whole step fits into the list. */
+.house-step-card :is(.tool-terminal-output, .tool-diff-body, .tool-card-source) {
+  max-height: max(96px, calc(100cqh - 158px));
+}
+
+/* ------------------------------------------------------ the phone line */
+
+.house-phone-line {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  box-sizing: border-box;
+  align-items: baseline;
+  gap: 9px;
+  padding: 0 var(--house-edge, 12px);
+  color: var(--pane-fg);
+  font-size: 12.5px;
+  line-height: 36px;
+  pointer-events: auto;
+  white-space: nowrap;
+}
+
+.house-phone-line .house-tag {
+  align-items: baseline;
+  gap: 7px;
+  font-size: 12px;
+  line-height: inherit;
+}
+
+.house-phone-line .house-tag b {
+  padding: 2px 6px 3px;
+  line-height: 16px;
+}
+
+.house-phone-line em {
+  overflow: hidden;
+  min-width: 3em;
+  flex: 0 1 auto;
+  font-style: normal;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.house-phone-line .house-line,
+.house-phone-line q {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1 1 0;
+  line-height: inherit;
+  text-overflow: ellipsis;
+}
+
+.house-phone-line q { quotes: none; }
+
+/* Marked like her words in every bay. */
+.house-phone-line q[data-below] {
+  position: absolute;
+  top: 34px;
+  right: var(--house-edge, 12px);
+  bottom: 5px;
+  left: var(--house-edge, 12px);
+  display: grid;
+  align-content: center;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.house-phone-line q[data-below] > span {
+  overflow: hidden;
+  padding-left: 9px;
+  border-left: 3px solid var(--pane-cursor);
+  text-overflow: ellipsis;
+}
+
+.house-phone-line q[data-below="2"] > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.house-phone-line .house-line b {
+  color: var(--pane-fg);
+  font-weight: 400;
+}
+
+.house-phone-line .house-line b:empty {
+  display: none;
+}
+
+.house-phone-line .house-line small {
+  font-size: 12px;
+}
+
+.house-notes {
+  flex: none;
+  color: var(--pane-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.house-notes i {
+  font-style: normal;
+}
+
+.house-phone-line .house-notes em {
+  margin-left: 4px;
+  color: var(--pane-red);
+}
+
+.house-phone-line > .house-turn-pages {
+  align-self: center;
+  margin-right: 0;
+  line-height: inherit;
+}
+
+.house-unfold {
+  position: relative;
+  flex: none;
+  padding: 0;
+  color: var(--pane-accent);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: inherit;
+}
+
+.house-unfold::before {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 5px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  content: "";
+  transform: translateY(-3px) rotate(45deg);
+}
+
+.house-unfold[aria-expanded="true"]::before {
+  transform: translateY(0) rotate(225deg);
+}
+
+/* As well for a finger. */
+.house-unfold::after {
+  position: absolute;
+  inset: -8px calc(-1 * var(--house-edge, 12px)) 0 -9px;
+  content: "";
+}
+
+/* Where other chats and helpers stand as well, this waits until the steps are opened. */
+@media (max-width: 429.98px) {
+  .house-phone-line[data-many] :is(.house-phone-context, .house-notes i) { display: none; }
+}
+
+@media (max-width: 339.98px) {
+  .house-phone-line[data-many] > em { min-width: 0; }
+}
+
+/* The window above tells the changed lines as well. */
+@media (max-width: 379.98px) {
+  .house-phone-line .house-line small { display: none; }
+}
+
+/* ------------------------------------------------------ beside the pane */
+
+.house-side {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: 0;
+  display: flex;
+  box-sizing: border-box;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  border-left: 1px solid var(--house-line);
+  background: var(--pane-bg);
+  color: var(--pane-fg);
+  pointer-events: auto;
+}
+
+/* The picture of the theme goes on behind the conversation, exactly where it lies on the page: to be seen beside the words, and hardly under them. It glides against its panel, and so it stands still. */
+.house-side-art {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  opacity: 0.12;
+  pointer-events: none;
+  mask-image: linear-gradient(90deg, #0003 55%, #000 92%);
+}
+
+html[data-paper="dark"] .house-side-art { opacity: 0.18; }
+
+.house-room[data-portrait] .house-side {
+  border-top: 1px solid var(--house-line);
+  border-left: 0;
+}
+
+.house-room[data-unfolded] .house-side {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* The class of the workbench is on it as well, and with it everything the screens look like there. */
+html[data-ui="house"] .house-bench {
+  position: relative;
+  overflow: hidden;
+  min-height: 0;
+  flex: 1;
+  background: transparent;
+  animation: none;
+}
+
+/* What the tools bring with them from the classic pages gets the look of the stage: its paper, fine lines of ink, hardly a round corner, and nothing that glows or throws a shadow. Their menus and questions stand over everything, outside of them. */
+html[data-ui="house"] :is(.house-bench, body > .fixed) {
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-xl: 2px;
+  --radius-control: 2px;
+  --radius-chip: 2px;
+  --radius-card: 2px;
+  --radius-panel: 2px;
+  --radius-overlay: 2px;
+  --radius-bubble: 2px;
+  --shadow-surface: 0 0 #0000;
+  --shadow-soft: 0 0 #0000;
+  --shadow-float: 0 0 #0000;
+  --shadow-card: 0 0 #0000;
+  --shadow-elevated: 0 0 #0000;
+  --shadow-modal: 0 0 #0000;
+  --shadow-island: 0 0 #0000;
+  --shadow-raised: 0 0 #0000;
+  --shadow-overlay: 0 0 #0000;
+  --glow-strength: 0;
+  --glow-halo: 0 0 #0000;
+  --focus-halo: 0 0 #0000;
+  --rim-light: transparent;
+  --composer-pulse-animation: none;
+  --streaming-sweep-animation: none;
+  --bg: var(--pane-bg);
+  /* A little nearer to the ink: some of it stands on its own tint. */
+  --accent: color-mix(in srgb, var(--pane-accent) 90%, var(--pane-fg));
+  --accent-foreground: var(--pane-accent-text);
+  --accent-soft: color-mix(in srgb, var(--pane-accent) 10%, transparent);
+  --status-danger: color-mix(in srgb, var(--pane-red) 86%, var(--pane-fg));
+  --feedback-error-text-deep: var(--status-danger);
+  --workbench-titlebar-bg: transparent;
+  --workbench-panel-bg: var(--pane-bg);
+  --workbench-hairline: var(--house-line);
+  --code-font-family: var(--house-mono);
+  --code-bg: var(--pane-card);
+  --code-border: var(--house-line);
+  --code-text: var(--pane-fg);
+  --surface-strong: var(--pane-card);
+  --chat-user-border: transparent;
+  --chat-markdown-accent-soft: color-mix(in srgb, var(--pane-fg) 6%, transparent);
+  --chat-markdown-border: var(--house-line);
+  --chat-markdown-surface: transparent;
+}
+
+/* What the user has written lies on a tint of the accent. On dark paper that would be a dull brown where the accent is amber, so there it is one of ink. */
+html[data-ui="house"][data-paper="dark"] .house-bench .house-layer .chat-user-message {
+  background: color-mix(in srgb, var(--pane-fg) 9%, var(--pane-bg));
+}
+
+/* An edge of ink lifts these off the page, as it does her window. */
+html[data-ui="house"] body > .fixed {
+  --surface: var(--pane-card);
+  --workbench-panel-elevated-bg: var(--pane-card);
+  --hairline: color-mix(in srgb, var(--pane-fg) 50%, transparent);
+}
+
+/* Code looks like in her window, and like the lines of the log. */
+html[data-ui="house"] .house-bench .chat-markdown-content :is(.group:has(> pre), table) {
+  border-radius: 0;
+}
+
+html[data-ui="house"] .house-bench .chat-markdown-content :is(pre, code) {
+  font-family: var(--house-mono);
+}
+
+html[data-ui="house"] .house-bench .chat-markdown-content pre code {
+  padding: 9px 12px;
+  font-size: 12px;
+  line-height: 20px;
+}
+
+html[data-ui="house"] .house-bench .chat-markdown-content :not(pre) > code {
+  padding: 1px 4px 2px;
+  border-radius: 0;
+  color: inherit;
+  font-size: 0.86em;
+}
+
+/* A question begins a turn. Like a moment on the wall it has a line across the paper with the time at its end. */
+html[data-ui="house"] .house-bench div:has(> div > .chat-user-message) {
+  width: 100%;
+  max-width: 100%;
+}
+
+html[data-ui="house"] .house-bench .chat-message-meta.justify-end {
+  grid-column: 1 / -1;
+}
+
+html[data-ui="house"] .house-bench .chat-message-meta.justify-end::before {
+  flex: 1;
+  align-self: center;
+  border-top: 1px solid var(--house-line);
+  content: "";
+}
+
+/* The lines over and under an answer are all of one length, however short it is. */
+html[data-ui="house"] .house-bench [data-testid="chat-message-row"] > .justify-start > div {
+  width: 100%;
+}
+
+html[data-ui="house"] .house-bench .chat-message-meta {
+  align-items: baseline;
+}
+
+html[data-ui="house"] .house-bench .chat-message-meta > span:nth-child(2) {
+  font-family: var(--house-mono);
+}
+
+/*
+ * The words of the user have their mark on the right, as hers have it on the left. What can be done with them
+ * stands beside them and not on a line of its own, except in two columns, where a long question goes on in the next one.
+ */
+html[data-ui="house"] .house-bench .house-layer .chat-user-message {
+  border-right: 3px solid var(--pane-accent);
+}
+
+html[data-ui="house"] .house-bench div:has(> div > .chat-user-message):not(.chat-message-column-flow *) {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) fit-content(90%);
+  column-gap: 6px;
+}
+
+/* A long path or address breaks: without a least width it would make the whole page wider. */
+html[data-ui="house"] .house-bench div:has(> .chat-user-message) {
+  min-width: 0;
+  grid-area: 2 / 2;
+}
+
+html[data-ui="house"] .house-bench .chat-message-column-flow div:has(> .chat-user-message) {
+  width: fit-content;
+  max-width: 90%;
+  margin-left: auto;
+}
+
+html[data-ui="house"] .house-bench div:has(> .chat-user-message):not(.chat-message-column-flow *) + .chat-answer-actions {
+  align-self: end;
+  justify-self: end;
+  margin: 0 0 4px;
+  grid-area: 2 / 1;
+}
+
+/* Beside the words a frame of its own would look like something that has been forgotten there, unless it shows a state or has the pointer over it. */
+html[data-ui="house"] .house-bench div:has(> .chat-user-message):not(.chat-message-column-flow *) + .chat-answer-actions button:not(:hover, [data-keep]) {
+  border-color: transparent;
+  background: transparent;
+}
+
+/* What has been scrolled away goes under the head softly, and not with a cut through its letters. At the very beginning nothing lies there. */
+html[data-ui="house"] .house-bench [data-testid="chat-illustration-viewport"]::after {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 10px;
+  background: linear-gradient(var(--pane-bg), transparent);
+  content: "";
+  pointer-events: none;
+}
+
+html[data-ui="house"] .house-bench [data-testid="chat-scroll-container"] {
+  padding-top: 22px;
+}
+
+/* On a phone all of it begins and ends where her words over it do. */
+html[data-ui="house"] .house-room[data-portrait] .house-bench [data-testid="chat-scroll-container"] {
+  padding-inline: var(--house-edge, 12px);
+}
+
+html[data-ui="house"] .house-room[data-portrait] .house-bench [data-testid="chat-message-row"] > .justify-start > div {
+  max-width: 100%;
+}
+
+/* On a phone this one line names the tool, the model and how deep it thinks. */
+html[data-ui="house"] .house-room[data-portrait] .house-bench [data-testid="chat-action-bar"] > button {
+  font-size: 13px;
+}
+
+/* Two lines on top of each other would be a bar. */
+html[data-ui="house"] .house-bench [data-testid="cli-trace-summary"] + [data-testid="cli-final-result"] {
+  border-top: 0;
+}
+
+/* Whoever writes sees one line round the field. If one of its buttons has the focus, only that one has a frame. */
+html[data-ui="house"] .house-bench .chat-composer-input-surface {
+  --accent-outline: var(--hairline-strong);
+}
+
+html[data-ui="house"] .house-bench .chat-composer-input-surface:has(textarea:focus) {
+  --accent-outline: var(--pane-accent);
+}
+
+html[data-ui="house"] .house-bench .chat-composer-input-surface:focus-within {
+  background: var(--pane-card);
+}
+
+html[data-ui="house"] .house-bench .chat-compact-select:not(:hover) {
+  background-color: transparent;
+}
+
+/*
+ * Whatever has the focus in the tools and the conversation is closed in by one frame. It lies inside,
+ * because much of this scrolls and would cut it off. What is filled with a colour has it outside, in ink.
+ */
+html[data-ui="house"] .house-bench :is(
+  :focus-visible:not(a, [contenteditable]),
+  /* Nobody sees the field for files itself, and round the field of a search stands a line already. */
+  :has(> input[type="file"]:focus-visible),
+  [class*="focus-within:border"]:has(> input:focus-visible)
+) {
+  outline: 2px solid var(--frame, var(--pane-accent));
+  outline-offset: var(--frame-at, -2px);
+  box-shadow: none;
+}
+
+.house-bench :is(.tcb-solid-accent, .tcb-solid-danger, .orbit-btn--primary, .orbit-btn--danger, [class~="bg-[var(--accent)]"]),
+.house-room:not([data-portrait]) .house-bench :is(.chat-composer-send, .chat-composer-stop) {
+  --frame: var(--pane-fg);
+  --frame-at: 2px;
+}
+
+.house-bench :is(.chat-composer-input-surface textarea, [class*="focus-within:border"] > input) { --frame: transparent; }
+
+/* The buttons under an answer share their edges. */
+.house-bench .chat-answer-actions :focus-visible { z-index: 1; }
+
+/* While a turn runs the stage tells how full its context is. Beside the mark that turns, the ring looks like another one. */
+html[data-ui="house"] .house-bench [data-testid="chat-message-row"]:has([data-testid="cli-streaming-status"]) [data-testid="chat-message-context-usage-text"] {
+  display: none;
+}
+
+html[data-ui="house"] .house-bench > .house-layer {
+  position: absolute;
+  inset: 0;
+}
+
+html[data-ui="house"] .house-layer[hidden] {
+  display: none !important;
+}
+
+/* A mark that turns for as long as the turn lasts would have the page drawn sixty times a second. */
+html[data-ui="house"] .house-bench .animate-spin {
+  animation-timing-function: steps(8);
+}
+
+.house-bench-note {
+  padding: 24px;
+  color: var(--pane-muted);
+  font-size: 13px;
+}
+
+.house-bench-notice {
+  position: absolute;
+  inset: auto 12px 12px;
+  z-index: 10;
+  width: fit-content;
+  margin: 0 auto;
+  padding: 6px 14px;
+  border-radius: var(--radius-control);
+  background: var(--text);
+  color: var(--surface);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+/* The preview was made for phones; on a wide page its buttons would fall back to the page's size. */
+html[data-ui="house"] .house-bench .mobile-preview-control {
+  font-size: 13px;
+}
+
+/* ------------------------------------------------------------ the edge */
+
+.house-divider {
+  position: absolute;
+  z-index: 12;
+  top: 48px;
+  bottom: 0;
+  left: 0;
+  width: 11px;
+  margin-left: -5px;
+  cursor: col-resize;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.house-divider::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 5px;
+  width: 1px;
+  background: transparent;
+  content: "";
+  transition: background 120ms;
+}
+
+/* A finger needs more of it. */
+@media (pointer: coarse) {
+  .house-divider {
+    width: 33px;
+    margin-left: -16px;
+  }
+
+  .house-divider::after {
+    left: 16px;
+  }
+}
+
+.house-divider:is(:hover, :active, :focus-visible)::after {
+  background: var(--pane-accent);
+}
+
+.house-divider:focus-visible {
+  outline: none;
+}
+
+.house-divider:active {
+  transition: none;
+}
+
+/* -------------------------------------------------------------- phones */
+
+/* All tools have to be in sight; her name takes what is left. */
+.house-room[data-portrait] .house-bar {
+  display: flex;
+}
+
+.house-room[data-portrait] .house-bar-title {
+  position: relative;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
+  padding: 0 0 0 44px;
+}
+
+.house-room[data-portrait] .house-back {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 44px;
+  gap: 0;
+}
+
+/* That there is no news of the host stands under her name: beside it nothing would be left of either. */
+.house-room[data-portrait] .house-silence {
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.house-room[data-portrait] .house-silence:not(:empty) {
+  margin-top: 2px;
+}
+
+.house-room[data-portrait] .house-silence button {
+  padding: 0 4px;
+  line-height: 15px;
+}
+
+/* A finger may also hit the name over it. */
+.house-room[data-portrait] .house-silence button::after {
+  position: absolute;
+  inset: 0 0 0 44px;
+  content: "";
+}
+
+.house-room[data-portrait] .house-tabs {
+  flex: 0 1 auto;
+  padding-right: 5.5px;
+}
+
+.house-room[data-portrait] .house-tabs button {
+  --apart: 6.5px;
+}
+
+/* On the narrowest phones they move closer together, or one letter would be left of her name. */
+@media (max-width: 359px) {
+  .house-room[data-portrait] .house-tabs {
+    padding-right: 6px;
+  }
+
+  .house-room[data-portrait] .house-tabs button {
+    --apart: 4px;
+    font-size: 12px;
+  }
+}
+
+/* In a very narrow pane the marks have to do for the names of the kinds. */
+.house-turn[data-narrow] {
+  gap: 2px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.house-turn[data-narrow] .house-question {
+  line-height: 18px;
+  -webkit-line-clamp: 1;
+}
+
+.house-turn[data-narrow] .house-legend span {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+.house-turn[data-narrow] .house-legend b {
+  margin-left: 0;
+}
+
+.house-turn[data-narrow] .house-turn-work {
+  gap: 0 10px;
+}
+
+.house-turn[data-narrow] .house-turn-pages {
+  margin: 0 0 0 -7px;
+  grid-column: 1;
+  grid-row: 3;
+}
+
+.house-turn[data-narrow] .house-turn-pages button:first-child::after {
+  right: -28px;
+}
+
+.house-room[data-portrait] .house-turn {
+  gap: 0 8px;
+}
+
+.house-room[data-portrait] .house-question {
+  align-self: center;
+}
+
+.house-room[data-portrait] .house-turn-work {
+  gap: 0 9px;
+  line-height: 18px;
+}
+
+/* In a low window there is one line: the question, what is wrong with the turn if anything is, and the way to the others. */
+.house-turn[data-low] {
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.house-turn[data-low] > * {
+  grid-row: 1;
+}
+
+.house-turn[data-low] .house-question {
+  -webkit-line-clamp: 1;
+}
+
+.house-turn[data-low] .house-turn-work {
+  flex-wrap: nowrap;
+  grid-column: 2;
+}
+
+.house-turn[data-low] .house-turn-work > :not(p, .house-turn-bad) {
+  display: none;
+}
+
+.house-turn[data-low] .house-turn-pages {
+  grid-column: 3;
+}
+
+.house-room[data-portrait] .house-turn-pages {
+  margin-right: -8px;
+}
+
+.house-room[data-portrait] .house-phone-line .house-turn-pages {
+  margin: 0;
+}
+
+.house-room[data-portrait] .house-turn-pages button {
+  width: 24px;
+  height: 36px;
+}
+
+.house-room[data-portrait] .house-turn-pages button::after {
+  top: -4px;
+  bottom: -4px;
+}
+
+/* Under it the steps begin. */
+.house-room[data-portrait] .house-phone-line .house-turn-pages button::after {
+  top: -8px;
+  bottom: 0;
+}
+
+.house-room[data-portrait] .house-steps {
+  --step-high: 40px;
+}
+
+.house-room[data-portrait] .house-step {
+  line-height: 38px;
+}
+
+.house-room[data-portrait] .house-step[data-say] {
+  min-height: 40px;
+  padding-block: 11px 13px;
+}
+
+.house-room[data-portrait] .house-step[data-say] .house-step-bar {
+  margin-block: -11px -13px;
+}
+
+/* ------------------------------------------------------------ movement */
+
+@media (prefers-reduced-motion: no-preference) {
+  .house-room {
+    animation: house-room-in 180ms ease-out;
+  }
+
+  /* From the wall: its words are gone before others begin. */
+  .house-inside[data-arrives] .house-room {
+    animation: house-room-in 220ms 120ms ease-out backwards;
+  }
+
+  /* Those of the list and of the steps come when everybody is nearly there: until then they fly across them. */
+  .house-rail,
+  .house-inside[data-arrives] .house-work {
+    animation: house-room-in 180ms 320ms ease-out backwards;
+  }
+
+  /* Back to the wall: they leave as quickly as its words do on the way here. A browser that cannot wait with `display` takes them away at once. */
+  .house-inside[hidden] {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 140ms ease-out, display 140ms allow-discrete;
+  }
+
+  .house-inside[hidden] > .house-room {
+    transition: display 140ms allow-discrete;
+  }
+
+  .house-rail li,
+  .house-bar,
+  .house-side,
+  .house-side-art,
+  .house-turn,
+  .house-steps,
+  .house-pane-bay,
+  .house-phone-line,
+  .house-divider {
+    transition: transform var(--house-glide);
+  }
+
+  .house-side[data-still] {
+    transition: none;
+  }
+
+  .house-phone-line q[data-below] {
+    animation: house-room-in 180ms ease-out;
+  }
+
+  /* Written from the question to the answer. */
+  .house-course li > div {
+    animation: house-course-in 700ms cubic-bezier(0.4, 0, 0.3, 1);
+  }
+
+  .house-pane-bay > * {
+    transition: transform var(--house-glide), opacity 180ms;
+  }
+
+  /* When work begins, words come as soon as others have left their place. The turn that is read would fly across her between its two: it is not seen before it is nearly there. */
+  .house-pane-bay > :is(.house-bay-head, .house-say) {
+    animation: house-room-in 180ms 200ms ease-out backwards;
+  }
+
+  .house-turn {
+    animation: house-room-in 180ms 300ms ease-out backwards;
+  }
+
+  .house-turn[data-below] {
+    animation-name: house-room-in-again;
+  }
+
+  .house-neighbour {
+    transition: background-color 120ms;
+  }
+}
+
+@keyframes house-room-in {
+  from { opacity: 0; }
+}
+
+/* The same once more: only another name begins it anew. */
+@keyframes house-room-in-again {
+  from { opacity: 0; }
+}
+
+@keyframes house-course-in {
+  from { clip-path: inset(0 100% 0 0); }
+}
+
+/* While somebody drags the divider everything follows the hand at once. */
+.house-room[data-dragged],
+.house-room[data-dragged] * {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .house-room,
+  .house-room *,
+  .house-rail *,
+  .house-divider,
+  .house-divider::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

@@ -1,5 +1,5 @@
-import { useSyncExternalStore } from "react";
-import { flushSync } from "react-dom";
+import { useLayoutEffect, useState, useSyncExternalStore, type RefObject } from "react";
+import { here } from "./time";
 
 function subscribeResize(listener: () => void) {
   window.addEventListener("resize", listener);
@@ -9,6 +9,30 @@ function subscribeResize(listener: () => void) {
 /** Pixels of the screen to one of the page, which the zoom changes too; a picture never needs more than two. */
 export function useDevicePixelRatio() {
   return useSyncExternalStore(subscribeResize, () => Math.min(2, window.devicePixelRatio || 1));
+}
+
+export type PageSize = { w: number; h: number };
+
+/**
+ * The window in pixels of the page, with the fractions that a zoom leaves: a picture that is a part of
+ * a pixel too wide would be blurred everywhere.
+ */
+export function usePageSize(element: RefObject<HTMLElement | null>): PageSize {
+  const [size, setSize] = useState<PageSize>({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const own = element.current;
+    if (!own) return;
+    const measure = () => {
+      const { width, height } = own.getBoundingClientRect();
+      const [w, h] = [width || own.clientWidth, height || own.clientHeight];
+      if (w > 0 && h > 0) setSize((last) => last.w === w && last.h === h ? last : { w, h });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(own);
+    return () => observer.disconnect();
+  }, [element]);
+  return size;
 }
 
 function useMedia(query: string) {
@@ -22,55 +46,23 @@ function useMedia(query: string) {
   );
 }
 
-/** The stage above the conversation instead of beside it: phones and narrow windows. */
+/** The stage above the conversation instead of beside it: phones, also those that lie on their side, and narrow windows. */
 export function usePortrait() {
-  return useMedia("(max-width: 860px)");
+  return useMedia("(max-width: 860px), (max-width: 1000px) and (max-height: 480px)");
 }
 
 export function useReducedMotion() {
   return useMedia("(prefers-reduced-motion: reduce)");
 }
 
-function prefersReducedMotion() {
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
-
-/**
- * Opens an agent, or goes back to all of them: its pane grows into its place, as a split of a terminal
- * does when it is zoomed. `update` changes the address of the page, `room` is the pane.
- */
-export function changeRooms(update: () => void, room?: Element | null) {
-  if (!document.startViewTransition || prefersReducedMotion() || document.visibilityState === "hidden") {
-    update();
-    return;
-  }
-  const box = room?.getBoundingClientRect();
-  const root = document.documentElement;
-  if (box) {
-    root.style.setProperty("--house-from-x", `${Math.round(box.left + box.width / 2)}px`);
-    root.style.setProperty("--house-from-y", `${Math.round(box.top + box.height / 2)}px`);
-  }
-  root.dataset.houseMove = box ? "in" : "out";
-  const transition = document.startViewTransition(() => new Promise<void>((resolve) => {
-    // React has rendered the new address once the event's other listeners are done.
-    window.addEventListener("hashchange", () => window.setTimeout(resolve, 0), { once: true });
-    window.setTimeout(resolve, 400);
-    update();
-  }));
-  void transition.finished.finally(() => { delete root.dataset.houseMove; });
-}
-
-/** The same movement for a change that only React knows about. */
-export function reshape(update: () => void) {
-  if (!document.startViewTransition || prefersReducedMotion()) update();
-  else document.startViewTransition(() => flushSync(update));
-}
-
 const RELATIVE = new Intl.RelativeTimeFormat("zh-CN", { numeric: "auto" });
 
-/** "3 分钟前", "昨天", "12月3日" */
-export function timeAgo(value: string, now = Date.now()) {
-  const time = Date.parse(value);
+/** The newest date that is told without its year; after that the day no longer matters. */
+const MONTHS = 335;
+
+/** How long ago a moment of the host was: "3 分钟前", "昨天", "12月3日"; `brief` for a mark, where a year takes the place of the day. */
+export function timeAgo(value: string, now = Date.now(), brief = false) {
+  const time = here(value);
   if (!Number.isFinite(time)) return "";
   const minutes = Math.max(0, (now - time) / 60_000);
   if (minutes < 1) return "刚刚";
@@ -79,6 +71,7 @@ export function timeAgo(value: string, now = Date.now()) {
   const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(time).setHours(0, 0, 0, 0)) / 86_400_000);
   if (days < 30) return RELATIVE.format(-days, "day");
   const date = new Date(time);
-  const day = `${date.getMonth() + 1}月${date.getDate()}日`;
-  return date.getFullYear() === new Date(now).getFullYear() ? day : `${date.getFullYear()}年${day}`;
+  const [year, month, day] = [`${date.getFullYear()}年`, `${date.getMonth() + 1}月`, `${date.getDate()}日`];
+  if (brief) return days < MONTHS ? month + day : year + month;
+  return date.getFullYear() === new Date(now).getFullYear() ? month + day : year + month + day;
 }

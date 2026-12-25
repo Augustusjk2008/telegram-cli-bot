@@ -27,6 +27,14 @@ const { sin, cos, PI, abs, max } = Math;
 const KEYS = Object.keys(REST) as (keyof Pose)[];
 /** What has to be quick, or slow, compared with the rest of the body. */
 const HASTE: Partial<Record<keyof Pose, number>> = { nx: 1.5, ny: 1.5, fx: 1.5, fy: 1.5, lid: 5, gx: 4, gy: 4, ax: 2, ay: 2, bx: 2, by: 2, squash: 2.4, lift: 1.5, blush: 0.6, arms: 6, brow: 2 };
+/** How far the end of whatever hangs on it travels, in units: her head with her back, for example. What is left out moves nothing far. */
+const LEVER: Partial<Record<keyof Pose, number>> = { nx: 1, ny: 1, fx: 1, fy: 1, ax: 1, ay: 1, bx: 1, by: 1, hip: 1, lift: 1, lean: 45, hr: 22, hp: 14, hy: 12, squash: 90 };
+/** Units a second. Hands that type stay below, and a limb that is on its way to another pose is faster only for a fifth of a second. */
+const FAST = 36;
+/** Seconds for which hair and skirt swing after it. */
+const SWING = 0.7;
+/** Seconds that a blink takes. */
+const BLINK = 0.17;
 /** These would look broken if they swung past their aim. */
 const FIRM = new Set<keyof Pose>(["lid", "sit", "ax", "ay", "bx", "by", "arms", "gx", "gy", "blush", "brow", "hip"]);
 
@@ -42,9 +50,13 @@ export class Actor {
   talking = false;
   /** Her own clock, so that two of them never move alike. */
   t: number;
-  /** Seconds since she has taken this pose; right after that everything about her moves. */
+  /** Seconds since she has taken this pose. */
   age = 0;
-  private readonly v = Object.fromEntries(KEYS.map((key) => [key, 0])) as Record<keyof Pose, number>;
+  /** How fast the fastest part of her moves, in units a second. */
+  private rush = 0;
+  private readonly v = new Float64Array(KEYS.length);
+  private readonly w = new Float64Array(KEYS.length);
+  private readonly drag = new Float64Array(KEYS.length);
   private script: Script | null = null;
   private wait = 0;
   private loose = true;
@@ -56,10 +68,12 @@ export class Actor {
   private saved = 0;
   private hop: { t: number; high: number } | null = null;
 
-  constructor(look: Look, readonly temper: Temper, x: number, size = 1, seed = 0) {
+  constructor(look: Look, readonly temper: Temper, seed = 0) {
+    KEYS.forEach((key, i) => {
+      this.w[i] = 2 * PI * temper.speed * (HASTE[key] ?? 1);
+      this.drag[i] = 2 * (FIRM.has(key) ? 1 : temper.settle) * this.w[i];
+    });
     this.girl = new Girl(look);
-    this.girl.x = x;
-    this.girl.size = size;
     this.t = seed * 3.7;
     this.girl.time = seed * 2.1;
     this.blink = 0.6 + (seed * 0.77) % 3;
@@ -67,7 +81,11 @@ export class Actor {
 
   get free() { return !this.script || this.loose; }
   get walking() { return this.target !== null; }
-  get lively() { return this.walking || this.hop !== null || this.age < 0.7; }
+  get blinking() { return this.blink < BLINK; }
+  /** She moves so fast that every picture counts. */
+  get lively() { return this.walking || this.hop !== null || this.rush > FAST || this.dir !== this.girl.facing; }
+  /** She has just moved, and is still coming to rest. */
+  get settling() { return this.age < SWING; }
 
   play(script: Script) {
     this.script = script;
@@ -118,6 +136,7 @@ export class Actor {
       dt = this.saved;
       this.saved = 0;
     }
+    if (dt <= 0) return;
     this.move(dt);
     girl.facing = clamp(girl.facing + Math.sign(this.dir - girl.facing) * Math.min(abs(this.dir - girl.facing), dt / 0.13), -1, 1);
     const [lean, x] = [girl.q.lean, girl.x];
@@ -157,10 +176,10 @@ export class Actor {
     this.stride = max(0, this.stride - dt * 7);
     if (this.target === null) return;
     const distance = this.target - girl.x;
-    const step = temper.walk * this.pace * girl.size * dt;
+    const step = temper.walk * this.pace * dt;
     if (abs(distance) > 1) this.dir = distance > 0 ? 1 : -1;
     this.stride = Math.min(1, this.stride + dt * 14);
-    this.phase += Math.min(step, abs(distance)) / girl.size / 17;
+    this.phase += Math.min(step, abs(distance)) / 17;
     if (abs(distance) > step) { girl.x += Math.sign(distance) * step; return; }
     girl.x = this.target;
     this.target = null;
@@ -204,20 +223,27 @@ export class Actor {
   }
 
   private spring(dt: number, goal: Pose) {
-    const { temper, girl: { q }, v } = this;
+    const { girl, girl: { q }, v } = this;
     if (this.stride > 0) this.walk(goal);
     this.leap(dt, goal);
-    const steps = Math.ceil(dt * 90);
+    const steps = girl.laid ? 0 : Math.ceil(dt * 90);
     const h = dt / steps;
-    for (const key of KEYS) {
-      const w = 2 * PI * temper.speed * (HASTE[key] ?? 1);
-      const ratio = FIRM.has(key) ? 1 : temper.settle;
-      // Solved for the end of the step, which stays calm however stiff the spring is.
-      const hold = 1 + 2 * ratio * w * h + w * w * h * h;
+    this.rush = 0;
+    for (let k = 0; k < KEYS.length; k += 1) {
+      const key = KEYS[k];
+      const w = this.w[k];
+      const target = goal[key];
+      if (!steps) { q[key] = target; v[k] = 0; continue; }
+      let value = q[key], speed = v[k];
+      // Keep the substeps in doubles, without looking up the property for each one.
+      const hold = 1 + this.drag[k] * h + w * w * h * h;
       for (let i = 0; i < steps; i += 1) {
-        v[key] = (v[key] + w * w * (goal[key] - q[key]) * h) / hold;
-        q[key] += v[key] * h;
+        speed = (speed + w * w * (target - value) * h) / hold;
+        value += speed * h;
       }
+      q[key] = value;
+      v[k] = speed;
+      this.rush = max(this.rush, abs(speed) * (LEVER[key] ?? 0));
     }
     q.lift = max(0, q.lift);
   }
@@ -225,7 +251,7 @@ export class Actor {
   private close(dt: number) {
     const { girl: { q, draught }, t } = this;
     this.blink -= dt;
-    if (this.blink < 0.17 && this.blink > 0) q.lid = Math.min(q.lid, abs(this.blink - 0.085) / 0.085);
+    if (this.blink < BLINK && this.blink > 0) q.lid = Math.min(q.lid, abs(this.blink - BLINK / 2) / (BLINK / 2));
     else if (this.blink <= 0) this.blink = (1.6 + (t * 7.31 % 1) * 3.8 * (t % 5 < 0.7 ? 0.06 : 1)) * (draught ? 1 : 2.4);
   }
 }

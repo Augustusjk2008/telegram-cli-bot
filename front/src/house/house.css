@@ -1,23 +1,91 @@
 /*
- * The wall of terminal panes at /house. This file is only loaded there, and every colour in it is one
- * of the theme that the account has chosen: a pane is a terminal, everything around it the workbench.
+ * The sheet at /house: the page around the one picture of the stage, its head, the lanes and the
+ * board. This file is only loaded there, and every colour in it is one of the theme that the account
+ * has chosen. The places of all things come from plan.ts; what is drawn between them, from sheet/.
  */
 
 html[data-ui="house"] {
-  --house-mono: var(--code-font-family), "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", Consolas, monospace;
-  --house-line: color-mix(in srgb, var(--border-strong) 52%, transparent);
-  --house-pane: color-mix(in srgb, var(--pane-bg) 95%, transparent);
-  --house-corner: min(var(--radius-panel), 8px);
-  --house-side: 14px;
-  --house-gap: 8px;
+  --house-mono: "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", Consolas, var(--code-font-family), monospace;
+  --house-glide: 480ms cubic-bezier(0.32, 0, 0.1, 1);
+  --house-line: color-mix(in srgb, var(--pane-fg) 16%, transparent);
+  --house-head: 48px;
+  overflow: hidden auto;
+  height: auto;
+  color: var(--pane-fg);
+  /* Whoever is reached with the keys does not end up under the bar. */
+  scroll-padding-top: calc(var(--house-head) + 8px);
+  scrollbar-width: none;
+  /* The page itself takes care of what stays where it is. */
+  overflow-anchor: none;
 }
 
-html[data-ui="house"],
+html[data-ui="house"]::-webkit-scrollbar {
+  display: none;
+}
+
 html[data-ui="house"] body,
 html[data-ui="house"] #root {
-  height: 100%;
-  overflow: hidden;
-  color: var(--text);
+  overflow: visible;
+  height: auto;
+  min-height: 100%;
+}
+
+.house-page {
+  position: relative;
+  overflow: clip;
+  height: var(--house-high);
+}
+
+/* The window as the page has to fit into it; the bars of a phone's browser come and go without a new layout. */
+.house-measure {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100svh;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+/*
+ * The picture of the theme lies under the paper and shines through it: most at the top, where at rest
+ * hardly anybody stands, and least behind the names. Under words that somebody works with lies a second sheet.
+ */
+.house-canvas::after {
+  --thin: 52%;
+  --half: 80%;
+  --thick: 92%;
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    color-mix(in srgb, var(--pane-bg) var(--thin), transparent) 60px,
+    color-mix(in srgb, var(--pane-bg) var(--half), transparent) 46%,
+    color-mix(in srgb, var(--pane-bg) var(--thick), transparent) 76%
+  );
+  content: "";
+}
+
+html[data-paper="dark"] .house-canvas::after { --thin: 73%; --half: 88%; --thick: 97%; }
+
+.house-paper {
+  position: absolute;
+  inset: 0;
+  background: var(--pane-bg);
+  opacity: 0;
+}
+
+html:has(.house-bay) .house-paper { opacity: 0.66; }
+/* On a dark page a picture is restless behind words and figures at work. */
+html[data-paper="dark"]:has(.house-front:not([data-away]) .house-bay) .house-paper { opacity: 0.82; }
+
+.house-sheet {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  display: block;
+  pointer-events: none;
 }
 
 :is(.house-front, .house-inside) [hidden],
@@ -37,13 +105,13 @@ html[data-ui="house"] #root {
 
 :where(.house-front, .house-rail, .house-bar, .house-login, .house-turn) :is(button, a, input):focus-visible,
 .house-unfold:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--pane-accent);
   outline-offset: 2px;
 }
 
 .house-link {
   padding: 4px 0;
-  color: var(--muted);
+  color: var(--pane-muted);
   font-size: 13px;
   text-decoration: none;
   white-space: nowrap;
@@ -51,37 +119,51 @@ html[data-ui="house"] #root {
 
 .house-link[data-account] {
   overflow: hidden;
-  max-width: 11em;
+  min-width: 5em;
+  max-width: 12em;
   text-overflow: ellipsis;
 }
 
 .house-link:hover {
-  color: var(--text);
+  color: var(--pane-fg);
 }
 
 /* ------------------------------------------------------------- the wall */
 
 .house-front {
-  position: fixed;
-  z-index: 1;
+  position: absolute;
+  z-index: 2;
   inset: 0;
-  display: flex;
-  flex-direction: column;
 }
 
-/* The status line of the terminal. */
+.house-front[data-away] {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+/* A bar of ink over every page of the house: only the words on it change. Its lower edge is the line of this moment. */
+.house-ink {
+  position: fixed;
+  z-index: 2;
+  inset: 0 0 auto;
+  height: var(--house-head);
+  background: var(--bar-head);
+}
+
 .house-head {
+  position: sticky;
+  z-index: 3;
+  top: 0;
   display: flex;
-  flex: none;
+  box-sizing: border-box;
+  height: var(--house-head);
   align-items: center;
-  gap: 6px 18px;
-  min-height: 40px;
-  margin: 10px var(--house-side) var(--house-gap);
-  padding: 0 14px 0 12px;
-  border: 1px solid var(--house-line);
-  border-radius: var(--house-corner);
-  background: var(--house-pane);
-  color: var(--pane-fg);
+  gap: 6px 22px;
+  padding: 0 20px 0 14px;
+  /* The same ink as below it: a wall that is higher than the window scrolls away under these words. */
+  background: var(--bar-head);
+  color: var(--bar-text);
   font-size: 13px;
 }
 
@@ -89,28 +171,70 @@ html[data-ui="house"] #root {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   margin: 0;
-  font-size: 15px;
-  font-weight: 650;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
 }
 
 .house-sum {
+  --gap: 14px;
   display: flex;
   flex: none;
-  gap: 14px;
+  align-items: baseline;
   margin: 0;
-  color: var(--pane-muted);
+  color: var(--bar-muted);
+  font-size: 12.5px;
   white-space: nowrap;
 }
 
-.house-sum b {
-  font-variant-numeric: tabular-nums;
+.house-sum > span {
+  padding: 0 var(--gap);
+  border-left: 1px solid color-mix(in srgb, var(--bar-text) 22%, transparent);
 }
 
-.house-sum [data-tone="work"] b { color: var(--pane-accent); }
-.house-sum [data-tone="plea"] { color: var(--pane-warn); }
-.house-sum [data-tone="new"] b { color: var(--pane-green); }
+.house-sum i { font-style: normal; }
+
+.house-sum b {
+  margin-right: 5px;
+  color: var(--bar-text);
+  font-family: var(--house-mono);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.house-sum [data-state="work"],
+.house-sum [data-state="work"] b { color: var(--bar-work); }
+/* The one number that waits for somebody. */
+.house-sum [data-state="plea"],
+.house-sum [data-state="plea"] b { color: var(--pane-alarm-text); }
+.house-sum [data-state="plea"] { background: var(--pane-alarm); }
+.house-sum [data-state="answer"],
+.house-sum [data-state="answer"] b { color: var(--bar-good); }
+.house-sum [data-state="failed"],
+.house-sum [data-state="failed"] b { color: var(--bar-bad); }
+
+/* The host does not answer: what stands beside this is no longer sure. */
+.house-silence {
+  flex: none;
+  color: var(--bar-bad);
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.house-silence time { font-family: var(--house-mono); }
+/* The page stays as it is meanwhile: somebody may be writing. */
+.house-silence button {
+  padding: 3px 8px;
+  background: var(--bar-bad);
+  color: var(--bar-head);
+  font-weight: 700;
+}
+.house-silence button:hover { background: var(--bar-text); }
+.house-sum > .house-silence:empty { padding: 0; border: 0; }
 
 /* Whom the pointer or the search is on, and where that agent works. A long path keeps its end. */
 .house-where {
@@ -121,11 +245,13 @@ html[data-ui="house"] #root {
   justify-content: flex-end;
   gap: 12px;
   margin: 0;
-  color: var(--pane-muted);
+  color: var(--bar-muted);
   font-family: var(--house-mono);
   font-size: 12px;
   white-space: nowrap;
 }
+
+.house-where strong { color: var(--bar-text); }
 
 .house-where [dir="rtl"] {
   overflow: hidden;
@@ -135,1145 +261,787 @@ html[data-ui="house"] #root {
 
 .house-head nav {
   display: flex;
-  flex: none;
+  min-width: 0;
+  flex: 0 1 auto;
   gap: 18px;
 }
 
-.house-search {
-  width: 168px;
-  min-width: 0;
-  padding: 3px 0;
-  border: 0;
-  border-bottom: 1px solid var(--house-line);
-  border-radius: 0;
-  background: none;
-  caret-color: var(--pane-cursor);
-  color: inherit;
-  font-size: 13px;
+.house-head nav > a { flex: none; }
+
+.house-head .house-link {
+  color: var(--bar-muted);
 }
 
+.house-head .house-link:hover {
+  color: var(--bar-text);
+}
+
+.house-head :is(button, a, input):focus-visible {
+  outline-color: var(--bar-text);
+}
+
+.house-search {
+  width: 190px;
+  min-width: 110px;
+  flex: 0 1 auto;
+  padding: 5px 2px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--bar-text) 45%, transparent);
+  background: none;
+  caret-color: var(--pane-cursor);
+  color: var(--bar-text);
+  font: inherit;
+}
+
+.house-search:placeholder-shown { text-overflow: ellipsis; }
+
 .house-search::placeholder {
-  color: var(--pane-muted);
+  color: var(--bar-muted);
   opacity: 1;
 }
 
 .house-front .house-search:focus-visible {
-  border-bottom-color: var(--pane-accent);
+  border-bottom-color: var(--bar-text);
   outline: none;
 }
 
-.house-view {
-  position: relative;
-  overflow: hidden auto;
-  min-height: 0;
-  flex: 1;
-  margin: 0 var(--house-side) var(--house-side);
-  scrollbar-width: none;
-}
-
-.house-view::-webkit-scrollbar {
-  display: none;
-}
-
-.house-wall {
-  display: grid;
-  min-height: 100%;
-  align-content: center;
-  gap: var(--house-gap);
-  margin: 0 auto;
+/* A lane reaches from the line of this moment down to its name. */
+.house-lanes {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.house-wall[data-phone] {
-  align-content: start;
-  grid-auto-flow: dense;
+.house-lanes > li {
+  position: absolute;
+  top: 0;
+  left: 0;
 }
 
-.house-wall > li {
-  min-width: 0;
-  min-height: 0;
+.house-front .house-lane {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  padding: 0;
+  outline: none;
 }
 
-/* Focus and edges are drawn inside, because the wall ends where its panes do. */
-.house-front .house-pane {
-  --edge: var(--house-line);
-  --tone: var(--pane-muted);
+.house-lane[data-faded] {
+  opacity: 0.3;
+}
+
+/* Its edges go on from those of the lane that the stage draws. */
+.house-foot {
+  --house-edges: color-mix(in srgb, var(--pane-fg) 9%, transparent);
+  --tone: var(--pane-fg);
+  /* Lower than this a line cuts the letters off below. */
+  --high: 16px;
+  position: absolute;
+  inset: auto 0 0;
   display: flex;
+  box-sizing: border-box;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 7px 3px 0;
+  background: color-mix(in srgb, var(--pane-bg) 74%, transparent);
+  box-shadow: inset var(--hair) 0 var(--house-edges);
+  line-height: 1.2;
+}
+
+.house-foot[data-end] { box-shadow: inset var(--hair) 0 var(--house-edges), var(--hair) 0 var(--house-edges); }
+
+.house-foot i {
+  padding: 2px 0 1px;
+  color: var(--tone);
+  font-size: 11px;
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.house-foot strong {
+  display: -webkit-box;
   overflow: hidden;
   width: 100%;
-  height: 100%;
-  flex-direction: column;
-  padding: 0;
-  border: 1px solid var(--edge);
-  border-radius: var(--house-corner);
-  background: var(--house-pane);
-  color: var(--pane-fg);
-  font-size: 12px;
-  text-align: left;
-  transition: border-color 200ms;
+  /* Room for the names of a whole wall, so what stands below them is on one line, too. */
+  height: calc(var(--lines) * var(--high));
+  -webkit-box-orient: vertical;
+  font-size: var(--name);
+  font-weight: 650;
+  -webkit-line-clamp: 2;
+  line-height: var(--high);
+  overflow-wrap: anywhere;
+  text-align: center;
+  text-wrap: balance;
 }
 
-.house-front .house-pane[data-state="busy"] { --edge: var(--pane-accent); --tone: var(--pane-accent); }
-.house-front .house-pane[data-state="new"] { --edge: var(--pane-green); --tone: var(--pane-green); }
-.house-front .house-pane[data-state="plea"] { --edge: var(--pane-warn); --tone: var(--pane-warn); }
-
-.house-front .house-pane:hover {
-  box-shadow: inset 0 0 0 1px var(--border-strong);
+/* It breaks between its words. */
+.house-foot strong[data-words] {
+  overflow-wrap: normal;
+  word-break: keep-all;
 }
 
-.house-front .house-pane:is([data-state="busy"], [data-state="new"], [data-state="plea"]):hover {
-  box-shadow: inset 0 0 0 1px var(--edge);
+/* Where signs are only as wide as whole pixels it may need one more. */
+.house-foot strong[data-single] {
+  overflow: visible;
+  white-space: nowrap;
 }
 
-.house-front .house-pane:focus-visible {
+.house-foot > span {
+  overflow: hidden;
+  /* Between two plates there is more room than between two names. */
+  max-width: calc(100% + 5px);
+  color: var(--pane-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.house-lane[data-state="work"] .house-foot { --tone: var(--pane-accent); }
+.house-lane[data-state="plea"] .house-foot { --tone: var(--pane-warn); }
+.house-lane[data-state="answer"] .house-foot { --tone: var(--pane-green); }
+.house-lane[data-state="failed"] .house-foot { --tone: var(--pane-red); }
+.house-lane:is([data-state="sleep"], [data-state="away"]) .house-foot { --tone: var(--pane-muted); }
+.house-lane[data-state="away"] .house-foot strong { font-weight: 500; }
+
+.house-lane:is([data-state="work"], [data-state="plea"], [data-state="answer"], [data-state="failed"]) .house-foot {
+  background: color-mix(in srgb, var(--tone) 13%, var(--pane-bg));
+}
+
+.house-lane:is([data-state="work"], [data-state="plea"], [data-state="answer"], [data-state="failed"]) .house-foot i {
+  /* The longest one leaves something of a narrow lane free, too. */
+  padding-inline: clamp(3px, calc(50% - 22px), 6px);
+  background: var(--tone);
+  color: var(--pane-bg);
+  font-weight: 650;
+}
+
+.house-lane:is([data-state="work"], [data-state="plea"], [data-state="answer"], [data-state="failed"]) .house-foot > span {
+  color: color-mix(in srgb, var(--pane-muted), var(--pane-fg) 12%);
+}
+
+.house-lane[data-state="work"] .house-foot i { color: var(--pane-accent-text); }
+
+.house-lane[data-state="plea"] .house-foot i {
+  background: var(--pane-alarm);
+  color: var(--pane-alarm-text);
+}
+
+/* The lane over it is hatched and ends in tape. Here a name has to be read, so the ground is plain. */
+.house-lane[data-state="plea"] .house-foot { background: color-mix(in srgb, var(--pane-alarm) 20%, var(--pane-bg)); }
+.house-lane[data-state="plea"]:hover .house-foot { background: color-mix(in srgb, var(--pane-alarm) 28%, var(--pane-bg)); }
+
+.house-lane:hover .house-foot {
+  background: color-mix(in srgb, var(--tone) 11%, var(--pane-bg));
+}
+
+.house-lane:focus-visible .house-foot {
   outline: 2px solid var(--pane-accent);
   outline-offset: -2px;
 }
 
-.house-pane > * {
-  transition: opacity 180ms;
+/* ------------------------------------------------------------ the board */
+
+.house-board {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
 }
 
-.house-pane[data-faded] {
-  border-color: var(--house-line);
+.house-bay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  cursor: pointer;
 }
 
-.house-pane[data-faded] > * {
-  opacity: 0.2;
+.house-bay > * {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  margin: 0;
 }
 
-.house-pane-head,
-.house-pane-foot {
+.house-bay[data-faded] { opacity: 0.3; }
+.house-bay[data-leaves] { opacity: 0; }
+
+.house-bay-head {
   display: flex;
   overflow: hidden;
-  height: 23px;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.house-who {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.house-who > strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  font-size: 25px;
+  font-weight: 750;
+  -webkit-line-clamp: 1;
+  letter-spacing: 0.01em;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.house-who > strong[data-long] {
+  font-size: 19px;
+  -webkit-line-clamp: 2;
+}
+
+.house-tag {
+  display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 8px;
-  padding: 0 9px;
-  color: var(--pane-muted);
+  gap: 9px;
+  margin: 0;
+  color: var(--tone);
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.house-tag b {
+  padding: 2px 8px 3px;
+  background: var(--tone);
+  color: var(--pane-bg);
+  font-weight: 650;
+}
+
+.house-tag time {
+  /* In some themes the picture is bright just behind it. */
+  color: color-mix(in srgb, var(--tone), var(--pane-fg) 17%);
+  font-family: var(--house-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+[data-tone="work"] { --tone: var(--pane-accent); }
+[data-tone="plea"] { --tone: var(--pane-warn); }
+[data-tone="failed"] { --tone: var(--pane-red); }
+[data-tone="answer"] { --tone: var(--pane-green); }
+[data-tone="rest"] { --tone: var(--pane-muted); }
+/* She goes on working, so the line itself has the tone of work. */
+.house-row[data-tone="failed"] .house-line { --tone: var(--pane-red); }
+.house-tag[data-tone="work"] b:not([data-tone]) { color: var(--pane-accent-text); }
+.house-tag[data-tone="plea"] b:not([data-tone]) { background: var(--pane-alarm); color: var(--pane-alarm-text); }
+.house-tag b + b { margin-left: -3px; }
+
+.house-cli {
+  display: flex;
+  min-width: 0;
+  color: color-mix(in srgb, var(--pane-muted), var(--pane-fg) 5%);
+  font-size: 12.5px;
+  line-height: 17px;
   white-space: nowrap;
 }
 
-/* What does not fit moves to a second line, which nobody sees: the name needs the space most. */
-.house-pane-head {
+.house-cli > span:first-child:not(.house-spare) { flex: none; }
+
+/*
+ * What stands here gives way from its end: whatever finds no room falls into a second line, which
+ * nobody sees. The empty letter in front is there so that this holds for the first one as well, and
+ * the line keeps its height.
+ */
+.house-spare {
+  display: flex;
+  overflow: hidden;
+  height: 17px;
+  min-width: 0;
+  flex: 1 1 0;
   flex-wrap: wrap;
-  border-bottom: 1px solid var(--house-line);
-  line-height: 22px;
+  align-items: baseline;
 }
 
-.house-pane-head strong {
+.house-spare::before { content: "\200b"; }
+
+.house-spare > * {
   overflow: hidden;
+  min-width: 3.5em;
   max-width: 100%;
-  color: var(--pane-fg);
-  font-weight: 600;
   text-overflow: ellipsis;
 }
 
-.house-pane-head > :is(small, em) {
-  flex: none;
-  margin-left: auto;
-  font-size: inherit;
+.house-cli > span + .house-spare > :not(small)::before {
+  margin: 0 5px;
+  content: "·";
+}
+
+.house-spare em {
+  color: var(--pane-fg);
   font-style: normal;
+}
+
+.house-spare small {
+  margin-left: auto;
+  padding-left: 16px;
+}
+
+.house-context {
+  color: var(--pane-muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.house-context b {
+  color: var(--pane-fg);
+  font-family: var(--house-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.house-pane-head > em {
-  color: var(--pane-green);
+.house-context small { margin-left: 8px; }
+
+/* Beside a dial the number has its hand before it, as in the key of a chart. */
+.house-bay-head[data-size="wide"] > .house-context::before {
+  display: inline-block;
+  width: 5px;
+  height: 11px;
+  margin-right: 8px;
+  background: var(--pane-cursor);
+  content: "";
+  vertical-align: -1px;
 }
 
-
-.house-pane[data-state="plea"] .house-pane-head {
-  background: var(--pane-warn);
-}
-
-.house-pane[data-state="plea"] .house-pane-head,
-.house-pane[data-state="plea"] .house-pane-head strong {
-  color: var(--pane-bg);
-}
-
-.house-pane-foot {
-  border-top: 1px solid color-mix(in srgb, var(--edge) 60%, transparent);
+.house-bay-head small {
   font-family: var(--house-mono);
+  font-size: 11.5px;
 }
 
-.house-pane-stage {
-  position: relative;
+/* Over her and her window: how she is and how full the context is, and who she is, in one line or in two. */
+.house-bay-head[data-lines] {
+  display: grid;
+  align-content: start;
+  margin-top: -1px;
+  gap: 3px 14px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: 18px 19px;
+}
+
+.house-bay-head[data-lines] > .house-context { grid-area: 1 / 2; }
+
+.house-bay-head[data-lines] > .house-who {
+  align-items: baseline;
+  flex-direction: row;
+  gap: 10px;
+  grid-area: 2 / 1 / auto / span 2;
+}
+
+.house-bay-head[data-lines] .house-cli { display: contents; }
+
+.house-bay-head[data-lines] .house-spare {
+  height: 19px;
+  margin-left: -10px;
+}
+
+.house-bay-head[data-lines] .house-cli > span { line-height: 19px; }
+.house-bay-head[data-lines] :is(.house-tag, .house-context) { line-height: 18px; }
+
+.house-bay-head[data-lines] .house-tag b {
+  padding: 1px 8px 2px;
+  line-height: 15px;
+}
+
+.house-bay-head[data-lines] .house-who > strong {
+  display: block;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 19px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.house-bay-head[data-lines="1"] {
+  margin-top: 0;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: 19px;
+}
+
+.house-bay-head[data-lines="1"] > .house-who { grid-area: 1 / 2; }
+.house-bay-head[data-lines="1"] > .house-context { grid-area: 1 / 3; }
+/* The name behind it stays where it is while the seconds go by. */
+.house-bay-head[data-lines="1"] .house-tag time { min-width: 5ch; }
+
+/* What she has said last. */
+.house-say {
+  color: var(--pane-fg);
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+
+.house-say > span {
+  display: -webkit-box;
   overflow: hidden;
-  min-height: 0;
-  flex: 1;
+  max-height: 100%;
+  -webkit-box-orient: vertical;
+  box-sizing: border-box;
+  padding-left: 12px;
+  border-left: 3px solid var(--pane-cursor);
+  -webkit-line-clamp: 6;
+  overflow-wrap: anywhere;
 }
 
-.house-wall[data-phone] .house-pane-stage {
-  flex: none;
+.house-say:not([data-size="wide"]) {
+  font-size: 13px;
+  line-height: 1.42;
 }
 
-/* The picture has the size a working pane needs and stands on the middle of the floor: a pane that grows only uncovers more of it. */
-.house-pane-scene {
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
+.house-say:not([data-size="wide"]) > span {
+  -webkit-line-clamp: 2;
 }
 
-/* What somebody does, after the prompt of a terminal. */
+.house-say[data-brief] > span { -webkit-line-clamp: 1; }
+
+.house-say > span:empty { display: none; }
+
+/* Further chats and helpers, each with the small girl of its CLI. */
+.house-row {
+  display: flex;
+  min-width: 0;
+  container-type: inline-size;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding-left: 46px;
+  font-size: 12.5px;
+  line-height: 1.3;
+}
+
+.house-row p {
+  display: flex;
+  overflow: hidden;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  color: var(--pane-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.house-row strong {
+  overflow: hidden;
+  color: var(--pane-fg);
+  font-size: 13px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+}
+
+/* The name takes what it needs. Only one of more than fourteen signs leaves the time and the context their place. */
+.house-row p > strong { max-width: max(14em, 100% - 84px); }
+.house-row p b { flex: none; font-weight: 400; }
+
+/* From the right: whatever finds no room falls into a second line, which nobody sees; see .house-spare. */
+.house-row-rest {
+  display: flex;
+  overflow: hidden;
+  height: 15px;
+  min-width: 0;
+  flex: 1 1 0;
+  flex-flow: row-reverse wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  line-height: 15px;
+}
+
+.house-row-rest::before { margin-left: -8px; content: "\200b"; }
+.house-row-rest > span { margin-right: auto; }
+.house-row-rest i { font-style: normal; }
+@container (max-width: 270px) {
+  .house-row-rest i { display: none; }
+}
+
+.house-row[data-short] {
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 0 clamp(4px, 4.2%, 7px);
+  padding-left: 0;
+  color: var(--pane-muted);
+  font-size: 12px;
+  line-height: 19px;
+  white-space: nowrap;
+}
+.house-row[data-short] strong { font-size: 12px; }
+.house-row[data-short] > :not(strong, .house-line) { flex: none; }
+
+/* What a step is about is told by a few letters at least, or not at all; the word in front of it always. */
+.house-row[data-short] .house-line {
+  height: 19px;
+  min-width: min-content;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+}
+.house-row[data-short] .house-line > span { width: 0; flex: 1 1 3em; }
+
+.house-row time { font-family: var(--house-mono); }
+
+.house-more {
+  color: var(--pane-muted);
+  font-size: 12px;
+  line-height: 19px;
+}
+
+/* What somebody does: a verb, what it is about, and the lines an edit has changed. */
 .house-line {
   display: flex;
   overflow: hidden;
   min-width: 0;
-  flex: 1 1 auto;
-  gap: 0.6em;
+  align-items: baseline;
+  gap: 7px;
   white-space: nowrap;
 }
 
+.house-line small { font-size: 0.94em; }
+
 .house-line b {
   flex: none;
+  color: var(--tone);
   font-weight: 600;
 }
 
 .house-line > span {
   overflow: hidden;
-  min-width: 0;
+  font-family: var(--house-mono);
+  font-size: 0.96em;
   text-overflow: ellipsis;
 }
 
-.house-line small {
-  display: inline-flex;
-  flex: none;
-  gap: 0.6em;
-  margin-left: auto;
-  font-size: inherit;
-}
-
-:is(.house-pane-foot, .house-plate) .house-line::before {
-  flex: none;
-  color: var(--pane-muted);
-  content: "❯";
-}
-
-.house-line[data-tone="work"] b { color: var(--pane-accent); }
-.house-line[data-tone="plea"] b { color: var(--pane-warn); }
-.house-line[data-tone="new"] b { color: var(--pane-green); }
-.house-line[data-tone="rest"] b { font-weight: 400; }
-
-:is(.house-line, .house-turn-work, .house-step) :is(ins, del) {
+:is(.house-line, .house-trail, .house-step, .house-turn-work) :is(ins, del) {
+  font-family: var(--house-mono);
   text-decoration: none;
 }
 
-:is(.house-line, .house-turn-work, .house-step) ins { color: var(--pane-add); }
-:is(.house-line, .house-turn-work, .house-step) del { color: var(--pane-del); }
+:is(.house-line, .house-trail, .house-step, .house-turn-work) ins { color: var(--pane-add); }
+:is(.house-line, .house-trail, .house-step, .house-turn-work) del { margin-left: 5px; color: var(--pane-del); }
 
-/* What somebody says, in inverse video over their head. */
-.house-remark {
+/* The last steps, one below the other, each with its bar on the axis of time. */
+.house-bay-steps { container-type: inline-size; }
+
+/* The picture of the theme is busiest up here, and these are the smallest words of the page. It gives way softly, but above them only as far as nothing else stands there. */
+.house-bay-steps::before {
   position: absolute;
-  z-index: 1;
-  top: 0;
-  left: 0;
-  width: max-content;
-  padding: 6px 11px 7px;
-  background: var(--pane-fg);
-  color: var(--pane-bg);
-  font-size: 13px;
-  line-height: 19px;
-  pointer-events: none;
-  text-align: left;
-}
-
-.house-remark > span {
-  display: -webkit-box;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
-
-.house-remark::after {
-  position: absolute;
-  top: 100%;
-  left: calc(var(--house-tail, 20px) - 5px);
-  border: 5px solid transparent;
-  border-top-color: var(--pane-fg);
-  border-bottom: 0;
+  z-index: -1;
+  inset: -14px -40px -12px -28px;
+  background: color-mix(in srgb, var(--pane-bg) 66%, transparent);
   content: "";
+  mask: linear-gradient(transparent, #000 14px, #000 calc(100% - 12px), transparent) intersect, linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 40px), transparent);
 }
 
-.house-pane .house-remark {
-  padding: 3px 8px 4px;
+.house-trail {
+  display: flex;
+  overflow: hidden;
+  height: 100%;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
   font-size: 12px;
-  line-height: 16px;
-}
-
-.house-pane .house-remark > span {
-  -webkit-line-clamp: 2;
-}
-
-.house-note {
-  position: absolute;
-  top: 42%;
-  left: 50%;
-  margin: 0;
-  padding: 10px 18px;
-  border: 1px solid var(--house-line);
-  border-radius: var(--house-corner);
-  background: var(--house-pane);
-  color: var(--pane-fg);
-  font-size: 14px;
-  transform: translateX(-50%);
-}
-
-/* ------------------------------------------------------- an opened agent */
-
-.house-inside {
-  /* From the left edge of the page to the pane. */
-  --house-rail: 170px;
-  --house-room-width: max(280px, calc((100vw - var(--house-rail)) * var(--house-share, 0.39)));
-  position: fixed;
-  z-index: 1;
-  inset: 0;
-  display: grid;
-  gap: var(--house-gap);
-  padding: 10px var(--house-side) var(--house-side);
-  grid-template-columns: calc(var(--house-rail) - var(--house-side) - var(--house-gap)) minmax(0, 1fr);
-}
-
-.house-divider {
-  position: absolute;
-  z-index: 4;
-  top: 10px;
-  bottom: var(--house-side);
-  left: calc(var(--house-rail) + var(--house-room-width));
-  width: var(--house-gap);
-  cursor: col-resize;
-  touch-action: none;
-}
-
-.house-divider::after {
-  position: absolute;
-  inset: 0 3px;
-  content: "";
-}
-
-.house-divider:is(:hover, :active, :focus-visible)::after {
-  background: var(--pane-accent);
-}
-
-.house-divider:focus-visible {
-  outline: none;
-}
-
-:is(.house-rail, .house-work, .house-side) {
-  overflow: hidden;
-  border: 1px solid var(--house-line);
-  border-radius: var(--house-corner);
-}
-
-.house-rail {
-  display: flex;
-  min-height: 0;
-  flex-direction: column;
-  background: var(--house-pane);
-  color: var(--pane-fg);
-}
-
-.house-back {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 10px;
-  min-height: 42px;
-  padding: 0 14px;
-  font-size: 13px;
-  white-space: nowrap;
-}
-
-.house-back svg {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-}
-
-.house-back:hover {
-  color: var(--pane-accent);
-}
-
-.house-rail ul {
-  overflow: hidden auto;
-  min-height: 0;
-  flex: 1;
-  margin: 0;
-  padding: 0 0 8px;
-  border-top: 1px solid var(--house-line);
+  line-height: 23px;
   list-style: none;
-  scrollbar-width: none;
 }
 
-.house-neighbour {
-  display: flex;
-  width: 100%;
-  height: 34px;
-  align-items: center;
-  gap: 8px;
-  padding: 0 10px 0 8px;
-  color: var(--pane-muted);
-  font-size: 13px;
-  text-align: left;
-}
-
-.house-neighbour > span {
-  overflow: hidden;
-  min-width: 0;
-  flex: 1;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.house-neighbour:hover {
-  color: var(--pane-fg);
-}
-
-/* The cursor of the pane: filled while the agent works. */
-.house-neighbour[data-state]::after {
-  width: 6px;
-  height: 13px;
-  flex: none;
-  background: var(--pane-accent);
-  content: "";
-}
-
-.house-neighbour[data-state="new"]::after { background: var(--pane-green); }
-.house-neighbour[data-state="plea"]::after { background: var(--pane-warn); }
-
-.house-neighbour[data-state] {
-  color: var(--pane-fg);
-}
-
-.house-neighbour[aria-current] {
-  background: color-mix(in srgb, var(--pane-accent) 15%, transparent);
-  box-shadow: inset 2px 0 0 var(--pane-accent);
-  color: var(--pane-fg);
-}
-
-.house-rail .house-neighbour:focus-visible {
-  outline-offset: -2px;
-}
-
-.house-face {
-  display: block;
-  flex: none;
-}
-
-.house-room {
-  display: grid;
-  min-height: 0;
-  height: calc(100dvh - 10px - var(--house-side));
-  gap: var(--house-gap);
-  grid-row: 1;
-  grid-column: -2 / -1;
-  grid-template-columns: var(--house-room-width) minmax(0, 1fr);
-}
-
-.house-work {
-  position: relative;
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  flex-direction: column;
-  background: var(--house-pane);
-  color: var(--pane-fg);
-}
-
-.house-stage {
-  position: relative;
-  flex: none;
-  margin: 0 auto;
-}
-
-.house-plate {
-  display: flex;
-  min-height: 34px;
-  flex: none;
-  align-items: center;
-  gap: 12px;
-  padding: 0 14px;
-  border-top: 1px solid var(--house-line);
-  color: var(--pane-muted);
-  font-family: var(--house-mono);
-  font-size: 12.5px;
-  white-space: nowrap;
-}
-
-.house-plate[data-lit] {
-  border-top-color: var(--pane-accent);
-}
-
-.house-plate + .house-plate {
-  border-top-color: var(--house-line);
-}
-
-.house-plate :is(strong, em) {
-  overflow: hidden;
-  max-width: 45%;
-  flex: none;
-  color: var(--pane-fg);
-  font-family: var(--font-ui, inherit);
-  font-style: normal;
-  font-weight: 600;
-  text-overflow: ellipsis;
-}
-
-.house-notes,
-.house-elapsed {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
-
-.house-team {
-  overflow: hidden auto;
-  max-height: 172px;
-  flex: none;
-  margin: 0;
-  padding: 5px 14px 5px 10px;
-  border-top: 1px solid var(--house-line);
-  font-size: 13px;
-  list-style: none;
-  scrollbar-width: thin;
-}
-
-.house-team[data-many] {
-  display: grid;
-  column-gap: 18px;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-}
-
-.house-team li {
-  display: flex;
-  min-width: 0;
-  height: 30px;
-  align-items: center;
-  gap: 9px;
-  color: var(--pane-muted);
-  white-space: nowrap;
-}
-
-.house-team strong {
-  overflow: hidden;
-  min-width: 4em;
-  flex: 0 1 auto;
-  color: var(--pane-fg);
-  font-weight: 600;
-  text-overflow: ellipsis;
-}
-
-.house-team li > span:not(.house-line) {
-  flex: none;
-  color: var(--pane-accent);
-}
-
-.house-team li > .house-line {
+/* Below the last step it is an empty form: the lines for more of them. */
+.house-trail::after {
   flex: 1 1 0;
-  font-family: var(--house-mono);
-  font-size: 12px;
+  background: linear-gradient(to top, color-mix(in srgb, var(--pane-fg) 5%, transparent) 1px, transparent 0) 0 0 / 100% 24px;
+  content: "";
 }
 
-.house-team li[data-status="failed"] > .house-line {
-  color: var(--pane-red);
-}
-
-.house-turn {
+.house-trail li {
+  display: grid;
   flex: none;
-  padding: 11px 14px 9px;
-  border-top: 1px solid var(--house-line);
-  font-size: 12px;
-  line-height: 20px;
-}
-
-.house-turn p {
-  margin: 0;
-}
-
-.house-question {
-  display: -webkit-box;
-  overflow: hidden;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 21px;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.house-turn-status {
+  align-items: center;
+  border-bottom: 1px solid color-mix(in srgb, var(--pane-fg) 9%, transparent);
   color: var(--pane-muted);
-}
-
-.house-turn .house-turn-status button {
-  padding: 0 0 0 6px;
-  text-decoration: underline;
-}
-
-.house-turn-work,
-.house-turn-pages {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 14px;
-  margin-top: 3px;
-  color: var(--pane-muted);
-  font-variant-numeric: tabular-nums;
+  column-gap: 8px;
+  grid-template-columns: 62px 28px minmax(0, 1fr) 56px var(--ends);
   white-space: nowrap;
 }
 
-.house-turn-pages {
-  align-items: center;
-  gap: 4px;
+@container (max-width: 340px) {
+  .house-trail li { grid-template-columns: 62px 28px minmax(0, 1fr) 34px var(--ends); }
 }
 
-.house-turn-pages .house-elapsed {
-  margin-left: auto;
+.house-trail[data-plain] li { grid-template-columns: 28px minmax(0, 1fr) var(--ends); }
+
+.house-trail time {
+  font-family: var(--house-mono);
+  font-size: 11.5px;
 }
 
-.house-turn .house-turn-pages button {
-  width: 22px;
-  margin-left: -7px;
-  color: var(--pane-fg);
-  font-size: 17px;
-  line-height: 20px;
-}
-
-.house-turn .house-turn-pages button:last-of-type {
-  margin-left: 0;
-}
-
-.house-turn .house-turn-pages button:disabled {
-  opacity: 0.3;
-  cursor: default;
-}
-
-.house-legend {
-  display: contents;
-}
-
-.house-legend li {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.house-legend b {
+.house-trail b {
   color: var(--pane-fg);
   font-weight: 600;
 }
+
+.house-trail li > span {
+  overflow: hidden;
+  color: var(--pane-fg);
+  font-family: var(--house-mono);
+  text-overflow: ellipsis;
+}
+
+.house-trail i {
+  position: relative;
+  height: 9px;
+  background: linear-gradient(var(--house-line), var(--house-line)) 0 100% / 100% 1px no-repeat;
+}
+
+.house-trail i::after {
+  position: absolute;
+  inset: 0 auto 0 calc(var(--from) * (100% - 3px));
+  width: max(3px, calc(var(--wide) * 100%));
+  max-width: calc(100% - var(--from) * (100% - 3px));
+  background: var(--kind, var(--pane-fg));
+  content: "";
+}
+
+.house-trail [data-failed] > i::after { background: var(--pane-red); }
+
+.house-trail small {
+  font-family: var(--house-mono);
+  font-size: 11px;
+  text-align: right;
+  word-spacing: -0.28em;
+}
+
+.house-trail li[data-failed] small { color: var(--pane-red); }
+.house-trail li[data-running] small { color: var(--pane-accent); }
 
 /* Every kind of step has one of the colours of the terminal. */
-[data-kind="read"] { --house-kind: var(--pane-cyan); }
-[data-kind="run"] { --house-kind: var(--pane-yellow); }
-[data-kind="edit"] { --house-kind: var(--pane-green); }
-[data-kind="web"] { --house-kind: var(--pane-blue); }
-[data-kind="team"] { --house-kind: var(--pane-magenta); }
-[data-kind="say"] { --house-kind: var(--pane-muted); }
+[data-kind="read"] { --kind: var(--pane-blue); }
+[data-kind="run"] { --kind: var(--pane-yellow); }
+[data-kind="edit"] { --kind: var(--pane-green); }
+[data-kind="web"] { --kind: var(--pane-cyan); }
+[data-kind="team"] { --kind: var(--pane-magenta); }
 
-.house-kind {
-  display: block;
-  width: 5px;
-  height: 11px;
-  flex: none;
-  background: var(--house-kind);
-}
-
-[data-kind="say"] > .house-step .house-kind {
-  height: 5px;
-}
-
-.house-steps {
-  overflow: hidden auto;
-  min-height: 0;
-  flex: 1;
-  margin: 0;
-  padding: 0 0 14px;
-  border-top: 1px solid var(--house-line);
-  list-style: none;
-  scrollbar-color: var(--scrollbar-thumb) transparent;
-  scrollbar-width: thin;
-}
-
-.house-step {
-  display: flex;
-  width: 100%;
-  height: 28px;
-  align-items: center;
-  gap: 9px;
-  padding: 0 14px;
-  color: var(--pane-fg);
-  font-size: 12.5px;
-  text-align: left;
-  white-space: nowrap;
-}
-
-.house-step > b {
-  flex: none;
-  color: var(--house-kind);
-  font-weight: 600;
-}
-
-.house-step > span {
-  overflow: hidden;
-  min-width: 0;
-  flex: 1;
-  font-family: var(--house-mono);
-  font-size: 12px;
-  text-overflow: ellipsis;
-}
-
-[data-kind="say"] > .house-step > span {
-  color: var(--pane-muted);
-  font-family: inherit;
-  font-size: 12.5px;
-}
-
-.house-step small {
-  display: inline-flex;
-  flex: none;
-  gap: 6px;
-  font-family: var(--house-mono);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.house-step em {
-  flex: none;
-  color: var(--pane-red);
-  font-style: normal;
-  font-weight: 600;
-}
-
-.house-step:is(:hover, :focus-visible),
-.house-step[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--pane-fg) 8%, transparent);
-}
-
-.house-step:focus-visible {
-  outline: 2px solid var(--pane-accent);
-  outline-offset: -2px;
-}
-
-/* The step she is acting. */
-.house-steps > li[data-shown] > .house-step {
-  background: color-mix(in srgb, var(--pane-accent) 17%, transparent);
-  box-shadow: inset 2px 0 0 var(--pane-accent);
-}
-
-.house-step-detail {
-  overflow: hidden auto;
-  max-height: min(56vh, 520px);
-  padding: 12px 14px 14px;
-  background: var(--surface);
-  color: var(--text);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.house-step-detail h4 {
-  margin: 0 0 2px;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.house-step-detail p {
-  margin: 0;
-}
-
-/* The open step is named by its line already. */
-.house-step-card > summary {
-  list-style: none;
-  pointer-events: none;
-}
-
-/* ------------------------------------------------------- beside the pane */
-
-.house-side {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  flex-direction: column;
-  background: color-mix(in srgb, var(--island-solid, var(--surface)) 96%, transparent);
-}
-
-.house-bar {
-  display: flex;
-  min-height: 42px;
-  flex: none;
-  align-items: center;
-  gap: 24px;
-  padding: 0 18px;
-  border-bottom: 1px solid var(--house-line);
-}
-
-.house-bar h1 {
-  overflow: hidden;
-  min-width: 0;
-  margin: 0;
-  font-size: 15px;
-  font-weight: 650;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.house-tabs {
-  display: flex;
-  align-self: stretch;
-  gap: 4px;
-  margin-left: auto;
-}
-
-.house-bar .house-tabs button {
-  position: relative;
-  padding: 0 11px;
-  color: var(--muted);
-  font-size: 13.5px;
-  white-space: nowrap;
-}
-
-.house-bar .house-tabs button:hover {
-  color: var(--text);
-}
-
-.house-bar .house-tabs button[aria-selected="true"] {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.house-tabs button[aria-selected="true"]::after {
-  position: absolute;
-  right: 11px;
-  bottom: -1px;
-  left: 11px;
-  height: 2px;
-  background: var(--accent);
-  content: "";
-}
-
-/* The class of the workbench is on it as well, and with it everything the screens look like there. */
-html[data-ui="house"] .house-bench {
-  position: relative;
-  overflow: hidden;
-  min-height: 0;
-  flex: 1;
-  animation: none;
-}
-
-html[data-ui="house"] .house-bench > .house-layer {
-  position: absolute;
-  inset: 0;
-}
-
-.house-bench-note {
-  padding: 24px;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.house-bench-notice {
-  position: absolute;
-  inset: auto 12px 12px;
-  z-index: 10;
-  width: fit-content;
-  margin: 0 auto;
-  padding: 6px 14px;
-  border-radius: var(--radius-control);
-  background: var(--text);
-  color: var(--surface);
-  font-size: 13px;
-  pointer-events: none;
-}
-
-/* The preview was made for phones; on a wide page its buttons would fall back to the page's size. */
-html[data-ui="house"] .house-bench .mobile-preview-control {
-  font-size: 13px;
-}
-
-/* ----------------------------------------------------------- signing in */
-
-.house-door {
+/* On a sheet of its own, because whoever is not looked for stays faintly behind it. */
+.house-note {
   position: fixed;
-  z-index: 1;
-  inset: 0;
-  display: grid;
-  overflow: auto;
-  padding: 16px;
-  place-items: center;
-}
-
-.house-login {
-  display: grid;
-  width: min(420px, 100%);
-}
-
-/* Tails and hair reach beyond the pane they stand on. */
-.house-audience {
-  position: relative;
-  z-index: 1;
-  display: block;
-  max-width: calc(100% + 30px);
-  height: auto !important;
-  margin: 0 -15px -3px;
-  justify-self: center;
-}
-
-.house-login-pane {
-  display: grid;
-  gap: 14px;
-  padding: 0 22px 18px;
-  border: 1px solid var(--pane-accent);
-  border-radius: var(--house-corner);
-  background: var(--house-pane);
-  color: var(--pane-fg);
-  font-size: 13px;
-}
-
-.house-login-pane h1 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 -22px 2px;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--house-line);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.house-login-pane label {
-  display: grid;
-  align-items: baseline;
-  gap: 12px;
-  grid-template-columns: 3.4em minmax(0, 1fr);
-}
-
-.house-login-pane label > span {
-  color: var(--pane-muted);
-}
-
-.house-login-pane input {
-  width: 100%;
-  padding: 7px 2px;
-  border: 0;
-  border-bottom: 1px solid var(--house-line);
-  border-radius: 0;
-  background: none;
-  caret-color: var(--pane-cursor);
-  color: inherit;
-  font-family: var(--house-mono);
+  z-index: 3;
+  inset: var(--house-head) 0 0;
+  box-sizing: border-box;
+  width: fit-content;
+  height: fit-content;
+  max-width: calc(100% - 32px);
+  margin: auto;
+  padding: 12px 20px;
+  border: 1px solid var(--pane-fg);
+  background: var(--pane-card);
   font-size: 15px;
-}
-
-.house-login .house-login-pane input:focus-visible {
-  padding-bottom: 6px;
-  border-bottom: 2px solid var(--pane-accent);
-  outline: none;
-}
-
-.house-login-pane p {
-  margin: 0;
-}
-
-.house-login-pane [role="alert"] {
-  color: var(--pane-red);
-}
-
-.house-login .house-primary {
-  margin-top: 4px;
-  padding: 9px;
-  border-radius: var(--radius-control);
-  background: var(--pane-accent);
-  color: var(--pane-accent-text);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.house-login .house-primary:disabled {
-  opacity: 0.55;
-}
-
-.house-login-more {
-  display: flex;
-  justify-content: space-between;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 
 /* ------------------------------------------------------------- movement */
 
 @media (prefers-reduced-motion: no-preference) {
-  .house-wall:not([data-phone]) {
-    transition: 500ms cubic-bezier(0.3, 0.8, 0.3, 1);
-    transition-property: grid-template-columns, grid-template-rows, max-width;
+  .house-front {
+    transition: opacity 260ms 140ms ease-out;
   }
 
-  /* A split is zoomed: its picture grows into its place while the others make way. */
-  ::view-transition-group(house-stage) {
-    animation-duration: 460ms;
-    animation-timing-function: cubic-bezier(0.32, 0.82, 0.24, 1);
+  .house-front[data-away] {
+    transition: opacity 140ms ease-out, visibility 0s 140ms;
   }
 
-  ::view-transition-old(house-stage),
-  ::view-transition-new(house-stage) {
-    width: 100%;
-    height: 100%;
-    animation-duration: 200ms;
-    object-fit: cover;
-    object-position: 50% 100%;
+  .house-lanes > li,
+  .house-bay,
+  .house-bay > * {
+    transition: transform var(--house-glide), opacity 200ms;
   }
 
-  ::view-transition-old(root),
-  ::view-transition-new(root) {
-    animation-duration: 260ms;
+  html[data-held] .house-lanes > li,
+  .house-bay[data-held],
+  .house-bay[data-held] > * {
+    transition: none;
   }
 
-  html[data-house-move="in"]::view-transition-old(root) {
-    animation: house-near 420ms cubic-bezier(0.4, 0.4, 0.3, 1) both;
-    transform-origin: var(--house-from-x, 50%) var(--house-from-y, 50%);
+  .house-bay,
+  .house-row {
+    animation: house-come 280ms 220ms ease-out backwards;
   }
 
-  html[data-house-move="in"]::view-transition-new(root) {
-    animation: house-come 360ms 100ms ease-out both;
+  /* The same once more: only another name begins it anew. */
+  .house-bay[data-again] { animation-name: house-come-again; }
+
+  .house-bay[data-leaves] {
+    transition: opacity 200ms ease-in;
   }
 
-  html[data-house-move="out"]::view-transition-new(root) {
-    animation: house-far 420ms cubic-bezier(0.3, 0.8, 0.3, 1) both;
-    transform-origin: var(--house-from-x, 50%) var(--house-from-y, 50%);
-  }
-}
-
-@keyframes house-near {
-  to { opacity: 0; transform: scale(1.7); }
+  .house-paper,
+  .house-canvas::before { transition: opacity var(--house-glide); }
 }
 
 @keyframes house-come {
   from { opacity: 0; }
 }
 
-@keyframes house-far {
-  from { opacity: 0; transform: scale(1.4); }
+@keyframes house-come-again {
+  from { opacity: 0; }
+}
+
+/* Without a graphics card the picture jumps from one state to the next, and the words go with it. */
+html[data-still] .house-page * {
+  animation: none !important;
+  transition: none !important;
 }
 
 /* ------------------------------------------------- phones and narrow windows */
 
-@media (max-width: 860px) {
-  html[data-ui="house"] {
-    --house-side: 8px;
-    --house-bar-height: 44px;
-  }
+@media (max-width: 1279.98px) {
+  .house-head { gap: 6px 14px; padding: 0 12px; }
+  .house-sum { --gap: 9px; }
+}
+
+/* From here on the head has a second line; plan.ts knows about it. */
+@media (max-width: 1019.98px) {
+  html[data-ui="house"] { --house-head: 84px; }
+  .house-where { display: none; }
 
   .house-head {
+    align-content: center;
     flex-wrap: wrap;
-    margin-top: 8px;
-    padding-block: 7px;
   }
 
-  .house-where {
-    display: none;
-  }
+  .house-search { flex: 1 1 0; padding-block: 6px 4px; }
 
+  /* Every line begins at the edge; the stroke in front of its first word lies outside. */
   .house-sum {
-    min-width: 0;
-    flex: 1 1 auto;
+    width: calc(100% + var(--gap) + 1px);
     flex-wrap: wrap;
-    gap: 0 12px;
-  }
-
-  .house-head nav {
-    min-width: 0;
-    gap: 14px;
-  }
-
-  .house-link[data-account] {
-    max-width: 7em;
-  }
-
-  .house-search {
-    width: 100%;
     order: 4;
-    font-size: 16px;
+    margin-left: calc(-1px - var(--gap));
+    clip-path: inset(0 0 0 1px);
   }
+}
 
-  .house-inside {
-    padding: 0;
-    gap: 0;
-    grid-template-columns: minmax(0, 1fr);
-  }
+@media (max-width: 639.98px) {
+  .house-head { gap: 8px 12px; padding-block: 3px 0; }
+  /* With smaller letters in the field an iPhone would zoom in. As long as nothing stands there, it is a word like the ones beside it. */
+  .house-search { min-width: 0; padding-block: 3px 2px; font-size: 16px; line-height: 20px; }
+  .house-search::placeholder { font-size: 13px; line-height: inherit; }
+  .house-head nav { gap: 12px; }
+  .house-link[data-account] { max-width: 6em; }
 
-  :is(.house-work, .house-side) {
-    border-width: 0 0 1px;
-    border-radius: 0;
-  }
+  .house-sum,
+  .house-sum > .house-silence { font-size: 11px; }
+  .house-sum { --gap: 5px; line-height: 17px; }
+  .house-sum b { margin-right: 2px; font-size: 13px; }
+  .house-sum i { display: none; }
+  .house-foot { padding: 5px 2px 0; gap: 2px; }
 
-  .house-room {
-    height: 100dvh;
-    gap: 0;
-    grid-template-rows: auto minmax(0, 1fr);
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  /* The opened pane leaves the tabs in reach; the conversation below keeps its size and place. */
-  .house-room[data-unfolded] {
-    grid-template-rows: minmax(0, 1fr) var(--house-bar-height);
-  }
-
-  .house-room[data-unfolded] .house-side {
-    overflow: hidden;
-  }
-
-  html[data-ui="house"] .house-room[data-unfolded] .house-bench {
-    height: calc(100dvh - 166px - var(--house-bar-height));
-    flex: none;
-    visibility: hidden;
-  }
-
-  .house-plate {
-    min-height: 32px;
-    padding: 0 12px;
-  }
-
-  .house-unfold {
-    align-self: stretch;
-    margin: 0 -12px 0 auto;
-    padding: 0 12px;
-    color: var(--pane-accent);
-    font-family: var(--font-ui, inherit);
-    font-size: 13px;
-  }
-
-  /* The whole strip opens the pane. */
-  .house-unfold::after {
-    position: absolute;
-    z-index: 3;
-    content: "";
-  }
-
-  .house-unfold[aria-expanded="false"]::after {
-    inset: 0;
-  }
-
-  .house-bar {
-    min-height: var(--house-bar-height);
-    gap: 8px;
-    padding: 0 12px;
-  }
-
-  .house-bar h1 {
-    display: none;
-  }
-
-  .house-back {
-    min-height: 0;
-    padding: 4px;
-  }
-
-  .house-tabs {
-    overflow: auto hidden;
-    flex: 1;
-    justify-content: space-between;
-    scrollbar-width: none;
-  }
-
-  .house-bar .house-tabs button {
-    padding: 0 7px;
-  }
+  /* It scrolls, so everywhere on it are names and figures. */
+  .house-paper { opacity: 0.66; }
+  html[data-paper="dark"] .house-paper { opacity: 0.82; }
 }

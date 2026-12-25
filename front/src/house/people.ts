@@ -27,13 +27,25 @@ function readPlaces(): Record<string, number> {
   }
 }
 
+/** The names of one that has gone and of one that has come in its stead, if nothing else has changed: then it is still the same agent. */
+function renamed(before: readonly string[], aliases: readonly string[]) {
+  const [gone, come] = [before.filter((alias) => !aliases.includes(alias)), aliases.filter((alias) => !before.includes(alias))];
+  return gone.length === 1 && come.length === 1 ? [gone[0], come[0]] as const : null;
+}
+
 /**
  * Gives every agent a place and keeps it. New ones take the first free place, in the order of the
  * host. The place of an agent that is not in the list stays reserved: another account of this browser
- * may see it.
+ * may see it. `before` is the last list of this visit.
  */
-export function assignPlaces(aliases: readonly string[]): Map<string, number> {
+export function assignPlaces(aliases: readonly string[], before: readonly string[] = []): Map<string, number> {
   const stored = readPlaces();
+  const known = JSON.stringify(stored);
+  const [old, name] = renamed(before, aliases) ?? ["", ""];
+  if (Object.hasOwn(stored, old) && !Object.hasOwn(stored, name)) {
+    stored[name] = stored[old];
+    delete stored[old];
+  }
   const taken = new Set(Object.values(stored));
   const places = new Map<string, number>();
   let next = 0;
@@ -46,9 +58,10 @@ export function assignPlaces(aliases: readonly string[]): Map<string, number> {
     }
     places.set(alias, place);
   }
-  if (aliases.some((alias) => stored[alias] !== places.get(alias))) {
+  const text = JSON.stringify({ ...stored, ...Object.fromEntries(places) });
+  if (text !== known) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...stored, ...Object.fromEntries(places) }));
+      localStorage.setItem(STORAGE_KEY, text);
     } catch {
       // Without storage the same agents still get the same places.
     }

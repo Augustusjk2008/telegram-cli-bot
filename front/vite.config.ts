@@ -9,6 +9,7 @@ import type { IncomingMessage } from 'http';
 import {defineConfig, loadEnv} from 'vite';
 import {thirdPartyLicensePlugin} from './scripts/thirdPartyLicensePlugin';
 import {pdfjsAssetsPlugin} from './scripts/pdfjsAssetsPlugin';
+import {workerManifestPlugin} from './scripts/workerManifestPlugin';
 
 function getNodeModulePackageName(id: string) {
   const normalized = id.replace(/\\/g, '/');
@@ -315,7 +316,7 @@ export default defineConfig(({mode}) => {
     'front/package-lock.json', 'front/tsconfig.json']) recordBuildSource(relative);
   return {
     base: viteBasePath,
-    plugins: [react(), tailwindcss(), lezer(), thirdPartyLicensePlugin(frontRoot), pdfjsAssetsPlugin(frontRoot), {
+    plugins: [react(), tailwindcss(), lezer(), thirdPartyLicensePlugin(frontRoot), pdfjsAssetsPlugin(frontRoot), workerManifestPlugin(), {
       name: 'update-build-info',
       generateBundle() {
         this.emitFile({

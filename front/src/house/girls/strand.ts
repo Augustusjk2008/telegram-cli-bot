@@ -5,7 +5,7 @@ import { even, type P } from "./geo";
  * only movement takes it away from there. It lives in the frame of the girl, looking to the right;
  * what she does in the room comes in as a push, so nothing has to cross over when she turns round.
  */
-export type Swing = {
+type Swing = {
   /** How far the root is turned; the tip hangs down all the same. */
   tilt: number;
   stiff: number;
@@ -21,21 +21,37 @@ export type Swing = {
 
 export class Strand {
   readonly p: [number, number][] = [];
-  private readonly q: [number, number][] = [];
+  private readonly q: Float64Array;
+  private readonly tiltAt: Float64Array;
+  private readonly restAt: Float64Array;
+  readonly hanging: Course;
   /** Length and direction of every piece in the painting; 0 is straight down, positive to the right. */
   private readonly seg: number[] = [0];
   private readonly rest: number[] = [0];
+  /** How far below its root it ends in the painting, and how much of its length it has now. */
+  private readonly drop: number;
+  private short = 1;
 
   constructor(line: readonly P[]) {
+    this.q = new Float64Array(line.length * 2);
+    this.tiltAt = new Float64Array(line.length);
+    this.restAt = new Float64Array(line.length);
+    this.hanging = { line: this.p, angles: [] };
     line.forEach(([x, y], i) => {
       this.p.push([x, y]);
-      this.q.push([x, y]);
+      this.q[2 * i] = x;
+      this.q[2 * i + 1] = y;
+      this.tiltAt[i] = (1 - i / (line.length - 1)) ** 1.3;
       if (i === 0) return;
       const [dx, dy] = [x - line[i - 1][0], y - line[i - 1][1]];
       this.seg.push(Math.hypot(dx, dy));
       this.rest.push(Math.atan2(dx, dy));
     });
+    this.drop = Math.max(1, line[line.length - 1][1] - line[0][1]);
   }
+
+  /** Something wide would break where it meets the floor. So it only just reaches it, however low she lays her head. */
+  fit(y: number, floor: number) { this.short = Math.min(1, Math.max(0.5, (floor - y) / this.drop)); }
 
   /** How long it has hung still, and what pulled at it then. */
   private quiet = 0;
@@ -46,7 +62,7 @@ export class Strand {
     const { p, q, held } = this;
     if (this.quiet < 6 || Math.abs(tilt - held.tilt) > 0.005 || Math.abs(blow - held.blow) > 0.002 || Math.abs(x - held.x) + Math.abs(y - held.y) > 0.6) return false;
     const [dx, dy] = [x - p[0][0], y - p[0][1]];
-    if (dx || dy) for (let i = 0; i < p.length; i += 1) { p[i][0] += dx; p[i][1] += dy; q[i][0] += dx; q[i][1] += dy; }
+    if (dx || dy) for (let i = 0; i < p.length; i += 1) { p[i][0] += dx; p[i][1] += dy; q[2 * i] += dx; q[2 * i + 1] += dy; }
     return true;
   }
 
@@ -54,37 +70,40 @@ export class Strand {
   watch(dt: number, tilt: number, blow: number) {
     const { p, q, held } = this;
     let most = 0;
-    for (let i = 1; i < p.length; i += 1) most = Math.max(most, Math.abs(p[i][0] - q[i][0]) + Math.abs(p[i][1] - q[i][1]));
+    for (let i = 1; i < p.length; i += 1) most = Math.max(most, Math.abs(p[i][0] - q[2 * i]) + Math.abs(p[i][1] - q[2 * i + 1]));
     this.quiet = most < 0.3 * dt ? this.quiet + 1 : 0;
     [held.x, held.y] = p[0];
     held.tilt = tilt;
     held.blow = blow;
   }
 
-  place(x: number, y: number) {
+  /** Where it hangs once it has come to rest. */
+  place(x: number, y: number, tilt: number) {
     let [u, v] = [x, y];
     this.p.forEach((p, i) => {
-      if (i > 0) { u += Math.sin(this.rest[i]) * this.seg[i]; v += Math.cos(this.rest[i]) * this.seg[i]; }
-      p[0] = this.q[i][0] = u;
-      p[1] = this.q[i][1] = v;
+      const a = this.rest[i] + tilt * this.tiltAt[i];
+      if (i > 0) { u += Math.sin(a) * this.seg[i] * this.short; v += Math.cos(a) * this.seg[i] * this.short; }
+      p[0] = this.q[2 * i] = u;
+      p[1] = this.q[2 * i + 1] = v;
     });
   }
 
   step(dt: number, x: number, y: number, { tilt, stiff, damp, wind, floor, push, reach }: Swing) {
-    const { p, q, seg, rest } = this;
+    const { p, q, seg, rest, short } = this;
     const count = p.length - 1;
     const keep = Math.exp(-damp * dt);
     p[0][0] = x;
     p[0][1] = y;
     for (let i = 1; i <= count; i += 1) {
       const u = i / count;
-      const vx = (p[i][0] - q[i][0]) * keep + push[0] * u * dt;
-      const vy = (p[i][1] - q[i][1]) * keep + push[1] * u * dt;
-      q[i][0] = p[i][0];
-      q[i][1] = p[i][1];
-      const a = rest[i] + tilt * (1 - u) ** 1.3 + wind(u);
-      const wx = p[i - 1][0] + Math.sin(a) * seg[i];
-      const wy = p[i - 1][1] + Math.cos(a) * seg[i];
+      const vx = (p[i][0] - q[2 * i]) * keep + push[0] * u * dt;
+      const vy = (p[i][1] - q[2 * i + 1]) * keep + push[1] * u * dt;
+      q[2 * i] = p[i][0];
+      q[2 * i + 1] = p[i][1];
+      this.restAt[i] = rest[i] + tilt * this.tiltAt[i];
+      const a = this.restAt[i] + wind(u);
+      const wx = p[i - 1][0] + Math.sin(a) * seg[i] * short;
+      const wy = p[i - 1][1] + Math.cos(a) * seg[i] * short;
       // Solved for the end of the step, so that no stiffness can shake it apart.
       const pull = stiff / (1 + i * 0.3) * dt * dt;
       p[i][0] = (p[i][0] + vx + wx * pull) / (1 + pull);
@@ -92,9 +111,9 @@ export class Strand {
     }
     for (let k = 0; k < 3; k += 1) {
       for (let i = 1; i <= count; i += 1) {
-        const [dx, dy] = [p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]];
+        const dx = p[i][0] - p[i - 1][0], dy = p[i][1] - p[i - 1][1];
         const d = Math.hypot(dx, dy) || 0.001;
-        const f = (d - seg[i]) / d;
+        const f = (d - seg[i] * short) / d;
         const share = i === 1 ? 1 : 0.6;
         p[i][0] -= dx * f * share;
         p[i][1] -= dy * f * share;
@@ -104,20 +123,20 @@ export class Strand {
       p[0][0] = x;
       p[0][1] = y;
       // What lies on the floor stays where it is.
-      for (let i = 1; i <= count; i += 1) if (p[i][1] > floor) { p[i][1] = floor; q[i][0] += (p[i][0] - q[i][0]) * 0.5; q[i][1] = floor; }
+      for (let i = 1; i <= count; i += 1) if (p[i][1] > floor) { p[i][1] = floor; q[2 * i] += (p[i][0] - q[2 * i]) * 0.5; q[2 * i + 1] = floor; }
     }
     // Hair swings; it does not fly. What has reached its limit loses its speed there, softly.
     for (let i = 1; i <= count; i += 1) {
       if (p[i][1] > floor - 1) break;
-      const a = rest[i] + tilt * (1 - i / count) ** 1.3;
+      const a = this.restAt[i];
       const angle = Math.atan2(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]) - a;
       const off = Math.atan2(Math.sin(angle), Math.cos(angle));
       const most = reach * (0.35 + 0.65 * i / count);
       const soft = most * Math.tanh(off / most);
       if (Math.abs(off - soft) < 0.01) continue;
-      const [nx, ny] = [p[i - 1][0] + Math.sin(a + soft) * seg[i], p[i - 1][1] + Math.cos(a + soft) * seg[i]];
-      q[i][0] += (nx - p[i][0]) * 0.8;
-      q[i][1] += (ny - p[i][1]) * 0.8;
+      const nx = p[i - 1][0] + Math.sin(a + soft) * seg[i] * short, ny = p[i - 1][1] + Math.cos(a + soft) * seg[i] * short;
+      q[2 * i] += (nx - p[i][0]) * 0.8;
+      q[2 * i + 1] += (ny - p[i][1]) * 0.8;
       p[i][0] = nx;
       p[i][1] = ny;
     }
@@ -127,8 +146,9 @@ export class Strand {
 /** A line and the directions between its pieces. */
 export type Course = { line: readonly P[]; angles: number[] };
 
-export function course(line: readonly P[]): Course {
-  const angles: number[] = [];
+export function course(line: readonly P[], out: Course = { line, angles: [] }): Course {
+  const { angles } = out;
+  out.line = line;
   for (let i = 0; i < line.length - 1; i += 1) {
     let a = Math.atan2(line[i + 1][0] - line[i][0], line[i + 1][1] - line[i][1]);
     // Without jumps at the joints.
@@ -136,9 +156,9 @@ export function course(line: readonly P[]): Course {
       while (a - angles[i - 1] > Math.PI) a -= Math.PI * 2;
       while (a - angles[i - 1] < -Math.PI) a += Math.PI * 2;
     }
-    angles.push(a);
+    angles[i] = a;
   }
-  return { line, angles };
+  return out;
 }
 
 export const evenCourse = (points: readonly P[], count: number) => course(even(points, count));

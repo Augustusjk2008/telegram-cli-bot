@@ -32,10 +32,14 @@ export function openRoom(alias: string) {
   window.location.hash = encodeURIComponent(alias);
 }
 
-export function leaveRoom() {
-  window.history.pushState(null, "", window.location.pathname + window.location.search);
+/** The page without a room: another entry in the history of the browser, or instead of the present one. */
+function front(how: "pushState" | "replaceState") {
+  window.history[how](null, "", window.location.pathname + window.location.search);
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
+export const leaveRoom = () => front("pushState");
+/** There is no such room. Its address goes, or the Back button would lead to it again and again. */
+export const dropRoom = () => front("replaceState");
 
 function subscribe(listener: () => void) {
   window.addEventListener("hashchange", listener);

@@ -1,41 +1,153 @@
-import type { ReactNode } from "react";
-import { Face } from "./Face";
-import type { Palette } from "./stage/palette";
-import { lineText, roomLine, type Resident } from "./words";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Feed } from "../utils/feed";
+import { answerTime } from "./activity";
+import { at } from "./Bay";
+import { castList, PORTRAIT } from "./casting";
+import { timeAgo } from "./environment";
+import { BAR, planList, scrollTo, type ListPlan } from "./plan";
+import { GLIDE } from "./sheet/orders";
+import { useSheet } from "./SheetView";
+import { Elapsed, useMinute } from "./time";
+import { clockOf, foremost, lineText, roomLine, stateOf, STATES, type Resident } from "./words";
+
+/** Lines lower than this have no room for two: of whoever works, and of everybody else. */
+const TWO_LINES = [29, 31] as const;
+
+/** How far the list is scrolled, and whether it is just being scrolled. */
+type Scroll = { top: number; rolls: boolean };
+/** A list that has not moved for so long stands still. */
+const ROLLS_MS = 120;
+
+/** The portraits beside the names. Only they are told anew while the list is scrolled. */
+const Portraits = memo(function Portraits({ residents, plan, current, now, scroll }: {
+  residents: readonly Resident[];
+  plan: ListPlan;
+  current: string;
+  now: number;
+  scroll: Feed<Scroll>;
+}) {
+  const { top, rolls } = useSyncExternalStore(scroll.subscribe, scroll.read);
+  // Under a wheel or a finger they are where the names are, and do not glide there.
+  useSheet("list", useMemo(() => ({ ...castList(residents, plan, current, now, top), dragged: rolls }), [current, now, plan, residents, rolls, top]));
+  return null;
+});
+
+/** The browser scrolls the names, and tells the portraits how far. */
+function useScroll(plan: ListPlan, index: number, current: string) {
+  const list = useRef<HTMLDivElement>(null);
+  const [scroll] = useState(() => new Feed<Scroll>({ top: scrollTo(plan, index), rolls: false }));
+  const timers = useRef({ shows: 0, rolls: 0 });
+
+  // Whoever comes from the wall finds the list where the opened agent is.
+  useLayoutEffect(() => { list.current!.scrollTop = scroll.read().top; }, [scroll]);
+  // Only the browser knows where it can stand: between two pixels it cannot, nor further down than it goes.
+  useLayoutEffect(() => { scroll.publish({ top: list.current!.scrollTop, rolls: false }); }, [plan, scroll]);
+  useEffect(() => {
+    const { current: timer } = timers;
+    // She is on her way to her pane first. If her line is not in sight the list follows.
+    timer.shows = window.setTimeout(() => {
+      const { top } = scroll.read();
+      const next = scrollTo(plan, index, top);
+      if (Math.abs(next - top) >= 1) list.current!.scrollTo({ top: next, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    }, GLIDE);
+    return () => window.clearTimeout(timer.shows);
+    // Whoever is reading further down is not called back because somebody else has come or gone.
+  }, [current, plan.view]);
+  useEffect(() => () => window.clearTimeout(timers.current.rolls), []);
+
+  const onScroll = () => {
+    const { current: timer } = timers;
+    const { top, rolls } = scroll.read();
+    const next = list.current!.scrollTop;
+    if (next === top && !rolls) return;
+    window.clearTimeout(timer.shows);
+    window.clearTimeout(timer.rolls);
+    scroll.publish({ top: next, rolls: true });
+    timer.rolls = window.setTimeout(() => scroll.publish({ ...scroll.read(), rolls: false }), ROLLS_MS);
+  };
+  /** Brings a line into sight for the keys, with a neighbour, and at once: they may be held down. */
+  const show = (line: number) => { list.current!.scrollTop = scrollTo(plan, line, list.current!.scrollTop); };
+  return { list, scroll, onScroll, show };
+}
 
 /** Everybody, one press away: the way from one agent to another without going back to the wall. */
-export function Rail({ residents, current, palette, back, onOpen }: {
+export const Rail = memo(function Rail({ residents, current, high, back, onOpen }: {
   residents: readonly Resident[];
   current: string;
-  palette: Palette;
+  /** Height of the window. */
+  high: number;
+  /** In the head of the list, over the portraits. */
   back: ReactNode;
   onOpen: (alias: string) => void;
 }) {
+  const now = useMinute();
+  const plan = useMemo(() => planList(high, residents.length), [high, residents.length]);
+  const { list, scroll, onScroll, show } = useScroll(plan, residents.findIndex(({ bot }) => bot.alias === current), current);
+  /** The line that has the focus. */
+  const [held, setHeld] = useState("");
+
+  const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const index = residents.findIndex(({ bot }) => bot.alias === (event.target as HTMLElement).dataset.alias);
+    const next = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: residents.length - 1 }[event.key];
+    if (index < 0 || next === undefined) return;
+    event.preventDefault();
+    const line = residents[next] && list.current!.querySelector<HTMLButtonElement>(`[data-alias="${CSS.escape(residents[next].bot.alias)}"]`);
+    if (!line) return;
+    line.focus({ preventScroll: true });
+    show(next);
+  };
+  const onBlur = (event: FocusEvent<HTMLUListElement>) => { if (!event.currentTarget.contains(event.relatedTarget)) setHeld(""); };
+
+  // One tab stop for the whole list: where the focus is, otherwise at the opened agent.
+  const has = (alias: string) => residents.some(({ bot }) => bot.alias === alias);
+  const firstTab = has(held) ? held : has(current) ? current : residents[0]?.bot.alias;
   return (
-    <nav className="house-rail" aria-label="智能体">
-      {back}
-      <ul>
-        {residents.map((resident) => {
-          const { bot, name, place, busy, unread, life } = resident;
-          const line = roomLine(resident);
-          return (
-            <li key={bot.alias}>
-              <button
-                type="button"
-                className="house-neighbour"
-                aria-label={`${name}，${lineText(line)}`}
-                aria-current={bot.alias === current || undefined}
-                title={lineText(line)}
-                data-state={line.tone === "plea" ? "plea" : busy ? "busy" : unread ? "new" : undefined}
-                onClick={() => onOpen(bot.alias)}
-              >
-                <Face girl={life.chats[0]?.girl ?? life.state.girl} place={place} awake={busy || unread || life.state.rest === "rest"} size={30} palette={palette} />
-                <span>{name}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+    <nav className="house-rail" aria-label="智能体" style={{ "--house-portrait": `${PORTRAIT}px` } as CSSProperties}>
+      <div className="house-rail-head">{back}</div>
+      <Portraits residents={residents} plan={plan} current={current} now={now} scroll={scroll} />
+      <div ref={list} className="house-rail-list" data-scrolls={plan.whole > plan.view || undefined} onScroll={onScroll}>
+        <ul style={{ height: plan.whole }} onKeyDown={onKeyDown} onBlur={onBlur}>
+          {residents.map((resident, index) => {
+            const line = plan.lines[index];
+            if (!line) return null;
+            const { bot, name, life } = resident;
+            const doing = roomLine(resident);
+            const chat = foremost(life);
+            // Whoever has no work: how she is, and since when.
+            const free = doing.tone === "rest" || doing.tone === "new" || doing.tone === "failed";
+            const ago = free ? timeAgo(answerTime(bot), now) : "";
+            const { lines } = doing;
+            return (
+              <li key={bot.alias} style={{ ...at({ ...line, y: line.y - BAR }), width: "100%" }}>
+                <button
+                  type="button"
+                  className="house-neighbour"
+                  data-alias={bot.alias}
+                  data-tone={stateOf(resident)}
+                  data-single={line.h < TWO_LINES[free ? 1 : 0] || undefined}
+                  aria-label={`${name}，${lineText(doing)}`}
+                  aria-current={bot.alias === current || undefined}
+                  title={lineText(doing)}
+                  tabIndex={bot.alias === firstTab ? 0 : -1}
+                  onFocus={() => setHeld(bot.alias)}
+                  onClick={() => onOpen(bot.alias)}
+                >
+                  <span className="house-neighbour-text">
+                    <strong>{name}</strong>
+                    <span className="house-neighbour-state">
+                      <b>{ago ? STATES[stateOf(resident)] : doing.verb}</b>
+                      {doing.subject ? <span>{doing.subject}</span> : null}
+                      {lines ? <small>{lines.added ? <ins>+{lines.added}</ins> : null}{lines.removed ? <del>−{lines.removed}</del> : null}</small> : null}
+                      {ago ? <time>{ago}</time> : !free && !life.vague && chat && clockOf(chat) ? <time><Elapsed since={clockOf(chat)} /></time> : null}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
     </nav>
   );
-}
+});

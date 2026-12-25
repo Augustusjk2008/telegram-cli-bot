@@ -8,8 +8,13 @@ import type { BotSummary, SessionState } from "../services/types";
 import type { WebBotClient } from "../services/webBotClient";
 import { watchChatActivity } from "../services/watchChatActivity";
 import { isGuest } from "../utils/capabilities";
+import { Patience } from "./useActivity";
 
 type Connection = { client: WebBotClient; session: SessionState };
+const NOTHING_ASKED = { client: null, asked: 0, answer: Promise.resolve(null) };
+
+/** `watchChatActivity` passes a word of the socket on after so long: a list that has been asked for since then knows of it already. */
+const SAME_MOMENT = 150;
 
 function visibleBots(bots: BotSummary[]) {
   return bots.filter((bot) => bot.isMain || bot.alias === "main" || bot.archived !== true);
@@ -23,6 +28,8 @@ export function useHouseSession(createClient: () => WebBotClient) {
   const [error, setError] = useState("");
   const [bots, setBots] = useState<BotSummary[] | null>(null);
   const [botsError, setBotsError] = useState("");
+  /** Whether the host still answers. */
+  const [host] = useState(() => new Patience());
   const [unread, setUnread] = useState<readonly string[]>([]);
   const client = connection?.client ?? null;
   const session = connection?.session ?? null;
@@ -53,29 +60,61 @@ export function useHouseSession(createClient: () => WebBotClient) {
     }
   }, [createClient]);
 
-  const logout = useCallback(() => {
-    void client?.logout().catch(() => undefined);
+  /** To the page where somebody signs in; the session itself stays as it is. */
+  const leave = useCallback(() => {
     setConnection(null);
     setBots(null);
     setUnread([]);
-  }, [client]);
+  }, []);
+  const logout = useCallback(() => {
+    void client?.logout().catch(() => undefined);
+    leave();
+  }, [client, leave]);
 
-  const refreshBots = useCallback(async () => {
-    if (!client) return;
-    try {
-      const next = visibleBots(await client.listBots());
-      // An unchanged list stays the same object: a new one makes the browser tab read the Bots again.
-      setBots((current) => JSON.stringify(current) === JSON.stringify(next) ? current : next);
-      setBotsError("");
-    } catch (reason) {
-      setBotsError(reason instanceof Error ? reason.message : "读取智能体失败");
-    }
-  }, [client]);
+  /** The list that has been asked for last; `told` is when that one was asked for that the page shows. */
+  const latest = useRef<{ client: WebBotClient | null; asked: number; answer: Promise<BotSummary[] | null> }>(NOTHING_ASKED);
+  const told = useRef(0);
+  const askForBots = useCallback(() => {
+    if (!client) return Promise.resolve(null);
+    const asked = Date.now();
+    const answer = host.ask(() => client.listBots()).then(
+      (list) => {
+        // Nobody is signed in with this any more, or a later question has been answered first.
+        if (latest.current.client !== client || asked < told.current) return null;
+        told.current = asked;
+        const next = visibleBots(list);
+        // An unchanged list stays the same object: a new one makes the browser tab read the Bots again.
+        setBots((current) => JSON.stringify(current) === JSON.stringify(next) ? current : next);
+        setBotsError("");
+        return next;
+      },
+      (reason: unknown) => {
+        if (latest.current.client === client) setBotsError(reason instanceof Error ? reason.message : "读取智能体失败");
+        return null;
+      },
+    );
+    latest.current = { client, asked, answer };
+    return answer;
+  }, [client, host]);
+  const refreshBots = useCallback(
+    () => Date.now() - latest.current.asked <= SAME_MOMENT ? latest.current.answer : askForBots(),
+    [askForBots],
+  );
+  /** After something has ended that still went on at `since`: only the list tells how. The socket may have asked for it by now, if there is one. */
+  const catchUp = useCallback(async (since: number, knows: (bots: readonly BotSummary[]) => boolean) => {
+    const list = latest.current.asked > since ? await latest.current.answer : null;
+    if (!list || !knows(list)) await askForBots();
+  }, [askForBots]);
 
   useEffect(() => {
     if (!client) return;
-    return watchChatActivity(client, refreshBots);
-  }, [client, refreshBots]);
+    const end = watchChatActivity(client, refreshBots);
+    return () => {
+      end();
+      host.hear();
+      latest.current = NOTHING_ASKED;
+    };
+  }, [client, host, refreshBots]);
 
   const applyUnread = useCallback((state: ChatUnreadState) => {
     setUnread((current) => current.length === state.unreadBots.length && current.every((alias, index) => alias === state.unreadBots[index])
@@ -131,14 +170,14 @@ export function useHouseSession(createClient: () => WebBotClient) {
   }, [recordCompletion]);
 
   return useMemo(() => ({
-    client, idleClient, session, accountKey, restoring, busy, error, bots, botsError, unread,
+    client, idleClient, session, accountKey, restoring, busy, error, bots, botsError, host, unread,
     login: (input: { username: string; password: string }) => connect((next) => next.login(input)),
     loginGuest: () => connect((next) => next.loginGuest()),
-    logout, refreshBots, recordCompletion, enterRoom,
+    logout, leave, catchUp, recordCompletion, enterRoom,
     applyRemoteReads: readSync.applyRemoteReads,
   }), [
-    accountKey, bots, botsError, busy, client, connect, enterRoom, error, idleClient, logout, readSync.applyRemoteReads,
-    recordCompletion, refreshBots, restoring, session, unread,
+    accountKey, bots, botsError, busy, catchUp, client, connect, enterRoom, error, host, idleClient, leave, logout, readSync.applyRemoteReads,
+    recordCompletion, restoring, session, unread,
   ]);
 }
 

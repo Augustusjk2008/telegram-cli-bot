@@ -1,9 +1,8 @@
 import type { Temper } from "./actor";
-import { thing, type Girl, type GirlId, type Look, type Prop } from "./girl";
+import type { GirlId, Look } from "./girl";
 import type { P } from "./geo";
 import type { Art, Outfit } from "./mesh";
-import { kit, Puppet, type Sketch } from "./puppet";
-import { Press, type Edge } from "./press";
+import { kit, Puppet, type Extra, type Sketch } from "./puppet";
 import kitPicture from "./art/kit.webp";
 import claudeArt from "./art/claude.json";
 import claudePicture from "./art/claude.webp";
@@ -15,6 +14,16 @@ import deepseekArt from "./art/deepseek.json";
 import deepseekPicture from "./art/deepseek.webp";
 import antigravityArt from "./art/antigravity.json";
 import antigravityPicture from "./art/antigravity.webp";
+import wardrobeData from "./art/wardrobe/wardrobe.json";
+import hair1 from "./art/wardrobe/hair-1.webp";
+import hair2 from "./art/wardrobe/hair-2.webp";
+import hair3 from "./art/wardrobe/hair-3.webp";
+import hair4 from "./art/wardrobe/hair-4.webp";
+import hair5 from "./art/wardrobe/hair-5.webp";
+import dress1 from "./art/wardrobe/dress-1.webp";
+import dress2 from "./art/wardrobe/dress-2.webp";
+import dress3 from "./art/wardrobe/dress-3.webp";
+import dress4 from "./art/wardrobe/dress-4.webp";
 
 /*
  * The five girls: where their joints lie in their paintings, what only they have, and how they move.
@@ -146,7 +155,7 @@ const ANTIGRAVITY: Sketch = {
 };
 
 const sketches: Record<GirlId, Sketch> = { claude: CLAUDE, codex: CODEX, opencode: OPENCODE, deepseek: DEEPSEEK, antigravity: ANTIGRAVITY };
-const pictures: Record<GirlId, string> = { claude: claudePicture, codex: codexPicture, opencode: opencodePicture, deepseek: deepseekPicture, antigravity: antigravityPicture };
+const pictureSources: Record<GirlId, string> = { claude: claudePicture, codex: codexPicture, opencode: opencodePicture, deepseek: deepseekPicture, antigravity: antigravityPicture };
 
 /** The dark line round her, and how her hair behaves. */
 const HAIR: Record<GirlId, { ink: string; stiff: number; damp: number }> = {
@@ -165,8 +174,9 @@ export const TEMPERS: Record<GirlId, Temper> = {
   opencode: { speed: 5, settle: 1, walk: 60, bob: 0.4, beat: 8 },
 };
 
-/** Where there is room over her head, beside horns and ears; seen from the middle of it. */
-export const OVERHEAD: Record<GirlId, P> = { claude: [19, -28], codex: [0, -36], opencode: [0, -29], deepseek: [13, -37], antigravity: [0, -36] };
+/** Where there is room over her head, beside horns, ears and hats. */
+const OVERHEAD: Record<GirlId, P> = { claude: [19, -28], codex: [0, -36], opencode: [0, -29], deepseek: [13, -37], antigravity: [0, -36] };
+const BESIDE_A_HAT: P = [28, -22];
 
 // ------------------------------------------------------------------ wardrobe
 
@@ -175,64 +185,66 @@ const CLOTHS = ["#3f4f7a", "#355c4c", "#6b3348", "#3e424d", "#54447c", "#2b5a63"
 const TRIMS = ["#ff8a45", "#6fc3f2", "#7fd9a6", "#ff93ab", "#f6c04c", "#bfa3f7", "#62d6cd", "#ff7d62", "#c3d95f"];
 const outfit = (place: number): Outfit => ({ cloth: CLOTHS[(place * 4 + Math.floor(place / 9)) % CLOTHS.length], trim: TRIMS[(place * 5 + 2 + Math.floor(place / 9) * 3) % TRIMS.length] });
 
-const puppets = new Map<GirlId, Puppet>();
+type Painted = Art & { falls: Sketch["falls"]; skirt?: Sketch["skirt"] };
+const wardrobe = wardrobeData as unknown as Record<"hair" | "dress", Record<string, Painted>>;
+const hairPictures = [hair1, hair2, hair3, hair4, hair5];
+const dressPictures = [dress1, dress2, dress3, dress4];
+const puppets = new Map<string, Puppet>();
 const looks = new Map<string, Look>();
 
+/** The middle of her head, for what sits on it. */
+const CROWN: P = [475, 461];
+/** How a tail or a braid hangs; where it grows and which way it falls is measured on the painting. */
+const TIED: Record<string, Omit<Extra, "part" | "line">> = {
+  tailN: { depth: 4, on: 4, soft: 80, damp: 3 },
+  tailF: { depth: 0, on: -2, soft: 80, damp: 3 },
+  pony: { depth: 0, on: -3, soft: 74, damp: 3, wide: 17 },
+  braidN: { depth: 3, on: 3, soft: 105, damp: 3.4 },
+  braidF: { depth: 0, on: -2, soft: 105, damp: 3.4 },
+  bow: { depth: 4, on: 2 },
+};
+
+/** What sits on her head. It comes from the picture that all share, and wears the colours of her clothes. */
+const THINGS: Record<string, readonly Extra[]> = {
+  glasses: [{ part: "glasses", depth: 3, on: 12, line: [CROWN], cloth: true }],
+  beret: [{ part: "beret", depth: 4, on: 2, line: [CROWN], cloth: true }],
+  visor: [{ part: "visor", depth: 4, on: 7, line: [CROWN], cloth: true }],
+  phones: [{ part: "band", depth: 4, on: 1, line: [CROWN], cloth: true }, { part: "phones", depth: 4, on: 6, line: [CROWN], cloth: true }],
+};
+/** Hair, clothes and things come round at different paces, so that two who look alike never stand side by side. */
+const WORN = ["", "beret", "", "visor", "glasses", "phones", "phones", "glasses", "", "beret", "", "glasses", "beret", "phones", "", "visor", "", "", "glasses", ""];
+
+/** The same girl with other hair and in other clothes: what was painted anew takes the place of her own. */
+function dressed(base: Sketch, hair: Painted, clothes: Painted, things: readonly Extra[]): Sketch {
+  const own = Object.keys(hair.parts).filter((part) => part in TIED);
+  return {
+    ...base,
+    art: { size: base.art.size, parts: { ...base.art.parts, ...hair.parts, ...clothes.parts } },
+    skirt: clothes.skirt ?? base.skirt,
+    falls: hair.falls,
+    locks: [hair.parts.lockN.line!, hair.parts.lockF.line!],
+    extras: [...own.map((part): Extra => ({ ...TIED[part], part, line: hair.parts[part].line ?? [CROWN] })), ...things, ...base.extras],
+  };
+}
 /** The girl of a CLI, in the clothes of the agent at this place: the first one wears what she was painted in. */
 export function lookOf(id: GirlId, place = 0): Look {
   const key = `${id}:${place}`;
-  let look = looks.get(key);
-  if (!look) {
-    let puppet = puppets.get(id);
-    if (!puppet) puppets.set(id, puppet = new Puppet(sketches[id]));
-    look = { id, puppet, ...HAIR[id], outfit: place > 0 && id === "claude" ? outfit(place) : undefined };
-    looks.set(key, look);
-  }
+  const known = looks.get(key);
+  if (known) return known;
+  const other = id === "claude" && place > 0;
+  const [hair, dress] = other ? [(place * 2) % 5, (place * 3) % 4] : [-1, -1];
+  const worn = other ? [wardrobe.hair[hair + 1], wardrobe.dress[dress + 1]] as const : null;
+  const thing = other ? WORN[place % WORN.length] : "";
+  const puppetKey = `${id}:${hair}:${dress}:${thing}`;
+  let puppet = puppets.get(puppetKey);
+  if (!puppet) puppets.set(puppetKey, puppet = new Puppet(worn ? dressed(sketches[id], ...worn, THINGS[thing] ?? []) : sketches[id]));
+  const look: Look = {
+    id, puppet, ...HAIR[id],
+    pictures: [sketches[id].art, kit, ...worn ?? []],
+    pictureSources: [pictureSources[id], kitPicture, ...other ? [hairPictures[hair], dressPictures[dress]] : []],
+    outfit: other ? outfit(place) : undefined,
+    above: thing === "beret" ? BESIDE_A_HAT : OVERHEAD[id],
+  };
+  looks.set(key, look);
   return look;
-}
-
-// ------------------------------------------------------------------ pictures
-
-let press: Press | null | undefined;
-/** One for the whole page; there is none where the browser has no WebGL2. */
-export function thePress(): Press | null {
-  if (press === undefined) try { press = new Press(kit); } catch { press = null; }
-  return press;
-}
-
-const waiting = new Map<string, Promise<void>>();
-function fetchPicture(art: Art, source: string) {
-  let promise = waiting.get(source);
-  if (!promise) {
-    promise = (async () => {
-      const image = new Image();
-      image.decoding = "async";
-      image.src = source;
-      await image.decode();
-      thePress()?.load(art, image);
-    })();
-    // A picture that did not arrive is asked for again the next time.
-    promise.catch(() => waiting.delete(source));
-    waiting.set(source, promise);
-  }
-  return promise;
-}
-
-/** Resolves when she can be drawn; nobody else's picture is loaded for her. */
-export const wear = (id: GirlId) => Promise.all([fetchPicture(kit, kitPicture), fetchPicture(sketches[id].art, pictures[id])]).then(() => undefined);
-
-// ------------------------------------------------------------------ printing
-
-type Rim = Pick<Edge, "border" | "line" | "white" | "cut">;
-
-/** Prints her into a pane whose units are set up already; nothing before her pictures are there. */
-export function printGirl(girl: Girl, c: CanvasRenderingContext2D, rim: Rim) {
-  const press = thePress();
-  if (press) girl.print(press, c, rim);
-}
-
-/** A thing that nobody holds. */
-export function printProp(look: Look, c: CanvasRenderingContext2D, prop: Prop, rim: Rim) {
-  const { puppet, ink } = look;
-  thePress()?.print(c, puppet.sketch.art, thing(puppet, prop), [0, 0], [1, 1], false, { ink, ...rim });
 }
