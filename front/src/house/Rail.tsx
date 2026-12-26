@@ -52,7 +52,7 @@ function useScroll(plan: ListPlan, index: number, current: string) {
     }, GLIDE);
     return () => window.clearTimeout(timer.shows);
     // Whoever is reading further down is not called back because somebody else has come or gone.
-  }, [current, plan.view]);
+  }, [current, index, plan.view]);
   useEffect(() => () => window.clearTimeout(timers.current.rolls), []);
 
   const onScroll = () => {
@@ -81,18 +81,23 @@ export const Rail = memo(function Rail({ residents, current, high, back, onOpen 
   onOpen: (alias: string) => void;
 }) {
   const now = useMinute();
-  const plan = useMemo(() => planList(high, residents.length), [high, residents.length]);
-  const { list, scroll, onScroll, show } = useScroll(plan, residents.findIndex(({ bot }) => bot.alias === current), current);
+  const orderedResidents = useMemo(() => [...residents].sort((left, right) => {
+    const leftPriority = left.unread ? 0 : left.busy ? 1 : 2;
+    const rightPriority = right.unread ? 0 : right.busy ? 1 : 2;
+    return leftPriority - rightPriority || left.place - right.place || left.bot.alias.localeCompare(right.bot.alias, "zh-CN", { numeric: true, sensitivity: "base" });
+  }), [residents]);
+  const plan = useMemo(() => planList(high, orderedResidents.length), [high, orderedResidents.length]);
+  const { list, scroll, onScroll, show } = useScroll(plan, orderedResidents.findIndex(({ bot }) => bot.alias === current), current);
   /** The line that has the focus. */
   const [held, setHeld] = useState("");
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    const index = residents.findIndex(({ bot }) => bot.alias === (event.target as HTMLElement).dataset.alias);
-    const next = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: residents.length - 1 }[event.key];
+    const index = orderedResidents.findIndex(({ bot }) => bot.alias === (event.target as HTMLElement).dataset.alias);
+    const next = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: orderedResidents.length - 1 }[event.key];
     if (index < 0 || next === undefined) return;
     event.preventDefault();
-    const line = residents[next] && list.current!.querySelector<HTMLButtonElement>(`[data-alias="${CSS.escape(residents[next].bot.alias)}"]`);
+    const line = orderedResidents[next] && list.current!.querySelector<HTMLButtonElement>(`[data-alias="${CSS.escape(orderedResidents[next].bot.alias)}"]`);
     if (!line) return;
     line.focus({ preventScroll: true });
     show(next);
@@ -100,15 +105,15 @@ export const Rail = memo(function Rail({ residents, current, high, back, onOpen 
   const onBlur = (event: FocusEvent<HTMLUListElement>) => { if (!event.currentTarget.contains(event.relatedTarget)) setHeld(""); };
 
   // One tab stop for the whole list: where the focus is, otherwise at the opened agent.
-  const has = (alias: string) => residents.some(({ bot }) => bot.alias === alias);
-  const firstTab = has(held) ? held : has(current) ? current : residents[0]?.bot.alias;
+  const has = (alias: string) => orderedResidents.some(({ bot }) => bot.alias === alias);
+  const firstTab = has(held) ? held : has(current) ? current : orderedResidents[0]?.bot.alias;
   return (
     <nav className="house-rail" aria-label="智能体" style={{ "--house-portrait": `${PORTRAIT}px` } as CSSProperties}>
       <div className="house-rail-head">{back}</div>
-      <Portraits residents={residents} plan={plan} current={current} now={now} scroll={scroll} />
+      <Portraits residents={orderedResidents} plan={plan} current={current} now={now} scroll={scroll} />
       <div ref={list} className="house-rail-list" data-scrolls={plan.whole > plan.view || undefined} onScroll={onScroll}>
         <ul style={{ height: plan.whole }} onKeyDown={onKeyDown} onBlur={onBlur}>
-          {residents.map((resident, index) => {
+          {orderedResidents.map((resident, index) => {
             const line = plan.lines[index];
             if (!line) return null;
             const { bot, name, life } = resident;
@@ -125,8 +130,9 @@ export const Rail = memo(function Rail({ residents, current, high, back, onOpen 
                   className="house-neighbour"
                   data-alias={bot.alias}
                   data-tone={stateOf(resident)}
+                  data-unread={resident.unread || undefined}
                   data-single={line.h < TWO_LINES[free ? 1 : 0] || undefined}
-                  aria-label={`${name}，${lineText(doing)}`}
+                  aria-label={[name, lineText(doing), resident.unread ? "未读" : ""].filter(Boolean).join("，")}
                   aria-current={bot.alias === current || undefined}
                   title={lineText(doing)}
                   tabIndex={bot.alias === firstTab ? 0 : -1}

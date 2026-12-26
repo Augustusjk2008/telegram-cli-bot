@@ -306,6 +306,30 @@ def test_stdout_reader_delivers_limit_error_before_eof():
     assert eof is _PROCESS_STDOUT_EOF
 
 
+def test_stdout_reader_allows_unbounded_cumulative_output_when_not_configured():
+    lines = ["x" * 15 + "\n"] * 5
+    process = _ReaderProcess(lines)
+    output_queue: queue.Queue[object] = queue.Queue(maxsize=1)
+
+    reader = _start_process_stdout_reader(
+        process,
+        output_queue,
+        max_line_bytes=16,
+        max_total_bytes=None,
+    )
+
+    received: list[object] = []
+    while True:
+        item = output_queue.get(timeout=1)
+        received.append(item)
+        if item is _PROCESS_STDOUT_EOF:
+            break
+
+    reader.join(timeout=1)
+    assert received[:-1] == lines
+    assert reader.done.is_set() is True
+
+
 @pytest.mark.asyncio
 async def test_communicate_cancellation_stops_reader_and_process(monkeypatch):
     class BlockingStdout:

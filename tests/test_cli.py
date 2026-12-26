@@ -486,6 +486,9 @@ class TestIncrementalCliParsers:
         assert limits.raw_tail_max_bytes == 1
         assert limits.final_text_max_bytes == 32
 
+    def test_cli_output_limits_have_no_default_cumulative_cap(self):
+        assert get_cli_output_limits({}).max_total_bytes is None
+
 
 def test_antigravity_command_uses_prompt_stream_json_and_conversation() -> None:
     params = CliParamsConfig.from_dict({

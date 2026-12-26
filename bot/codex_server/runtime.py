@@ -231,7 +231,10 @@ class CodexServerRuntime:
                     self._turn_done.set()
             else:
                 self._output_bytes += len(json.dumps(event, ensure_ascii=False).encode("utf-8"))
-                if len(self._outgoing) >= 256 or self._output_bytes > self.client.limits.max_total_bytes:
+                total_limit = self.client.limits.max_total_bytes
+                if len(self._outgoing) >= 256 or (
+                    total_limit is not None and self._output_bytes > total_limit
+                ):
                     raise CodexServerError("codex server 当轮输出超过有界缓冲限制")
                 self._outgoing.append(event)
         self._available.set()
@@ -313,7 +316,8 @@ class CodexServerRuntime:
                 if self._mapper.turn_id and incoming and incoming != self._mapper.turn_id:
                     continue
                 self._wire_bytes += len(json.dumps(packet, ensure_ascii=False).encode("utf-8"))
-                if self._wire_bytes > self.client.limits.max_total_bytes:
+                total_limit = self.client.limits.max_total_bytes
+                if total_limit is not None and self._wire_bytes > total_limit:
                     raise CodexServerError("codex server 当轮协议数据超过限制")
                 if packet.get("method") == "turn/started":
                     self._turn_id = incoming

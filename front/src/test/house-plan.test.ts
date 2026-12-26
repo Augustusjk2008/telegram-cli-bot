@@ -55,9 +55,9 @@ function checkBay(bay: Bay, others: number, where: string, faults: string[]) {
 
 test("the page is found behind every prefix, and a node called house keeps its classic interface", () => {
   vi.stubGlobal("__TCB_PUBLIC_ENV__", { WEB_BASE_PATH: "/node/home" });
-  // On the host itself, behind the node's prefix, behind an outer one the host does not know, and at the old address.
-  expect(["/house", "/house/", "/node/home/house", "/hub/node/home/house", "/loom"].every(isHousePath)).toBe(true);
-  expect(["/", "/house/x", "/node/home/", "/hub/node/home"].some(isHousePath)).toBe(false);
+  // On the host itself, behind the node's prefix, and behind an outer one the host does not know.
+  expect(["/house", "/house/", "/node/home/house", "/hub/node/home/house"].every(isHousePath)).toBe(true);
+  expect(["/", "/house/x", "/node/home/", "/hub/node/home", "/loom"].some(isHousePath)).toBe(false);
 
   vi.stubGlobal("__TCB_PUBLIC_ENV__", { WEB_BASE_PATH: "/node/house" });
   expect(["/node/house/", "/hub/node/house"].some(isHousePath)).toBe(false);

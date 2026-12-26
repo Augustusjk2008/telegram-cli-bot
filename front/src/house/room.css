@@ -132,6 +132,39 @@ html[data-paper="dark"]:has(.house-inside:not([hidden], [data-portrait])) .house
 .house-neighbour[data-tone="answer"]::before,
 .house-neighbour[data-tone="failed"]::before { opacity: 0.95; }
 
+/* Unread answers stay easy to find even when several agents are active. */
+.house-neighbour[data-unread] {
+  background: color-mix(in srgb, var(--tone) 13%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 34%, transparent);
+}
+
+.house-neighbour[data-unread]::before {
+  width: 4px;
+  opacity: 1;
+}
+
+.house-neighbour[data-unread]::after {
+  position: absolute;
+  top: 50%;
+  right: 9px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tone);
+  content: "";
+  transform: translateY(-50%);
+}
+
+.house-neighbour[data-unread] .house-neighbour-state {
+  padding-right: 12px;
+}
+
+.house-neighbour[data-unread] .house-neighbour-state > b,
+.house-neighbour[data-unread] .house-neighbour-state > time {
+  color: var(--tone);
+  font-weight: 700;
+}
+
 /* The ground of the one that is open is drawn by the stage, under her portrait. */
 .house-neighbour[aria-current]::before {
   opacity: 1;

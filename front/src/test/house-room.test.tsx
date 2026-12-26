@@ -143,6 +143,21 @@ test("the keys go through the list beside an opened agent, which is one stop on 
   expect(stops()).toEqual(["a3"]);
 });
 
+test("the room rail puts unread agents first, then active agents, and marks unread rows", () => {
+  const idle: RoomLife = { girl: "claude", chats: [], helpers: [], vague: false, rest: "rest", ended: "" };
+  const residents: Resident[] = [
+    { place: 0, bot: { alias: "rest", cliType: "claude" } as BotSummary, name: "休息", busy: false, unread: false, life: idle },
+    { place: 1, bot: { alias: "new", cliType: "claude" } as BotSummary, name: "新回复", busy: false, unread: true, life: idle },
+    { place: 2, bot: { alias: "busy", cliType: "claude" } as BotSummary, name: "工作", busy: true, unread: false, life: idle },
+    { place: 3, bot: { alias: "newer", cliType: "claude" } as BotSummary, name: "另一条", busy: false, unread: true, life: idle },
+  ];
+  render(<Rail residents={residents} current="busy" high={700} back={null} onOpen={() => {}} />);
+  const rows = [...document.querySelectorAll<HTMLButtonElement>(".house-neighbour")];
+  expect(rows.map(({ dataset }) => dataset.alias)).toEqual(["new", "newer", "busy", "rest"]);
+  expect(rows.slice(0, 2).every((row) => row.hasAttribute("data-unread"))).toBe(true);
+  expect(rows.slice(2).some((row) => row.hasAttribute("data-unread"))).toBe(false);
+});
+
 test("on a phone the line of an opened agent names other chats, helpers, one that has failed, and below what she has said", async () => {
   portrait = true;
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(780);

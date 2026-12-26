@@ -1,6 +1,6 @@
 # 光标, the girls at the terminal
 
-An experimental interface for Orbit Safe Claw at `<base>/house`. It uses the same host, session and data as the classic interface, and the classic interface does not change. The address is older than the page: a house of shadow puppets stood here before, and before that the loom, whose address `<base>/loom` leads here as well.
+An experimental interface for Orbit Safe Claw at `<base>/house`. It uses the same host, session and data as the classic interface, and the classic interface does not change.
 
 ## The idea
 
@@ -123,7 +123,7 @@ The card may be taken away at any time, by a sleeping computer or a new driver. 
 
 The shared code knows this page in two places:
 
-- `main.tsx` starts it when the address ends in `/house` or `/loom`.
+- `main.tsx` starts it when the address ends in `/house`.
 - `ChatDraftContext` (`src/chat/chatHost.ts`) lets the page hear that something is being written, so that the agent looks up.
 
 The browser keeps two things: the places (`house:places:v1`) and the width of the stage (`house:room-share`).

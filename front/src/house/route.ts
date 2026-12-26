@@ -6,8 +6,8 @@ import { publicBasePath } from "../utils/publicBase";
  * page needs nothing from the server and the browser's Back button leads out of the room.
  */
 
-/** `/loom` was the address of the interface that stood here before. */
-const PAGE = /\/(?:house|loom)\/?$/;
+/** The House interface lives at the `/house` suffix. */
+const PAGE = /\/house\/?$/;
 
 /** Any address ending in `/house`, unless that is the name of the node the host is published under. */
 export function isHousePath(pathname: string) {

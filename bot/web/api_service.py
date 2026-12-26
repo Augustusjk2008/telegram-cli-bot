@@ -6978,12 +6978,13 @@ class _ProcessStdoutReader:
         output_queue: queue.Queue[Any],
         *,
         max_line_bytes: int,
-        max_total_bytes: int,
+        max_total_bytes: int | None,
     ) -> None:
         self.process = process
         self.output_queue = output_queue
         self.max_line_bytes = max(1, int(max_line_bytes))
-        self.max_total_bytes = max(self.max_line_bytes, int(max_total_bytes))
+        parsed_total = int(max_total_bytes) if max_total_bytes is not None else 0
+        self.max_total_bytes = max(self.max_line_bytes, parsed_total) if parsed_total > 0 else None
         self.done = threading.Event()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="cli-stdout-reader", daemon=True)
@@ -7032,7 +7033,7 @@ class _ProcessStdoutReader:
                 if line_bytes > self.max_line_bytes:
                     raise CliOutputLimitError(f"CLI 单行输出超过 {self.max_line_bytes} 字节")
                 total_bytes += line_bytes
-                if total_bytes > self.max_total_bytes:
+                if self.max_total_bytes is not None and total_bytes > self.max_total_bytes:
                     raise CliOutputLimitError(f"CLI 累计输出超过 {self.max_total_bytes} 字节")
                 if not self._put(line):
                     return
@@ -7127,7 +7128,7 @@ def _start_process_stdout_reader(
     output_queue: queue.Queue[Any],
     *,
     max_line_bytes: int = _CLI_OUTPUT_LIMITS.max_line_bytes,
-    max_total_bytes: int = _CLI_OUTPUT_LIMITS.max_total_bytes,
+    max_total_bytes: int | None = _CLI_OUTPUT_LIMITS.max_total_bytes,
 ) -> _ProcessStdoutReader:
     reader = _ProcessStdoutReader(
         process,
@@ -7364,7 +7365,10 @@ async def _communicate_process(
                         if not chunk:
                             break
                         total_bytes += len(str(chunk).encode("utf-8", errors="replace"))
-                        if total_bytes > _CLI_OUTPUT_LIMITS.max_total_bytes:
+                        if (
+                            _CLI_OUTPUT_LIMITS.max_total_bytes is not None
+                            and total_bytes > _CLI_OUTPUT_LIMITS.max_total_bytes
+                        ):
                             raise CliOutputLimitError(
                                 f"CLI 累计输出超过 {_CLI_OUTPUT_LIMITS.max_total_bytes} 字节"
                             )

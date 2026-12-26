@@ -44,7 +44,10 @@ CLI_MODEL_OPTION_TYPES = (
 class CliOutputLimits:
     queue_max_chunks: int = 16
     max_line_bytes: int = 4 * 1024 * 1024
-    max_total_bytes: int = 256 * 1024 * 1024
+    # A turn may legitimately contain a large tool result, such as an image encoded
+    # in a CLI event. Keep the line and retained-buffer limits, but do not impose a
+    # cumulative output cap unless an operator explicitly configures one.
+    max_total_bytes: int | None = None
     raw_tail_max_bytes: int = 64 * 1024
     final_text_max_bytes: int = 4 * 1024 * 1024
 
@@ -70,6 +73,16 @@ def get_cli_output_limits(env: Mapping[str, str] | None = None) -> CliOutputLimi
         "TCB_CLI_MAX_LINE_BYTES",
         CliOutputLimits.max_line_bytes,
     )
+    configured_total = source.get("TCB_CLI_MAX_TOTAL_BYTES")
+    max_total_bytes: int | None = None
+    if configured_total is not None:
+        try:
+            parsed_total = int(str(configured_total).strip())
+        except (TypeError, ValueError):
+            parsed_total = 0
+        if parsed_total > 0:
+            max_total_bytes = max(max_line_bytes, parsed_total)
+
     return CliOutputLimits(
         queue_max_chunks=_bounded_env_int(
             source,
@@ -77,14 +90,7 @@ def get_cli_output_limits(env: Mapping[str, str] | None = None) -> CliOutputLimi
             CliOutputLimits.queue_max_chunks,
         ),
         max_line_bytes=max_line_bytes,
-        max_total_bytes=max(
-            max_line_bytes,
-            _bounded_env_int(
-                source,
-                "TCB_CLI_MAX_TOTAL_BYTES",
-                CliOutputLimits.max_total_bytes,
-            ),
-        ),
+        max_total_bytes=max_total_bytes,
         raw_tail_max_bytes=_bounded_env_int(
             source,
             "TCB_CLI_RAW_TAIL_MAX_BYTES",
