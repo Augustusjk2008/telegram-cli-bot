@@ -49,6 +49,8 @@ _MAX_HELD_CONNECTIONS = 64
 _JOURNAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024
 _HISTORY_CHANGE_SLACK_ROWS = 1000
 _MAINTENANCE_START_DELAY_SECONDS = 10.0
+# Room for a whole line of a list once a page has taken the Markdown out of it.
+ANSWER_PREVIEW_CHARS = 240
 _MAINTENANCE_LOCK = Lock()
 _MAINTENANCE_SCHEDULED: set[Path] = set()
 _MAINTENANCE_QUEUE: "queue.SimpleQueue[Path]" = queue.SimpleQueue()
@@ -2940,62 +2942,12 @@ class ChatStore:
             if str(row["id"] or "").strip()
         ]
 
-    def get_latest_answer_times(
-        self, *, bot_id: int, user_id: int | None = None, exclude_endless_group_ids: Iterable[str] = (),
-    ) -> tuple[str, str]:
-        """Return the latest successful and non-cancelled terminal answer times of the
-        Bot's user-facing chats: the default chat and every named chat (`@<session_id>`),
-        never cluster child agents."""
-        conn = self._connect(create=False)
-        if conn is None:
-            return "", ""
-
-        clauses = [
-            "conversations.bot_id = ?",
-            "(conversations.agent_id = 'main' OR conversations.agent_id LIKE '@%')",
-            "turns.completed_at IS NOT NULL",
-            "turns.workspace_history_discarded_at IS NULL",
-        ]
-        params: list[Any] = [bot_id]
-        if user_id is not None:
-            clauses.append("conversations.user_id = ?")
-            params.append(user_id)
-
-        endless_group_ids = sorted({str(value).strip() for value in exclude_endless_group_ids if str(value).strip()})
-        if endless_group_ids:
-            clauses.append(
-                f"COALESCE(turns.endless_group_id, '') NOT IN ({','.join('?' for _ in endless_group_ids)})"
-            )
-            params.extend(endless_group_ids)
-
-        with closing(conn):
-            row = conn.execute(
-                f"""
-                SELECT
-                    MAX(CASE WHEN turns.completion_state = 'completed' THEN turns.completed_at END) AS completed_at,
-                    MAX(
-                        CASE
-                            WHEN turns.completion_state NOT IN ('streaming', 'cancelled') THEN turns.completed_at
-                        END
-                    ) AS terminal_at
-                FROM turns
-                JOIN conversations ON conversations.id = turns.conversation_id
-                WHERE {' AND '.join(clauses)}
-                """,
-                params,
-            ).fetchone()
-        if row is None:
-            return "", ""
-        return str(row["completed_at"] or ""), str(row["terminal_at"] or "")
-
-    def get_latest_answer_summary(
-        self, *, bot_id: int, user_id: int | None = None, exclude_endless_group_ids: Iterable[str] = (),
-    ) -> tuple[str, str, str]:
-        """Return user-facing answer times and one short preview in a single read."""
-        conn = self._connect(create=False)
-        if conn is None:
-            return "", "", ""
-
+    @staticmethod
+    def _user_answer_scope(
+        bot_id: int, user_id: int | None, exclude_endless_group_ids: Iterable[str],
+    ) -> tuple[str, list[Any]]:
+        """FROM and WHERE for the finished turns of the Bot's user-facing chats: the default
+        chat and every named chat (`@<session_id>`), never cluster child agents."""
         clauses = [
             "conversations.bot_id = ?",
             "(conversations.agent_id = 'main' OR conversations.agent_id LIKE '@%')",
@@ -3014,61 +2966,66 @@ class ChatStore:
                 f"COALESCE(turns.endless_group_id, '') NOT IN ({','.join('?' for _ in endless_group_ids)})"
             )
             params.extend(endless_group_ids)
+        source = "FROM turns JOIN conversations ON conversations.id = turns.conversation_id"
+        return f"{source} WHERE {' AND '.join(clauses)}", params
 
+    @staticmethod
+    def _select_answer_times(conn: sqlite3.Connection, scope: str, params: list[Any]) -> tuple[str, str]:
+        row = conn.execute(
+            f"""
+            SELECT
+                MAX(CASE WHEN turns.completion_state = 'completed' THEN turns.completed_at END) AS completed_at,
+                MAX(
+                    CASE
+                        WHEN turns.completion_state NOT IN ('streaming', 'cancelled') THEN turns.completed_at
+                    END
+                ) AS terminal_at
+            {scope}
+            """,
+            params,
+        ).fetchone()
+        return str(row["completed_at"] or ""), str(row["terminal_at"] or "")
+
+    def get_latest_answer_times(
+        self, *, bot_id: int, user_id: int | None = None, exclude_endless_group_ids: Iterable[str] = (),
+    ) -> tuple[str, str]:
+        """Return the latest successful and non-cancelled terminal answer times of the
+        Bot's user-facing chats."""
+        conn = self._connect(create=False)
+        if conn is None:
+            return "", ""
+        scope, params = self._user_answer_scope(bot_id, user_id, exclude_endless_group_ids)
         with closing(conn):
+            return self._select_answer_times(conn, scope, params)
+
+    def get_latest_answer_summary(
+        self, *, bot_id: int, user_id: int, exclude_endless_group_ids: Iterable[str] = (),
+    ) -> tuple[str, str, str]:
+        """Return the answer times and the beginning of the latest successful answer: its
+        finished translation, otherwise the original, with line breaks and Markdown."""
+        conn = self._connect(create=False)
+        if conn is None:
+            return "", "", ""
+        scope, params = self._user_answer_scope(bot_id, user_id, exclude_endless_group_ids)
+        with closing(conn):
+            times = self._select_answer_times(conn, scope, params)
             row = conn.execute(
                 f"""
-                WITH scoped AS (
-                    SELECT
-                        turns.completed_at,
-                        turns.completion_state,
-                        turns.seq,
-                        turns.workspace_history_discarded_at,
-                        messages.content AS preview
-                    FROM turns
-                    JOIN conversations ON conversations.id = turns.conversation_id
-                    LEFT JOIN messages
-                        ON messages.id = turns.assistant_message_id
-                       AND messages.role = 'assistant'
-                    WHERE {' AND '.join(clauses)}
+                SELECT content, translation_json
+                FROM messages
+                WHERE role = 'assistant' AND id = (
+                    SELECT turns.assistant_message_id
+                    {scope} AND turns.completion_state = 'completed'
+                    ORDER BY turns.completed_at DESC, turns.seq DESC
+                    LIMIT 1
                 )
-                SELECT
-                    MAX(CASE WHEN completion_state = 'completed' THEN completed_at END) AS completed_at,
-                    MAX(
-                        CASE
-                            WHEN completion_state NOT IN ('streaming', 'cancelled') THEN completed_at
-                        END
-                    ) AS terminal_at,
-                    (
-                        SELECT preview
-                        FROM scoped
-                        WHERE completion_state = 'completed'
-                          AND preview IS NOT NULL
-                        ORDER BY completed_at DESC, seq DESC
-                        LIMIT 1
-                    ) AS preview
-                FROM scoped
                 """,
                 params,
             ).fetchone()
         if row is None:
-            return "", "", ""
-        return (
-            str(row["completed_at"] or ""),
-            str(row["terminal_at"] or ""),
-            self._summarize_preview(_clean_searchable_message_text("assistant", str(row["preview"] or "")))
-            if row["preview"] is not None else "",
-        )
-
-    def get_latest_answer_preview(
-        self, *, bot_id: int, user_id: int | None = None, exclude_endless_group_ids: Iterable[str] = (),
-    ) -> str:
-        """Return a short preview of the latest completed user-facing answer."""
-        return self.get_latest_answer_summary(
-            bot_id=bot_id,
-            user_id=user_id,
-            exclude_endless_group_ids=exclude_endless_group_ids,
-        )[2]
+            return *times, ""
+        text = _extract_completed_translation_text(row["translation_json"]) or str(row["content"] or "")
+        return *times, _clean_searchable_message_text("assistant", text)[:ANSWER_PREVIEW_CHARS]
 
     def get_latest_completed_turn_at(self, *, bot_id: int, user_id: int | None = None) -> str:
         """Return the latest completed answer time for a bot in this workspace."""

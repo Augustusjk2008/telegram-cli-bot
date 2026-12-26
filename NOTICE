@@ -6,3 +6,14 @@ This product includes software developed by Jiang Kai and contributors.
 The Orbit Safe Claw name and project logos are subject to the separate brand
 policy in TRADEMARKS.md. The Apache License, Version 2.0 does not grant rights
 to use project marks except as described in Section 6 of that license.
+
+The Apache License, Version 2.0 does not cover these files:
+
+    front/src/house/girls/art/claude-half.webp
+    front/src/house/girls/art/claude-half.json
+
+They hold the painted figure of Claude on the page /house. She is modelled on a
+character design by ZipZipPipe (https://aigengtu.com/Claude娘), which may be used
+with credit but not commercially, and was painted anew with an image generator.
+Neither ZipZipPipe nor that site has approved or endorsed her. Whoever uses this
+product commercially has to remove or replace these files.

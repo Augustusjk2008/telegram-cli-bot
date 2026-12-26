@@ -1,6 +1,8 @@
 import { clamp, lerp, type P } from "./geo";
-import { Girl, type Look } from "./girl";
-import { poseAt, REST, type Face, type Pose, type PoseName } from "./poses";
+import { figureOf } from "./bodies";
+import type { Figure } from "./figure";
+import type { Look } from "./girl";
+import { REST, type Face, type Pose, type PoseName } from "./poses";
 
 /*
  * Movement. A script says what somebody does, a pose says how it looks, and springs get her there.
@@ -39,7 +41,7 @@ const BLINK = 0.17;
 const FIRM = new Set<keyof Pose>(["lid", "sit", "ax", "ay", "bx", "by", "arms", "gx", "gy", "blush", "brow", "hip"]);
 
 export class Actor {
-  readonly girl: Girl;
+  readonly girl: Figure;
   pose: PoseName = "stand";
   /** On top of the pose, for what depends on the room. */
   extra: Partial<Pose> | null = null;
@@ -73,7 +75,7 @@ export class Actor {
       this.w[i] = 2 * PI * temper.speed * (HASTE[key] ?? 1);
       this.drag[i] = 2 * (FIRM.has(key) ? 1 : temper.settle) * this.w[i];
     });
-    this.girl = new Girl(look);
+    this.girl = figureOf(look);
     this.t = seed * 3.7;
     this.girl.time = seed * 2.1;
     this.blink = 0.6 + (seed * 0.77) % 3;
@@ -83,7 +85,7 @@ export class Actor {
   get walking() { return this.target !== null; }
   get blinking() { return this.blink < BLINK; }
   /** She moves so fast that every picture counts. */
-  get lively() { return this.walking || this.hop !== null || this.rush > FAST || this.dir !== this.girl.facing; }
+  get lively() { return this.walking || this.hop !== null || this.rush > FAST || this.dir !== this.girl.facing || this.girl.reaching; }
   /** She has just moved, and is still coming to rest. */
   get settling() { return this.age < SWING; }
 
@@ -150,7 +152,7 @@ export class Actor {
 
   private wanted(): Pose {
     const { temper, girl, t } = this;
-    const goal: Pose = { ...REST, ...poseAt(this.pose, t, girl.draught), ...this.extra };
+    const goal = girl.goal(this.pose, t, this.extra);
     if (temper.float && !goal.sit) {
       goal.lift += temper.float + 1.8 * sin(t * 1.5) * girl.draught;
       goal.by += 5;

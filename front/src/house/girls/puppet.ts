@@ -21,7 +21,7 @@ const FLOOR: P = [510, 1476];
 const HEAD: P = [475, 461];
 const NECK: P = [518, 738];
 
-type Lid = { from: number; to: number; top: number[]; low: number[]; lash: { from: number; to: number; line: number[] } };
+export type Lid = { from: number; to: number; top: number[]; low: number[]; lash: { from: number; to: number; line: number[] } };
 export type Side = "near" | "far";
 export const kit = kitData as unknown as Art & { wrist: P; lids: Record<Side, Lid> };
 

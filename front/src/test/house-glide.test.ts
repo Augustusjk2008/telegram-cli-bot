@@ -96,7 +96,7 @@ test("a context that grows by a hair does not keep the page in motion, and one t
 
 test("a limb on its way to another pose gets every picture and hands that type do not", () => {
   for (const id of Object.keys(TEMPERS) as GirlId[]) {
-    const actor = new Actor(lookOf(id, 1), TEMPERS[id], 1);
+    const actor = new Actor(lookOf(id), TEMPERS[id], 1);
     const quick = (seconds: number) => { let count = 0; for (let i = 0; i < seconds * 60; i += 1) { actor.update(1 / 60); count += Number(actor.lively); } return count / 60; };
     actor.strike("stand");
     actor.settle();

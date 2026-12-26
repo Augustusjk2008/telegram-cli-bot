@@ -1,5 +1,7 @@
 import { reach } from "../girls/reach";
-import { thing as layersOf, type Girl, type Look, type Prop } from "../girls/girl";
+import type { Figure } from "../girls/figure";
+import type { Look, Prop } from "../girls/girl";
+import { thing as layersOf } from "../girls/things";
 import type { Art, Layer } from "../girls/mesh";
 import { PATTERN } from "../girls/pattern";
 import { FLOATS, KIND, type Batch } from "./batch";
@@ -164,20 +166,20 @@ export class Flat implements Drawing {
 
   // ------------------------------------------------------------------ girls and things
 
-  press(tile: Tile | null, girl: Girl, k: number, dx: number, dy: number, look: Finish): Tile | null {
+  press(tile: Tile | null, girl: Figure, k: number, dx: number, dy: number, look: Finish): Tile | null {
     const { squash } = girl.q;
-    return this.print(tile, reach(girl), girl.m * k / sqrt(squash), k * squash, dx, dy, look, girl.look, girl.parts());
+    return this.print(tile, reach(girl), girl.m * k / sqrt(squash), k * squash, dx, dy, look, girl.look, girl.parts(), girl.desk);
   }
 
   thing(tile: Tile | null, look: Look, prop: Prop, k: number, wide: number, finish: Finish): Tile | null {
     return this.print(tile, [-wide, -wide, wide, wide], k, k, 0, 0, finish, look, layersOf(look.puppet, prop));
   }
 
-  private print(tile: Tile | null, [a, y0, b, y1]: readonly [number, number, number, number], kx: number, ky: number, dx: number, dy: number, finish: Finish, look: Look, layers: readonly Layer[]): Tile | null {
+  private print(tile: Tile | null, [a, y0, b, y1]: readonly [number, number, number, number], kx: number, ky: number, dx: number, dy: number, finish: Finish, look: Look, layers: readonly Layer[], cut = false): Tile | null {
     const [x0, x1] = kx < 0 ? [b, a] : [a, b];
     const edge = ceil(this.fine * 1.5) + 1;
     const [left, top] = [floor(x0 * kx + dx) - edge, floor(y0 * ky + dy) - edge];
-    const [w, h] = [min(ACROSS, ceil(x1 * kx + dx) + edge - left), min(DOWN, ceil(y1 * ky + dy) + edge - top)];
+    const [w, h] = [min(ACROSS, ceil(x1 * kx + dx) + edge - left), min(DOWN, cut ? Math.round(y1 * ky + dy) - top : ceil(y1 * ky + dy) + edge - top)];
     if (!(w > 0 && h > 0)) return tile;
     let place = tile;
     if (!place || place.wide < w || place.high < h) {
@@ -216,7 +218,7 @@ export class Flat implements Drawing {
   /** Lays one bent part over what is there already, painted or as it is in her `pattern`. */
   private lay({ mesh, mask, tint = {}, sort = "skin" }: Layer, look: Look, kx: number, ky: number, ox: number, oy: number, pattern: boolean) {
     if (pattern && sort === "none") return;
-    const art = look.pictures[mesh.picture] ?? look.pictures[0], from = this.painting(art), cutter = mask && mesh.mask ? this.painting(look.pictures[1]) : null;
+    const art = look.pictures[mesh.picture] ?? look.pictures[0], from = this.painting(art), cutter = mask && mesh.mask ? this.painting(look.pictures[mask === "own" ? 0 : 1]) : null;
     if (!from) return;
     const { corners: count, index, out, uv } = mesh, { body, wide, high } = this, { data } = from;
     const { light = 1, alpha = 1 } = tint, flat = tint.flat ? rgb(tint.flat) : null, outfit = tint.cloth && look.outfit;

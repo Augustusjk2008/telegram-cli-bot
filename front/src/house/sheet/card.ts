@@ -1,6 +1,7 @@
 import { Bender } from "../girls/bend";
 import { reach } from "../girls/reach";
-import type { Girl, Look, Prop } from "../girls/girl";
+import type { Figure } from "../girls/figure";
+import type { Look, Prop } from "../girls/girl";
 import type { Art } from "../girls/mesh";
 import { FLOATS, type Batch, type Cut } from "./batch";
 import { NO_CARD } from "./governor";
@@ -49,7 +50,7 @@ export interface Drawing {
   runs(w: number, h: number): void;
   write(page: Canvas, x: number, y: number, w: number, h: number): void;
   /** A new picture of a girl, `k` pixels to a unit, `dx` and `dy` beyond a whole pixel. */
-  press(tile: Tile | null, girl: Girl, k: number, dx: number, dy: number, look: Finish): Tile | null;
+  press(tile: Tile | null, girl: Figure, k: number, dx: number, dy: number, look: Finish): Tile | null;
   /** The same of a thing that flies through the air, `wide` units round its middle. */
   thing(tile: Tile | null, look: Look, prop: Prop, k: number, wide: number, finish: Finish): Tile | null;
   give(tile: Tile | null): void;
@@ -220,9 +221,9 @@ export class Card implements Drawing {
    * `dx`, `dy` beyond a whole pixel. Hands back her place, a larger one if she needs it, or `null` if
    * there is no room for her.
    */
-  press(tile: Tile | null, girl: Girl, k: number, dx: number, dy: number, look: Finish): Tile | null {
+  press(tile: Tile | null, girl: Figure, k: number, dx: number, dy: number, look: Finish): Tile | null {
     const { squash } = girl.q;
-    return this.print(tile, reach(girl), girl.m * k / Math.sqrt(squash), k * squash, dx, dy, look, (frame, plain) => this.bender.draw(girl, frame, this.picturesOf(girl.look), plain));
+    return this.print(tile, reach(girl), girl.m * k / Math.sqrt(squash), k * squash, dx, dy, look, (frame, plain) => this.bender.draw(girl, frame, this.picturesOf(girl.look), plain), girl.desk);
   }
   /** Draws only a thing, `reach` units round its middle. */
   thing(tile: Tile | null, look: Look, prop: Prop, k: number, wide: number, finish: Finish): Tile | null {
@@ -230,7 +231,7 @@ export class Card implements Drawing {
   }
 
   private print(tile: Tile | null, [a, y0, b, y1]: readonly [number, number, number, number], kx: number, ky: number, dx: number, dy: number, look: Finish,
-    draw: (frame: readonly [number, number, number, number], plain: boolean) => void): Tile | null {
+    draw: (frame: readonly [number, number, number, number], plain: boolean) => void, cut = false): Tile | null {
     const { gl, sketch, finish } = this;
     const [x0, x1] = kx < 0 ? [b, a] : [a, b];
     // Room for her outline, and as much again that is empty, for whoever looks for an edge there.
@@ -238,7 +239,9 @@ export class Card implements Drawing {
     const left = Math.floor(x0 * kx + dx) - edge;
     const top = Math.floor(y0 * ky + dy) - edge;
     const w = Math.min(ACROSS, Math.ceil(x1 * kx + dx) + edge - left);
-    const h = Math.min(this.down, Math.ceil(y1 * ky + dy) + edge - top);
+    const h = Math.min(this.down, cut ? Math.round(y1 * ky + dy) - top : Math.ceil(y1 * ky + dy) + edge - top);
+    // Where she is cut she goes on below, or her outline would run along there.
+    const deep = cut ? h + edge * 2 : h;
     if (!(w > 0 && h > 0)) return tile;
     let place = tile;
     if (!place || place.wide < w || place.high < h) {
@@ -250,10 +253,10 @@ export class Card implements Drawing {
     Object.assign(place, { w, h, left, top, u0: x / ACROSS, v0: y / this.down, u1: (x + w) / ACROSS, v1: (y + h) / this.down });
 
     // Who is on the way between her paint and her pattern is needed as both, one below the other.
-    const both = look.ghost > 0 && look.ghost < 1, below = both ? h + edge : 0;
-    if (sketch.w < w + edge || sketch.h < h + edge + below) {
+    const both = look.ghost > 0 && look.ghost < 1, below = both ? deep + edge : 0;
+    if (sketch.w < w + edge || sketch.h < deep + edge + below) {
       sketch.w = Math.max(sketch.w, Math.ceil((w + edge) / 128) * 128);
-      sketch.h = Math.max(sketch.h, Math.ceil((h + edge + below) / 128) * 128);
+      sketch.h = Math.max(sketch.h, Math.ceil((deep + edge + below) / 128) * 128);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, sketch.texture);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, sketch.w, sketch.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
@@ -261,18 +264,21 @@ export class Card implements Drawing {
       this.attach(sketch);
     }
     // The painted girl alone, somewhere at the side.
-    const frame = [2 * kx / w, 2 * ky / h, 2 * (dx - left) / w - 1, 2 * (dy - top) / h - 1] as const;
+    const frame = [2 * kx / w, 2 * ky / deep, 2 * (dx - left) / w - 1, 2 * (dy - top) / deep - 1] as const;
     gl.bindFramebuffer(gl.FRAMEBUFFER, sketch.target);
     gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(0, 0, w + edge, h + edge + below);
+    gl.scissor(0, 0, w + edge, deep + edge + below);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    if (look.ghost < 1) { gl.viewport(0, 0, w, h); draw(frame, false); }
-    if (look.ghost > 0) { gl.viewport(0, below, w, h); draw(frame, true); }
+    if (look.ghost < 1) { gl.viewport(0, 0, w, deep); draw(frame, false); }
+    if (look.ghost > 0) { gl.viewport(0, below, w, deep); draw(frame, true); }
     // Then as she is to look, in her place.
     gl.bindVertexArray(this.bare);
     gl.useProgram(finish.program);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.tiles.target);
     gl.viewport(x, y, w, h);
+    // What was wider or higher here before must not show at her edges while she glides between two pixels.
+    gl.scissor(x, y, Math.min(w + 1, place.wide), Math.min(h + 1, place.high));
+    gl.clear(gl.COLOR_BUFFER_BIT);
     gl.scissor(x, y, w, h);
     gl.disable(gl.BLEND);
     gl.activeTexture(gl.TEXTURE0);

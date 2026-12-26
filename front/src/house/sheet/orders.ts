@@ -84,6 +84,9 @@ export type Band = {
 
 export type Stem = {
   key: string;
+  /** Whose lane it is, and how large she is in it: who sits at a desk has a wide one. */
+  girl?: GirlId;
+  unit?: number;
   band: number;
   x: number;
   w: number;
@@ -118,6 +121,8 @@ export type Lead = {
   faded?: boolean;
   /** So far it reaches to both sides under the feet of whoever stands on its end, in pixels; nothing if another line goes on from there. */
   under?: number;
+  /** Who stands there: a desk is wider than two feet. */
+  girl?: GirlId;
 };
 
 /** How full the context is: a dial round her with a radius, or a measured line of a width. */

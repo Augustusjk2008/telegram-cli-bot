@@ -95,10 +95,13 @@ function windowOf(station: Station, w = 600, h = 300) {
   });
 }
 /** Somebody on her seat who is just turning a page: her work has to wait for that. */
-function turning() {
-  const station = new Station(lookOf("claude"), 0);
+function turning(id: GirlId = "claude") {
+  const station = new Station(lookOf(id), 0);
   station.relax("rest");
-  while (station.actor.pose !== "sitread" || station.actor.free) station.update(1 / 20);
+  for (let i = 0; station.actor.pose !== "sitread" || station.actor.free; i += 1) {
+    if (i > 12_000) throw new Error(`${id} turns no page`);
+    station.update(1 / 20);
+  }
   return station;
 }
 /** Where her cursor goes, and where it is, in the units of her window. */
@@ -1014,7 +1017,7 @@ test("what turns over her head stays within the ring of her dial, and below the 
     const plan = planWall({ w, h }, 22, aliases.map((alias) => ({ alias, ...crewOf(guest) })));
     const bay = plan.bays[0];
     const [{ x, y, unit, roof, walk = [0, 0] }] = castBay(guest, bay);
-    const station = new Station(lookOf(girl, place), place + 1);
+    const station = new Station(lookOf(girl), place + 1);
     station.walk = [walk[0] / unit, walk[1] / unit];
     station.roof = [(roof![0] - y) / unit, roof![1] / unit];
     station.work(act("think", { running: false }), excerpt(), null);
@@ -1297,13 +1300,14 @@ test("where nothing moves, orders neither use up the pictures nor change what so
 });
 
 test("neighbours keep apart in lanes of any width, as large as there is room for, and still with a choice of what to do", () => {
-  const known: [GirlId, number][] = [["claude", 0], ["claude", 2], ["claude", 3], ["claude", 5], ["codex", 0], ["opencode", 0], ["deepseek", 0], ["antigravity", 0]];
+  const known: [GirlId, number][] = [["claude", 0], ["codex", 0], ["opencode", 0], ["deepseek", 0], ["antigravity", 0]];
   // The empty corners of what is painted reach further than the paint, by up to three units. Hair and tails stay off the line, and from the wider lanes on the corners do too.
   for (const [lane, most] of [[49, 3], [53, 1], [58, 1], [64, 0], [72, 0]]) for (const [id, place] of known) {
-    const look = lookOf(id, place);
+    const look = lookOf(id);
     const { size } = roomIn(look, lane);
     const who = `${id} ${place} in ${lane}`;
-    expect(size, who).toBeGreaterThanOrEqual(0.77);
+    // Whoever sits at a desk is larger, and keeps more of her size also when she is the smallest.
+    expect(size, who).toBeGreaterThanOrEqual(look.half ? 0.68 : 0.77);
     expect(size, who).toBeLessThanOrEqual(1);
     const poses = { rest: new Set<string>(), sleep: new Set<string>(), answer: new Set<string>() };
     const watch = (station: Station, rest: "rest" | "sleep" | "answer", seconds: number, failed = false) => {
@@ -1317,7 +1321,9 @@ test("neighbours keep apart in lanes of any width, as large as there is room for
         poses[rest].add(pose);
         expect(Math.abs(station.aside), `${who} ${pose}`).toBeLessThanOrEqual(5);
         // As far as the corners of what is painted reach, with what she holds.
-        const across = girl.parts().flatMap(({ mesh: { out } }) => [...out].filter((_, i) => i % 2 === 0)).map((x) => (girl.x + girl.m * x - station.aside) * size);
+        // Of a girl at a desk that would be hair that nobody sees; that her measure holds all of her paint is shown by proof.mjs.
+        const reach = girl.desk ? girl.across() : girl.parts().flatMap(({ mesh: { out } }) => [...out].filter((_, i) => i % 2 === 0));
+        const across = reach.map((x) => (girl.x + girl.m * x - station.aside) * size);
         expect(Math.max(-Math.min(...across), Math.max(...across)) - lane / 2, `${who} ${pose}`).toBeLessThanOrEqual(most);
       }
     };
@@ -1327,10 +1333,10 @@ test("neighbours keep apart in lanes of any width, as large as there is room for
     if (id !== "antigravity") expect(poses.rest.size, who).toBeGreaterThanOrEqual(3);
     expect(poses.sleep.size, who).toBeGreaterThanOrEqual(2);
   }
-  // From 70 units on nobody is measured for her size any more, because then it is the usual one for all.
-  for (const [id, place] of known) expect(roomIn(lookOf(id, place), 69.9).size, `${id} ${place}`).toBe(1);
+  // From 70 units on nobody is measured for her size any more, because then it is the usual one for all; a girl at a desk needs 81.
+  for (const [id, place] of known) expect(roomIn(lookOf(id), lookOf(id).half ? 80.99 : 69.9).size, `${id} ${place}`).toBe(1);
   // Whoever is slim does not become smaller for the sake of the others.
-  expect(roomIn(lookOf("claude", 0), 53).size).toBeGreaterThan(roomIn(lookOf("deepseek", 0), 53).size + 0.05);
+  expect(roomIn(lookOf("opencode"), 53).size).toBeGreaterThan(roomIn(lookOf("deepseek"), 53).size + 0.05);
   // On the page she has that size, and where nobody stands beside her the usual one.
   const { stage, inside } = openWith([body(1, { girl: "deepseek", lane: 49 }), body(2, { girl: "deepseek" })]);
   const [narrow, alone] = ["agent-1", "agent-2"].map((key) => inside.players.get(key)!);
@@ -1464,12 +1470,14 @@ test("what she sits on is seen until she gets up", () => {
     station.settle(6);
     return station;
   };
-  const seats = Array.from({ length: 6 }, (_, seed) => seat(resting("claude", seed)));
+  const seats = Array.from({ length: 6 }, (_, seed) => seat(resting("codex", seed)));
   for (const [sits, seen] of seats) expect(seen).toBe(sits ? 1 : 0);
   expect(seats.flat()).toContain(true);
   expect(seat(resting("antigravity"))).toEqual([false, 0]);
+  // Behind her desk she needs none.
+  for (let seed = 0; seed < 6; seed += 1) expect(seat(resting("claude", seed))[1]).toBe(0);
   // Work does not take it away under her.
-  const station = turning();
+  const station = turning("opencode");
   expect(seat(station)).toEqual([true, 1]);
   station.oversee();
   let waited = 0;
@@ -1607,7 +1615,7 @@ test("a stray dt, also zero or very long, never puts NaN or infinity into a trac
   const endings = ["", "ok", "bad"] as const;
   for (const [index, id] of (["claude", "codex", "opencode", "deepseek", "antigravity"] as const).entries()) {
     const next = random(17 + index * 101);
-    const station = new Station(lookOf(id, index + 1), index + 1);
+    const station = new Station(lookOf(id), index + 1);
     station.windowed = true;
     station.walk = [-12, 12];
     for (let step = 0; step < 60; step += 1) {

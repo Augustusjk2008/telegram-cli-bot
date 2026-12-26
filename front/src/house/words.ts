@@ -89,6 +89,10 @@ export const cliTitle = (cliType: string) => cliType === "deepseek" || cliType =
 /** A remark in one line, without the marks of its formatting. */
 export const plainText = (text: string) => text.replace(/```[\s\S]*?(?:```|$)/g, " … ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|`)/g, "").replace(/^\s*(?:#{1,6}|[-*+]|>)\s+/gm, "").replace(/\s+/g, " ").trim();
 
+/** The beginning of an answer that nobody has read yet. A turn that has failed has none. */
+export const answerPreview = ({ bot, unread }: Pick<Resident, "bot" | "unread">) =>
+  newsOf({ bot, unread }) === "answer" ? plainText((bot.lastAnswerPreview ?? "").replace(/<\/?(?:PLAN_DRAFT|proposed_plan)>/gi, "")) : "";
+
 export function lineText({ verb, subject }: Line) {
   return subject ? `${verb} ${subject}` : verb;
 }

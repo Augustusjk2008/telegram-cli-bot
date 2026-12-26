@@ -102,7 +102,7 @@ html[data-paper="dark"]:has(.house-inside:not([hidden], [data-portrait])) .house
   color: var(--pane-muted);
   font-size: 10px;
   letter-spacing: 0.08em;
-  text-transform: uppercase;
+  line-height: 16px;
 }
 
 .house-rail-section span {
@@ -120,19 +120,23 @@ html[data-paper="dark"]:has(.house-inside:not([hidden], [data-portrait])) .house
   font-weight: 650;
 }
 
+/* Her name and since when, and below that how she is and what it is about. */
 .house-neighbour {
   --tone: var(--pane-muted);
   position: relative;
-  display: flex;
+  display: grid;
   width: 100%;
   height: 100%;
   box-sizing: border-box;
-  align-items: center;
+  align-content: center;
+  align-items: baseline;
   padding: 0 10px 0 calc(var(--house-portrait, 42px) + 9px);
   border: 0;
   background: none;
   color: var(--pane-fg);
+  column-gap: 5px;
   font: inherit;
+  grid-template: "name time" 15px "state state" 14px / minmax(0, 1fr) auto;
   text-align: left;
   cursor: pointer;
 }
@@ -161,6 +165,7 @@ html[data-paper="dark"]:has(.house-inside:not([hidden], [data-portrait])) .house
 
 /* Unread answers stay easy to find even when several agents are active. */
 .house-neighbour[data-unread] {
+  padding-right: 22px;
   background: color-mix(in srgb, var(--tone) 13%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 34%, transparent);
 }
@@ -182,12 +187,7 @@ html[data-paper="dark"]:has(.house-inside:not([hidden], [data-portrait])) .house
   transform: translateY(-50%);
 }
 
-.house-neighbour[data-unread] .house-neighbour-state {
-  padding-right: 12px;
-}
-
-.house-neighbour[data-unread] .house-neighbour-state > b,
-.house-neighbour[data-unread] .house-neighbour-state > time {
+.house-neighbour[data-unread] > time {
   color: var(--tone);
   font-weight: 700;
 }
@@ -207,19 +207,11 @@ html[data-paper="dark"]:has(.house-inside:not([hidden], [data-portrait])) .house
   outline-offset: -2px;
 }
 
-.house-neighbour-text {
-  display: flex;
-  overflow: hidden;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-}
-
 .house-neighbour strong {
   overflow: hidden;
   font-size: 12.5px;
   font-weight: 600;
+  grid-area: name;
   line-height: 15px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -229,19 +221,21 @@ html[data-paper="dark"]:has(.house-inside:not([hidden], [data-portrait])) .house
   display: flex;
   min-width: 0;
   align-items: baseline;
-  gap: 5px;
   font-size: 11px;
+  gap: 5px;
+  grid-area: state;
   line-height: 14px;
   white-space: nowrap;
 }
 
 .house-neighbour-state > b {
   flex: none;
-  padding: 1px 4px;
+  padding: 0 4px;
   border-radius: 2px;
   background: color-mix(in srgb, var(--tone) 12%, transparent);
   color: color-mix(in srgb, var(--tone), var(--pane-fg) 5%);
   font-weight: 600;
+  line-height: 13px;
 }
 
 .house-neighbour:is([data-tone="rest"], [data-tone="sleep"], [data-tone="away"]) .house-neighbour-state > b {
@@ -256,12 +250,16 @@ html[data-paper="dark"]:has(.house-inside:not([hidden], [data-portrait])) .house
   color: var(--pane-bg);
 }
 
-.house-neighbour-state > span {
+.house-neighbour-state > :is(span, q) {
   overflow: hidden;
   min-width: 0;
   color: color-mix(in srgb, var(--pane-fg) 78%, transparent);
-  font-family: var(--house-mono);
+  quotes: none;
   text-overflow: ellipsis;
+}
+
+.house-neighbour-state > span {
+  font-family: var(--house-mono);
 }
 
 .house-neighbour-state > small {
@@ -279,11 +277,14 @@ html[data-paper="dark"]:has(.house-inside:not([hidden], [data-portrait])) .house
 .house-neighbour-state ins { color: var(--pane-add); }
 .house-neighbour-state del { color: var(--pane-del); }
 
-.house-neighbour-state > time {
-  flex: none;
-  margin-left: auto;
+.house-neighbour > time {
   color: var(--pane-muted);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
+  grid-area: time;
+  justify-self: end;
+  line-height: 15px;
+  white-space: nowrap;
 }
 
 /* The line of the opened one lies on its own tone. There these small words would be too faint in some themes, so they get a little ink. */
@@ -291,26 +292,11 @@ html[data-paper="dark"]:has(.house-inside:not([hidden], [data-portrait])) .house
 .house-neighbour[aria-current]:is([data-tone="rest"], [data-tone="sleep"], [data-tone="away"]) .house-neighbour-state > b { color: color-mix(in srgb, var(--pane-muted), var(--pane-fg) 18%); }
 .house-neighbour[aria-current] .house-neighbour-state ins { color: color-mix(in srgb, var(--pane-add), var(--pane-fg) 16%); }
 .house-neighbour[aria-current] .house-neighbour-state del { color: color-mix(in srgb, var(--pane-del), var(--pane-fg) 15%); }
-.house-neighbour[aria-current] .house-neighbour-state > time { color: color-mix(in srgb, var(--pane-muted), var(--pane-fg) 17%); }
+.house-neighbour[aria-current] > time { color: color-mix(in srgb, var(--pane-muted), var(--pane-fg) 17%); }
 
-/* In a low window a line has to do for whoever rests, and in a very low one for everybody. */
-.house-neighbour[data-single] .house-neighbour-text {
-  flex-direction: row;
-  align-items: baseline;
-  gap: 5px;
-}
-
-.house-neighbour[data-single] strong {
-  flex: 0 1 auto;
-}
-
-.house-neighbour[data-single] .house-neighbour-state {
-  flex: 1 0 auto;
-  justify-content: flex-end;
-}
-
-.house-neighbour[data-single] .house-neighbour-state > :is(span, small) {
-  display: none;
+/* Where there is no room for two rows in every line, one has to do for whoever rests. */
+.house-neighbour[data-single] {
+  grid-template: "name state time" 15px / minmax(0, max-content) auto minmax(max-content, 1fr);
 }
 
 .house-back {

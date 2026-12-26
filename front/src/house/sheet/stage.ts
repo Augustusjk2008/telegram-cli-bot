@@ -89,9 +89,9 @@ const SPARE = 0.15;
 
 const { max, min, floor, round, ceil, abs } = Math;
 
-const numbersOf = ({ girl, place, x, y, unit, finish, lane, window: win, within, faded }: Body) => [
+const numbersOf = ({ girl, x, y, unit, finish, lane, window: win, within, faded }: Body) => [
   // Her paint fades by a hair with every minute, and it is only drawn anew in steps.
-  x, y, lane ? unit * roomIn(lookOf(girl, place), lane).size : unit, round(finish * PAINTS) / PAINTS,
+  x, y, lane ? unit * roomIn(lookOf(girl), lane).size : unit, round(finish * PAINTS) / PAINTS,
   ...(win ? [win.x, win.y, win.w, win.h] : [x + 40 * unit, y - 60 * unit, 0, 0]),
   ...(within ? [within.x, within.y, within.w, within.h] : [x - 90 * unit, y - 150 * unit, 180 * unit, 170 * unit]),
   faded ? 0.28 : 1,
@@ -305,7 +305,7 @@ export class Stage {
   private invite(body: Body, first: boolean, now: number, halts: boolean, jump: boolean) {
     let player = this.players.get(body.key);
     const last = player?.body ?? null;
-    const look = lookOf(body.girl, body.place);
+    const look = lookOf(body.girl);
     const fresh = !player || player.look !== look;
     if (!player || fresh) {
       if (player) this.card?.give(player.tile);
@@ -318,7 +318,8 @@ export class Stage {
     const { station } = player;
     const { does, attention = "", walk = [0, 0], roof, unit } = body;
     const { told, windowed } = station;
-    station.walk = [walk[0] / unit, walk[1] / unit];
+    // Whoever sits at a desk stays there.
+    station.walk = look.half ? [0, 0] : [walk[0] / unit, walk[1] / unit];
     station.roof = roof ? [(roof[0] - body.y) / unit, roof[1] / unit] : null;
     station.small = unit < SMALL;
     station.windowed = Boolean(body.window);

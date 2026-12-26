@@ -1,6 +1,7 @@
 import { clamp, lerp } from "./geo";
-import type { Girl, Look, Prop } from "./girl";
-import { rgba, type Mesh, type Outfit, type Tint } from "./mesh";
+import type { Figure } from "./figure";
+import { Girl, type Look, type Prop } from "./girl";
+import { rgba, type Layer, type Mesh, type Outfit, type Tint } from "./mesh";
 import { PATTERN, type Sort } from "./pattern";
 import { kit, LAP, UNIT, type Lap, type Puppet, type Side } from "./puppet";
 import type { Course, Tie } from "./strand";
@@ -218,6 +219,30 @@ void main() {
 ${PLAIN}${DYE}
 }`;
 
+/** The same colours for parts whose corners have been laid already: a half figure comes like that. Of her own picture is also what cuts off her eyes. */
+const LAID_VERTEX = `#version 300 es
+precision highp float;
+layout(location=0) in vec4 place;
+layout(location=1) in vec4 part;
+layout(location=2) in vec4 dye;
+layout(location=3) in vec2 mask;
+uniform vec4 frame;
+out vec2 vUv; out vec2 vMask; out vec2 vLook; out vec4 vDye;
+flat out int picture; flat out int sort;
+void main() {
+  sort = int(part.x);
+  picture = int(part.y);
+  vLook = part.zw;
+  vDye = dye;
+  vMask = mask;
+  vUv = place.zw;
+  gl_Position = vec4(place.xy*frame.xy+frame.zw,0.,1.);
+}`;
+const LAID_FRAGMENT = FRAGMENT.replace("textureGrad(kit, vMask", "textureGrad(own, vMask");
+const LAID = 14;
+/** What stands for each kind of part in the shader. */
+const KIND: Record<Sort, number> = { hair: K.hair, strand: K.strand, skin: K.face, torso: K.body, near: K.limb, far: K.limb, skirt: K.skirt, boot: K.boot, own: K.ear, thing: K.prop, ink: K.lash, mark: K.mouth, none: K.shade };
+
 const FALL = 20, LOCK = 55, SOFT = 67;
 type Order = { start: number; held: number; end: number };
 /** The corners of a part, counted from its first one among all of hers. */
@@ -391,9 +416,9 @@ type Body = {
   lap: Lap;
 };
 
-function program(gl: WebGL2RenderingContext) {
+function program(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
   const p = gl.createProgram()!;
-  for (const [kind, source] of [[gl.VERTEX_SHADER,VERTEX],[gl.FRAGMENT_SHADER,FRAGMENT]] as const) {
+  for (const [kind, source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]] as const) {
     const shader = gl.createShader(kind)!;
     gl.shaderSource(shader,source);
     gl.compileShader(shader);
@@ -413,7 +438,7 @@ export class Bender {
   private readonly data = new Float32Array(ROWS*4);
 
   constructor(private readonly gl: WebGL2RenderingContext) {
-    const p = this.paint = program(gl);
+    const p = this.paint = program(gl,VERTEX,FRAGMENT);
     gl.useProgram(p);
     for (const key of ["s[0]","s[14]","frame","cloth","trim","plain"]) this.at[key] = gl.getUniformLocation(p,key)!;
     ["own","kit","third","fourth"].forEach((name,i)=>gl.uniform1i(gl.getUniformLocation(p,name),i));
@@ -524,8 +549,66 @@ export class Bender {
     gl.drawElements(gl.TRIANGLES,end-start,gl.UNSIGNED_SHORT,start*2);
   }
 
+  private laid: { paint: WebGLProgram; at: Record<string,WebGLUniformLocation | null>; vao: WebGLVertexArrayObject; vertices: WebGLBuffer; indices: WebGLBuffer } | null = null;
+  private corners = new Float32Array(0);
+  private fields = new Uint16Array(0);
+
+  /** Everything for parts that come laid already, made when the first of them comes. */
+  private opened() {
+    const { gl } = this;
+    const paint = program(gl,LAID_VERTEX,LAID_FRAGMENT);
+    gl.useProgram(paint);
+    ["own","kit","third","fourth"].forEach((name,i)=>gl.uniform1i(gl.getUniformLocation(paint,name),i));
+    const at = Object.fromEntries(["frame","cloth","trim","plain"].map(key=>[key,gl.getUniformLocation(paint,key)]));
+    const vao = gl.createVertexArray()!, vertices = gl.createBuffer()!, indices = gl.createBuffer()!;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER,vertices);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indices);
+    [4,4,4,2].forEach((size,i)=>{ gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i,size,gl.FLOAT,false,LAID*4,i*16); });
+    return this.laid = { paint,at,vao,vertices,indices };
+  }
+
+  private lay(layers: readonly Layer[], [sx,sy,ox,oy]: Frame, pictures: readonly (WebGLTexture | undefined)[], outfit?: Outfit, plain = false) {
+    const { gl } = this;
+    const { paint,at,vao,vertices,indices } = this.laid ?? this.opened();
+    const count = layers.reduce((sum,{ mesh })=>sum+mesh.corners,0), length = layers.reduce((sum,{ mesh })=>sum+mesh.index.length,0);
+    if (this.corners.length < count*LAID) this.corners = new Float32Array(count*LAID*1.2|0);
+    if (this.fields.length < length) this.fields = new Uint16Array(length*1.2|0);
+    const { corners, fields } = this;
+    let first = 0, next = 0;
+    for (const { mesh, mask, tint = {}, sort = "skin" } of layers) {
+      const { light = 1, alpha = 1, flat, gain, cloth } = tint;
+      const [r,g,b] = gain ?? rgba(flat), dyed = flat ? 2 : gain ? 1 : cloth ? -1 : 0, cut = mask ? mesh.mask : null, far = sort === "far" ? .99*light : light;
+      for (let i=0; i<mesh.corners; i++) {
+        const j = (first+i)*LAID, k = i*2;
+        corners[j] = mesh.out[k]; corners[j+1] = mesh.out[k+1]; corners[j+2] = mesh.uv[k]; corners[j+3] = mesh.uv[k+1];
+        corners[j+4] = KIND[sort]; corners[j+5] = mesh.picture; corners[j+6] = far; corners[j+7] = alpha;
+        corners[j+8] = r; corners[j+9] = g; corners[j+10] = b; corners[j+11] = dyed;
+        corners[j+12] = cut ? cut[k] : -1; corners[j+13] = cut ? cut[k+1] : -1;
+      }
+      for (let i=0; i<mesh.index.length; i++) fields[next++] = mesh.index[i]+first;
+      first += mesh.corners;
+    }
+    gl.useProgram(paint);
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER,vertices);
+    gl.bufferData(gl.ARRAY_BUFFER,corners.subarray(0,count*LAID),gl.STREAM_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indices);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,fields.subarray(0,length),gl.STREAM_DRAW);
+    for (let i=3; i>=0; i--) {
+      gl.activeTexture(gl.TEXTURE0+i);
+      gl.bindTexture(gl.TEXTURE_2D,pictures[i] ?? pictures[0] ?? null);
+    }
+    gl.uniform4f(at.frame,sx,sy,ox,oy);
+    gl.uniform1f(at.plain,plain ? 1 : 0);
+    gl.uniform4fv(at.cloth,rgba(outfit?.cloth));
+    gl.uniform4fv(at.trim,rgba(outfit?.trim));
+    gl.drawElements(gl.TRIANGLES,length,gl.UNSIGNED_SHORT,0);
+  }
+
   /** Draws one girl into the framebuffer already bound by the caller, painted or as her pattern. */
-  draw(girl: Girl, frame: Frame, pictures: readonly (WebGLTexture | undefined)[], plain = false): void {
+  draw(girl: Figure, frame: Frame, pictures: readonly (WebGLTexture | undefined)[], plain = false): void {
+    if (!(girl instanceof Girl)) { this.lay(girl.parts(), frame, pictures, girl.look.outfit, plain); return; }
     const body = this.cachedBody(girl.look.puppet);
     this.pose(body, girl);
     const { start, end } = this.order(body, girl);

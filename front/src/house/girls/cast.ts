@@ -1,11 +1,13 @@
 import type { Temper } from "./actor";
 import type { GirlId, Look } from "./girl";
 import type { P } from "./geo";
-import type { Art, Outfit } from "./mesh";
-import { kit, Puppet, type Extra, type Sketch } from "./puppet";
+import { HalfPuppet, type Arms, type HalfSketch } from "./half";
+import type { Art } from "./mesh";
+import { kit, Puppet, type Sketch } from "./puppet";
 import kitPicture from "./art/kit.webp";
 import claudeArt from "./art/claude.json";
-import claudePicture from "./art/claude.webp";
+import claudeHalfArt from "./art/claude-half.json";
+import claudeHalfPicture from "./art/claude-half.webp";
 import codexArt from "./art/codex.json";
 import codexPicture from "./art/codex.webp";
 import opencodeArt from "./art/opencode.json";
@@ -14,19 +16,10 @@ import deepseekArt from "./art/deepseek.json";
 import deepseekPicture from "./art/deepseek.webp";
 import antigravityArt from "./art/antigravity.json";
 import antigravityPicture from "./art/antigravity.webp";
-import wardrobeData from "./art/wardrobe/wardrobe.json";
-import hair1 from "./art/wardrobe/hair-1.webp";
-import hair2 from "./art/wardrobe/hair-2.webp";
-import hair3 from "./art/wardrobe/hair-3.webp";
-import hair4 from "./art/wardrobe/hair-4.webp";
-import hair5 from "./art/wardrobe/hair-5.webp";
-import dress1 from "./art/wardrobe/dress-1.webp";
-import dress2 from "./art/wardrobe/dress-2.webp";
-import dress3 from "./art/wardrobe/dress-3.webp";
-import dress4 from "./art/wardrobe/dress-4.webp";
 
 /*
  * The five girls: where their joints lie in their paintings, what only they have, and how they move.
+ * The girl of Claude is a half figure; of the small one only the size of the things is left that fly about her.
  * Points are pixels of the large paintings (see DESIGN.md); the tools that cut them use the same ones.
  */
 
@@ -53,6 +46,54 @@ const CLAUDE: Sketch = {
     { part: "ribbon", depth: 4, on: 3, line: [[744, 440], [744, 475], [746, 515]], soft: 118, cloth: true },
     { part: "ornament", depth: 4, on: 3, line: [[745, 385]], moves: "spin" },
   ],
+};
+
+/** Her arms begin at her shoulders, wherever they lead. */
+const [NEAR, FAR]: [P, P] = [[380, 470], [715, 470]];
+/** So deep behind the edge of the desk she sits while her hands lie on it. */
+const DESK = 832;
+/** The sheet in her hands; what is written on it depends on what she reads. */
+const SHEET: Arms = {
+  desk: DESK, near: [NEAR, [270, 752], [472, 752], [516, 726]], far: [FAR, [825, 734], [759, 698], [741, 646]],
+  grip: { at: [634, 622], round: [[528, 514], [717, 492], [740, 731], [550, 751]] },
+};
+const CLAUDE_HALF: HalfSketch = {
+  art: claudeHalfArt as unknown as HalfSketch["art"], unit: 8.447, origin: [545, 772], ink: "#2b1210", brow: "#a5482a",
+  head: [548, 220], neck: [530, 368], ball: [115, 135, 105], waist: [545, 690], hem: 625,
+  falls: [
+    [[370, 240], [345, 360], [299, 500], [282, 660], [258, 820], [240, 930]],
+    [[420, 240], [405, 380], [361, 540], [315, 680], [295, 820], [280, 930]],
+    [[530, 240], [525, 400], [510, 560], [490, 700], [470, 830], [450, 930]],
+    [[640, 240], [645, 380], [680, 520], [720, 660], [765, 800], [785, 930]],
+    [[690, 240], [700, 380], [720, 500], [785, 650], [808, 790], [830, 930]],
+  ],
+  locks: [
+    [[445, 260], [455, 400], [455, 500], [435, 590], [425, 690], [450, 790]],
+    [[632, 250], [622, 350], [645, 440], [690, 530], [712, 640], [690, 760]],
+  ],
+  pendants: [
+    { part: "earring", on: 1, line: [[450, 272], [450, 305], [450, 340]], soft: 150, damp: 3 },
+    { part: "bow", on: -1, line: [[405, 185], [392, 290], [365, 385]], soft: 110 },
+  ],
+  flower: { part: "flower", on: 3 },
+  arms: {
+    hang: { desk: DESK, free: true, near: [NEAR, [320, 790], [270, 1060], [235, 1160]], far: [FAR, [770, 790], [840, 1060], [885, 1160]] },
+    type: { desk: DESK, near: [NEAR, [240, 748], [400, 790], [483, 780]], far: [FAR, [822, 742], [668, 786], [612, 782]] },
+    fold: { desk: DESK, near: [NEAR, [272, 738], [460, 778], [548, 784]], far: [FAR, [820, 734], [655, 780], [548, 792]] },
+    chin: { desk: DESK, near: [NEAR, [400, 795], [500, 480], [538, 375]], far: [FAR, [820, 790], [590, 792], [490, 800]] },
+    palm: { desk: DESK, near: [NEAR, [264, 735], [456, 776], [548, 778]], far: [FAR, [765, 740], [850, 562], [893, 488]] },
+    fist: { desk: DESK, near: [NEAR, [276, 748], [452, 784], [556, 780]], far: [FAR, [752, 790], [749, 559], [755, 448]] },
+    sleep: { desk: 770, still: true, near: [NEAR, [290, 720], [543, 684], [666, 640]], far: [FAR, [796, 734], [490, 748], [252, 756]] },
+    tea: {
+      desk: DESK, near: [NEAR, [300, 790], [460, 655], [482, 556]], far: [FAR, [800, 785], [613, 655], [628, 550]],
+      grip: { at: [557, 540], round: [[495, 478], [508, 462], [606, 462], [619, 478], [612, 596], [590, 610], [524, 610], [502, 596]] },
+    },
+    book: {
+      desk: DESK, near: [NEAR, [222, 758], [395, 778], [464, 772]], far: [FAR, [842, 760], [764, 758], [716, 716]],
+      grip: { at: [562, 690], round: [[402, 574], [418, 561], [562, 606], [695, 552], [720, 559], [715, 768], [598, 812], [562, 818], [512, 800], [428, 770]] },
+    },
+    code: SHEET, answer: SHEET,
+  },
 };
 
 const CODEX: Sketch = {
@@ -155,7 +196,7 @@ const ANTIGRAVITY: Sketch = {
 };
 
 const sketches: Record<GirlId, Sketch> = { claude: CLAUDE, codex: CODEX, opencode: OPENCODE, deepseek: DEEPSEEK, antigravity: ANTIGRAVITY };
-const pictureSources: Record<GirlId, string> = { claude: claudePicture, codex: codexPicture, opencode: opencodePicture, deepseek: deepseekPicture, antigravity: antigravityPicture };
+const pictureSources: Record<GirlId, string> = { claude: claudeHalfPicture, codex: codexPicture, opencode: opencodePicture, deepseek: deepseekPicture, antigravity: antigravityPicture };
 
 /** The dark line round her, and how her hair behaves. */
 const HAIR: Record<GirlId, { ink: string; stiff: number; damp: number }> = {
@@ -174,77 +215,16 @@ export const TEMPERS: Record<GirlId, Temper> = {
   opencode: { speed: 5, settle: 1, walk: 60, bob: 0.4, beat: 8 },
 };
 
-/** Where there is room over her head, beside horns, ears and hats. */
-const OVERHEAD: Record<GirlId, P> = { claude: [19, -28], codex: [0, -36], opencode: [0, -29], deepseek: [13, -37], antigravity: [0, -36] };
-const BESIDE_A_HAT: P = [28, -22];
+/** Where there is room over her head, beside horns and ears. */
+const OVERHEAD: Record<GirlId, P> = { claude: [13, -31], codex: [0, -36], opencode: [0, -29], deepseek: [13, -37], antigravity: [0, -36] };
 
-// ------------------------------------------------------------------ wardrobe
-
-/** Several agents run the same CLI: hair, eyes and signs belong to the CLI, the colours of her clothes to the agent. */
-const CLOTHS = ["#3f4f7a", "#355c4c", "#6b3348", "#3e424d", "#54447c", "#2b5a63", "#63463a", "#46587f", "#585a35"];
-const TRIMS = ["#ff8a45", "#6fc3f2", "#7fd9a6", "#ff93ab", "#f6c04c", "#bfa3f7", "#62d6cd", "#ff7d62", "#c3d95f"];
-const outfit = (place: number): Outfit => ({ cloth: CLOTHS[(place * 4 + Math.floor(place / 9)) % CLOTHS.length], trim: TRIMS[(place * 5 + 2 + Math.floor(place / 9) * 3) % TRIMS.length] });
-
-type Painted = Art & { falls: Sketch["falls"]; skirt?: Sketch["skirt"] };
-const wardrobe = wardrobeData as unknown as Record<"hair" | "dress", Record<string, Painted>>;
-const hairPictures = [hair1, hair2, hair3, hair4, hair5];
-const dressPictures = [dress1, dress2, dress3, dress4];
-const puppets = new Map<string, Puppet>();
-const looks = new Map<string, Look>();
-
-/** The middle of her head, for what sits on it. */
-const CROWN: P = [475, 461];
-/** How a tail or a braid hangs; where it grows and which way it falls is measured on the painting. */
-const TIED: Record<string, Omit<Extra, "part" | "line">> = {
-  tailN: { depth: 4, on: 4, soft: 80, damp: 3 },
-  tailF: { depth: 0, on: -2, soft: 80, damp: 3 },
-  pony: { depth: 0, on: -3, soft: 74, damp: 3, wide: 17 },
-  braidN: { depth: 3, on: 3, soft: 105, damp: 3.4 },
-  braidF: { depth: 0, on: -2, soft: 105, damp: 3.4 },
-  bow: { depth: 4, on: 2 },
-};
-
-/** What sits on her head. It comes from the picture that all share, and wears the colours of her clothes. */
-const THINGS: Record<string, readonly Extra[]> = {
-  glasses: [{ part: "glasses", depth: 3, on: 12, line: [CROWN], cloth: true }],
-  beret: [{ part: "beret", depth: 4, on: 2, line: [CROWN], cloth: true }],
-  visor: [{ part: "visor", depth: 4, on: 7, line: [CROWN], cloth: true }],
-  phones: [{ part: "band", depth: 4, on: 1, line: [CROWN], cloth: true }, { part: "phones", depth: 4, on: 6, line: [CROWN], cloth: true }],
-};
-/** Hair, clothes and things come round at different paces, so that two who look alike never stand side by side. */
-const WORN = ["", "beret", "", "visor", "glasses", "phones", "phones", "glasses", "", "beret", "", "glasses", "beret", "phones", "", "visor", "", "", "glasses", ""];
-
-/** The same girl with other hair and in other clothes: what was painted anew takes the place of her own. */
-function dressed(base: Sketch, hair: Painted, clothes: Painted, things: readonly Extra[]): Sketch {
-  const own = Object.keys(hair.parts).filter((part) => part in TIED);
-  return {
-    ...base,
-    art: { size: base.art.size, parts: { ...base.art.parts, ...hair.parts, ...clothes.parts } },
-    skirt: clothes.skirt ?? base.skirt,
-    falls: hair.falls,
-    locks: [hair.parts.lockN.line!, hair.parts.lockF.line!],
-    extras: [...own.map((part): Extra => ({ ...TIED[part], part, line: hair.parts[part].line ?? [CROWN] })), ...things, ...base.extras],
-  };
-}
-/** The girl of a CLI, in the clothes of the agent at this place: the first one wears what she was painted in. */
-export function lookOf(id: GirlId, place = 0): Look {
-  const key = `${id}:${place}`;
-  const known = looks.get(key);
-  if (known) return known;
-  const other = id === "claude" && place > 0;
-  const [hair, dress] = other ? [(place * 2) % 5, (place * 3) % 4] : [-1, -1];
-  const worn = other ? [wardrobe.hair[hair + 1], wardrobe.dress[dress + 1]] as const : null;
-  const thing = other ? WORN[place % WORN.length] : "";
-  const puppetKey = `${id}:${hair}:${dress}:${thing}`;
-  let puppet = puppets.get(puppetKey);
-  if (!puppet) puppets.set(puppetKey, puppet = new Puppet(worn ? dressed(sketches[id], ...worn, THINGS[thing] ?? []) : sketches[id]));
-  const look: Look = {
-    id, puppet, ...HAIR[id],
-    pictures: [sketches[id].art, kit, ...worn ?? []],
-    pictureSources: [pictureSources[id], kitPicture, ...other ? [hairPictures[hair], dressPictures[dress]] : []],
-    outfit: other ? outfit(place) : undefined,
-    above: thing === "beret" ? BESIDE_A_HAT : OVERHEAD[id],
-  };
-  looks.set(key, look);
+const looks = new Map<GirlId, Look>();
+/** The girl of a CLI. */
+export function lookOf(id: GirlId): Look {
+  let look = looks.get(id);
+  if (!look) {
+    const half = id === "claude" ? new HalfPuppet(CLAUDE_HALF) : undefined;
+    looks.set(id, look = { id, puppet: new Puppet(sketches[id]), half, ...HAIR[id], pictures: [half?.sketch.art ?? sketches[id].art, kit], pictureSources: [pictureSources[id], kitPicture], above: OVERHEAD[id] });
+  }
   return look;
 }

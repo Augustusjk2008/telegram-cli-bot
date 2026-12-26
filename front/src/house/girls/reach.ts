@@ -1,5 +1,7 @@
 import { lerp } from "./geo";
-import type { Girl, Prop } from "./girl";
+import type { Figure } from "./figure";
+import { Girl, type Prop } from "./girl";
+import { Half } from "./half";
 import type { Mesh } from "./mesh";
 import { kit, LAP, UNIT, type Puppet } from "./puppet";
 import type { Course } from "./strand";
@@ -86,7 +88,13 @@ const things = (puppet: Puppet, { name, x, y, turn, size, wide = 1, board }: Pro
 };
 
 /** Left, top, right and bottom, in units from the floor under her, as if she looked to the right. */
-export function reach(girl: Girl): readonly [number, number, number, number] {
+export function reach(girl: Figure): readonly [number, number, number, number] {
+  // All that is seen of a half figure has been laid already, and the desk cuts her off.
+  if (girl instanceof Half) { const [a, b, c, d] = girl.extent(); return [a - 2.2, b - 1.6, c + 2.2, d]; }
+  return girl instanceof Girl ? roomOf(girl) : [0, 0, 0, 0];
+}
+
+function roomOf(girl: Girl): readonly [number, number, number, number] {
   const { look: { puppet }, q, hanging: { falls, locks, soft } } = girl;
   let own = measures.get(puppet);
   if (!own) measures.set(puppet, own = measure(puppet));

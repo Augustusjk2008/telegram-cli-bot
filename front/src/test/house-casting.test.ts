@@ -62,7 +62,7 @@ test("every agent and helper has a key of its own, and whoever begins to work ke
   // The list beside an opened agent and her bay live in the same sheet, with keys that do not meet.
   const roomPlan = planRoom({ w: 1400, h: 800 }, { alias: "web", crew: crewOf(guest), share: 0.39, portrait: false, unfolded: false });
   const together = [
-    ...castList([working, api], planList(800, 2), "web", NOW).bodies!,
+    ...castList([working, api], planList(800, [{ count: 2, news: false }]), "web", NOW).bodies!,
     ...castRoom(guest, roomPlan, "").bodies!,
   ].map(({ key }) => key);
   expect(new Set(together).size).toBe(together.length);
@@ -135,7 +135,7 @@ test("while another chat waits for an answer the plate says so, and the tape is 
 
 test("portraits are scrolled with the names beside them", () => {
   const residents = Array.from({ length: 40 }, (_, i) => residentOf(`a${i}`, { place: i }));
-  const plan = planList(830, 40);
+  const plan = planList(830, [{ count: 40, news: false }]);
   for (const top of [0, 137]) {
     const { bodies, grounds } = castList(residents, plan, "a35", NOW, top);
     expect(bodies!.map(({ within }) => within!.y)).toEqual(plan.lines.map(({ y }) => y - top + 1));

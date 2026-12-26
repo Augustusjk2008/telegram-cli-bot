@@ -222,6 +222,24 @@ async def test_shared_activity_identifies_running_chats_and_protects_titles(api,
 
 
 @pytest.mark.asyncio
+async def test_answer_preview_is_only_for_those_who_may_read_the_chat(api):
+    manager = api.server.manager
+    session = api_service.get_chat_session_for_alias(manager, "main", 1)[2]
+    history = api_service._get_chat_history_service(session)
+    turn = history.store.begin_turn(
+        bot_id=session.bot_id, bot_alias="main", user_id=session.user_id, agent_id="main", cli_type="codex",
+        working_dir=session.working_dir, session_epoch=0, user_text="question", native_provider="codex",
+    )
+    history.store.complete_turn(turn, content="private answer", completion_state="completed")
+    bot, = await data(api, "GET", "/api/bots")
+    assert bot["last_answer_preview"] == "private answer"
+    for token in ("lister", "outsider"):
+        limited = await data(api, "GET", "/api/bots", token=token)
+        assert limited and all(item["last_answer_terminal_at"] for item in limited)
+        assert "private answer" not in str(limited)
+
+
+@pytest.mark.asyncio
 async def test_steer_uses_the_requesters_capability(api, monkeypatch):
     item = await data(api, "POST", SESSIONS, body={"title": "Steer"})
     steer = AsyncMock(return_value={"status": "accepted"})

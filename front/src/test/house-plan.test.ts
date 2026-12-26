@@ -308,27 +308,48 @@ test("the boxes of a bay never overlap and never leave it", () => {
 test("the list is scrolled only if there are more people than lines, and whoever is looked for is then in sight", () => {
   for (const high of [360, 768, 830, 1080]) {
     for (const count of [1, 2, 22, 29, 30, 40, 200]) {
-      const plan = planList(high, count);
-      const fits = (high - BAR - 8) / count >= LIST.least;
-      expect(plan.whole > plan.view, `${count} in ${high}`).toBe(!fits);
-      const most = plan.whole - plan.view;
-      const end = plan.lines[count - 1];
-      // The last line is reached, and nothing lies behind it.
-      expect(end.y + end.h - most).toBeLessThanOrEqual(high);
-      for (let index = 0; index < count; index += 1) {
-        for (const from of [undefined, 0, most / 2, most]) {
-          const top = scrollTo(plan, index, from);
-          const { y, h } = plan.lines[index];
-          expect(top).toBeGreaterThanOrEqual(0);
-          expect(top).toBeLessThanOrEqual(Math.ceil(most));
-          expect(y - top).toBeGreaterThanOrEqual(BAR);
-          expect(y + h - top).toBeLessThanOrEqual(high);
-          // Whoever is in sight already does not move the list.
-          if (from !== undefined && y - from > BAR + 2 * h && y + 2 * h - from < high - h) expect(top).toBe(Math.round(from));
+      for (const news of [0, 1, Math.floor(count / 2), count]) {
+        const plan = planList(high, [{ count: news, news: true }, { count: count - news, news: false }]);
+        const where = `${news} of ${count} in ${high}`;
+        const names = (news > 0 ? LIST.head : 0) + (news < count ? LIST.head : 0);
+        const least = 14 + names + news * LIST.two + (count - news) * LIST.least;
+        expect(plan.whole > plan.view, where).toBe(least > high - BAR);
+        const most = plan.whole - plan.view;
+        // Everybody has a line, one after the other, and those with news have two rows.
+        expect(plan.lines).toHaveLength(count);
+        plan.lines.forEach(({ y, h }, i) => {
+          expect(h, where).toBeGreaterThanOrEqual(i < news ? LIST.two : LIST.least);
+          expect(h).toBeLessThanOrEqual(LIST.most);
+          if (i > 0) expect(y).toBeCloseTo(plan.lines[i - 1].y + plan.lines[i - 1].h + (i === news ? LIST.head : 0), 6);
+        });
+        // The last line is reached, and nothing lies behind it.
+        const end = plan.lines[count - 1];
+        expect(end.y + end.h - most).toBeLessThanOrEqual(high);
+        for (let index = 0; index < count; index += 1) {
+          for (const from of [undefined, 0, most / 2, most]) {
+            const top = scrollTo(plan, index, from);
+            const { y, h } = plan.lines[index];
+            expect(top).toBeGreaterThanOrEqual(0);
+            expect(top).toBeLessThanOrEqual(Math.ceil(most));
+            expect(y - top).toBeGreaterThanOrEqual(BAR);
+            expect(y + h - top).toBeLessThanOrEqual(high);
+            // Whoever is in sight already does not move the list.
+            if (from !== undefined && y - from > BAR + 2 * h && y + 2 * h - from < high - h) expect(top).toBe(Math.round(from));
+          }
         }
       }
     }
   }
+});
+
+test("the names of three groups leave everybody two rows in a usual window, and with more people those who rest give way", () => {
+  const rows = (high: number, ...counts: number[]) => {
+    const { lines, view, whole } = planList(high, counts.map((count, group) => ({ count, news: group < 2 })));
+    return { two: lines.filter(({ h }) => h >= LIST.two).length, scrolls: whole > view };
+  };
+  expect(rows(830, 8, 1, 14)).toEqual({ two: 23, scrolls: false });
+  expect(rows(830, 8, 2, 15)).toEqual({ two: 10, scrolls: false });
+  expect(rows(640, 8, 1, 14)).toEqual({ two: 9, scrolls: true });
 });
 
 test("her pane has room for her and her window in every window, however narrow it was made", () => {

@@ -1,3 +1,4 @@
+import { lookOf } from "../girls/cast";
 import { MARKS, LIMITS, shareOf } from "../plan";
 import { mix, toneColor, type Palette } from "../stage/palette";
 import { ink, type Batch } from "./batch";
@@ -45,6 +46,9 @@ const dim = ({ faded }: { faded?: boolean }) => faded ? 0.28 : 1;
 
 /** The line of this moment is the strongest one of the drawing. */
 const nowInk = ({ light, fg, muted }: Palette) => light ? fg : mix(muted, fg, 0.4);
+
+/** So many times as wide as two feet is the desk of a half figure. */
+const DESK = 2.9;
 
 export class Chart {
   private readonly bands = new Gliding<Band & { key: string }>(({ left, right, top, first, last, foot }) => [left, right, top, first, last, foot], [2, 3, 4, 5]);
@@ -159,7 +163,7 @@ export class Chart {
     for (const { item, at: { now: [x0, y0, x1, y1, x2, y2, under, alpha] } } of this.leads.items.values()) {
       const color = ink(toneColor(palette, item.tone), alpha * dim(item));
       const wide = max(2, round(2 * d)), half = floor(wide / 2);
-      const [from, turn, to, low, high, end, sole] = [x0, x1, x2, y0, y1, y2, under].map((value) => round(value * d));
+      const [from, turn, to, low, high, end, sole] = [x0, x1, x2, y0, y1, y2, under * (item.girl && lookOf(item.girl).half ? DESK : 1)].map((value) => round(value * d));
       const broken = item.tone === "plea";
       const across = (a: number, b: number, at: number) => {
         // Where it runs on the line 现在 it is the thicker one.
@@ -214,7 +218,7 @@ export class Chart {
     batch.hatch(x, round(y), w, round(TAPE * d), ink(alarmText, alpha), 11 * d, 5.5 * d);
   }
 
-  private lane(batch: Batch, palette: Palette, { tone, lit }: Lane, [, , top, , , foot]: readonly number[], [x, w, y, up]: readonly number[], alpha: number, seen: number, d: number) {
+  private lane(batch: Batch, palette: Palette, { tone, lit, girl, unit = 1 }: Lane, [, , top, , , foot]: readonly number[], [x, w, y, up]: readonly number[], alpha: number, seen: number, d: number) {
     const color = toneColor(palette, tone);
     const active = tone === "work" || tone === "plea" || tone === "answer" || tone === "failed";
     const [left, right] = [round((x - w / 2) * d), round((x + w / 2) * d)];
@@ -236,7 +240,7 @@ export class Chart {
     }
     // The floor she stands on, or stood on, with the mark of her last answer. Whoever has never answered stands on her plate.
     if (y > foot - 1) return;
-    const half = round(min(w * 0.3, 24) * d);
+    const half = round((girl && lookOf(girl).half ? min(w / 2 - 1, 44 * unit) : min(w * 0.3, 24)) * d);
     const floorAt = round(y * d);
     if (tone === "away") batch.line(middle - half, floorAt, middle + half, floorAt, ink(color, 0.9 * alpha), max(1, round(d)), 5 * d, 3 * d);
     else batch.fill(middle - half, floorAt, half * 2, active ? max(2, round(2 * d)) : max(1, round(1.3 * d)), ink(color, (active ? 1 : 0.75) * alpha));

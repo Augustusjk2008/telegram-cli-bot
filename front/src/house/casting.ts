@@ -3,7 +3,7 @@ import { answeredAt, answerTime, isFresh, wentWrong, type ChatLife, type Deed, t
 import { timeAgo } from "./environment";
 import { finishOf, FLOOR, heightOf, WAY, type Bay, type ListPlan, type RoomPlan, type WallPlan } from "./plan";
 import type { Act } from "./stage/act";
-import type { Attention, Body, Box, Does, Gauge, Ground, Lead, Part, Stem, Tone } from "./sheet/orders";
+import type { Attention, Body, Box, Does, Gauge, Ground, Lead, Part, Point, Stem, Tone } from "./sheet/orders";
 import { two } from "./clock";
 import { atWork, ENDS, newsOf, stateOf, STATES, type Resident } from "./words";
 
@@ -196,7 +196,7 @@ function leadsOf(ways: readonly { stem: Stem; bay: Bay }[], { bands, lanes }: Wa
   return aims.flatMap(({ stem, to, end, above, turn, rise, shoes }, i): Lead[] => {
     const { key, x, band, tone, faded } = stem;
     stem.up = low[i];
-    const feet = { to: [to, end - ON_LINE], under: shoes } as const;
+    const feet = { to: [to, end - ON_LINE], under: shoes, girl: stem.girl } as const;
     if (!band) return [{ key, from: [x, low[i]], turn: [turn, above ? end - ON_LINE : low[i]], ...feet, tone, faded }];
     if (!above) return [{ key, from: [x, low[i]], turn: [rise, high[i]], ...feet, tone, faded }];
     // This one has more corners than a single line, so there are two: they meet where the chart begins.
@@ -241,7 +241,7 @@ export function castWall(residents: readonly Resident[], guests: ReadonlyMap<str
     // Whoever has never been asked stands on her plate, and that says so.
     const y = Math.round(never ? band.foot : heightOf(band, minutes));
     const stem: Stem = {
-      key: alias, band: lane.band, x: lane.x, w: lane.w, y, tone, label: timeAgo(answerTime(bot), now, true), about: aboutOf(resident, tone), name: resident.name, faded, lit: pointed === alias, news: busy && newsOf(resident) === "answer",
+      key: alias, girl: life.girl, unit: plan.unit, band: lane.band, x: lane.x, w: lane.w, y, tone, label: timeAgo(answerTime(bot), now, true), about: aboutOf(resident, tone), name: resident.name, faded, lit: pointed === alias, news: busy && newsOf(resident) === "answer",
     };
     stems.push(stem);
     if (bay) ways.push({ stem, bay });
@@ -266,9 +266,12 @@ export function castWall(residents: readonly Resident[], guests: ReadonlyMap<str
       gauges.push({ ...scale, ...(bay.dial ?? { x: bay.head.x, y: bay.head.y + bay.head.h, w: bay.head.w }), share: chat.usage.percent / 100 });
     } else if (bay.dial) gauges.push({ ...scale, ...bay.dial, share: -1 });
   });
-  // On a phone a line only says that she is up there.
+  // On a phone a line only says that she is up there, and in an upper row she has a floor.
   if (phone) for (const { stem } of ways) stem.up = plan.bands[stem.band].top;
-  const leads = phone ? [] : leadsOf(ways, plan);
+  const leads = phone ? ways.flatMap(({ stem: { key, girl, tone, faded }, bay }): Lead[] => {
+    const at: Point = [Math.round(bay.girl.x), bay.girl.y - ON_LINE];
+    return bay.row > 0 ? [{ key, from: at, turn: at, to: at, under: SHOES * bay.girl.unit, girl, tone, faded }] : [];
+  }) : leadsOf(ways, plan);
   return { bodies, stems, leads, gauges, grounds, bands: plan.bands };
 }
 

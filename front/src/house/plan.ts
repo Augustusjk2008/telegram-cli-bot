@@ -336,23 +336,42 @@ export function planWall({ w, h }: { w: number; h: number }, count: number, busy
 
 /** Height of the head of the page over an opened agent, on phones too. */
 export const BAR = 48;
-/** The list of everybody beside an opened agent: its width, and how high a line is. */
-export const LIST = { w: 204, least: 26, most: 40 };
+/** The list of everybody beside an opened agent: its width, and how high a line is. From `two` on it has two rows; `head` is the name of a group. */
+export const LIST = { w: 204, head: 18, least: 26, two: 31, most: 40 };
 
 /** Between the first line and the head of the page, and under the last one. */
 const [LEDGE, FOOT] = [4, 10];
+/** So many stand together. Those with news or work keep two rows where there is not enough room for two in every line. */
+export type ListGroup = { count: number; news: boolean };
 export type ListPlan = {
-  /** Where everybody stands in the window as long as nothing is scrolled. */
+  /** Where everybody stands in the window as long as nothing is scrolled, and the name of every group. */
   lines: readonly Box[];
+  heads: readonly Box[];
   /** Height of the list in the window, and of everything in it: more than that if it has to be scrolled. */
   view: number;
   whole: number;
 };
-/** A line for everybody. Below the least height of a line the list goes on under the window. */
-export function planList(high: number, count: number): ListPlan {
+/** A line for everybody. Below the least height of a line the list goes on under the window. A group without anybody has no name. */
+export function planList(high: number, groups: readonly ListGroup[]): ListPlan {
   const view = max(0, high - BAR);
-  const each = clamp((view - LEDGE - FOOT) / max(1, count), LIST.least, LIST.most);
-  return { lines: Array.from({ length: count }, (_, i) => ({ x: 0, y: BAR + LEDGE + i * each, w: LIST.w, h: each })), view, whole: each > LIST.least ? view : max(view, LEDGE + count * each + FOOT) };
+  const headOf = ({ count }: ListGroup) => count ? LIST.head : 0;
+  const room = groups.reduce((left, group) => left - headOf(group), view - LEDGE - FOOT);
+  const all = groups.reduce((sum, { count }) => sum + count, 0);
+  const news = groups.reduce((sum, group) => sum + (group.news ? group.count : 0), 0);
+  const each = clamp(room / max(1, all), LIST.two, LIST.most);
+  const calm = clamp((room - news * each) / max(1, all - news), LIST.least, each);
+  const lines: Box[] = [];
+  const heads: Box[] = [];
+  let y = BAR + LEDGE;
+  for (const group of groups) {
+    heads.push({ x: 0, y, w: LIST.w, h: headOf(group) });
+    y += headOf(group);
+    const h = group.news ? each : calm;
+    for (let i = 0; i < group.count; i += 1, y += h) lines.push({ x: 0, y, w: LIST.w, h });
+  }
+  const whole = y - BAR + FOOT;
+  // Sums of fractions do not make a list scroll.
+  return { lines, heads, view, whole: whole - view < 1 ? view : whole };
 }
 /** How far the list has to be scrolled to show a line: as little as possible from `top` on, with a neighbour in sight, or without a `top` to its middle. */
 export function scrollTo({ lines, view, whole }: ListPlan, index: number, top?: number) {

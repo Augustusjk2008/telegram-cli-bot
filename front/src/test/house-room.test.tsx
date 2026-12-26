@@ -5,7 +5,7 @@ import type { ChatTranscript } from "../chat/chatHost";
 import { stepsOf, type Report, type RoomLife } from "../house/activity";
 import { crewOf, type Guest } from "../house/casting";
 import { HouseApp } from "../house/HouseApp";
-import { planList, planRoom, scrollTo } from "../house/plan";
+import { BAR, planList, planRoom, scrollTo } from "../house/plan";
 import { Rail } from "../house/Rail";
 import { StepList } from "../house/StepList";
 import { useReading } from "../house/turns";
@@ -136,28 +136,55 @@ test("the keys go through the list beside an opened agent, which is one stop on 
   expect(["Home", "ArrowUp"].map(press)).toEqual(["a0", "a0"]);
   expect(list.scrollTop).toBe(0);
   expect(["End", "ArrowDown"].map(press)).toEqual(["a39", "a39"]);
-  expect(list.scrollTop).toBe(scrollTo(planList(700, 41), 40, 0));
+  expect(list.scrollTop).toBe(scrollTo(planList(700, [{ count: 40, news: false }]), 39, 0));
   expect(list.scrollTop).toBeGreaterThan(0);
   // Whoever comes back finds the opened agent.
   act(() => document.querySelector("input")!.focus());
   expect(stops()).toEqual(["a3"]);
 });
 
-test("the room rail puts unread agents first, then active agents, and marks unread rows", () => {
-  const idle: RoomLife = { girl: "claude", chats: [], helpers: [], vague: false, rest: "rest", ended: "" };
-  const residents: Resident[] = [
-    { place: 0, bot: { alias: "rest", cliType: "claude" } as BotSummary, name: "休息", busy: false, unread: false, life: idle },
-    { place: 1, bot: { alias: "new", cliType: "claude", lastAnswerPreview: "上一条答复" } as BotSummary, name: "新回复", busy: false, unread: true, life: idle },
-    { place: 2, bot: { alias: "busy", cliType: "claude" } as BotSummary, name: "工作", busy: true, unread: false, life: idle },
-    { place: 3, bot: { alias: "newer", cliType: "claude" } as BotSummary, name: "另一条", busy: false, unread: true, life: idle },
-  ];
-  render(<Rail residents={residents} current="busy" high={700} back={null} onOpen={() => {}} />);
+/** A list of agents: who is at work and with what, and who has an answer that nobody has read. */
+const crowd = (count: number, { busy = {}, unread = {} }: { busy?: Record<number, string>; unread?: Record<number, string> }) =>
+  Array.from({ length: count }, (_, place): Resident => ({
+    place, name: `${place}`, busy: place in busy, unread: place in unread,
+    bot: { alias: `a${place}`, cliType: "claude", lastAnswerPreview: unread[place], lastAnswerCompletedAt: NOW, lastAnswerTerminalAt: NOW } as BotSummary,
+    life: {
+      girl: "claude", helpers: [], vague: false, rest: "rest", ended: "",
+      chats: place in busy ? [{ id: "main", doing: "read", failed: false, subject: busy[place] }] : [],
+    } as unknown as RoomLife,
+  }));
+
+test("the list puts unread agents first, then those at work, and tells what an answer says or what is being done", () => {
+  const said = "<PLAN_DRAFT>## **完成**\n\n- 改了 `a.ts`";
+  render(<Rail residents={crowd(4, { busy: { 2: "work.ts", 3: "late.ts" }, unread: { 1: said, 3: "旧答复" } })} current="a2" high={700} back={null} onOpen={() => {}} />);
   const rows = [...document.querySelectorAll<HTMLButtonElement>(".house-neighbour")];
-  expect(rows.map(({ dataset }) => dataset.alias)).toEqual(["new", "newer", "busy", "rest"]);
-  expect(rows.slice(0, 2).every((row) => row.hasAttribute("data-unread"))).toBe(true);
-  expect(rows.slice(2).some((row) => row.hasAttribute("data-unread"))).toBe(false);
+  expect(rows.map(({ dataset }) => dataset.alias)).toEqual(["a1", "a3", "a2", "a0"]);
+  expect(rows.map((row) => row.hasAttribute("data-unread"))).toEqual([true, true, false, false]);
   expect([...document.querySelectorAll<HTMLElement>(".house-rail-section")].map(({ textContent }) => textContent)).toEqual(["未读2", "工作中1", "其他1"]);
-  expect(rows[0]).toHaveTextContent("上一条答复");
+  expect(rows[0]).toHaveTextContent("完成 改了 a.ts");
+  expect(rows.slice(0, 3).map(({ title }) => title)).toEqual(["新回复，完成 改了 a.ts", "查看 late.ts", "查看 work.ts"]);
+  // Whoever is at work again is told by that and not by the answer before it.
+  expect(rows[1]).not.toHaveTextContent("旧答复");
+  expect(rows[1]).toHaveAccessibleName("3，查看 late.ts，未读");
+});
+
+test("whoever reads further down in the list is not called back, and an opened agent whose answer has been read stays in sight", () => {
+  const show = (current: string, who: Parameters<typeof crowd>[1]) => <Rail residents={crowd(40, who)} current={current} high={640} back={null} onOpen={() => {}} />;
+  const { rerender } = render(show("a2", { unread: { 20: "答复" } }));
+  const list = document.querySelector<HTMLElement>(".house-rail-list")!;
+  list.scrollTop = 500;
+  fireEvent.scroll(list);
+  for (const who of [{ unread: { 20: "答复" }, busy: { 30: "a.ts" } }, { unread: { 20: "答复", 30: "答复" } }, { unread: { 20: "答复" } }]) {
+    rerender(show("a2", who));
+    expect(list.scrollTop).toBe(500);
+  }
+  cleanup();
+
+  render(show("a35", { unread: { 35: "答复" } })).rerender(show("a35", {}));
+  const { lines, view } = planList(640, [{ count: 40, news: false }]);
+  const { scrollTop } = document.querySelector<HTMLElement>(".house-rail-list")!;
+  expect(scrollTop).toBeGreaterThan(0);
+  expect(lines[35].y + lines[35].h - scrollTop).toBeLessThanOrEqual(BAR + view);
 });
 
 test("on a phone the line of an opened agent names other chats, helpers, one that has failed, and below what she has said", async () => {

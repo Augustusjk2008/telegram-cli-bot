@@ -21,12 +21,14 @@ export type Pose = {
   lid: number; gx: number; gy: number; brow: number; talk: number; blush: number;
   /** 1: the far arm lies in front of the body; -1: the near arm is behind it. */
   arms: number;
+  /** Only a half figure: her head sinks and goes forward on its own, and what she holds is tilted. */
+  nod: number; fore: number; tilt: number;
 };
 
 export const REST: Pose = {
   hip: 33, lean: 0, yaw: 0.42, hy: 0.42, hp: 0, hr: 0,
   nx: -1.5, ny: 18.6, fx: 2.5, fy: 18.6, ax: -4, ay: 0, bx: 4.4, by: 0,
-  lift: 0, squash: 1, sit: 0, lid: 1, gx: 0, gy: 0, brow: 0, talk: 0, blush: 0.5, arms: 0,
+  lift: 0, squash: 1, sit: 0, lid: 1, gx: 0, gy: 0, brow: 0, talk: 0, blush: 0.5, arms: 0, nod: 0, fore: 0, tilt: 0,
 };
 
 const { sin, PI, abs, max, floor } = Math;

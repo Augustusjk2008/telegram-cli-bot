@@ -1,7 +1,9 @@
 import { Actor, type Script } from "../girls/actor";
 import { TEMPERS } from "../girls/cast";
 import { clamp, lerp, smoothstep, type P } from "../girls/geo";
-import { Girl, type Held, type Look } from "../girls/girl";
+import { figureOf } from "../girls/bodies";
+import type { Held, Look } from "../girls/girl";
+import { Half } from "../girls/half";
 import { poseAt, type PoseName } from "../girls/poses";
 import type { Puppet } from "../girls/puppet";
 import { SANS, type Brush } from "../sheet/brush";
@@ -65,13 +67,14 @@ const HOLDS: { readonly [pose in PoseName]?: Held } = { show: ANSWER, sip: CUP, 
  * is seen of her between the lines, and becomes smaller only if that is not enough.
  */
 
-/** In a lane of so many units nobody has to become smaller, and in one of so many the letters over a sleeper may rise beside her. */
-const [ROOMY, AIRY] = [70, 80];
+/** In a lane of so many units nobody has to become smaller, a small girl or one at her desk, and in one of so many the letters over a sleeper may rise beside her. */
+const [ROOMY, BROAD, AIRY] = [70, 81, 80];
 /** So many pastimes and ways to sleep she has at any rate. */
 const [RESTS, NIGHTS] = [3, 2];
 /** Beside her mark she stands if there is less than this between her and a line, but never farther than that. */
 const [AIR, ASIDE] = [6, 5];
-const SMALLEST = 0.77;
+/** Whoever sits at a desk is wider than a small girl, and larger: she can become smaller. */
+const [SMALLEST, SEATED] = [0.77, 0.68];
 /** So much of a lane stays paper between her and her neighbours, as long as she does not have to be smaller than that for it. */
 const CLEAR = 2;
 
@@ -82,12 +85,14 @@ function sidesOf(look: Look, pose: PoseName): P {
   if (!known) sides.set(look.puppet, known = new Map());
   let own = known.get(pose);
   if (!own) {
-    const girl = new Girl(look);
+    const girl = figureOf(look);
     girl.pose = pose;
     girl.draught = 0;
     girl.held = HOLDS[pose] ?? null;
     girl.laid = true;
-    Object.assign(girl.q, poseAt(pose, 0, 0));
+    // First her hands take up what the pose has in them.
+    girl.update(0);
+    Object.assign(girl.q, girl.goal(pose, 0, null));
     girl.update(1 / 30);
     // `reach` is on the safe side, and that by eight units.
     known.set(pose, own = girl.across());
@@ -105,12 +110,12 @@ type Room = { size: number; rest: number; sleep: number };
 const rooms = new WeakMap<Puppet, Room & { lane: number }>();
 /** The size is one number for all that she does in her lane, or she would change with every pose. */
 export function roomIn(look: Look, lane: number): Room {
-  if (lane >= ROOMY) return { size: 1, rest: lane, sleep: lane };
+  if (lane >= (look.half ? BROAD : ROOMY)) return { size: 1, rest: lane, sleep: lane };
   let own = rooms.get(look.puppet);
   if (own?.lane !== lane) {
     const narrowest = (poses: readonly PoseName[], count: number) => { const wide = poses.map((pose) => roomOf(look, pose)).sort((a, b) => a - b); return wide[min(count, wide.length) - 1]; };
     const [rest, sleep] = [narrowest(restsOf(look), RESTS), narrowest(NIGHTLY, NIGHTS)];
-    const size = clamp((lane - CLEAR) / max(rest, sleep, roomOf(look, "show")), SMALLEST, 1);
+    const size = clamp((lane - CLEAR) / max(rest, sleep, roomOf(look, "show")), look.half ? SEATED : SMALLEST, 1);
     rooms.set(look.puppet, own = { lane, size, rest: max(rest, (lane - CLEAR) / size), sleep: max(sleep, (lane - CLEAR) / size) });
   }
   return own;
@@ -121,6 +126,8 @@ export type Pace = "quick" | "busy" | "calm";
 
 export class Station {
   readonly actor: Actor;
+  /** She, if she sits at a desk: she does not walk, and everything is at hand. */
+  private readonly half: Half | null;
   readonly screen = new Screen();
   time = 0;
   /** Units she may walk to the left and to the right of her place. */
@@ -174,6 +181,7 @@ export class Station {
     this.pastime = seed;
     this.actor = new Actor(look, TEMPERS[look.id], seed);
     this.caret = new Caret(look.id);
+    this.half = this.actor.girl instanceof Half ? this.actor.girl : null;
   }
 
   private random() {
@@ -454,7 +462,7 @@ export class Station {
 
   private *up(): Script {
     const { actor } = this;
-    if (/^(?:sit|sip|sleep|nap|floor|hug|curl)/.test(actor.pose)) {
+    if (!this.half && /^(?:sit|sip|sleep|nap|floor|hug|curl)/.test(actor.pose)) {
       actor.strike("stand");
       yield 0.22;
     }
@@ -491,6 +499,8 @@ export class Station {
   /** Half of every turn, so everybody has a way of their own. */
   private *think(): Script {
     const { actor, look: { id } } = this;
+    // Nothing is left to think about when it is over.
+    if (this.ending) yield -Infinity;
     this.keep();
     this.caretAt = () => this.overHead();
     yield* this.up();
@@ -728,15 +738,19 @@ export class Station {
     yield* this.stroll(this.walk[0] * 0.5);
     actor.dir = 1;
     const out: P = this.windowed ? this.screen.corner : [girl.x + 70, -104];
-    girl.held = ({ near: [x, y] }) => [{ name: "plane", x: x + 4, y: y - 2.6, turn: -0.1, size: 1 }];
-    actor.strike("read", { mouth: "flat" });
-    yield 0.4;
+    const { half } = this;
+    girl.held = (hands) => { const [x, y] = hands[half ? "far" : "near"]; return [{ name: "plane", x: x + 4, y: y - 2.6, turn: -0.1, size: 1 }]; };
+    if (!half) {
+      actor.strike("read", { mouth: "flat" });
+      yield 0.4;
+    }
     actor.strike("windback", { mouth: "flat" });
-    yield 0.34;
+    // She takes it up from her desk.
+    yield half ? 0.7 : 0.34;
     actor.strike("throw", { mouth: "open" });
     yield 0.07;
     girl.held = null;
-    const plane: Fly = { kind: "plane", from: girl.room([24, -58]), to: out, t: 0, time: 1.1, arc: 22 };
+    const plane: Fly = { kind: "plane", from: girl.room(half ? [44, -40] : [24, -58]), to: out, t: 0, time: 1.1, arc: 22 };
     this.flies.push(plane);
     actor.look = () => plane.t < 1 ? this.at(plane) : out;
     yield 0.45;
@@ -938,7 +952,7 @@ export class Station {
       // Meanwhile she may have come where this has no place.
       if (!this.fits(pose, "rest")) return;
     }
-    this.caretAt = heightOf(pose) === heightOf("sit") ? this.onSeat : nowhere;
+    this.caretAt = !this.half && heightOf(pose) === heightOf("sit") ? this.onSeat : nowhere;
     // Long enough that somebody who watches sees her settle down to it.
     const until = this.time + 24 + this.random() * 16;
     if (pastime === "book" || pastime === "sheet") {
@@ -973,7 +987,7 @@ export class Station {
     const [asleep, awake] = SLEEPS[this.fitting(NIGHTLY, this.seed, "sleep") % SLEEPS.length];
     if (abs(actor.girl.x) > 2) yield* this.stroll(0, 0.8);
     actor.dir = this.seed % 2 ? 1 : -1;
-    this.caretAt = asleep === "nap" ? this.onSeat : nowhere;
+    this.caretAt = !this.half && asleep === "nap" ? this.onSeat : nowhere;
     if (attention) {
       actor.strike(awake);
       yield* this.heed(attention);
@@ -998,7 +1012,8 @@ export class Station {
   private readonly failure: Held = ({ near, far }) => {
     const { girl } = this.actor;
     const [x, y] = [(near[0] + far[0]) / 2 + 1, (near[1] + far[1]) / 2 + 5.5];
-    this.cross = [girl.x + girl.m * x, y];
+    const [cx, cy] = this.half?.gripped ?? [x, y];
+    this.cross = [girl.x + girl.m * cx, cy];
     return [{ name: "code", x, y, turn: 0.06, size: 1.06 }];
   };
   /** Flat in front of her, so that both hands find their keys. One of them keeps it while the other winds up, and it stays in its place when that one comes down. */
@@ -1015,7 +1030,7 @@ export class Station {
   private readonly sign: Held = ({ far: [x, y] }) => {
     const { girl } = this.actor;
     const [w, h] = [22, 19];
-    const board = { x: x - w / 2 + 2, y: y - 34 - girl.q.lift * 0.4, w, h };
+    const board = { x: x - (this.half ? 6 : w / 2 - 2), y: y - 34 - girl.q.lift * 0.4, w, h };
     this.board = { ...board, x: girl.x + girl.m * (board.x + w / 2) };
     return [{ name: "sign", x, y, turn: 0, size: 1, board }];
   };

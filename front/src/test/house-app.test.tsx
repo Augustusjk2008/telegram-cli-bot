@@ -193,11 +193,12 @@ test("in a long list the opened agent is in sight, and the portraits go where th
   const sheet = watchSheet();
   window.history.replaceState(null, "", "/house#a35");
   render(<HouseApp createClient={() => client} />);
-  const line = (await screen.findByRole("button", { name: /^智能体 35，/ })).closest("li")!;
+  const line = await screen.findByRole("button", { name: /^智能体 35，/ });
   const list = line.closest<HTMLElement>("[data-scrolls]")!;
-  const plan = planList(SIZE.h, list.querySelectorAll("li").length);
-  const at = [...list.querySelectorAll("li")].indexOf(line);
-  expect(at).toBeGreaterThanOrEqual(0);
+  const lines = [...list.querySelectorAll("button")];
+  const unread = lines.filter((button) => button.hasAttribute("data-unread")).length;
+  const plan = planList(SIZE.h, [{ count: unread, news: true }, { count: lines.length - unread, news: false }]);
+  const at = lines.indexOf(line as HTMLButtonElement);
   expect(list.scrollTop).toBe(scrollTo(plan, at));
   expect(screen.getByRole("button", { name: "全部" }).closest("[data-scrolls]")).toBeNull();
   const portrait = () => sheet.bodies().find(({ key }) => key === "a35/list")!.within!.y - 1;

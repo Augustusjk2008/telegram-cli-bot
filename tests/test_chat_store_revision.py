@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
 import uuid
 
-from bot.web.chat_store import ChatStore, clear_chat_store_prepare_cache
+from bot.web.chat_store import ANSWER_PREVIEW_CHARS, ChatStore, clear_chat_store_prepare_cache
 from bot.web import api_service
 
 
@@ -405,22 +406,41 @@ def test_latest_answer_times_cover_named_chats_but_not_child_agents(tmp_path: Pa
 
 def test_latest_answer_preview_follows_the_latest_completed_user_chat(tmp_path: Path) -> None:
     store = ChatStore(tmp_path)
-    first = _begin(store, text="first")
-    store.complete_turn(first, content="第一条回答 " + "很长 " * 80, completion_state="completed")
-    second = _begin(store, conversation_id=first.conversation_id, text="second")
-    store.complete_turn(second, content="第二条回答", completion_state="completed")
-    failed = _begin(store, conversation_id=first.conversation_id, text="failed")
-    store.complete_turn(failed, content="失败内容", completion_state="error")
 
-    assert store.get_latest_answer_preview(bot_id=1, user_id=2) == "第二条回答"
+    def preview() -> str:
+        times = store.get_latest_answer_times(bot_id=1, user_id=2)
+        *seen, text = store.get_latest_answer_summary(bot_id=1, user_id=2)
+        assert tuple(seen) == times
+        return text
 
-    named = _begin(store, text="named", agent_id="@ses_review")
-    store.complete_turn(named, content="命名会话回答", completion_state="completed")
-    assert store.get_latest_answer_preview(bot_id=1, user_id=2) == "命名会话回答"
+    def answer(content: str, *, state: str = "completed", agent_id: str = "main"):
+        handle = _begin(store, text="question", agent_id=agent_id)
+        store.complete_turn(handle, content=content, completion_state=state)
+        return handle
 
-    child = _begin(store, text="child", agent_id="cluster-slot-1")
-    store.complete_turn(child, content="子任务回答", completion_state="completed")
-    assert store.get_latest_answer_preview(bot_id=1, user_id=2) == "命名会话回答"
+    assert preview() == ""
+    answer("很长 " * 200)
+    assert preview() == ("很长 " * 200)[:ANSWER_PREVIEW_CHARS]
+    # Whoever shows it takes out the Markdown, which needs the line breaks.
+    main = answer("## Done\n\n- one")
+    answer("失败内容", state="error")
+    assert preview() == "## Done\n\n- one"
+
+    def translate(translation: dict[str, str]) -> None:
+        digest = hashlib.sha256(b"## Done\n\n- one").hexdigest()
+        assert store.update_message_translation(
+            main.assistant_message_id, source_digest=digest,
+            translation={"source_digest": digest, "target_language": "zh-CN", **translation},
+        )
+
+    translate({"status": "pending"})
+    assert preview() == "## Done\n\n- one"
+    translate({"status": "completed", "text": "## 完成"})
+    assert preview() == "## 完成"
+
+    answer("命名会话回答", agent_id="@ses_review")
+    answer("子任务回答", agent_id="cluster-slot-1")
+    assert preview() == "命名会话回答"
 
 
 def test_history_delta_keeps_legacy_after_id_and_uses_revision_only_when_requested(monkeypatch) -> None:
