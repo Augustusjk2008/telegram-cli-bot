@@ -859,20 +859,29 @@ def build_bot_summary(
     activity = _build_activity_summary(agent_items, _cluster_role_names(active_cluster_run))
     latest_answer_completed_at = ""
     latest_answer_terminal_at = ""
+    latest_answer_preview = ""
     if not profile.archived:
         latest_answer_store = ChatStore(Path(working_dir))
         latest_answer_user_id = chat_session_user_id(user_id) if user_id is not None else None
         if latest_answer_user_id is not None:
             latest_answer_store.migrate_conversations_to_shared(bot_id, latest_answer_user_id)
-        latest_answer_completed_at, latest_answer_terminal_at = latest_answer_store.get_latest_answer_times(
-            bot_id=bot_id,
-            user_id=latest_answer_user_id,
-            exclude_endless_group_ids=[
-                str(item.get("endless_group_id") or "")
-                for scope, item in runtime_map.items()
-                if scope == "main" or str(scope).startswith("@")
-            ],
-        )
+        excluded_endless_group_ids = [
+            str(item.get("endless_group_id") or "")
+            for scope, item in runtime_map.items()
+            if scope == "main" or str(scope).startswith("@")
+        ]
+        if latest_answer_user_id is None:
+            latest_answer_completed_at, latest_answer_terminal_at = latest_answer_store.get_latest_answer_times(
+                bot_id=bot_id,
+                user_id=None,
+                exclude_endless_group_ids=excluded_endless_group_ids,
+            )
+        else:
+            latest_answer_completed_at, latest_answer_terminal_at, latest_answer_preview = latest_answer_store.get_latest_answer_summary(
+                bot_id=bot_id,
+                user_id=latest_answer_user_id,
+                exclude_endless_group_ids=excluded_endless_group_ids,
+            )
 
     named_chat = named_view or bool(getattr(session, "web_session_id", ""))
     cluster = profile.cluster.to_dict()
@@ -899,6 +908,7 @@ def build_bot_summary(
         "cluster": cluster,
         "last_answer_completed_at": latest_answer_completed_at,
         "last_answer_terminal_at": latest_answer_terminal_at,
+        "last_answer_preview": latest_answer_preview,
         **activity,
         "busy_chat_sessions": busy_chat_sessions,
         "capabilities": _build_capabilities(alias == manager.main_profile.alias),

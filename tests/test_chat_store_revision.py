@@ -403,6 +403,26 @@ def test_latest_answer_times_cover_named_chats_but_not_child_agents(tmp_path: Pa
     ) == (named_at, named_at)
 
 
+def test_latest_answer_preview_follows_the_latest_completed_user_chat(tmp_path: Path) -> None:
+    store = ChatStore(tmp_path)
+    first = _begin(store, text="first")
+    store.complete_turn(first, content="第一条回答 " + "很长 " * 80, completion_state="completed")
+    second = _begin(store, conversation_id=first.conversation_id, text="second")
+    store.complete_turn(second, content="第二条回答", completion_state="completed")
+    failed = _begin(store, conversation_id=first.conversation_id, text="failed")
+    store.complete_turn(failed, content="失败内容", completion_state="error")
+
+    assert store.get_latest_answer_preview(bot_id=1, user_id=2) == "第二条回答"
+
+    named = _begin(store, text="named", agent_id="@ses_review")
+    store.complete_turn(named, content="命名会话回答", completion_state="completed")
+    assert store.get_latest_answer_preview(bot_id=1, user_id=2) == "命名会话回答"
+
+    child = _begin(store, text="child", agent_id="cluster-slot-1")
+    store.complete_turn(child, content="子任务回答", completion_state="completed")
+    assert store.get_latest_answer_preview(bot_id=1, user_id=2) == "命名会话回答"
+
+
 def test_history_delta_keeps_legacy_after_id_and_uses_revision_only_when_requested(monkeypatch) -> None:
     items = [{"id": "m1"}, {"id": "m2"}]
 

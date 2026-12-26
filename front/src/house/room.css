@@ -93,6 +93,33 @@ html[data-paper="dark"]:has(.house-inside:not([hidden], [data-portrait])) .house
   left: 0;
 }
 
+.house-rail-section {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 calc(var(--house-portrait, 42px) + 9px);
+  border-top: 1px solid color-mix(in srgb, var(--pane-fg) 17%, transparent);
+  color: var(--pane-muted);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.house-rail-section span {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.house-rail-section b {
+  margin-left: auto;
+  color: var(--pane-fg);
+  font-family: var(--house-mono);
+  font-size: 11px;
+  font-weight: 650;
+}
+
 .house-neighbour {
   --tone: var(--pane-muted);
   position: relative;
@@ -210,13 +237,23 @@ html[data-paper="dark"]:has(.house-inside:not([hidden], [data-portrait])) .house
 
 .house-neighbour-state > b {
   flex: none;
+  padding: 1px 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
   color: color-mix(in srgb, var(--tone), var(--pane-fg) 5%);
   font-weight: 600;
 }
 
 .house-neighbour:is([data-tone="rest"], [data-tone="sleep"], [data-tone="away"]) .house-neighbour-state > b {
+  padding: 0;
+  background: none;
   color: var(--pane-muted);
   font-weight: 400;
+}
+
+.house-neighbour[data-unread] .house-neighbour-state > b {
+  background: var(--tone);
+  color: var(--pane-bg);
 }
 
 .house-neighbour-state > span {

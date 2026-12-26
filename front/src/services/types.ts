@@ -760,6 +760,7 @@ export type BotSummary = {
   lastActiveText: string;
   lastAnswerCompletedAt?: string;
   lastAnswerTerminalAt?: string;
+  lastAnswerPreview?: string;
   serviceStatus?: BotServiceStatus;
   activityStatus?: BotActivityStatus;
   busyChatSessions?: ChatSessionSummary[];

@@ -459,6 +459,8 @@ type RawBotSummary = {
   lastAnswerCompletedAt?: string;
   last_answer_terminal_at?: string;
   lastAnswerTerminalAt?: string;
+  last_answer_preview?: string;
+  lastAnswerPreview?: string;
   enabled?: boolean;
   archived?: boolean;
   is_archived?: boolean;
@@ -2089,6 +2091,10 @@ function mapBotSummary(raw: RawBotSummary, isProcessing = false): BotSummary {
   const latestAnswerTerminalAt = raw.last_answer_terminal_at ?? raw.lastAnswerTerminalAt;
   if (typeof latestAnswerTerminalAt === "string" && latestAnswerTerminalAt.trim()) {
     summary.lastAnswerTerminalAt = latestAnswerTerminalAt;
+  }
+  const latestAnswerPreview = raw.last_answer_preview ?? raw.lastAnswerPreview;
+  if (typeof latestAnswerPreview === "string" && latestAnswerPreview.trim()) {
+    summary.lastAnswerPreview = latestAnswerPreview.trim();
   }
   if (Array.isArray(raw.agents)) {
     summary.agents = raw.agents.map(mapAgentSummary);

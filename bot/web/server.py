@@ -1735,6 +1735,8 @@ class WebApiServer:
             bot_item = self._redact_bot_summary(item)
         if CAP_VIEW_BOT_STATUS not in effective.capabilities:
             bot_item.pop("busy_chat_sessions", None)
+        if CAP_VIEW_CHAT_HISTORY not in effective.capabilities:
+            bot_item.pop("last_answer_preview", None)
         return {
             **bot_item,
             "can_operate": can_operate,

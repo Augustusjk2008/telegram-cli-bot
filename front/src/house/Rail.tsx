@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Feed } from "../utils/feed";
-import { answerTime } from "./activity";
+import { answerTime, wentWrong } from "./activity";
 import { at } from "./Bay";
 import { castList, PORTRAIT } from "./casting";
 import { timeAgo } from "./environment";
@@ -17,6 +17,31 @@ const TWO_LINES = [29, 31] as const;
 type Scroll = { top: number; rolls: boolean };
 /** A list that has not moved for so long stands still. */
 const ROLLS_MS = 120;
+
+type RailItem =
+  | { kind: "heading"; key: string; label: string; count: number }
+  | { kind: "resident"; resident: Resident };
+
+const groupOf = (resident: Resident) => resident.unread ? "unread" : resident.busy ? "busy" : "other";
+const groupLabel = (group: string) => group === "unread" ? "未读" : group === "busy" ? "工作中" : "其他";
+
+function railItems(residents: readonly Resident[]): RailItem[] {
+  const groups = new Map<string, Resident[]>();
+  for (const resident of residents) {
+    const group = groupOf(resident);
+    const list = groups.get(group) ?? [];
+    list.push(resident);
+    groups.set(group, list);
+  }
+  return (["unread", "busy", "other"] as const).flatMap((group) => {
+    const list = groups.get(group);
+    if (!list?.length) return [];
+    return [
+      { kind: "heading", key: `heading-${group}`, label: groupLabel(group), count: list.length } as RailItem,
+      ...list.map((resident) => ({ kind: "resident", resident }) as RailItem),
+    ];
+  });
+}
 
 /** The portraits beside the names. Only they are told anew while the list is scrolled. */
 const Portraits = memo(function Portraits({ residents, plan, current, now, scroll }: {
@@ -37,11 +62,20 @@ function useScroll(plan: ListPlan, index: number, current: string) {
   const list = useRef<HTMLDivElement>(null);
   const [scroll] = useState(() => new Feed<Scroll>({ top: scrollTo(plan, index), rolls: false }));
   const timers = useRef({ shows: 0, rolls: 0 });
+  const previous = useRef({ index, whole: plan.whole, y: plan.lines[index]?.y });
 
   // Whoever comes from the wall finds the list where the opened agent is.
   useLayoutEffect(() => { list.current!.scrollTop = scroll.read().top; }, [scroll]);
-  // Only the browser knows where it can stand: between two pixels it cannot, nor further down than it goes.
-  useLayoutEffect(() => { scroll.publish({ top: list.current!.scrollTop, rolls: false }); }, [plan, scroll]);
+  // A group can appear or disappear when an answer is read. Keep the open agent in sight before the
+  // browser paints the new rows, while ordinary status changes leave somebody reading further down alone.
+  useLayoutEffect(() => {
+    const node = list.current!;
+    const y = plan.lines[index]?.y;
+    const changed = previous.current.index !== index || previous.current.whole !== plan.whole || previous.current.y !== y;
+    if (changed) node.scrollTop = scrollTo(plan, index, node.scrollTop);
+    scroll.publish({ top: node.scrollTop, rolls: false });
+    previous.current = { index, whole: plan.whole, y };
+  }, [index, plan.lines, plan.whole, scroll]);
   useEffect(() => {
     const { current: timer } = timers;
     // She is on her way to her pane first. If her line is not in sight the list follows.
@@ -52,7 +86,7 @@ function useScroll(plan: ListPlan, index: number, current: string) {
     }, GLIDE);
     return () => window.clearTimeout(timer.shows);
     // Whoever is reading further down is not called back because somebody else has come or gone.
-  }, [current, index, plan.view]);
+  }, [current, index, plan.lines[index]?.y, plan.view, plan.whole]);
   useEffect(() => () => window.clearTimeout(timers.current.rolls), []);
 
   const onScroll = () => {
@@ -86,7 +120,13 @@ export const Rail = memo(function Rail({ residents, current, high, back, onOpen 
     const rightPriority = right.unread ? 0 : right.busy ? 1 : 2;
     return leftPriority - rightPriority || left.place - right.place || left.bot.alias.localeCompare(right.bot.alias, "zh-CN", { numeric: true, sensitivity: "base" });
   }), [residents]);
-  const plan = useMemo(() => planList(high, orderedResidents.length), [high, orderedResidents.length]);
+  const items = useMemo(() => railItems(orderedResidents), [orderedResidents]);
+  const allPlan = useMemo(() => planList(high, items.length), [high, items.length]);
+  const residentLines = useMemo(
+    () => items.flatMap((item, index) => item.kind === "resident" ? [allPlan.lines[index]] : []),
+    [allPlan.lines, items],
+  );
+  const plan = useMemo(() => ({ ...allPlan, lines: residentLines }), [allPlan, residentLines]);
   const { list, scroll, onScroll, show } = useScroll(plan, orderedResidents.findIndex(({ bot }) => bot.alias === current), current);
   /** The line that has the focus. */
   const [held, setHeld] = useState("");
@@ -113,9 +153,17 @@ export const Rail = memo(function Rail({ residents, current, high, back, onOpen 
       <Portraits residents={orderedResidents} plan={plan} current={current} now={now} scroll={scroll} />
       <div ref={list} className="house-rail-list" data-scrolls={plan.whole > plan.view || undefined} onScroll={onScroll}>
         <ul style={{ height: plan.whole }} onKeyDown={onKeyDown} onBlur={onBlur}>
-          {orderedResidents.map((resident, index) => {
-            const line = plan.lines[index];
+          {items.map((item, index) => {
+            const line = allPlan.lines[index];
             if (!line) return null;
+            if (item.kind === "heading") {
+              return (
+                <li key={item.key} className="house-rail-section" style={{ ...at({ ...line, y: line.y - BAR }), width: "100%" }}>
+                  <span>{item.label}</span><b>{item.count}</b>
+                </li>
+              );
+            }
+            const resident = item.resident;
             const { bot, name, life } = resident;
             const doing = roomLine(resident);
             const chat = foremost(life);
@@ -123,6 +171,8 @@ export const Rail = memo(function Rail({ residents, current, high, back, onOpen 
             const free = doing.tone === "rest" || doing.tone === "new" || doing.tone === "failed";
             const ago = free ? timeAgo(answerTime(bot), now) : "";
             const { lines } = doing;
+            const preview = resident.unread && !wentWrong(bot) ? bot.lastAnswerPreview?.trim() ?? "" : "";
+            const detail = preview || doing.subject;
             return (
               <li key={bot.alias} style={{ ...at({ ...line, y: line.y - BAR }), width: "100%" }}>
                 <button
@@ -132,9 +182,9 @@ export const Rail = memo(function Rail({ residents, current, high, back, onOpen 
                   data-tone={stateOf(resident)}
                   data-unread={resident.unread || undefined}
                   data-single={line.h < TWO_LINES[free ? 1 : 0] || undefined}
-                  aria-label={[name, lineText(doing), resident.unread ? "未读" : ""].filter(Boolean).join("，")}
+                  aria-label={[name, lineText(doing), detail, resident.unread ? "未读" : ""].filter(Boolean).join("，")}
                   aria-current={bot.alias === current || undefined}
-                  title={lineText(doing)}
+                  title={[lineText(doing), detail].filter(Boolean).join("，")}
                   tabIndex={bot.alias === firstTab ? 0 : -1}
                   onFocus={() => setHeld(bot.alias)}
                   onClick={() => onOpen(bot.alias)}
@@ -143,7 +193,7 @@ export const Rail = memo(function Rail({ residents, current, high, back, onOpen 
                     <strong>{name}</strong>
                     <span className="house-neighbour-state">
                       <b>{ago ? STATES[stateOf(resident)] : doing.verb}</b>
-                      {doing.subject ? <span>{doing.subject}</span> : null}
+                      {detail ? <span>{detail}</span> : null}
                       {lines ? <small>{lines.added ? <ins>+{lines.added}</ins> : null}{lines.removed ? <del>−{lines.removed}</del> : null}</small> : null}
                       {ago ? <time>{ago}</time> : !free && !life.vague && chat && clockOf(chat) ? <time><Elapsed since={clockOf(chat)} /></time> : null}
                     </span>

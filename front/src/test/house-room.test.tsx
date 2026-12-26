@@ -136,7 +136,7 @@ test("the keys go through the list beside an opened agent, which is one stop on 
   expect(["Home", "ArrowUp"].map(press)).toEqual(["a0", "a0"]);
   expect(list.scrollTop).toBe(0);
   expect(["End", "ArrowDown"].map(press)).toEqual(["a39", "a39"]);
-  expect(list.scrollTop).toBe(scrollTo(planList(700, 40), 39, 0));
+  expect(list.scrollTop).toBe(scrollTo(planList(700, 41), 40, 0));
   expect(list.scrollTop).toBeGreaterThan(0);
   // Whoever comes back finds the opened agent.
   act(() => document.querySelector("input")!.focus());
@@ -147,7 +147,7 @@ test("the room rail puts unread agents first, then active agents, and marks unre
   const idle: RoomLife = { girl: "claude", chats: [], helpers: [], vague: false, rest: "rest", ended: "" };
   const residents: Resident[] = [
     { place: 0, bot: { alias: "rest", cliType: "claude" } as BotSummary, name: "休息", busy: false, unread: false, life: idle },
-    { place: 1, bot: { alias: "new", cliType: "claude" } as BotSummary, name: "新回复", busy: false, unread: true, life: idle },
+    { place: 1, bot: { alias: "new", cliType: "claude", lastAnswerPreview: "上一条答复" } as BotSummary, name: "新回复", busy: false, unread: true, life: idle },
     { place: 2, bot: { alias: "busy", cliType: "claude" } as BotSummary, name: "工作", busy: true, unread: false, life: idle },
     { place: 3, bot: { alias: "newer", cliType: "claude" } as BotSummary, name: "另一条", busy: false, unread: true, life: idle },
   ];
@@ -156,6 +156,8 @@ test("the room rail puts unread agents first, then active agents, and marks unre
   expect(rows.map(({ dataset }) => dataset.alias)).toEqual(["new", "newer", "busy", "rest"]);
   expect(rows.slice(0, 2).every((row) => row.hasAttribute("data-unread"))).toBe(true);
   expect(rows.slice(2).some((row) => row.hasAttribute("data-unread"))).toBe(false);
+  expect([...document.querySelectorAll<HTMLElement>(".house-rail-section")].map(({ textContent }) => textContent)).toEqual(["未读2", "工作中1", "其他1"]);
+  expect(rows[0]).toHaveTextContent("上一条答复");
 });
 
 test("on a phone the line of an opened agent names other chats, helpers, one that has failed, and below what she has said", async () => {

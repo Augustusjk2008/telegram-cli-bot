@@ -2954,13 +2954,13 @@ class ChatStore:
             "conversations.bot_id = ?",
             "(conversations.agent_id = 'main' OR conversations.agent_id LIKE '@%')",
             "turns.completed_at IS NOT NULL",
+            "turns.workspace_history_discarded_at IS NULL",
         ]
         params: list[Any] = [bot_id]
         if user_id is not None:
             clauses.append("conversations.user_id = ?")
             params.append(user_id)
 
-        # A running endless run is not an answer yet, in whichever chat it runs.
         endless_group_ids = sorted({str(value).strip() for value in exclude_endless_group_ids if str(value).strip()})
         if endless_group_ids:
             clauses.append(
@@ -2987,6 +2987,88 @@ class ChatStore:
         if row is None:
             return "", ""
         return str(row["completed_at"] or ""), str(row["terminal_at"] or "")
+
+    def get_latest_answer_summary(
+        self, *, bot_id: int, user_id: int | None = None, exclude_endless_group_ids: Iterable[str] = (),
+    ) -> tuple[str, str, str]:
+        """Return user-facing answer times and one short preview in a single read."""
+        conn = self._connect(create=False)
+        if conn is None:
+            return "", "", ""
+
+        clauses = [
+            "conversations.bot_id = ?",
+            "(conversations.agent_id = 'main' OR conversations.agent_id LIKE '@%')",
+            "turns.completed_at IS NOT NULL",
+            "turns.workspace_history_discarded_at IS NULL",
+        ]
+        params: list[Any] = [bot_id]
+        if user_id is not None:
+            clauses.append("conversations.user_id = ?")
+            params.append(user_id)
+
+        # A running endless run is not an answer yet, in whichever chat it runs.
+        endless_group_ids = sorted({str(value).strip() for value in exclude_endless_group_ids if str(value).strip()})
+        if endless_group_ids:
+            clauses.append(
+                f"COALESCE(turns.endless_group_id, '') NOT IN ({','.join('?' for _ in endless_group_ids)})"
+            )
+            params.extend(endless_group_ids)
+
+        with closing(conn):
+            row = conn.execute(
+                f"""
+                WITH scoped AS (
+                    SELECT
+                        turns.completed_at,
+                        turns.completion_state,
+                        turns.seq,
+                        turns.workspace_history_discarded_at,
+                        messages.content AS preview
+                    FROM turns
+                    JOIN conversations ON conversations.id = turns.conversation_id
+                    LEFT JOIN messages
+                        ON messages.id = turns.assistant_message_id
+                       AND messages.role = 'assistant'
+                    WHERE {' AND '.join(clauses)}
+                )
+                SELECT
+                    MAX(CASE WHEN completion_state = 'completed' THEN completed_at END) AS completed_at,
+                    MAX(
+                        CASE
+                            WHEN completion_state NOT IN ('streaming', 'cancelled') THEN completed_at
+                        END
+                    ) AS terminal_at,
+                    (
+                        SELECT preview
+                        FROM scoped
+                        WHERE completion_state = 'completed'
+                          AND preview IS NOT NULL
+                        ORDER BY completed_at DESC, seq DESC
+                        LIMIT 1
+                    ) AS preview
+                FROM scoped
+                """,
+                params,
+            ).fetchone()
+        if row is None:
+            return "", "", ""
+        return (
+            str(row["completed_at"] or ""),
+            str(row["terminal_at"] or ""),
+            self._summarize_preview(_clean_searchable_message_text("assistant", str(row["preview"] or "")))
+            if row["preview"] is not None else "",
+        )
+
+    def get_latest_answer_preview(
+        self, *, bot_id: int, user_id: int | None = None, exclude_endless_group_ids: Iterable[str] = (),
+    ) -> str:
+        """Return a short preview of the latest completed user-facing answer."""
+        return self.get_latest_answer_summary(
+            bot_id=bot_id,
+            user_id=user_id,
+            exclude_endless_group_ids=exclude_endless_group_ids,
+        )[2]
 
     def get_latest_completed_turn_at(self, *, bot_id: int, user_id: int | None = None) -> str:
         """Return the latest completed answer time for a bot in this workspace."""
