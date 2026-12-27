@@ -36,11 +36,12 @@ const LONGEST_MOVE = 10;
 
 /** What there is to do for whoever has nothing to do. Everybody begins with something else, so that agents of one CLI are not copies. */
 type Pastime = "book" | "sheet" | "tea" | "air" | "lean" | "floor" | "hug";
-const PASTIMES: Record<Exclude<Look["id"], "antigravity">, readonly Pastime[]> = {
+const PASTIMES: Record<Look["id"], readonly Pastime[]> = {
   claude: ["book", "lean", "tea", "floor", "air", "hug"],
   codex: ["lean", "tea", "hug", "air", "floor"],
   opencode: ["sheet", "floor", "tea", "lean"],
   deepseek: ["tea", "air", "floor", "lean"],
+  antigravity: ["lean", "book", "air", "tea"],
 };
 const AT_REST = /^(?:sit|sip|hover|lean|floor|hug)/;
 const DOWN = /^(?:sleep|curl|nap)/;
@@ -102,7 +103,7 @@ function sidesOf(look: Look, pose: PoseName): P {
 /** The lane that somebody needs in a pose if she stands as far beside her mark as she may. */
 const roomOf = (look: Look, pose: PoseName) => { const [from, to] = sidesOf(look, pose); return to - from + 2 * max(0, abs(from + to) / 2 - ASIDE); };
 /** The poses in which somebody rests and sleeps. */
-const restsOf = ({ id }: Look): readonly PoseName[] => id === "antigravity" ? ["hover"] : PASTIMES[id].map((pastime) => POSE_FOR[pastime]);
+const restsOf = ({ id, half }: Look): readonly PoseName[] => id === "antigravity" && !half ? ["hover"] : PASTIMES[id].map((pastime) => POSE_FOR[pastime]);
 const NIGHTLY = SLEEPS.map(([asleep]) => asleep);
 
 /** How large she is in a lane, compared with her usual size, and how much room a pose may need there. */
@@ -507,7 +508,8 @@ export class Station {
     if (id === "antigravity") {
       actor.strike("hover", { mouth: "cat" });
       for (;;) {
-        yield* actor.go(this.around(20), 0.4);
+        if (this.half) actor.extra = { hr: 0.1 * this.random() - 0.08, gx: this.random() < 0.6 ? 0.7 : -0.4, gy: -0.7 };
+        else yield* actor.go(this.around(20), 0.4);
         yield -(2.4 + this.random() * 2.4);
       }
     }
@@ -926,7 +928,7 @@ export class Station {
       if (/^si/.test(actor.pose)) actor.strike("sit");
       yield* this.heed(attention);
     }
-    if (id === "antigravity") {
+    if (id === "antigravity" && !this.half) {
       this.caretAt = nowhere;
       actor.strike("hover", { mouth: "cat" });
       for (;;) {

@@ -275,8 +275,8 @@ export function castWall(residents: readonly Resident[], guests: ReadonlyMap<str
   return { bodies, stems, leads, gauges, grounds, bands: plan.bands };
 }
 
-/** Units from the floor up to the chin; above it a portrait begins. */
-const CHIN = 46;
+/** Units from the floor up to the collar; above it a portrait begins. */
+const CHIN = 48;
 /** The list beside an opened agent, scrolled by `top`: a portrait of everybody, with as much paint as on the wall. */
 export function castList(residents: readonly Resident[], plan: ListPlan, current: string, now: number, top = 0): Part {
   // What is above the list is covered by the head of the page.
@@ -294,7 +294,8 @@ export function castList(residents: readonly Resident[], plan: ListPlan, current
       return {
         // Whoever is opened stands in her pane, and her portrait is another picture.
         key: alias === current ? `${alias}/list` : alias, girl: life.chats[0]?.girl ?? life.girl, place, unit, x: x + PORTRAIT / 2 + 2, y: y + h - 1 + CHIN * unit,
-        within: { x: x + 3, y: y + 1, w: PORTRAIT, h: h - 2 }, finish: busy || unread || Number.isNaN(minutes) ? 1 : finishOf(minutes),
+        // The tip of a tail beside her would look like dirt.
+        within: { x: x + 3, y: y + 1, w: PORTRAIT - 8, h: h - 2 }, finish: busy || unread || Number.isNaN(minutes) ? 1 : finishOf(minutes),
         does: { kind: "portrait", awake: busy || unread || life.rest === "rest" },
       };
     }),

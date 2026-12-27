@@ -20,7 +20,7 @@ The upper edge of the sheet is the line 现在. Whoever gets work walks up to it
 | A letter flies in | A message has arrived |
 | The spinner over her head, inside the dial | No tool is running, so the model is thinking; about half of a real turn. Everybody thinks in her own way |
 | A window with rows struck out and rows typed by the cursor | Changes a file. The rows are those of the edit. The stroke fades once it is done, so that the words can be read |
-| A window with a command | Runs it, with one mark for every second that has really gone by; then its output, its time and how it ended. If it failed, only the rows that tell of it are red. After half a minute she sits down and hugs her knees, after a minute she makes herself comfortable on the floor, and after two and a half she nods off |
+| A window with a command | Runs it, with one mark for every second that has really gone by; then its output, its time and how it ended. If it failed, only the rows that tell of it are red. After half a minute she puts her hand to her chin, after a minute she folds her arms again and sinks a little, and after two and a half she nods off |
 | A window that is read line by line, or the folders above a file | Looks at a file, or searches: then the words stand there until something is found, and afterwards the title says what for and where. Of a file whose text the report does not hold only the path is shown |
 | A window with a message and a running clock | Works with the cluster team: what a helper was asked for, never the arguments of the tool. While she waits for them there is nothing else to see |
 | Dimmed rows above a thin line | The steps before this one, as they scroll up in every terminal |
@@ -32,10 +32,10 @@ The upper edge of the sheet is the line 现在. Whoever gets work walks up to it
 | Five channels with marks, beside whoever rests in an opened agent | The course of the turn that is read, from the question to the answer. Every step is a mark where it happened, as wide as it took, and one that failed is taller and red; in the list its bar is red as well. A press on a mark opens the step there. Steps that were all written down at one moment stand in their order, without a time |
 | She is startled and sighs, and the plate over her is red: 运行失败 | A step has failed. Her lane stays as it is, because the turn goes on |
 | A raised sign, and in the window the command, or the change with its file and how many lines it is | Waits for an approval. Only Codex Server reports this |
-| A jump, then she holds up the answer | The turn is over. Her bay says how it ended, 完成, 没有完成 or, if nobody knows, 结束, and is gone a moment later. A command whose end was not reported stops its clock and claims no result |
+| A raised fist, then she holds up the answer | The turn is over. Her bay says how it ended, 完成, 没有完成 or, if nobody knows, 结束, and is gone a moment later. A command whose end was not reported stops its clock and claims no result |
 | 连接中断 in the bar | The host has not answered for twenty seconds. All clocks stand still until it does |
 
-**Her partner is the cursor.** While the agent has the word it is solid: in her window behind the last thing that was written, or turning over her head while she thinks. Without a window it is not to be seen. While nobody is typing it is hollow, as in every terminal: the frame in its colour that she sits on, which fades with her paint.
+**Her partner is the cursor.** While the agent has the word it is solid: in her window behind the last thing that was written, or turning over her head while she thinks. Without a window it is not to be seen. While nobody is typing it is not to be seen either.
 
 **The rule that keeps it honest:** whoever works does only what the trace says. Those without work are free to do as they like, and that never looks like work: no lane is lit and no window opens. Words and numbers appear only if they are known, and where nothing is known the window stays empty. Agents do not talk to each other, so the page does not pretend that they do.
 
@@ -45,15 +45,15 @@ A real step often lasts less than a second. It is therefore acted out for 4.4 se
 
 | CLI | The girl |
 | --- | --- |
-| Claude | Long orange hair with a sunflower, a white cape; a half figure at a desk, who thinks with a hand at her chin |
-| Codex, Codex Server | A lilac dragon; quick and strict, thinks with her arms crossed |
-| OpenCode | Black hair, square brackets for a headdress; moves in beats, like a terminal |
-| DeepSeek Harness | A whale in a maid's apron; blows bubbles when she thinks |
-| Antigravity | A cat with odd eyes; floats and hardly ever stands |
+| Claude | Long orange hair with a sunflower, a white cape |
+| Codex, Codex Server | A lilac dragon with horns, wings and lace; quick and strict |
+| OpenCode | Long black hair, antennas of glass and metal, arms with joints: a machine, and her eyes are cursors |
+| DeepSeek Harness | A whale in a maid's dress, with fins for ears and a fluke behind her |
+| Antigravity | A cat in blue and pink with one red and one yellow eye, stars and a tail |
 
 The girl belongs to the CLI and her lane to the agent. A named chat and a helper get the girl of the CLI they really run. An unknown CLI gets Claude's. All Claudes look alike.
 
-**Two kinds of figures.** Claude is the first *half figure*: painted like a picture in a book, behind the edge of a desk, without legs. Her head is as large as that of the small girls, so she has room in the same lanes. The other four are still small whole figures. `girls/figure.ts` is what both have in common, `girls/girl.ts` a small one, `girls/half.ts` a half one; a look with `half` in `girls/cast.ts` is drawn as one.
+**Half figures.** All five are painted like a picture in a book, behind the edge of a desk, without legs. They type, read, drink tea, think with a hand at the chin and lie on their arms when they sleep; nobody walks or floats. They share one skeleton and one set of poses (`girls/halfPoses.ts`): the paintings were made on Claude's canvas, with her joints and her hands in the same places, and `girls/halves.ts` says only what is different about each of the others. `girls/half.ts` lays one out. The code for the small whole figures from before, who have legs (`girls/girl.ts`, `girls/poses.ts`), is still there, but `lookOf` hands out none of them; `girls/figure.ts` is what both kinds have in common.
 
 ## The style
 
@@ -112,7 +112,7 @@ The card may be taken away at any time, by a sleeping computer or a new driver. 
 - WebGL2 where the processor does the work of the card takes a quarter of a second for a picture and all of the processor. `bestWay` in `sheet/link.ts` knows these drivers by name.
 - Vite leaves workers out of its manifest, and the host lets browsers keep only files that it finds there. `front/scripts/workerManifestPlugin.ts` adds them.
 - The bones of a girl are an array of uniforms (`ROWS` in `girls/bend.ts`). A girl with more things that hang or swing needs more rows; a write past the end is dropped without a word, and her last parts stay behind.
-- The arms of a half figure were painted for each pose, whole. Hands and all that is in front of her move in one piece; only the sleeves stretch, and only below the hem of her cape. Between two poses the hands go below the desk while the hanging sleeves of `hang` are shown. Whatever is changed there has to be looked at as a film, one picture every thirtieth of a second (`docs/house-girls/tools/film.mjs`): a third arm or a hole at an elbow is on no picture of a pose. `front/src/test/house-half.test.ts` only finds torn ones.
+- The arms of a half figure were painted for each pose, whole. Hands and all that is in front of her move in one piece; only the sleeves stretch, and only below the hem of her cape. What of a painted arm belongs where is in the name of its part: `-top` goes with the hand, `-fore` and `-over` with her dress, the rest stretches. A girl with bare arms (`bare` in `girls/halves.ts`) stretches only between two heights of her upper arm, or her elbow would lose its shape. Between two poses the hands go below the desk while the hanging sleeves of `hang` are shown. Whatever is changed there has to be looked at as a film, one picture every thirtieth of a second (`docs/house-girls/tools/film.mjs`): a third arm or a hole at an elbow is on no picture of a pose. `front/src/test/house-half.test.ts` only finds torn ones.
 - A half figure is cut off at the desk, so there has to be a line under her wherever she sits: the floor on her lane, the lead under a bay in an upper row, also on a phone.
 - Nothing outside of `reach.ts` is drawn. A new pose or a wider painting has to go through `docs/house-girls/tools/proof.mjs`.
 - The host sends long calls shortened. A number taken from such a preview would be too small, so `lineCounts.ts` reads the full text of a turn's long edits in the background. Until then an edit shows no number, and the total says 至少.
@@ -121,9 +121,9 @@ The card may be taken away at any time, by a sleeping computer or a new driver. 
 
 ## The paintings
 
-`girls/art/` holds one texture for each girl and one (`kit`) with everything the small ones share (eyes, mouths, hands and the things they hold). `claude-half` is the half figure. `claude` and `wardrobe/`, with the hair and the clothes of the small Claudes, are not used at the moment. A browser loads only what its agents wear.
+`girls/art/` holds one texture for each half figure (`<girl>-half`) and one (`kit`) with the things that fly about, such as the paper plane and the raised sign. `<girl>` without `-half` and `wardrobe/` belong to the small figures and are not loaded. A browser loads only what its agents wear.
 
-The half figure is modelled on a design by ZipZipPipe that may not be used commercially; the root `NOTICE` says what holds for `claude-half.*`. They are cut from larger paintings, and the points in `girls/cast.ts` are pixels of those. The paintings, the wording they were painted with, the cutting tools and a test page live in `docs/house-girls/`, which Git ignores; its `README.md` describes how to add or change a girl.
+The girls are modelled on the work of other artists, whose terms exclude commercial use for most of them; the root `NOTICE` says whose and what holds for which file. Keep it up to date with every picture. The textures are cut from larger paintings, and the points in `girls/cast.ts` and `girls/halves.ts` are pixels of those. The paintings, the wording they were painted with, the cutting tools and a test page live in `docs/house-girls/`, which Git ignores; its `README.md` describes how to add or change a girl.
 
 ## In the rest of the code
 

@@ -31,10 +31,22 @@ export type Arms = {
   free?: boolean;
   /** They lie on the desk however she moves: her head rests on them. */
   still?: boolean;
+  /** Her hands lie on each other, and neither moves without the other. */
+  joined?: boolean;
+  /**
+   * She lifts high what she holds: how much of that her elbows do, between which heights of the painting
+   * her sleeves take it up, and how far along her forearm the cuff begins, which moves like the hand.
+   */
+  rise?: readonly [share: number, from: number, to: number, cuff: number];
 };
 
-/** Something that hangs on her head and swings. */
-export type Pendant = { part: string; line: readonly P[]; on: number; soft: number; damp?: number };
+/**
+ * Something she wears or has grown, with a drawing of its own. It sits on her head, so far in front of
+ * its middle (`on`), or on her trunk. With a `line` it swings from the first point of it, otherwise it is stiff.
+ * What is `steady` turns about that point, and does not lean as far as her head.
+ * `where`: behind all of her hair, behind her clothes, under her front hair or over it.
+ */
+export type Worn = { part: string; where: "behind" | "back" | "under" | "over"; on?: number; line?: readonly P[]; steady?: P; soft?: number; damp?: number };
 
 export type HalfSketch = {
   art: Art & { lids: Record<Side, Lid> };
@@ -48,24 +60,26 @@ export type HalfSketch = {
   waist: P;
   /** How far down her cape reaches: her sleeves keep still under it, and stretch below. */
   hem: number;
+  /** Her arms are bare below that: between these heights of the painting they grow longer when her hands go down, and nothing else of them does. */
+  bare?: readonly [from: number, to: number];
   /** Long hair behind her, from left to right, and the locks beside her face. */
   falls: readonly (readonly P[])[];
   locks: readonly [readonly P[], readonly P[]];
-  pendants: readonly Pendant[];
-  /** The flower: a stiff thing on the side of her head, so far in front of its middle. */
-  flower: { part: string; on: number };
+  worn: readonly Worn[];
   ink: string;
+  /** Her lashes have the colours of her painting, not that of the ink. */
+  painted?: true;
   brow: string;
   arms: Record<ArmsName, Arms>;
 };
 
-const GRID: Record<string, readonly [number, number]> = { backhair: [20, 22], front: [18, 16], head: [12, 12], lockN: [4, 16], lockF: [4, 16], body: [12, 14], lining: [12, 6], bow: [3, 8], earring: [1, 4] };
+const GRID: Record<string, readonly [number, number]> = { backhair: [20, 22], front: [18, 16], head: [12, 12], lockN: [4, 16], lockF: [4, 16], body: [12, 14], lining: [12, 6], bow: [3, 8], earring: [1, 4], tail: [6, 14] };
 const gridOf = (name: string): readonly [number, number] => GRID[name] ?? (/white|iris|lash/.test(name) ? [8, 8] : name.startsWith("arms-") ? [18, 14] : [3, 3]);
 
 type Hair = { a: number; w: number; head: number; ta: Tie; tb: Tie };
 /** How a corner of an arm moves: 0 goes along with her shoulder, 1 with her hand. `held` is that while the hand is in its place: then there must be no gap where the sleeve touches the forearm. */
 type Sleeve = { side: Side; with: number; held: number };
-type Set = { drop: number; free: boolean; still: boolean; joints: Partial<Record<Side, readonly P[]>>; raised: Partial<Record<Side, boolean>>; grip: P | null; low: number };
+type Set = { drop: number; free: boolean; still: boolean; joined: boolean; rises: boolean; joints: Partial<Record<Side, readonly P[]>>; raised: Partial<Record<Side, boolean>>; grip: P | null; low: number };
 
 const { sin, cos, abs, max, min, sqrt, hypot } = Math;
 const SIDES = ["near", "far"] as const;
@@ -79,7 +93,7 @@ export class HalfPuppet {
   readonly waist: P;
   readonly falls: Course[];
   readonly locks: Course[];
-  readonly pendants: (Pendant & { course: Course; ties: Tie[] })[];
+  readonly worn: (Worn & { course?: Course; ties: Tie[] })[];
   readonly hair: Hair[];
   readonly ties: Record<"lockN" | "lockF", Tie[]>;
   readonly sets: Record<ArmsName, Set>;
@@ -99,7 +113,7 @@ export class HalfPuppet {
     this.locks = sketch.locks.map((line) => along(line, 6));
     const knot = (name: string, line: Course) => { const { rest, corners } = this.meshes[name]; return Array.from({ length: corners }, (_, i) => tie(line, rest[i * 2], rest[i * 2 + 1])); };
     this.ties = { lockN: knot("lockN", this.locks[0]), lockF: knot("lockF", this.locks[1]) };
-    this.pendants = sketch.pendants.map((item) => { const line = along(item.line, 3); return { ...item, course: line, ties: knot(item.part, line) }; });
+    this.worn = sketch.worn.map((item) => { const line = item.line && along(item.line, Math.max(3, item.line.length - 1)); return { ...item, steady: item.steady && u(item.steady), course: line, ties: line ? knot(item.part, line) : [] }; });
     this.hair = this.comb();
     this.sets = Object.fromEntries(Object.entries(sketch.arms).map(([name, arms]) => [name, this.fitted(name, arms, u)])) as Record<ArmsName, Set>;
   }
@@ -119,7 +133,7 @@ export class HalfPuppet {
     });
   }
 
-  private fitted(name: string, { desk, grip, free = false, still = false, ...sides }: Arms, u: (at: P) => P): Set {
+  private fitted(name: string, { desk, grip, free = false, still = false, joined = false, rise, ...sides }: Arms, u: (at: P) => P): Set {
     const { unit, origin } = this.sketch, hem = (this.sketch.hem - origin[1]) / unit;
     const joints: Set["joints"] = {}, raised: Set["raised"] = {};
     for (const side of SIDES) {
@@ -129,21 +143,28 @@ export class HalfPuppet {
     // How deep they have to sink until nobody sees a hand any more.
     const tops = [...SIDES.flatMap((side) => joints[side]?.slice(1).map(([, y]) => 9 - y) ?? []), ...grip?.round.map((at) => 4 - u(at)[1]) ?? []];
     const drop = (origin[1] - desk) / unit, low = free ? 0 : max(0, ...tops) - drop;
-    for (const part of [`arms-${name}`, `arms-${name}N`, `arms-${name}F`].flatMap((part) => [part, `${part}-top`, `${part}-ink`])) {
-      const mesh = this.meshes[part], over = this.meshes[`${part}-top`];
+    for (const [whole, kind] of [`arms-${name}`, `arms-${name}N`, `arms-${name}F`].flatMap((whole) => ["", "-over", "-fore", "-top", "-ink"].map((kind) => [whole, kind]))) {
+      const part = whole + kind, mesh = this.meshes[part], over = this.meshes[`${whole}-top`];
       if (!mesh) continue;
       /** How far it is to the forearm that is drawn in front of her. */
       const apart = (x: number, y: number) => over ? over.index.reduce((least, i) => min(least, hypot(over.rest[i * 2] - x, over.rest[i * 2 + 1] - y)), Infinity) : Infinity;
       this.sleeves[part] = Array.from({ length: mesh.corners }, (_, i): Sleeve => {
         const [x, y] = [mesh.rest[i * 2], mesh.rest[i * 2 + 1]];
-        const side = !joints.near || /F(?:-top)?$/.test(part) ? "far" : !joints.far || /[a-z]N(?:-top)?$/.test(part) || x < this.head.neck[0] ? "near" : "far";
-        const [, elbow] = joints[side]![1];
-        // Hands, what they hold and all that is drawn in front of her stay in one piece.
-        const own = still || /-(?:top|ink)$/.test(part) ? 1 : clamp((y - hem) / (elbow - hem));
-        return { side, with: own, held: max(own, clamp((y - hem) / 7) * clamp(2 - apart(x, y) / 1.6)) };
+        const side = !joints.near || /F$/.test(whole) ? "far" : !joints.far || /[a-z]N$/.test(whole) || x < this.head.neck[0] ? "near" : "far";
+        const [, [ex, elbow], [wx, wrist]] = joints[side]!;
+        // Hands and what they hold stay in one piece.
+        if (still && kind !== "-fore" || kind === "-top" || kind === "-ink") return { side, with: 1, held: 1 };
+        // What her dress has of a sleeve goes along with her dress.
+        if (still || kind === "-over") return { side, with: 0, held: 0 };
+        const { bare } = this.sketch, own = bare ? clamp((y * unit + origin[1] - bare[0]) / (bare[1] - bare[0])) : clamp((y - hem) / (elbow - hem));
+        if (bare && !rise) return { side, with: own, held: own };
+        if (!rise) return { side, with: own, held: max(own, clamp((y - hem) / 7) * clamp(2 - apart(x, y) / 1.6)) };
+        // From her elbow to her cuff a forearm goes along with the hand more and more.
+        const [share, from, to, cuff] = rise, along = ((x - ex) * (wx - ex) + (y - elbow) * (wrist - elbow)) / ((wx - ex) ** 2 + (wrist - elbow) ** 2);
+        return kind ? { side, with: 1, held: lerp(share, 1, clamp(along / cuff)) } : { side, with: own, held: share * clamp((y * unit + origin[1] - from) / (to - from)) };
       });
     }
-    return { drop, free, still, joints, raised, grip: grip ? u(grip.at) : null, low };
+    return { drop, free, still, joined, rises: !!rise, joints, raised, grip: grip ? u(grip.at) : null, low };
   }
 }
 
@@ -158,7 +179,7 @@ export class Half extends Figure {
   private away = 0;
   private readonly falls: Strand[];
   private readonly locks: Strand[];
-  private readonly hung: Strand[];
+  private readonly hung: (Strand | null)[];
   private readonly lockLines: [number, number][][];
   private version = 0;
   private drawn: { version: number; layers: readonly Layer[] } | null = null;
@@ -167,7 +188,7 @@ export class Half extends Figure {
     super(look);
     this.half = look.half!;
     this.locks = this.half.locks.map(({ line }) => new Strand(line));
-    this.hung = this.half.pendants.map(({ course: { line } }) => new Strand(line));
+    this.hung = this.half.worn.map(({ course: rest }) => rest ? new Strand(rest.line) : null);
     this.lockLines = this.half.locks.map(({ line }) => line.map(() => [0, 0]));
     this.falls = this.half.falls.map(({ line }) => new Strand(line));
   }
@@ -189,7 +210,8 @@ export class Half extends Figure {
     [now.hs, now.hc] = [sin(this.roll), cos(this.roll)];
     this.lay(nx, ny, SPOT, 0);
     now.px = SPOT[0] + q.fore;
-    now.py = SPOT[1] + q.nod;
+    // Quick as she is when she sits up, her neck does not get longer.
+    now.py = SPOT[1] + max(q.nod, -0.6);
   }
 
   /** From the painting to the pose, for what belongs to the trunk. */
@@ -225,6 +247,16 @@ export class Half extends Figure {
     this.fix();
     return this.onHead([cx + x, cy + y], z);
   }
+  /** On her head, but turned back about `at` by a part of what her head leans. */
+  private upright(at: P, z: number): Lay {
+    const [cx, cy] = this.onHead(at, z), turn = -0.6 * this.roll, [s, c] = [sin(turn), cos(turn)];
+    return (x, y, out, j) => {
+      this.put(x, y, z, out, j);
+      const dx = out[j] - cx, dy = out[j + 1] - cy;
+      out[j] = cx + dx * c - dy * s;
+      out[j + 1] = cy + dx * s + dy * c;
+    };
+  }
   private readonly onFace: Lay = (x, y, out, at) => {
     const { head: { at: [cx, cy] }, ball: [wide, high, deep] } = this.half;
     const rx = (x - cx) / wide, ry = (y - cy) / high;
@@ -253,7 +285,9 @@ export class Half extends Figure {
     const { run } = this.swing(dt, Infinity);
     half.falls.forEach(({ line: [root] }, i) => run(this.falls[i], this.onHead(root, -4), i, { tilt: this.roll * 0.4, stiff: look.stiff * 1.15, damp: this.calm(look.damp), reach: 0.4, gust: 0.03 }));
     half.locks.forEach(({ line: [root] }, i) => run(this.locks[i], this.onHead(root, 4), this.falls.length + i, { tilt: this.roll * 0.6, stiff: look.stiff * 1.7, damp: this.calm(look.damp), reach: 0.4, gust: 0.022 }));
-    half.pendants.forEach(({ course: { line: [root] }, on, soft, damp }, i) => run(this.hung[i], this.onHead(root, on), i * 2 + 1, { tilt: this.roll * 0.3, stiff: soft, damp: damp ?? this.calm(look.damp), reach: 0.42, gust: 0.03 }));
+    half.worn.forEach(({ course: rest, on, soft = 110, damp }, i) => {
+      if (rest) run(this.hung[i]!, on === undefined ? this.body(rest.line[0]) : this.onHead(rest.line[0], on), i * 2 + 1, { tilt: on === undefined ? this.q.lean : this.roll * 0.3, stiff: soft, damp: damp ?? this.calm(look.damp), reach: 0.42, gust: 0.03 });
+    });
   }
   override get reaching() { return this.away > 0 || halfPose.arms(this.pose, this.arms, this.held?.(this.wrists)[0]?.name) !== this.arms; }
 
@@ -262,7 +296,7 @@ export class Half extends Figure {
     const [hx, hy] = this.headPoint(0, 0);
     out.push(this.x + hx * this.m, hy, this.facing * 12, this.roll * 22, q.hy * 9, q.hp * 9, q.lid * 5, q.gx * 1.5, q.gy * 1.3, q.brow * 2, q.talk * 3, q.nx, q.ny, q.fx, q.fy, q.tilt * 14, q.hip, q.lift, q.squash * 90,
       face.eyes.length * 5, face.mouth.length * 5, sin(time * 1.9) * 0.35 * draught, this.arms.length * 7 + this.arms.charCodeAt(0), this.away * 40, this.held ? 5 : 0);
-    for (const { p } of [...this.falls, ...this.locks, ...this.hung]) { const [tip, middle] = [p[p.length - 1], p[p.length >> 1]]; out.push(tip[0], tip[1] * 0.3, middle[0], middle[1]); }
+    for (const strand of [...this.falls, ...this.locks, ...this.hung]) if (strand) { const { p } = strand, [tip, middle] = [p[p.length - 1], p[p.length >> 1]]; out.push(tip[0], tip[1] * 0.3, middle[0], middle[1]); }
   }
 
   // ------------------------------------------------------------------ the parts
@@ -313,10 +347,10 @@ export class Half extends Figure {
   /** How all that goes along with a hand is turned and moved: sine and cosine, and where the painting's origin is then. */
   private carried(side: Side, arms = this.arms): readonly [s: number, c: number, x: number, y: number] {
     const { q, half: { sets } } = this;
-    const { drop, free, still, joints, raised, grip, low } = sets[arms];
+    const { drop, free, still, joined, joints, raised, grip, low } = sets[arms];
     // How far her hands are below their place.
     const sunk = smoothstep(this.away) * low, down = drop + sunk;
-    if (still) return [0, 1, 0, down];
+    if (still || joined) return [0, 1, 0, down];
     // What the hands of the next pose do is not for those that are on the way out.
     const own = 1 - smoothstep(this.away * 2);
     if (grip) {
@@ -336,9 +370,9 @@ export class Half extends Figure {
   }
 
   /** The arms of the pose: what lies behind her clothes, and what lies in front of her. */
-  private reached(): [back: Layer[], front: Layer[]] {
+  private reached(): [back: Layer[], over: Layer[], front: Layer[]] {
     const { lay, half: { sets, meshes, sleeves } } = this;
-    const { joints, free, still, raised } = sets[this.arms], loose = smoothstep(this.away * 3);
+    const { joints, free, still, raised, rises } = sets[this.arms], loose = smoothstep(this.away * 3);
     // While her hands are below the desk her arms hang: a sleeve that was painted bent cannot follow them so far.
     // One that leads to a raised hand has to be there as soon as that is seen, or she would have a third arm.
     const from = (side: Side) => raised[side] ? 1.5 : 0;
@@ -358,12 +392,14 @@ export class Half extends Figure {
         out[j] = lerp(w < 1 ? out[j] : 0, x + px * c - py * s, w);
         out[j + 1] = lerp(w < 1 ? out[j + 1] : 0, y + px * s + py * c, w);
       }
-      return [{ mesh, tint: { cloth: true, alpha }, sort: /N(?:-top)?$/.test(part) ? "near" : "far" }];
+      return [{ mesh, tint: { cloth: true, alpha }, sort: /N(?:-\w+)?$/.test(part) ? "near" : "far" }];
     };
     const name = `arms-${this.arms}`;
     return [
       [...laid("arms-hangF", "hang", between("far")), ...laid("arms-hangN", "hang", between("near")), ...laid(`${name}F`, this.arms, own("far")), ...laid(name, this.arms, own("near")), ...laid(`${name}N`, this.arms, own("near"))],
-      [...laid(`${name}F-top`), ...laid(`${name}-top`), ...laid(`${name}-ink`), ...laid(`${name}N-top`)],
+      laid(`${name}F-over`, this.arms, own("far")).concat(laid(`${name}-over`, this.arms, own("far"))),
+      // A sleeve before her clothes gives way to the hanging one like any other; a forearm is there as long as its hand.
+      [...laid(`${name}F-top`), ...still ? [] : laid(`${name}-fore`, this.arms, rises ? 1 : own("near")), ...laid(`${name}-top`), ...still ? laid(`${name}-fore`) : [], ...laid(`${name}-ink`), ...laid(`${name}N-fore`, this.arms, own("near")), ...laid(`${name}N-top`)],
     ];
   }
 
@@ -382,14 +418,15 @@ export class Half extends Figure {
 
   /** Her face, and her lashes for themselves: they are drawn over her hair, or half of what an eye tells would be hidden. */
   private eyesAndMouth(): [face: Layer[], lashes: Layer[]] {
-    const { q, face, onFace, half: { meshes, sketch: { ink, art } } } = this;
+    const { q, face, onFace, half: { meshes, sketch: { ink, painted, art } } } = this;
     const eye = (side: Side) => eyeOf({ meshes, lids: art.lids, ink, sizes: { white: art.size, iris: art.size }, onFace, mask: "own" }, side, q, face);
     const talk = q.talk > 0.05;
-    const mouth = meshes[`mouth-${talk ? "talk" : face.mouth}`] ?? meshes["mouth-flat"];
+    const mouth = meshes[`mouth-${talk ? "talk" : face.mouth}`] ?? meshes[face.mouth === "cat" ? "mouth-smile" : "mouth-flat"];
     const { at } = mouth.art;
     const top = at[1] + at[3] * 0.2, open = talk ? 0.35 + 0.75 * q.talk : 1;
     const [far, near] = [eye("far"), eye("near")];
-    const lashes = [far.pop()!, near.pop()!];
+    // A closed eye is a stroke of ink for everybody.
+    const lashes = [far.pop()!, near.pop()!].map((lash) => painted && (lash.mesh === meshes["eyeN-lash"] || lash.mesh === meshes["eyeF-lash"]) ? { ...lash, tint: undefined } : lash);
     return [[...far, ...near, { mesh: mouth.bend((x, y, out, i) => onFace(x, top + (y - top) * open, out, i)), sort: "mark" }], lashes];
   }
 
@@ -410,18 +447,19 @@ export class Half extends Figure {
     // All of one kind share their meshes: they have her shape only until somebody else is laid.
     if (this.drawn?.version === version && half.shown === this) return this.drawn.layers;
     this.fix();
-    const { meshes, sketch: { flower }, pendants, ties } = half;
-    const [back, arms] = this.reached();
+    const { meshes, ties } = half;
+    const [back, over, arms] = this.reached();
     // Her head lies on her arms when she sleeps, and her hair falls over them.
     const [under, front] = half.sets[this.arms].still ? [arms, []] : [[], arms];
     const [face, lashes] = this.eyesAndMouth();
-    const hung = (own: boolean) => pendants.flatMap(({ part, ties: knots }, i): Layer[] => (part === "earring") === own ? [{ mesh: this.along(part, course(this.hung[i].p), knots), sort: "own" }] : []);
+    const worn = (where: Worn["where"]) => half.worn.flatMap(({ part, where: own, on, steady, ties: knots }, i): Layer[] => own !== where ? [] : [{
+      mesh: this.hung[i] ? this.along(part, course(this.hung[i]!.p), knots) : meshes[part].bend(on === undefined ? this.lay : steady ? this.upright(steady, on) : (x, y, out, j) => this.put(x, y, on, out, j)), sort: "own",
+    }]);
     const layers: Layer[] = [
-      this.backHair(), { mesh: meshes.lining.bend(this.lay), tint: { cloth: true }, sort: "torso" }, ...back, { mesh: meshes.body.bend(this.lay), tint: { cloth: true }, sort: "torso" }, ...under,
+      ...worn("behind"), this.backHair(), ...worn("back"), ...meshes.lining ? [{ mesh: meshes.lining.bend(this.lay), tint: { cloth: true }, sort: "torso" } as const] : [], ...back, { mesh: meshes.body.bend(this.lay), tint: { cloth: true }, sort: "torso" }, ...over, ...under,
       { mesh: this.along("lockF", this.beside(1), ties.lockF), sort: "strand" }, { mesh: this.along("lockN", this.beside(0), ties.lockN), sort: "strand" },
-      { mesh: meshes.head.bend(this.onFace) }, { mesh: meshes.nose.bend(this.onFace) }, ...face, ...hung(true),
-      { mesh: meshes.front.bend(this.onCap), sort: "hair" }, ...lashes, this.brow("near"), this.brow("far"), ...hung(false),
-      { mesh: meshes[flower.part].bend((x, y, out, i) => this.put(x, y, flower.on, out, i)), sort: "own" },
+      { mesh: meshes.head.bend(this.onFace) }, { mesh: meshes.nose.bend(this.onFace) }, ...face, ...worn("under"),
+      { mesh: meshes.front.bend(this.onCap), sort: "hair" }, ...lashes, this.brow("near"), this.brow("far"), ...worn("over"),
       ...this.props().flatMap((prop) => thing(this.look.puppet, prop)), ...front,
     ];
     half.shown = this;

@@ -4,6 +4,7 @@ import { Observer } from "../house/activity";
 import { castBay, castRoom, crewOf, type Guest } from "../house/casting";
 import { Actor } from "../house/girls/actor";
 import { lookOf, type GirlId } from "../house/girls/cast";
+import type { Look } from "../house/girls/girl";
 import { planRoom, planWall } from "../house/plan";
 import { Glide, Gliding } from "../house/sheet/glide";
 import { Governor } from "../house/sheet/governor";
@@ -95,8 +96,10 @@ function windowOf(station: Station, w = 600, h = 300) {
   });
 }
 /** Somebody on her seat who is just turning a page: her work has to wait for that. */
-function turning(id: GirlId = "claude") {
-  const station = new Station(lookOf(id), 0);
+/** The small whole figure of a girl, who has no desk before her. */
+const smallOf = (id: GirlId): Look => ({ ...lookOf(id), half: undefined });
+function turning(id: GirlId = "claude", look = lookOf(id)) {
+  const station = new Station(look, 0);
   station.relax("rest");
   for (let i = 0; station.actor.pose !== "sitread" || station.actor.free; i += 1) {
     if (i > 12_000) throw new Error(`${id} turns no page`);
@@ -1330,13 +1333,13 @@ test("neighbours keep apart in lanes of any width, as large as there is room for
     watch(new Station(look, 1), "rest", 200);
     for (let seed = 0; seed < 6; seed += 1) watch(new Station(look, seed), "sleep", 2);
     for (const failed of [false, true]) watch(new Station(look, 1), "answer", 2, failed);
-    if (id !== "antigravity") expect(poses.rest.size, who).toBeGreaterThanOrEqual(3);
+    expect(poses.rest.size, who).toBeGreaterThanOrEqual(3);
     expect(poses.sleep.size, who).toBeGreaterThanOrEqual(2);
   }
   // From 70 units on nobody is measured for her size any more, because then it is the usual one for all; a girl at a desk needs 81.
   for (const [id, place] of known) expect(roomIn(lookOf(id), lookOf(id).half ? 80.99 : 69.9).size, `${id} ${place}`).toBe(1);
   // Whoever is slim does not become smaller for the sake of the others.
-  expect(roomIn(lookOf("opencode"), 53).size).toBeGreaterThan(roomIn(lookOf("deepseek"), 53).size + 0.05);
+  expect(roomIn(lookOf("claude"), 64).size).toBeGreaterThan(roomIn(lookOf("codex"), 64).size + 0.02);
   // On the page she has that size, and where nobody stands beside her the usual one.
   const { stage, inside } = openWith([body(1, { girl: "deepseek", lane: 49 }), body(2, { girl: "deepseek" })]);
   const [narrow, alone] = ["agent-1", "agent-2"].map((key) => inside.players.get(key)!);
@@ -1464,8 +1467,8 @@ test("what she sits on is seen until she gets up", () => {
     station.under(brush, "rest", 1);
     return [/^si/.test(station.actor.pose), seen];
   };
-  const resting = (girl: GirlId, seed = 0) => {
-    const station = new Station(lookOf(girl), seed);
+  const resting = (girl: GirlId, seed = 0, look = smallOf(girl)) => {
+    const station = new Station(look, seed);
     station.relax("rest");
     station.settle(6);
     return station;
@@ -1475,9 +1478,9 @@ test("what she sits on is seen until she gets up", () => {
   expect(seats.flat()).toContain(true);
   expect(seat(resting("antigravity"))).toEqual([false, 0]);
   // Behind her desk she needs none.
-  for (let seed = 0; seed < 6; seed += 1) expect(seat(resting("claude", seed))[1]).toBe(0);
+  for (const girl of ["claude", "codex", "opencode", "deepseek", "antigravity"] as const) for (let seed = 0; seed < 6; seed += 1) expect(seat(resting(girl, seed, lookOf(girl)))[1]).toBe(0);
   // Work does not take it away under her.
-  const station = turning("opencode");
+  const station = turning("opencode", smallOf("opencode"));
   expect(seat(station)).toEqual([true, 1]);
   station.oversee();
   let waited = 0;

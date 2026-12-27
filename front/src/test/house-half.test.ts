@@ -1,18 +1,20 @@
 import { expect, test } from "vitest";
 import { Actor } from "../house/girls/actor";
-import { lookOf, TEMPERS } from "../house/girls/cast";
+import { lookOf, TEMPERS, type GirlId } from "../house/girls/cast";
 import type { Half } from "../house/girls/half";
 
 const POSES = ["stand", "type", "watch", "chin", "sip", "read", "show", "sitread", "palm", "cheer", "sleep", "startled", "windup"] as const;
 
-const claude = () => {
-  const actor = new Actor(lookOf("claude"), TEMPERS.claude, 1);
+const GIRLS = ["claude", "codex", "opencode", "deepseek", "antigravity"] as const;
+
+const seated = (id: GirlId) => {
+  const actor = new Actor(lookOf(id), TEMPERS[id], 1);
   const girl = actor.girl as Half;
   return { actor, girl, names: new Map(Object.entries(girl.half.meshes).map(([name, mesh]) => [mesh, name])) };
 };
 
-test("no part of her arms is torn while she changes from one pose to another", () => {
-  const { actor, girl, names } = claude();
+test.each(GIRLS)("no part of the arms of %s is torn while she changes from one pose to another", (id) => {
+  const { actor, girl, names } = seated(id);
   const worst = { hand: 0, sleeve: 0 };
   for (const from of POSES) for (const to of POSES) {
     if (from === to) continue;
@@ -39,8 +41,8 @@ test("no part of her arms is torn while she changes from one pose to another", (
   expect(worst.sleeve).toBeLessThan(4.5);
 });
 
-test("however high she jumps, her hair and her dress go on below the desk", () => {
-  const { actor, girl, names } = claude();
+test.each(GIRLS)("however high %s jumps, her hair and her dress go on below the desk", (id) => {
+  const { actor, girl, names } = seated(id);
   /** Where the painting of a part ends below, column by column. */
   const ends = (part: string) => {
     const { mesh } = girl.parts().find(({ mesh }) => names.get(mesh) === part)!;

@@ -131,8 +131,8 @@ export class Actor {
     }
     this.t += dt;
     this.age += dt;
-    // Somebody who moves in steps saves the time up for the next one.
-    if (temper.beat) {
+    // Somebody who moves in steps saves the time up for the next one. At a desk that would leave her arms halfway for all to see.
+    if (temper.beat && !girl.desk) {
       this.saved += dt;
       if (this.saved < 1 / temper.beat - 0.001) return;
       dt = this.saved;
@@ -153,7 +153,8 @@ export class Actor {
   private wanted(): Pose {
     const { temper, girl, t } = this;
     const goal = girl.goal(this.pose, t, this.extra);
-    if (temper.float && !goal.sit) {
+    // At a desk she sits like everybody else.
+    if (temper.float && !goal.sit && !girl.desk) {
       goal.lift += temper.float + 1.8 * sin(t * 1.5) * girl.draught;
       goal.by += 5;
       goal.bx -= 1.5;
