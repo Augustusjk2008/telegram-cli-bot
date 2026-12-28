@@ -11,7 +11,9 @@ from bot.benchmarks.permissions import BenchmarkPermissions
 from bot.web.api_common import WebApiError
 
 if TYPE_CHECKING:
+    from bot.benchmarks.coordinator import RunCoordinator
     from bot.benchmarks.store import BenchmarkStore
+    from bot.benchmarks.targets import Target
 
 
 class BenchmarkHost:
@@ -20,7 +22,7 @@ class BenchmarkHost:
         self._blocked = blocked
         self._lock = asyncio.Lock()
         self._store: BenchmarkStore | None = None
-        self._coordinators: set[object] = set()
+        self._coordinator: RunCoordinator | None = None
 
     def _open(self) -> BenchmarkStore:
         from bot.benchmarks.store import BenchmarkStore
@@ -40,38 +42,34 @@ class BenchmarkHost:
             return self._store
 
     def is_busy(self) -> bool:
-        return self._lock.locked() or (self._store is not None and self._store.database.is_busy())
+        return (self._lock.locked() or (self._coordinator is not None and self._coordinator.is_busy())
+                or (self._store is not None and self._store.database.is_busy()))
 
     async def close(self) -> None:
         async with self._lock:
-            for coordinator in list(self._coordinators):
-                await coordinator.close("host_interrupted")
-            self._coordinators.clear()
-            if self._store is not None:
-                await asyncio.to_thread(self._store.database.close)
-                self._store = None
+            try:
+                if self._coordinator is not None:
+                    await self._coordinator.close()
+            finally:
+                self._coordinator = None
+                if self._store is not None:
+                    await asyncio.to_thread(self._store.database.close)
+                    self._store = None
 
-    async def start(self, owner: str, run_id: str, targets: dict[str, object]):
+    async def coordinator(self) -> RunCoordinator:
         from bot.benchmarks.coordinator import RunCoordinator
 
         store = await self.store()
-        coordinator = RunCoordinator(store, self.permissions.manager)
-        self._coordinators.add(coordinator)
-        task = coordinator.start(owner, run_id, targets)
+        if self._coordinator is None or self._coordinator.store is not store:
+            self._coordinator = RunCoordinator(store, self.permissions.manager)
+        return self._coordinator
 
-        def finished(_task):
-            self._coordinators.discard(coordinator)
+    async def start(self, owner: str, run_id: str, targets: dict[str, Target]) -> asyncio.Task:
+        return (await self.coordinator()).start(owner, run_id, targets)
 
-        task.add_done_callback(finished)
-        return task
-
-    async def cancel(self, owner: str, run_id: str, reason: str = "cancelled") -> None:
-        for coordinator in list(self._coordinators):
-            if run_id in coordinator._tasks:
-                await coordinator.stop(owner, run_id, reason)
-                return
-        store = await self.store()
-        store.stop_pending(owner, run_id, reason)
+    async def cancel(self, owner: str, run_id: str, *, target_id: str | None = None,
+                     instance_id: str | None = None) -> None:
+        await (await self.coordinator()).cancel(owner, run_id, target_id=target_id, instance_id=instance_id)
 
     @asynccontextmanager
     async def changing_bot(self, alias: str) -> AsyncIterator[None]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -62,6 +63,10 @@ class Question:
     @property
     def input_modalities(self) -> tuple[str, ...]:
         return ("text", "image") if self.attachments else ("text",)
+
+    def missing(self, capabilities: Iterable[str]) -> str | None:
+        """The first requirement a target cannot meet. Such a question must never spend a call."""
+        return next((name for name in self.requirements if name not in capabilities), None)
 
     @property
     def input_digest(self) -> str:

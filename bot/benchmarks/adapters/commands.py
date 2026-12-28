@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bot.cli import build_cli_command
-from bot.cli_params import CliParamsConfig
+from bot.cli_params import CliParamsConfig, deepseek_permission_mode
 from bot.platform.executables import build_executable_invocation
 
 from ..contracts import QuestionInput
@@ -22,8 +22,8 @@ class Command:
     argv: list[str] = field(repr=False)
     env: dict[str, str] = field(repr=False)
     payload: str = field(repr=False)
-    structured_prompt: list[dict] | None = field(default=None, repr=False)
-    allow_tools: bool = False
+    # Native content blocks for the Harness ACP transport, which is used for images only.
+    prompt_blocks: list[dict] | None = field(default=None, repr=False)
 
 
 def _codex(target: Target, inputs: QuestionInput, root: Path) -> list[str]:
@@ -35,7 +35,7 @@ def _codex(target: Target, inputs: QuestionInput, root: Path) -> list[str]:
     if target.profile == "standardized":
         args.append("--ignore-rules")
         # Third-party routes need the service definition in config.toml.
-        if target.snapshot.provider_identity == "official":
+        if target.official:
             args.append("--ignore-user-config")
         overrides.extend(["project_doc_max_bytes=0", "features.memories=false"])
     if "--ignore-user-config" not in args:
@@ -53,7 +53,7 @@ def _claude(target: Target, inputs: QuestionInput) -> tuple[list[str], str]:
         "--tools", "", "--permission-mode", "dontAsk", "--disable-slash-commands",
     ]
     if target.profile == "standardized":
-        args += ["--safe-mode", "--setting-sources", "" if target.priced else "user"]
+        args += ["--safe-mode", "--setting-sources", "" if target.official else "user"]
     content = [{"type": "text", "text": inputs.prompt}]
     for _, data in inputs.attachments:
         content.append({"type": "image", "source": {
@@ -63,19 +63,25 @@ def _claude(target: Target, inputs: QuestionInput) -> tuple[list[str], str]:
     return args, json.dumps(message, ensure_ascii=False) + "\n"
 
 
-def acp_patch(target: Target, root: Path) -> Path:
+def _patch(target: Target, root: Path, *rows: dict) -> str:
     path = root / "no-tools.json"
+    path.write_text(json.dumps([*rows, *({"id": name, "disabled": True} for name in target.disabled_rows)]),
+                    encoding="utf-8")
+    return str(path)
+
+
+def acp_command(target: Target, root: Path, blocks: list[dict]) -> Command:
     config = {}
-    if target.snapshot.provider_identity and target.snapshot.provider_identity != "default":
-        config["provider"] = target.snapshot.provider_identity
-    if target.snapshot.effective_model:
-        config["model"] = target.snapshot.effective_model
+    if target.route:
+        config["provider"], config["model"] = target.route
     if target.snapshot.effective_effort:
         config["reasoningEffort"] = target.snapshot.effective_effort
-    rows = [{"id": "acp", "config": config}]
-    rows.extend({"id": name, "disabled": True} for name in target.disabled_rows)
-    path.write_text(json.dumps(rows), encoding="utf-8")
-    return path
+    env = environment(root)
+    env["DSH_PERMISSION_MODE"] = deepseek_permission_mode({})
+    return Command([
+        *build_executable_invocation(target.executable), "--profile", "acp",
+        "--patch", _patch(target, root, {"id": "acp", "config": config}),
+    ], env, "", prompt_blocks=blocks)
 
 
 def build_command(target: Target, inputs: QuestionInput, root: Path) -> Command:
@@ -90,22 +96,14 @@ def build_command(target: Target, inputs: QuestionInput, root: Path) -> Command:
         args = _codex(target, inputs, root)
     elif target.kind == "claude":
         args, payload = _claude(target, inputs)
+    elif target.kind == "deepseek" and inputs.attachments:
+        return acp_command(target, root, [{"type": "text", "text": inputs.prompt}, *(
+            {"type": "image", "data": base64.b64encode(data).decode("ascii"), "mimeType": "image/png"}
+            for _, data in inputs.attachments
+        )])
     elif target.kind == "deepseek":
-        patch = acp_patch(target, root)
-        content = [{"type": "text", "text": inputs.prompt}]
-        for name, data in inputs.attachments:
-            content.append({
-                "type": "image", "data": base64.b64encode(data).decode("ascii"), "mimeType": "image/png",
-            })
-        acp_env = dict(env)
-        acp_env["ORBIT_DSH_PROVIDER"] = target.snapshot.provider_identity
-        acp_env["ORBIT_DSH_MODEL"] = target.snapshot.effective_model or ""
-        acp_env["ORBIT_DSH_EFFORT"] = target.snapshot.effective_effort or ""
-        return Command(
-            [*build_executable_invocation(target.executable), "--profile", "acp", "--patch", str(patch)],
-            acp_env, inputs.prompt, structured_prompt=content,
-            allow_tools=target.profile == "existing",
-        )
+        # Only the headless events report usage, the model used and how the turn ended.
+        args = ["--patch", _patch(target, root)]
     else:
         raise BenchmarkError("benchmark_cli_unsupported", "此工具尚不支持评测")
     config.set_param(target.kind, "extra_args", args)

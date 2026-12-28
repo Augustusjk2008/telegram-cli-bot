@@ -67,7 +67,7 @@ class BenchmarkStore:
         self.permissions = permissions
         self.database = Database(path, blocked=blocked)
         self._clock = clock
-        self._bank = QuestionBank()
+        self.bank = QuestionBank()
 
     def create_run(
         self, owner: str, alias: str, suite_id: str, targets: Sequence[TargetSnapshot], *,
@@ -81,12 +81,18 @@ class BenchmarkStore:
         targets = tuple(targets)
         if type(settings) is not RunSettings or any(type(t) is not TargetSnapshot for t in targets):
             raise ValueError("expected normalized benchmark snapshots")
-        questions = (self._bank.suite(suite_id) if question_ids is None else
-                     tuple(self._bank.question(suite_id, qid) for qid in question_ids))
+        questions = (self.bank.suite(suite_id) if question_ids is None else
+                     tuple(self.bank.question(suite_id, qid) for qid in question_ids))
         if not targets or not questions or len(set(questions)) != len(questions):
             raise ValueError("empty selection or repeated question")
-        count = len(targets) * len(questions) * settings.repetitions
-        if count > 100_000 or (settings.max_invocations is not None and count > settings.max_invocations):
+        missing = {(position, q.question_id): q.missing(target.capabilities)
+                   for position, target in enumerate(targets) for q in questions}
+        # Questions that cannot be asked or graded are listed as unsupported and cost nothing.
+        count = sum(name is None for name in missing.values()) * settings.repetitions
+        if not count:
+            raise BenchmarkError("benchmark_unsupported", "所选工具无法完成所选的任何题目")
+        if (len(missing) * settings.repetitions > 100_000
+                or (settings.max_invocations is not None and count > settings.max_invocations)):
             raise ValueError("invocation budget exceeded")
         seed_manifest = [q.payload() for q in questions]
         fingerprint = digest([alias, title, suite_id, seed_manifest, [asdict(t) for t in targets], asdict(settings)])
@@ -117,21 +123,25 @@ class BenchmarkStore:
                     """INSERT INTO benchmark_targets
                        (id,run_id,ordinal,cli_type,cli_version,executable_fingerprint,provider_identity,requested_model,
                         effective_model,requested_effort,effective_effort,configuration_digest,target_fingerprint,
-                        capabilities_json,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'queued')""",
+                        capabilities_json,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (target_id, run_id, position, target.cli_type, target.cli_version, target.executable_fingerprint,
                      target.provider_identity, target.requested_model, target.effective_model, target.requested_effort,
-                     target.effective_effort, target.configuration_digest, target.fingerprint, _json(target.capabilities)),
+                     target.effective_effort, target.configuration_digest, target.fingerprint, _json(target.capabilities),
+                     "queued" if any(missing[position, q.question_id] is None for q in questions) else "incomplete"),
                 )
                 db.executemany(
                     """INSERT INTO benchmark_instances
                        (id,run_id,target_id,ordinal,question_id,family,difficulty,seed,instance_digest,input_digest,
                         problem_digest,prompt_digest,attachment_digest,grader_version,grader_digest,max_score,
-                        tool_policy,repetition,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'queued')""",
+                        tool_policy,repetition,skip_reason,status)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (
                         (_id("instance"), run_id, target_id, (n * len(questions) + index) * len(targets) + position,
                          q.question_id, q.family, q.difficulty, q.seed, q.instance_digest, q.input_digest, q.problem_digest,
                          q.prompt.sha256, digest([a.sha256 for a in q.attachments]), q.grader.version, q.grader.digest,
-                         q.max_points, q.tool_policy, n + 1)
+                         q.max_points, q.tool_policy, n + 1,
+                         *((f"requires_{lacking}", "unsupported") if (lacking := missing[position, q.question_id])
+                           else (None, "queued")))
                         for n in range(settings.repetitions) for index, q in enumerate(questions)
                     ),
                 )
@@ -158,6 +168,11 @@ class BenchmarkStore:
                     f"SELECT * FROM benchmark_{key} WHERE run_id=? ORDER BY ordinal", (run_id,)
                 )]
             return result
+
+    def run_status(self, owner: str, run_id: str) -> str:
+        self.permissions.account(owner)
+        with self.database.transaction() as db:
+            return _owned(db, owner, run_id)["status"]
 
     def get_instance(self, owner: str, instance_id: str) -> dict:
         self.permissions.account(owner)
@@ -304,7 +319,7 @@ class BenchmarkStore:
         with self.database.transaction(write=True) as db:
             row = self._attempt(db, owner, attempt_id)
             run = _owned(db, owner, row["run_id"])
-            question = self._bank.question(run["suite_id"], row["question_id"])
+            question = self.bank.question(run["suite_id"], row["question_id"])
             if (row["status"] == "running" or question.input_digest != row["input_digest"]
                     or grade.instance_digest != question.instance_digest
                     or grade.grader_digest != question.grader.digest or grade.grader_version != question.grader.version):
@@ -343,21 +358,31 @@ class BenchmarkStore:
                        ("paused" if paused else "running", run_id))
 
     def stop_pending(self, owner: str, run_id: str, reason: str, *, status: str = "interrupted",
-                     target_id: str | None = None) -> None:
-        """Host-side stop after revocation, timeout or shutdown, including for a disabled owner."""
+                     target_id: str | None = None, running: bool = False) -> None:
+        """Host-side stop after revocation, timeout or shutdown, including for a disabled owner.
+
+        A call in progress ends through ``finish_attempt``. ``running`` also closes attempts whose
+        process is known to be gone.
+        """
         if status not in _UNSCORED or not re.fullmatch(r"[a-z0-9_]{1,80}", reason):
             raise ValueError("invalid stop reason")
         with self.database.transaction(write=True, finishing=True) as db:
             if _owned(db, owner, run_id)["status"] not in _ACTIVE:
                 return
-            db.execute("UPDATE benchmark_runs SET stop_reason=? WHERE id=?", (reason, run_id))
-            db.execute("""UPDATE benchmark_attempts SET status=?, finished_at=?, error_code=?
-                          WHERE run_id=? AND status='running'
-                          AND (? IS NULL OR instance_id IN
-                              (SELECT id FROM benchmark_instances WHERE target_id=?))""",
-                       (status, self._clock(), reason, run_id, target_id, target_id))
-            db.execute("""UPDATE benchmark_instances SET status=? WHERE run_id=? AND status IN ('queued','running')
-                          AND (? IS NULL OR target_id=?)""", (status, run_id, target_id, target_id))
+            if target_id is None:
+                db.execute("UPDATE benchmark_runs SET stop_reason=? WHERE id=?", (reason, run_id))
+            else:
+                db.execute("UPDATE benchmark_targets SET stop_reason=? WHERE id=? AND run_id=?",
+                           (reason, target_id, run_id))
+            if running:
+                db.execute("""UPDATE benchmark_attempts SET status=?, finished_at=?, error_code=?
+                              WHERE run_id=? AND status='running'
+                              AND (? IS NULL OR instance_id IN
+                                  (SELECT id FROM benchmark_instances WHERE target_id=?))""",
+                           (status, self._clock(), reason, run_id, target_id, target_id))
+            db.execute("""UPDATE benchmark_instances SET status=?
+                          WHERE run_id=? AND (status='queued' OR (? AND status='running'))
+                          AND (? IS NULL OR target_id=?)""", (status, run_id, running, target_id, target_id))
             _refresh(db, run_id, self._clock())
 
     def interrupt_unfinished(self) -> int:
@@ -446,7 +471,10 @@ def _refresh(db: sqlite3.Connection, run_id: str, now: int, target_id: str | Non
     for key, target_states in by_target.items():
         if target_id is None or key == target_id:
             db.execute("UPDATE benchmark_targets SET status=? WHERE id=?", (_status(target_states, cancel), key))
-    status = _status(states, cancel)
+    # Cancelling single questions or one target does not cancel the run.
+    status = _status(states if cancel or states == {"cancelled"} else states - {"cancelled"}, cancel)
+    if status == "completed" and "cancelled" in states:
+        status = "incomplete"
     if current == "paused" and not cancel and "queued" in states:
         status = "paused"
     db.execute(

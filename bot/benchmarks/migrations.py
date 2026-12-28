@@ -136,7 +136,12 @@ _EXECUTION = (
     "ALTER TABLE benchmark_attempts ADD COLUMN tool_categories_json TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE benchmark_runs ADD COLUMN stop_reason TEXT",
 )
-_MIGRATIONS = (_INITIAL, _EXECUTION)
+_REASONS = (
+    # Why the rest of one target was stopped, and why a question was never sent.
+    "ALTER TABLE benchmark_targets ADD COLUMN stop_reason TEXT",
+    "ALTER TABLE benchmark_instances ADD COLUMN skip_reason TEXT",
+)
+_MIGRATIONS = (_INITIAL, _EXECUTION, _REASONS)
 
 
 def migrate(db: sqlite3.Connection) -> None:

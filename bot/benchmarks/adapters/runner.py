@@ -1,3 +1,5 @@
+"""One owned invocation: start it, bound it, stop it, and always return what it produced."""
+
 from __future__ import annotations
 
 import asyncio
@@ -7,7 +9,9 @@ from pathlib import Path
 
 from ..errors import BenchmarkError
 from ..targets import Target
+from ..workspace import forget_harness_session
 from .commands import Command
+from .deepseek_acp import AcpTurn
 from .process import run_process
 from .protocol import Invocation, Stream
 
@@ -19,44 +23,43 @@ class CliAdapter:
         self.target = target
         self.emit = emit
         self._process: asyncio.Task | None = None
-        self.stop_reason = ""
+        self._stop: tuple[str, str] | None = None
 
-    def cancel(self, reason: str = "cancelled") -> None:
-        if not self.stop_reason:
-            self.stop_reason = reason
+    def cancel(self, status: str = "cancelled", reason: str = "cancelled") -> None:
+        """End the call as ``status``. The first reason counts."""
+        if self._stop is None:
+            self._stop = (status, reason)
             if self._process is not None:
                 self._process.cancel()
 
     async def run_turn(self, command: Command, root: Path, label: str, timeout: float) -> Invocation:
-        if self.target.kind == "deepseek" and command.structured_prompt is not None:
-            from .deepseek_acp import DeepSeekAcpAdapter
-
-            adapter = DeepSeekAcpAdapter(command, root, self.emit)
-            self._process = asyncio.current_task()
-            try:
-                return await adapter.run(timeout)
-            finally:
-                self._process = None
-        stream = Stream(self.target, self.emit)
-        if self.stop_reason:
-            return stream.finish(None, status=self.stop_reason, error=self.stop_reason)
+        turn: AcpTurn | Stream
+        if command.prompt_blocks is not None:
+            turn = AcpTurn(self.target, command, root, self.emit, label)
+            work = turn.run()
+        else:
+            turn = Stream(self.target, self.emit)
+            work = run_process(command.argv, root, command.env, kind=self.target.kind, label=label,
+                               consume=turn.consume, payload=command.payload)
+        if self._stop is not None:
+            work.close()
+            return turn.finish(None, status=self._stop[0], error=self._stop[1])
         self.emit("started")
-        self._process = asyncio.create_task(run_process(
-            command.argv, root, command.env, kind=self.target.kind, label=label,
-            consume=stream.consume, payload=command.payload,
-        ))
+        self._process = asyncio.create_task(work)
         try:
             code, stderr = await asyncio.wait_for(self._process, timeout)
-            return stream.finish(code, stderr)
+            return turn.finish(code, stderr)
         except asyncio.CancelledError:
-            if not self.stop_reason:
+            if self._stop is None:
                 raise
-            return stream.finish(None, status=self.stop_reason, error=self.stop_reason)
+            return turn.finish(None, status=self._stop[0], error=self._stop[1])
         except asyncio.TimeoutError:
-            return stream.finish(None, status="model_timeout", error="question_timeout")
+            return turn.finish(None, status="model_timeout", error="question_timeout")
         except BenchmarkError as exc:
-            return stream.finish(None, status="cli_error", error=exc.code)
+            return turn.finish(None, status="cli_error", error=exc.code)
         except (OSError, RuntimeError, subprocess.SubprocessError):
-            return stream.finish(None, status="cli_error", error="cli_launch_failed")
+            return turn.finish(None, status="cli_error", error="cli_launch_failed")
         finally:
             self._process = None
+            if self.target.kind == "deepseek":
+                await asyncio.to_thread(forget_harness_session, root)

@@ -125,8 +125,11 @@ python -m scripts.benchmarks.freeze_legacy "$ARCHIVES" tmp/legacy-rebuilt
 python -m scripts.benchmarks.verify_bank --root tmp/legacy-rebuilt --archives "$ARCHIVES"
 ```
 
-## Current execution milestone
+## Execution
 
-M3 now has offline-verified adapters for Codex exec, Claude Code and DeepSeek Harness ACP. OpenCode V2 and Antigravity are deferred to a later milestone. The adapters reuse Orbit's existing executable discovery, provider selection, command construction, stream parsers, process containment and cost code. The coordinator runs only fake CLI fixtures in automated tests. It does not call a model during preflight or ordinary verification.
+[Execution](PROTOCOL.md#execution) covers the supported CLIs, scheduling, and
+usage and cost. Its tests use fake CLIs and never call a model.
 
-    python -m pytest tests/test_benchmark_targets.py tests/test_benchmark_adapters.py tests/test_benchmark_coordinator.py -q
+```bash
+python -m pytest tests/test_benchmark_targets.py tests/test_benchmark_adapters.py tests/test_benchmark_coordinator.py -q
+```

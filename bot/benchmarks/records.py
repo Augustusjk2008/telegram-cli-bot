@@ -52,9 +52,11 @@ class TargetSnapshot:
 
     @property
     def fingerprint(self) -> str:
+        """What a comparison over time holds constant. The Bot, its folder and file dates do not count."""
         return digest([
-            self.cli_type, self.cli_version, self.executable_fingerprint, self.provider_identity,
-            self.requested_model, self.requested_effort, self.configuration_digest,
+            self.cli_type, self.cli_version, self.provider_identity, self.effective_model, self.effective_effort,
+            # Without a known model, only the same configuration can be the same target.
+            None if self.effective_model else self.configuration_digest,
         ])
 
 

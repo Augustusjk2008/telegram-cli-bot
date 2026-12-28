@@ -6,12 +6,14 @@ import json
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
+from typing import Any
 
 from bot.agent_providers.failures import classify_failure
 from bot.cli import ClaudeJsonStreamParser, CodexJsonStreamParser, DeepSeekJsonStreamParser
 from bot.model_pricing import estimate_usage_cost
+from bot.web.cli_turn_cost import CliTurnCost
 
 from ..errors import BenchmarkError
 from ..records import AttemptMetrics
@@ -29,16 +31,39 @@ class Invocation:
     status: str
     answer: str
     metrics: AttemptMetrics
+    # What a chat turn hands to the Cost page and the quota curve.
+    cost: dict[str, Any] | None = None
+    parsed: Any = field(default=None, repr=False)
 
 
 def _number(value) -> int | None:
     return value if type(value) is int and 0 <= value < 2**63 else None
 
 
-def _model(value) -> str | None:
+def model_name(value) -> str | None:
     if isinstance(value, str) and re.fullmatch(r"[\w][\w./:+@#\[\]-]{0,255}", value) and "../" not in value and ":/" not in value:
         return value
     return None
+
+
+def provider_name(value) -> str | None:
+    return value if isinstance(value, str) and re.fullmatch(r"[\w][\w.-]{0,127}", value, re.ASCII) else None
+
+
+def _same_model(kind: str, wanted: str, actual: str) -> bool:
+    """Whether ``actual`` is how the service names ``wanted``: a dated version, or what an alias stands for."""
+    if kind == "claude":
+        wanted, actual = wanted.removesuffix("[1m]"), actual.removesuffix("[1m]")
+        if re.fullmatch(r"[a-z]+", wanted):
+            # A family such as "opus". Other aliases, such as "default", name no model.
+            return wanted in actual.split("-") or wanted not in ("fable", "opus", "sonnet", "haiku")
+    return re.fullmatch(re.escape(wanted) + r"(-\d{4}-?\d{2}-?\d{2})?", actual, re.IGNORECASE) is not None
+
+
+def identity_mismatch(target: Target, provider: str | None, model: str | None) -> bool:
+    wanted = target.snapshot.effective_model
+    return bool((model and wanted and not _same_model(target.kind, wanted, model))
+                or (provider and target.snapshot.provider_identity not in ("default", provider)))
 
 
 class Stream:
@@ -51,7 +76,8 @@ class Stream:
         self.tools: dict[str, str] = {}
         self.model = None
         self.provider = None
-        self.terminal = self.failed = self.answered = self.truncated = False
+        self.terminal = self.failed = self.answered = self.truncated = self.limited = False
+        self.turn_cost = CliTurnCost(target.kind, target.snapshot.effective_model or "")
         self.count = 0
         self.reasoning = None
         self.segments: dict[int, dict] = {}
@@ -78,14 +104,14 @@ class Stream:
             self.terminal = True
             self.failed |= kind == "turn.failed"
             self.reasoning = _number((event.get("usage") or {}).get("reasoning_output_tokens"))
-        self.model = _model(event.get("model")) or self.model
+        self.model = model_name(event.get("model")) or self.model
 
     def _claude(self, event: dict) -> None:
         kind = event["type"]
         message = event.get("message")
         if isinstance(message, dict) and kind in {"assistant", "user"}:
             if kind == "assistant":
-                self.model = _model(message.get("model")) or self.model
+                self.model = model_name(message.get("model")) or self.model
             for block in message.get("content") or []:
                 if isinstance(block, dict) and block.get("type") in _TOOL_TYPES:
                     self._tool(block.get("id"), block["type"])
@@ -99,6 +125,7 @@ class Stream:
             self._tool(event.get("tool_use_id"), "denied")
         if kind == "result":
             self.terminal = True
+            self.limited = event.get("stop_reason") == "max_tokens"
             self.failed |= bool(event.get("is_error")) or str(event.get("subtype", "")).startswith("error")
             index = _number(event.get("result_index"))
             # result.usage describes only this segment. Do not count a replayed index twice.
@@ -109,7 +136,7 @@ class Stream:
             self.terminal = False
             self.failed |= bool(event.get("error"))
         elif kind == "system":
-            self.model = _model(event.get("model")) or self.model
+            self.model = model_name(event.get("model")) or self.model
 
     def consume(self, line: str) -> None:
         if not line.strip():
@@ -128,20 +155,24 @@ class Stream:
                 self.emit("session_created")
             if session and self.parser.session_id != session:
                 raise ValueError
-            self.truncated |= event.get("truncated") is True
             if self.target.kind == "codex":
                 if self.terminal:
                     raise ValueError
                 self._codex(event)
             elif self.target.kind == "claude":
                 self._claude(event)
+                self.turn_cost.observe(line, parsed_event=event)
             elif kind == "tool_call":
                 self._tool(event.get("callId"), "tool_call")
             elif kind == "tool_result":
                 self._tool(event.get("callId"), "tool_call")
                 self.emit("tool_completed")
+            elif kind == "status" and event.get("phase") == "turn_end":
+                self.limited = (event.get("reason") or {}).get("kind") == "max-tokens"
             elif kind == "final":
                 self.terminal = True
+                # The Harness shortens what it prints of the reasoning too. Only the answer counts.
+                self.truncated |= event.get("truncated") is True
             if parsed.get("completed_text") and not event.get("is_error"):
                 self.answered = True
             if self.first_response is None and (self.answered or parsed.get("delta_text")):
@@ -150,19 +181,35 @@ class Stream:
         except (ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError) as exc:
             raise BenchmarkError("benchmark_invalid_output", "评测工具返回了无效事件") from exc
 
+    def _cost(self, result, usage: dict, complete: bool, model: str | None) -> dict[str, Any] | None:
+        """The amount a chat turn with the same events would show."""
+        model = model or self.target.snapshot.effective_model or ""
+        if result.reported_cost:
+            return {
+                "model": ", ".join(result.reported_cost.get("models") or []) or model, "currency": "USD",
+                "total": result.reported_cost["total"], "source": "claude_reported",
+            }
+        if complete:
+            # An ephemeral Codex thread has exactly one turn, so its running total is this turn's own usage.
+            return estimate_usage_cost(model, usage, protocol=self.target.kind, scope="turn")
+        # Codex reports nothing before the end of a turn.
+        return self.turn_cost.estimate_partial("") if self.target.kind == "claude" else None
+
     def finish(self, code: int | None, stderr: str = "", *, status: str = "", error: str | None = None) -> Invocation:
         result = self.parser.result()
         answer = result.final_text if self.answered and not self.failed and result.final_text != "(无输出)" else ""
-        self.truncated |= result.truncated or error == "benchmark_output_limit"
+        self.truncated |= (result.truncated and self.target.kind != "deepseek") or error == "benchmark_output_limit"
         if not status:
-            if code != 0 or self.failed or result.terminal_status == "failed" or not self.terminal or not answer:
+            if self.limited:
+                status, error = "cli_error", "model_token_limit"
+            elif self.truncated:
+                status, error = "cli_error", "benchmark_output_limit"
+            elif code != 0 or self.failed or result.terminal_status == "failed" or not self.terminal or not answer:
                 # Never classify a model's answer, or persist raw CLI diagnostics.
                 startup = stderr if not result.session_id and not answer and code and 0 < code < 128 else ""
                 failure = classify_failure(result.terminal_error, startup)
                 status = "provider_error" if failure else "cli_error"
                 error = f"cli_{failure.kind}" if failure else "cli_failed" if code or self.failed else "incomplete_protocol"
-            elif self.truncated:
-                status, error = "cli_error", "benchmark_output_limit"
             else:
                 status = "completed"
         usage = result.terminal_usage or {}
@@ -170,22 +217,14 @@ class Stream:
             segments = list(self.segments.values())
             common = set.intersection(*(set(x) for x in segments))
             usage = {k: sum(x[k] for x in segments) for k in common if k != "cache_creation"}
-        model = _model(result.model) or self.model
-        provider = result.provider if result.provider and re.fullmatch(r"[\w][\w.-]{0,127}", result.provider, re.ASCII) else None
-        snapshot = self.target.snapshot
-        mismatch = bool((model and snapshot.effective_model and model != snapshot.effective_model)
-                        or (provider and snapshot.provider_identity not in ("default", provider)))
+        model = model_name(result.model) or self.model
+        provider = provider_name(result.provider)
         counts = {key: _number(value) for key, value in usage.items()}
         complete = (result.terminal_usage_complete and counts.get("input_tokens") is not None
                     and counts.get("output_tokens") is not None)
-        cost = None
-        if self.target.priced and not mismatch:
-            if result.reported_cost:
-                cost = {"currency": "USD", "total": result.reported_cost["total"]}
-            elif complete:
-                # Codex is ephemeral and has exactly one turn. Its last total belongs to this attempt.
-                cost = estimate_usage_cost(model or snapshot.effective_model or "", usage,
-                                           protocol=self.target.kind, scope="turn")
+        cost = self._cost(result, usage, complete, model) if self.target.priced else None
+        if cost is not None and status != "completed":
+            cost = {**cost, "is_partial": True}
         if usage:
             self.emit("usage")
         self.emit("completed" if status == "completed" else "cancelled" if status == "cancelled" else "failed")
@@ -195,8 +234,8 @@ class Stream:
             cached_input_tokens=counts.get("cached_input_tokens", counts.get("cache_read_input_tokens")),
             reasoning_tokens=self.reasoning, usage_complete=complete, tool_count=len(self.tools),
             tool_categories=tuple(sorted(set(self.tools.values()))), tool_policy_status="observed",
-            error_code=error, output_truncated=self.truncated, reported_model=model, reported_provider=provider,
-            identity_mismatch=mismatch,
-            cost_amount=format(Decimal(str(cost["total"])), "f") if cost is not None else None,
+            error_code=error, output_truncated=self.truncated or self.limited, reported_model=model, reported_provider=provider,
+            identity_mismatch=identity_mismatch(self.target, provider, model),
+            cost_amount=format(round(Decimal(str(cost["total"])), 12), "f") if cost is not None else None,
             cost_currency=cost["currency"] if cost is not None else None,
-        ))
+        ), cost, result)

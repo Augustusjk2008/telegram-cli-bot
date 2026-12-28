@@ -2,30 +2,53 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from dataclasses import replace
 
 import pytest
 
 from bot.benchmarks.adapters.commands import build_command
-from bot.benchmarks.adapters.fakes import write_fake_acp_cli, write_fake_cli
-from bot.benchmarks.adapters.protocol import Stream
+from bot.benchmarks.adapters.protocol import Stream, identity_mismatch
 from bot.benchmarks.adapters.runner import CliAdapter
-from bot.benchmarks.contracts import Asset, QuestionInput
+from bot.benchmarks.contracts import QuestionInput
+from bot.benchmarks.errors import BenchmarkError
 from bot.benchmarks.records import TargetSnapshot
 from bot.benchmarks.targets import Target, TargetChoice
 from bot.benchmarks.workspace import workspace
+from bot.cli_params import CliParamsConfig
+from tests.benchmark_fakes import acp_log, write_fake_acp_cli, write_fake_cli
+
+TEXT = QuestionInput("What is shown?", ())
+IMAGE = QuestionInput("What is shown?", (("image.png", b"png"),))
 
 
-def target(tmp_path, kind: str, *, profile="standardized", events=()):
-    cli = write_fake_acp_cli(tmp_path) if kind == "deepseek" else write_fake_cli(tmp_path, kind, events=list(events))
-    snap = TargetSnapshot(
-        kind, "a"*64, "b"*64, "official", cli_version="1.0.0",
-        requested_model="demo", effective_model="demo", requested_effort="high",
-        effective_effort="high", capabilities=("text", "native_image", "observed_tools"),
+@pytest.fixture(autouse=True)
+def harness_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh"))
+    return tmp_path / "dsh"
+
+
+def target(kind: str, cli="cli", *, profile="standardized", model="demo", **fields) -> Target:
+    snapshot = TargetSnapshot(
+        kind, "a"*64, "b"*64, "official", cli_version="1.0.0", requested_model=model, effective_model=model,
+        requested_effort="high", effective_effort="high", capabilities=("text", "native_image", "observed_tools"),
     )
-    from bot.cli_params import CliParamsConfig
-    return Target(TargetChoice(kind), snap, profile, str(cli), CliParamsConfig(), True,
-                  ("tool-bash", "tool-fs") if kind == "deepseek" else ())
+    return Target(TargetChoice(kind), snapshot, profile, str(cli), CliParamsConfig(), True, **{
+        "priced": True, "route": ("official", model) if kind == "deepseek" else None,
+        "disabled_rows": ("tool-bash", "tool-fs") if kind == "deepseek" else (), **fields,
+    })
+
+
+async def ask(tmp_path, t: Target, inputs=TEXT, timeout: float = 10, emit=lambda _: None):
+    with workspace(str(tmp_path)) as root:
+        return await CliAdapter(t, emit).run_turn(build_command(t, inputs, root), root, "test.benchmark", timeout)
+
+
+def finish(t: Target, events, code: int | None = 0, stderr="", **kwargs):
+    stream = Stream(t, lambda _: None)
+    for event in events:
+        stream.consume(json.dumps(event))
+    return stream.finish(code, stderr, **kwargs)
 
 
 def codex_events(answer="ANSWER: 1"):
@@ -36,103 +59,212 @@ def codex_events(answer="ANSWER: 1"):
     ]
 
 
-def claude_events(answer="ANSWER: 1"):
+def claude_events(answer="ANSWER: 1", **result):
+    usage = {"input_tokens": 3, "output_tokens": 4}
     return [
         {"type": "system", "subtype": "init", "session_id": "s1", "model": "demo"},
-        {"type": "assistant", "message": {"id": "m1", "model": "demo", "content": [{"type": "text", "text": answer}]}},
-        {"type": "result", "result_index": 0, "result": answer, "usage": {"input_tokens": 3, "output_tokens": 4}},
-        {"type": "result", "result_index": 0, "result": answer, "usage": {"input_tokens": 3, "output_tokens": 4}},
+        {"type": "assistant", "message": {
+            "id": "m1", "model": "demo", "content": [{"type": "text", "text": answer}], "usage": usage}},
+        {"type": "result", "result_index": 0, "result": answer, "usage": usage, **result},
+        {"type": "result", "result_index": 0, "result": answer, "usage": usage, **result},
     ]
 
 
-def deepseek_events(answer="ANSWER: 1"):
+def deepseek_events(answer="ANSWER: 1", reason="completed"):
     return [
+        {"type": "orbit_model", "provider": "official", "model": "demo"},
         {"type": "session", "sessionId": "s1"},
         {"type": "status", "phase": "step_end", "turn": 1, "step": 1,
          "usage": {"inputTokens": 3, "outputTokens": 4}},
-        {"type": "status", "phase": "turn_end", "reason": {"kind": "completed"}},
+        {"type": "status", "phase": "turn_end", "reason": {"kind": reason}},
         {"type": "final", "text": answer},
     ]
 
 
 def test_commands_reuse_orbit_builders_and_keep_input_out_of_argv(tmp_path):
-    image = QuestionInput("What is shown?", (("image.png", b"png"),))
-    for kind, expected in (("codex", "--image"), ("claude", "--input-format"), ("deepseek", "--profile")):
-        t = target(tmp_path, kind)
+    for kind, expected in (("codex", "--image"), ("claude", "--input-format"), ("deepseek", "acp")):
         with workspace(str(tmp_path)) as root:
-            command = build_command(t, image, root)
-            assert "What" in command.payload
+            command = build_command(target(kind), IMAGE, root)
             assert "What" not in " ".join(command.argv)
             assert expected in command.argv
             assert (root / "input" / "image.png").read_bytes() == b"png"
             if kind == "codex":
+                assert "What" in command.payload
                 assert "--sandbox" in command.argv and "read-only" in command.argv
             if kind == "claude":
-                structured = json.loads(command.payload)
-                assert structured["message"]["content"][1]["type"] == "image"
+                assert json.loads(command.payload)["message"]["content"][1]["type"] == "image"
             if kind == "deepseek":
                 patch = json.loads((root / "no-tools.json").read_text())
-                assert patch[0]["id"] == "acp"
+                assert patch[0]["config"] == {"provider": "official", "model": "demo", "reasoningEffort": "high"}
                 assert patch[1:] and all(row["disabled"] for row in patch[1:])
+                assert command.prompt_blocks[1]["type"] == "image"
+                assert command.prompt_blocks[1]["mimeType"] == "image/png"
+                assert command.env["DSH_PERMISSION_MODE"] == "read-only"
+
+
+@pytest.mark.parametrize("profile", ["standardized", "existing"])
+def test_harness_text_question_uses_the_reporting_cli_without_tools(tmp_path, profile):
+    with workspace(str(tmp_path)) as root:
+        command = build_command(target("deepseek", profile=profile), TEXT, root)
+        assert command.prompt_blocks is None and "headless" in command.argv
+        patch = json.loads(open(command.argv[command.argv.index("--patch") + 1]).read())
+        assert {row["id"] for row in patch if row["disabled"]} == {"tool-bash", "tool-fs"}
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("kind", "events"), [
-    ("codex", codex_events()),
-    ("claude", claude_events()),
-    ("deepseek", deepseek_events()),
+    ("codex", codex_events()), ("claude", claude_events()), ("deepseek", deepseek_events()),
 ])
 async def test_fake_cli_invocations_use_shared_stream_parsers(tmp_path, kind, events):
-    t = target(tmp_path, kind, events=events)
-    # Replace the target executable with the event-producing fake selected above.
-    with workspace(str(tmp_path)) as root:
-        inputs = QuestionInput("ANSWER: 1", ())
-        command = build_command(t, inputs, root)
-        adapter = CliAdapter(t, lambda _: None)
-        result = await adapter.run_turn(command, root, f"test.{kind}", 10)
-    assert result.status == "completed"
-    assert result.answer == "ANSWER: 1"
-    if kind != "deepseek":
-        assert result.metrics.input_tokens == 3
-        assert result.metrics.output_tokens == 4
-    assert result.metrics.tool_policy_status == "observed"
+    result = await ask(tmp_path, target(kind, write_fake_cli(tmp_path, kind, events=events)))
+    assert (result.status, result.answer) == ("completed", "ANSWER: 1")
+    assert (result.metrics.input_tokens, result.metrics.output_tokens) == (3, 4)
+    assert result.metrics.usage_complete and not result.metrics.identity_mismatch
 
 
 def test_protocol_rejects_events_after_codex_terminal_and_requires_deepseek_end():
-    t = target(__import__("pathlib").Path("/tmp"), "codex")
-    stream = Stream(t, lambda _: None)
-    stream.consume(json.dumps(codex_events()[0]))
-    stream.consume(json.dumps(codex_events()[1]))
-    stream.consume(json.dumps(codex_events()[2]))
-    with pytest.raises(Exception):
-        stream.consume(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "late"}}))
+    with pytest.raises(BenchmarkError):
+        finish(target("codex"), [*codex_events(), {"type": "item.completed", "item": {"type": "agent_message", "text": "late"}}])
+    result = finish(target("deepseek"), deepseek_events()[:-1])
+    assert (result.status, result.metrics.error_code) == ("cli_error", "incomplete_protocol")
 
-    d = target(__import__("pathlib").Path("/tmp"), "deepseek")
-    stream = Stream(d, lambda _: None)
-    for event in deepseek_events()[:-1]:
-        stream.consume(json.dumps(event))
-    result = stream.finish(0)
-    assert result.status == "cli_error"
-    assert result.metrics.error_code == "incomplete_protocol"
+
+@pytest.mark.parametrize(("kind", "events"), [
+    ("deepseek", deepseek_events(reason="max-tokens")), ("claude", claude_events(stop_reason="max_tokens")),
+])
+def test_answer_cut_off_by_the_model_limit_is_not_graded(kind, events):
+    result = finish(target(kind), events)
+    assert (result.status, result.metrics.error_code) == ("cli_error", "model_token_limit")
+    assert result.metrics.output_truncated
+
+
+def test_harness_output_counts_as_cut_off_only_when_its_answer_is():
+    events = deepseek_events()
+    # The Harness prints at most a part of a long reasoning.
+    events.insert(2, {"type": "thinking", "text": "First", "truncated": True})
+    result = finish(target("deepseek"), events)
+    assert (result.status, result.answer, result.metrics.output_truncated) == ("completed", "ANSWER: 1", False)
+    events[-1]["truncated"] = True
+    cut = finish(target("deepseek"), events)
+    assert (cut.status, cut.metrics.error_code) == ("cli_error", "benchmark_output_limit")
+    assert cut.metrics.output_truncated
+
+
+@pytest.mark.parametrize(("wanted", "actual", "differs"), [
+    ("opus", "claude-opus-5-6", False), ("opus", "claude-sonnet-5-6", True), ("default", "claude-opus-5-6", False),
+    ("claude-opus-5-6[1m]", "claude-opus-5-6", False), ("claude-haiku-5-5", "claude-haiku-5-5-20261101", False),
+    ("claude-opus-5-6", "claude-opus-5-5", True), ("claude-opus-5", "claude-opus-5-6", True),
+])
+def test_reported_model_matches_aliases_and_dated_versions(wanted, actual, differs):
+    assert identity_mismatch(target("claude", model=wanted), None, actual) is differs
+
+
+def test_cost_follows_the_rules_of_a_chat_turn():
+    codex = target("codex", model="gpt-6.3-astra")
+    result = finish(codex, codex_events())
+    assert result.cost["total"] > 0 and not result.cost.get("is_partial")
+    assert float(result.metrics.cost_amount) == pytest.approx(result.cost["total"])
+    # A third-party service has prices of its own.
+    assert finish(replace(codex, priced=False), codex_events()).cost is None
+
+    claude = target("claude", model="claude-haiku-4-5")
+    reported = finish(claude, claude_events(model_usage_since_last_result={"claude-haiku-4-5": {"costUSD": 0.25}}))
+    # The repeated result event counts once.
+    assert (reported.cost["source"], reported.cost["total"]) == ("claude_reported", 0.25)
+    assert not reported.cost.get("is_partial")
+    failed = finish(claude, claude_events(is_error=True, model_usage_since_last_result={"claude-haiku-4-5": {"costUSD": 0.25}}))
+    assert failed.status == "cli_error" and failed.cost["total"] == 0.25 and failed.cost["is_partial"]
+    # The model that answered was paid for, whichever was asked for.
+    assert reported.metrics.identity_mismatch
+    events = claude_events()[:2]
+    events[1]["message"]["model"] = "claude-haiku-4-5"
+    stopped = finish(claude, events, None, status="model_timeout", error="question_timeout")
+    assert stopped.cost["total"] > 0 and stopped.cost["is_partial"]
 
 
 @pytest.mark.asyncio
-async def test_timeout_cancels_only_owned_adapter_process(tmp_path):
-    events = [{"type": "thread.started", "thread_id": "t1"}]
-    cli = write_fake_cli(tmp_path, "codex", events=events, sleep=30)
-    from bot.cli_params import CliParamsConfig
-    snap = TargetSnapshot("codex", "a"*64, "b"*64, "official", effective_model="demo")
-    t = Target(TargetChoice("codex"), snap, "standardized", str(cli), CliParamsConfig(), True)
+async def test_image_question_over_acp_reports_the_model_the_harness_used(tmp_path):
+    cli = write_fake_acp_cli(tmp_path, sleep=.5)
+    before = time.time() * 1000
+    result = await ask(tmp_path, target("deepseek", cli), IMAGE)
+    assert (result.status, result.answer) == ("completed", "ANSWER: 1")
+    assert (result.metrics.reported_provider, result.metrics.reported_model) == ("official", "demo")
+    # Stamped when the first text arrived, not when the turn ended.
+    assert result.metrics.first_response_at - before < result.metrics.duration_ms - 400
+    methods = [message.get("method") for message in acp_log(cli)]
+    assert methods == ["initialize", "session/new", "session/set_config_option", "session/set_config_option",
+                       "session/prompt", "session/close"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("options", "expected"), [
+    ({"stop": "max_tokens"}, ("cli_error", "model_token_limit")),
+    ({"stop": "cancelled"}, ("cli_error", "incomplete_protocol")),
+    ({"error": "turn failed: 402 Insufficient Balance"}, ("provider_error", "cli_balance")),
+    ({"error": "turn failed: something else"}, ("cli_error", "cli_failed")),
+    ({"image": False}, ("unsupported", "requires_native_image")),
+])
+async def test_acp_turn_that_did_not_end_well_is_never_graded(tmp_path, options, expected):
+    cli = write_fake_acp_cli(tmp_path, **options)
+    result = await ask(tmp_path, target("deepseek", cli), IMAGE)
+    assert (result.status, result.metrics.error_code) == expected
+    if options == {"image": False}:
+        assert "session/prompt" not in [message.get("method") for message in acp_log(cli)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("offered", "outcome"), [
+    ([{"optionId": "yes", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}],
+     {"outcome": "selected", "optionId": "no"}),
+    ([{"optionId": "yes", "kind": "allow_always"}], {"outcome": "cancelled"}),
+])
+async def test_acp_permission_request_is_always_refused(tmp_path, offered, outcome):
+    cli = write_fake_acp_cli(tmp_path, permission=offered)
+    # Both profiles run without tools.
+    await ask(tmp_path, target("deepseek", cli, profile="existing"), IMAGE)
+    assert next(m for m in acp_log(cli) if m.get("id") == 900)["result"]["outcome"] == outcome
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("kind", "inputs"), [("codex", TEXT), ("deepseek", IMAGE)])
+async def test_timeout_and_cancellation_end_the_call_with_their_own_status(tmp_path, monkeypatch, kind, inputs):
+    monkeypatch.setattr("bot.benchmarks.adapters.deepseek_acp._CLOSE_SECONDS", .1)
+    cli = (write_fake_acp_cli(tmp_path, sleep=30) if kind == "deepseek" else
+           write_fake_cli(tmp_path, kind, events=codex_events()[:1], sleep=30))
+    t = target(kind, cli)
+    result = await ask(tmp_path, t, inputs, timeout=1.5)
+    assert (result.status, result.metrics.error_code) == ("model_timeout", "question_timeout")
+
     with workspace(str(tmp_path)) as root:
-        command = build_command(t, QuestionInput("test", ()), root)
-        adapter = CliAdapter(t, lambda _: None)
-        result = await adapter.run_turn(command, root, "test.timeout", .1)
-    assert result.status == "model_timeout"
+        adapter, command = CliAdapter(t, lambda _: None), build_command(t, inputs, root)
+        call = asyncio.create_task(adapter.run_turn(command, root, "test.cancel", 30))
+        await asyncio.sleep(.5)
+        adapter.cancel("interrupted", "host_interrupted")
+        stopped = await asyncio.wait_for(call, 10)
+        assert (stopped.status, stopped.metrics.error_code) == ("interrupted", "host_interrupted")
+        # A stop that came first starts nothing.
+        events = []
+        early = CliAdapter(t, events.append)
+        early.cancel()
+        assert (await early.run_turn(command, root, "test.early", 30)).status == "cancelled"
+        assert events == ["cancelled"]
+
+
+@pytest.mark.asyncio
+async def test_harness_history_keeps_other_sessions(tmp_path, harness_home):
+    mine = harness_home / "sessions" / "--home-user-project--"
+    mine.mkdir(parents=True)
+    t = target("deepseek", write_fake_cli(tmp_path, "deepseek", events=deepseek_events()))
+    with workspace(str(tmp_path)) as root:
+        session = harness_home / "sessions" / f"--tmp-{root.name}-work--"
+        session.mkdir()
+        await CliAdapter(t, lambda _: None).run_turn(build_command(t, TEXT, root), root, "test.history", 10)
+    assert mine.is_dir() and not session.exists()
 
 
 def test_workspace_falls_back_to_app_data_when_system_temp_is_the_bot_workspace(tmp_path, monkeypatch):
     import tempfile
-    from bot.benchmarks.workspace import workspace
+
     bot_dir = tmp_path / "bot"
     bot_dir.mkdir()
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(bot_dir))

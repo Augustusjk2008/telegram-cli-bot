@@ -130,8 +130,7 @@ comparison and focused test commands.
 
 [BenchmarkHost](../web/benchmark_host.py) opens a single
 [BenchmarkStore](store.py) lazily per Web host. The store is synchronous.
-Run its operations off the event loop. The current milestone exposes the
-storage and permission layer internally. It launches no agents.
+Run its operations off the event loop.
 
 ### Account and Bot boundaries
 
@@ -185,18 +184,91 @@ administrator curator.
   opening existing storage. `expire_artifacts()` can also run as maintenance.
   Summaries and grades survive expiry. A pin, review, baseline or publication
   reference protects the entire run until released.
-## Execution adapters and coordinator
 
-The current execution milestone supports codex (Codex exec), claude (Claude Code) and deepseek (DeepSeek Harness ACP). OpenCode and Antigravity are intentionally deferred. The three adapters are thin wrappers around Orbit's existing command builders, provider launch resolution, JSON stream parsers, process-tree ownership and cost calculation.
+## Execution
 
-Target resolution in targets.py reads the trusted Bot executable and a credential-free model catalog. It works on a detached copy of the Bot parameters. It records a non-secret executable/configuration fingerprint, provider, requested and effective model/effort, CLI version and capability snapshot. A queued target is revalidated before its claim. A provider or CLI change pauses admission for that target. A new Bot object with a reused alias cannot take over the old identity.
+An evaluation runs on Codex exec (`codex`), Claude Code (`claude`) and the
+DeepSeek Harness (`deepseek`). Codex app-server, OpenCode and Antigravity are
+left out for now. No route or page starts a run yet.
 
-The standardized profile disables project rules and customization where the CLI supports it. Codex disables configured MCP rows and multi-agent features. Claude starts with an empty built-in tool list, strict MCP settings and no slash commands. DeepSeek's ACP profile is inspected with --dump-config and a per-invocation patch sets the ACP provider/model and disables tool, skill, web, MCP and agent-team rows. The existing profile preserves the user's tool configuration. Results then record observed tool categories. All three profiles use a fresh, non-user workspace, read-only or no-approval settings and no cluster injection. DeepSeek benchmark turns use its ACP profile with native image content blocks. Codex and Claude image inputs use their native interfaces. The ordinary Orbit chat path continues to use DeepSeek headless JSON.
+### Targets
 
-RunCoordinator in coordinator.py claims one durable instance at a time, runs targets in deterministic round-robin order and applies run and host concurrency limits. It holds the selected Bot's existing chat-capacity slot only for the owned invocation. Each child process is attached through Orbit's process-tree lifecycle with a benchmark.<cli> resource label. Cancellation and timeout terminate that tree and release the slot. No UserSession, ChatStore, notification, gateway, cluster or normal conversation is created.
+[Target resolution](targets.py) reads the Bot's trusted executable, the service
+that a chat would use and a credential-free model catalog. It works on a copy
+of the Bot parameters and sends no prompt. Before every claim the target is
+resolved again. If its executable, service, model, effort or the configuration
+that its launch reads has changed, only that target stops
+(`benchmark_target_changed`). File dates, other services, other Bots and the
+folders in which Codex was opened do not count as a change.
 
-The coordinator uses Orbit's parser terminal events. Codex requires a successful turn.completed, Claude consumes every distinct result_index, and DeepSeek requires a session, final answer and completed turn_end. Invalid JSON, late events, missing terminal events, oversized output and CLI failures become explicit attempt statuses. Provider and quota errors are classified from the CLI's terminal diagnostic only. A model answer is never used as a service failure diagnostic.
+`target_fingerprint` identifies a target for comparisons over time: CLI and
+version, service, model and effort. It includes the configuration digest only
+while the model is unknown.
 
-Usage remains nullable when a CLI does not report complete measurements. Codex turn usage uses Orbit's in-turn token accounting. Claude's per-result reported cost is deduplicated. DeepSeek's step usage is summed only over common fields. A reported model or provider mismatch is recorded and does not silently switch the target.
+Both execution profiles run without tools, in an empty temporary folder, with
+read-only or no-approval settings and no cluster injection. `standardized` also
+leaves out project instructions and, at the vendor's own service, the user's
+Codex and Claude configuration. `existing` keeps both. A tool call that happens
+anyway is recorded and breaks the rules of a tool-free question.
 
-The adapter stores the final response and declared files from the disposable workspace as private artifacts, including unsuccessful submissions. It never stores unrestricted raw stdout, stderr or hidden reasoning. The host commits the grade, metrics and artifact metadata together. A browser disconnect cannot cancel a run. Restart recovery marks unfinished attempts interrupted, and resuming requires a new explicit coordinator start after target revalidation.
+| CLI | Tools are off through | Images |
+| --- | --- | --- |
+| Codex | Disabled shell, web search, agents and MCP servers | `--image` |
+| Claude | Empty tool list, strict MCP settings, no slash commands | Content block on stdin |
+| DeepSeek | A patch that disables the tool rows of its profile, and the session title, which would cost another model call | ACP content block |
+
+DeepSeek text questions use the headless JSON CLI, as chats do. Only questions
+with an image use [ACP](adapters/deepseek_acp.py), which reports no token usage.
+Whether the chosen model reads images is asked in an ACP `initialize`. The
+Harness files a session for every call. Orbit deletes the one of its own
+temporary folder afterwards.
+
+### Scheduling
+
+One [coordinator](coordinator.py) per host sends each queued question once and
+never retries it.
+
+- Questions go out in their stored order, which alternates between the targets.
+  A run uses `concurrency` calls at a time, one by default. All runs together
+  use at most four.
+- Each call holds one of the Bot's chat slots. While the Bot is busy the
+  question stays queued and unclaimed.
+- A question that needs a missing capability (`requires_isolated_python`,
+  `requires_native_image`) is stored as `unsupported` when the run is created
+  and never costs a call.
+- A failed call affects its own question. A usage limit, an empty balance, a
+  failed sign-in or an unavailable model also stops the rest of that target.
+  Revoked rights, a changed Bot, `run_timeout_seconds` and a result that cannot
+  be stored stop the run.
+- Cancelling a question, a target or a run also ends its calls in progress.
+  A pause lets them finish, and resuming needs a new start.
+- Host shutdown and storage migration end every call and record it as
+  `interrupted`. The private store drains before it moves.
+
+### Results
+
+Only a complete protocol ending is graded: `turn.completed` for Codex, a result
+for Claude, a completed `turn_end` with a final answer for the headless Harness
+and the stop reason `end_turn` over ACP. An answer cut off by the model's output
+limit is `cli_error` with `model_token_limit`. Service failures come from the
+CLI's own error events, never from an answer. The store keeps the answer, the
+grade and the measurements, but no raw output and no reasoning. Unknown
+measurements stay null. A reported model or service that differs from the
+target sets `identity_mismatch`. Aliases and dated versions of the same model
+do not.
+
+### Usage and cost
+
+[Evaluation calls count like chat turns](accounting.py) in Orbit's own
+statistics, under the same switches and rules:
+
+- The Cost page adds each Codex and Claude call to the anchor Bot, under the
+  account that owns the run. The row has the agent ID `benchmark`, the run as
+  its conversation and the attempt as its turn. Third-party services and
+  DeepSeek have no rows, as in chats. The evaluation still keeps an estimate
+  for DeepSeek's official service.
+- Calls that may spend the account's quota add a sample to the remaining-quota
+  curve, except while the host closes.
+- A stopped call is marked partial. Claude reports usage while it answers.
+  Codex reports it only at the end, so a stopped Codex call has no cost even
+  though it used quota.

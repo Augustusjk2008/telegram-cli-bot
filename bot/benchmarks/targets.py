@@ -4,20 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import os
 import re
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 
 from bot.agent_providers import choices, launch
+from bot.agent_providers.agents import dsh_home
 from bot.agent_providers.catalog import OFFICIAL
 from bot.agent_providers.store import get_provider_store
+from bot.agent_providers.turns import find_turn_service
 from bot.cli import resolve_cli_executable
 from bot.cli_params import CliParamsConfig, coerce_param_value, normalize_deepseek_value
 from bot.codex_usage.claude_rate_limits import claude_config_dir
-from bot.codex_usage.provider import get_root_config_path
 from bot.deepseek_cli import discover_deepseek_catalog
 from bot.models import BotProfile
 from bot.platform.executables import build_executable_invocation
@@ -55,7 +55,13 @@ class Target:
     profile: str
     executable: str = field(repr=False)
     params: CliParamsConfig = field(repr=False, compare=False)
-    priced: bool
+    # The vendor's own service, so an isolated launch needs nothing from the user's configuration.
+    official: bool
+    # The same rules as a chat turn: the vendor's prices apply, and the call spends the account's quota.
+    priced: bool = False
+    uses_account: bool = False
+    # Provider and model of a Harness launch, when both are known.
+    route: tuple[str, str] | None = None
     disabled_rows: tuple[str, ...] = field(default=(), repr=False)
     catalog: dict = field(default_factory=dict, repr=False, compare=False)
 
@@ -64,35 +70,39 @@ class Target:
         return self.choice.cli_type
 
 
-def _stat(path: Path) -> tuple:
-    try:
-        info = path.stat()
-    except FileNotFoundError:
-        return (str(path),)
-    return str(path.resolve()), info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino
-
-
 @lru_cache(maxsize=64)
-def _executable_digest(identity: tuple) -> str:
+def _file_digest(path: str, _size: int, _changed: int, _inode: int) -> str:
     hasher = hashlib.sha256()
-    with Path(identity[0]).open("rb") as stream:
+    with open(path, "rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             hasher.update(chunk)
-    return digest([identity, hasher.hexdigest()])
+    return hasher.hexdigest()
 
 
-def _config_revision(kind: str) -> list[tuple]:
+def _executable_digest(executable: str) -> str:
+    """What would run, by content. An npm launcher changes only in the package beside it."""
+    path = Path(executable).resolve()
+    manifests = (parent / "package.json" for parent in path.parents[:2])
+    files = [path, *(item for item in manifests if item.is_file())]
+    return digest([_file_digest(str(item), info.st_size, info.st_ctime_ns, info.st_ino)
+                   for item in files for info in (item.stat(),)])
+
+
+def _config_revision(kind: str) -> list[str | None]:
+    """Digests of the configuration that a launch reads. Rewriting the same content changes nothing."""
     if kind == "codex":
-        paths = [get_root_config_path()]
-    elif kind == "claude":
+        # Codex adds every folder it is opened in, which says nothing about a launch elsewhere.
+        document = launch.get_adapter("codex").read()["config"]
+        return [digest(repr({key: value for key, value in document.items() if key != "projects"}))]
+    if kind == "claude":
         paths = [claude_config_dir(None) / "settings.json"]
     else:
-        home = Path(os.getenv("DSH_HOME") or Path.home() / ".dsh").expanduser()
-        paths = [home / "cordis.patch.yml", home / ".env"]
-        for name in ("headless", "desktop"):
-            paths.extend(home / "profiles" / name / f for f in ("package.json", "cordis.yml", "cordis.patch.yml"))
-    # Only the digest of file metadata goes into the launch fingerprint.
-    return [_stat(path) for path in paths]
+        home = dsh_home()
+        paths = [home / "cordis.patch.yml", home / ".env", *(
+            home / "profiles" / name / file for name in ("headless", "acp", "desktop")
+            for file in ("package.json", "cordis.yml", "cordis.patch.yml")
+        )]
+    return [hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None for path in paths]
 
 
 def _locate(bot: BotProfile, kind: str) -> str:
@@ -102,7 +112,7 @@ def _locate(bot: BotProfile, kind: str) -> str:
     return path
 
 
-def _params(bot: BotProfile, choice: TargetChoice, catalog: dict) -> tuple[dict, str, str | None, str | None, bool]:
+def _params(bot: BotProfile, choice: TargetChoice, catalog: dict) -> tuple[dict, str, str | None, str | None]:
     kind = choice.cli_type
     original = bot.cli_params.get_params(kind)
     key = launch.effort_key(kind)
@@ -130,7 +140,7 @@ def _params(bot: BotProfile, choice: TargetChoice, catalog: dict) -> tuple[dict,
         if choice.effort is None and current == route and choice.model is None:
             effort = normalize_deepseek_value(params.get(key))
         params.update(provider=route, model=model, reasoning_effort=effort)
-        return params, route or launch.FOLLOW, model, effort, route == choices.DSH_OFFICIAL_ROUTE
+        return params, route or launch.FOLLOW, model, effort
 
     if choice.provider is not None or choice.model is not None or choice.effort is not None:
         # Settle a new service on its own remembered pair before applying any overrides.
@@ -152,37 +162,49 @@ def _params(bot: BotProfile, choice: TargetChoice, catalog: dict) -> tuple[dict,
     if model:
         params["model"] = model
     params[key] = coerce_param_value(kind, key, effort)
-    return params, route, model, effort, route == OFFICIAL
+    return params, route, model, effort
 
 
 def _bind(bot: BotProfile, choice: TargetChoice, profile: str, version: str, catalog: dict,
-          disabled: tuple[str, ...]) -> Target:
+          disabled: tuple[str, ...], capabilities: tuple[str, ...]) -> Target:
     kind = choice.cli_type
     executable = _locate(bot, kind)
-    revision = get_provider_store().snapshot().revision
-    params, provider, model, effort, priced = _params(bot, choice, catalog)
+    services = get_provider_store().snapshot()
+    params, provider, model, effort = _params(bot, choice, catalog)
+    if kind == "deepseek":
+        official = priced = provider == choices.DSH_OFFICIAL_ROUTE
+        uses_account = False
+        route = (provider, model) if model and provider != launch.FOLLOW else None
+    else:
+        turn = find_turn_service(kind, params, bot.working_dir)
+        official, priced, uses_account, route = provider == OFFICIAL, not turn.third_party, turn.uses_account, None
     config = CliParamsConfig.from_dict({kind: params})
     config.set_param(kind, "yolo", False)
     config.set_param(kind, "extra_args", [])
-    capabilities = ("text", "observed_tools", "native_image")
-    if revision != get_provider_store().snapshot().revision:
+    # Only what this launch reads counts, so another service or Bot can change during a run.
+    service = services.providers.get(provider)
+    isolated = kind != "deepseek" and official and profile == "standardized"
+    configuration = digest([
+        service.to_dict() if service else None, None if isolated else _config_revision(kind),
+        provider, model, effort, profile, disabled, "benchmark-cli-v2",
+    ])
+    if services.revision != get_provider_store().snapshot().revision:
         raise BenchmarkError("benchmark_target_changed", "供应商配置已变更，请重新检查")
     snapshot = TargetSnapshot(
-        cli_type=kind, cli_version=version, executable_fingerprint=_executable_digest(_stat(Path(executable))),
-        configuration_digest=digest([revision, _config_revision(kind), provider, model, effort, profile, disabled,
-                                     bot.working_dir, "benchmark-cli-v1"]),
+        cli_type=kind, cli_version=version, executable_fingerprint=_executable_digest(executable),
+        configuration_digest=configuration,
         provider_identity=provider, requested_model=normalize_deepseek_value(choice.model) or model,
         effective_model=model, requested_effort=normalize_deepseek_value(choice.effort) or effort,
         effective_effort=effort, capabilities=capabilities,
     )
-    return Target(choice, snapshot, profile, executable, config, priced, disabled, catalog)
+    return Target(choice, snapshot, profile, executable, config, official, priced, uses_account, route, disabled, catalog)
 
 
 def revalidate(bot: BotProfile, target: Target) -> Target:
     """Reuse catalog metadata only while the executable, provider and profile revisions match."""
     try:
         current = _bind(bot, target.choice, target.profile, target.snapshot.cli_version,
-                        target.catalog, target.disabled_rows)
+                        target.catalog, target.disabled_rows, target.snapshot.capabilities)
     except (ValueError, OSError, BenchmarkError):
         current = None
     if current is None or current.snapshot != target.snapshot or current.executable != target.executable:
@@ -191,9 +213,10 @@ def revalidate(bot: BotProfile, target: Target) -> Target:
 
 
 def _harness_rows(dump: str, standardized: bool) -> tuple[str, ...]:
-    """Read only plugin identities in the Harness headless --dump-config projection."""
-    if not standardized:
-        return ()
+    """What a Harness launch leaves out, by the plugin identities in its --dump-config projection.
+
+    Both profiles run without tools. The title of a session would cost another model call.
+    """
     disabled = set()
     rows = re.split(r"(?m)^[ \t]*-[ \t]+id:[ \t]*", dump)[1:]
     for row in rows:
@@ -203,7 +226,7 @@ def _harness_rows(dump: str, standardized: bool) -> tuple[str, ...]:
         tool = (key.startswith("tool-") and not key.startswith(("tool-executor-", "tool-result-"))
                 or "/dsh-tool-" in package and "/dsh-tool-executor-" not in package and key != "timeout-policy"
                 or "/dsh-mcp-" in package or key in {"mcp-resources", "plan-mode", "skill-filesystem"})
-        if tool or (standardized and key == "agent-instructions"):
+        if tool or key == "session-title-llm" or (standardized and key == "agent-instructions"):
             if not re.fullmatch(r"[A-Za-z0-9_.-]+", key):
                 raise BenchmarkError("benchmark_policy_unavailable", "无法禁用 Harness 工具")
             disabled.add(key)
@@ -234,13 +257,23 @@ async def resolve_target(bot: BotProfile, choice: TargetChoice, profile: str) ->
                 raise BenchmarkError("benchmark_version_unknown", "无法确认评测工具版本")
             catalog, disabled = {}, ()
             if kind == "deepseek":
-                dump = await inspect_cli([*command, "--profile", "acp", "--dump-config"], kind, root)
-                disabled = _harness_rows(dump, profile == "standardized")
+                dumps = [await inspect_cli([*command, "--profile", name, "--dump-config"], kind, root)
+                         for name in ("headless", "acp")]
+                disabled = tuple(sorted({row for dump in dumps for row in _harness_rows(dump, profile == "standardized")}))
                 catalog = await asyncio.to_thread(discover_deepseek_catalog, path, str(root / "work"), force=True)
                 if catalog.get("status") != "ready":
                     catalog = {}
             elif kind == "codex":
                 disabled = await asyncio.to_thread(_codex_servers)
-            return await asyncio.to_thread(_bind, bot, choice, profile, match[0], catalog, disabled)
+            target = await asyncio.to_thread(
+                _bind, bot, choice, profile, match[0], catalog, disabled, ("text", "observed_tools", "native_image"),
+            )
+            if kind == "deepseek":
+                from .adapters.deepseek_acp import supports_images
+
+                # The Harness knows which of its models read images.
+                if not await supports_images(target, root):
+                    target = replace(target, snapshot=replace(target.snapshot, capabilities=("text", "observed_tools")))
+            return target
     except (ValueError, OSError) as exc:
         raise BenchmarkError("benchmark_invalid_target", f"请检查 {kind} 配置、供应商和模型") from exc

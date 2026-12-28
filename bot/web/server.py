@@ -6850,7 +6850,11 @@ class WebApiServer:
             )
 
     async def stop(self, *, preserve_tunnel: bool = False):
-        await self.benchmarks.close()
+        try:
+            await self.benchmarks.close()
+        except Exception:
+            # Sessions still have to be saved.
+            logger.exception("停止模型评测失败")
         if self._runner is None:
             onboarding = getattr(self, "weixin_onboarding", None)
             if onboarding is not None:

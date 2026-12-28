@@ -15,7 +15,8 @@ from bot.web.permission_store import BotPermissionStore
 
 OWNER = "local-admin"
 SUITE = "legacy-24@1.0"
-TARGET = TargetSnapshot("codex", "a"*64, "b"*64, "official", requested_model="demo", requested_effort="high")
+TARGET = TargetSnapshot("codex", "a"*64, "b"*64, "official", requested_model="demo", requested_effort="high",
+                        capabilities=("text", "native_image"))
 BANK = QuestionBank()
 
 

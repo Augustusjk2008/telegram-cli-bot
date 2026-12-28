@@ -1,44 +1,353 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
+import threading
+from contextlib import contextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
-from bot.benchmarks.adapters.fakes import write_fake_cli
+from bot.benchmarks import coordinator as module
+from bot.benchmarks.adapters.protocol import Invocation
 from bot.benchmarks.coordinator import RunCoordinator
-from bot.benchmarks.records import TargetSnapshot
+from bot.benchmarks.errors import BenchmarkError
+from bot.benchmarks.records import AttemptMetrics, RunSettings, TargetSnapshot
 from bot.benchmarks.store import BenchmarkStore
 from bot.benchmarks.targets import Target, TargetChoice
 from bot.cli_params import CliParamsConfig
-from bot.models import BotProfile
+from bot.web.api_common import WebApiError
+from bot.web.benchmark_host import BenchmarkHost
+from tests.benchmark_fakes import write_fake_cli
 from tests.benchmark_support import OWNER, permissions
+
+QUESTIONS = ["registers-0", "registers-1", "dials-0"]
+
+
+class Adapter:
+    """Stands in for one CLI call. ``script`` maps a question, or everything, to how it ends."""
+
+    def __init__(self, host, target):
+        self.host, self.target = host, target
+        self.stop = asyncio.get_running_loop().create_future()
+
+    def cancel(self, status="cancelled", reason="cancelled"):
+        if not self.stop.done():
+            self.stop.set_result((status, reason))
+
+    async def run_turn(self, question, _root, _label, timeout):
+        self.host.sent.append((self.target.snapshot.effective_model, question))
+        self.host.timeouts.append(timeout)
+        self.host.running += 1
+        self.host.peak = max(self.host.peak, self.host.running)
+        try:
+            script = self.host.script.get(question, self.host.script.get("*"))
+            if script == "hang":
+                status, error = await self.stop
+            else:
+                await asyncio.sleep(0)
+                status, error = script or ("completed", None)
+        finally:
+            self.host.running -= 1
+        answer = self.host.answer if status == "completed" else ""
+        cost = {"model": "demo", "currency": "USD", "total": 0.5, "is_partial": status != "completed"}
+        return Invocation(status, answer, AttemptMetrics(error_code=error), cost)
+
+
+@pytest.fixture
+def bench(tmp_path, monkeypatch):
+    """A real store and coordinator over fake calls."""
+    access = permissions(tmp_path)
+    host = SimpleNamespace(sent=[], timeouts=[], script={}, answer="ANSWER: 1", running=0, peak=0, costs=[], quotas=[],
+                           access=access, blocked=False, store=None, coordinator=None)
+    host.store = BenchmarkStore(access, path=tmp_path / "bench" / "benchmark.sqlite3", blocked=lambda: host.blocked)
+    host.coordinator = RunCoordinator(host.store, access.manager)
+
+    async def cost(target, invocation, **fields):
+        host.costs.append(fields)
+
+    async def quota(target, capture, invocation):
+        host.quotas.append(target.kind)
+
+    async def no_capture(target, command):
+        return None
+
+    @contextmanager
+    def slot(_manager, _bot, _scope):
+        yield
+
+    monkeypatch.setattr(module, "CliAdapter", lambda target, _emit: Adapter(host, target))
+    monkeypatch.setattr(module, "build_command", lambda _target, inputs, _root: host.names[inputs.prompt, inputs.attachments])
+    monkeypatch.setattr(module, "revalidate", lambda _bot, target: target)
+    monkeypatch.setattr(module, "reserve_bot_chat_slot", slot)
+    monkeypatch.setattr(module, "_SLOT_RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(module.accounting, "record_cost", cost)
+    monkeypatch.setattr(module.accounting, "record_quota", quota)
+    monkeypatch.setattr(module.accounting, "start_quota", no_capture)
+    host.names = {}
+    for name in [*QUESTIONS, "exprlang-0"]:
+        question = host.store.bank.question("legacy-24@1.0", name)
+        inputs = host.store.bank.inputs(question)
+        host.names[inputs.prompt, inputs.attachments] = name
+
+    def create(models=("a",), questions=QUESTIONS, key="run", **settings):
+        targets = [Target(TargetChoice("codex"), TargetSnapshot(
+            "codex", "a"*64, "b"*64, "official", effective_model=model, capabilities=("text", "native_image"),
+        ), "standardized", "codex", CliParamsConfig(), True) for model in models]
+        run = host.store.create_run(OWNER, "main", "legacy-24@1.0", [t.snapshot for t in targets], request_key=key,
+                                    question_ids=questions, settings=RunSettings(**settings))
+        rows = host.store.get_run(OWNER, run)["targets"]
+        return run, {row["id"]: target for row, target in zip(rows, targets)}
+
+    async def drain(run, targets):
+        await asyncio.wait_for(host.coordinator.start(OWNER, run, targets), 10)
+        return host.store.get_run(OWNER, run)
+
+    async def sent(count):
+        async def arrive():
+            while len(host.sent) < count:
+                await asyncio.sleep(0.005)
+        await asyncio.wait_for(arrive(), 5)
+
+    host.create, host.drain, host.wait_sent = create, drain, sent
+    return host
+
+
+def statuses(state):
+    return [item["status"] for item in state["instances"]]
 
 
 @pytest.mark.asyncio
-async def test_coordinator_runs_one_isolated_question_and_persists_answer_artifact(tmp_path, monkeypatch):
+async def test_one_question_through_a_real_process_keeps_its_answer(tmp_path, monkeypatch):
     answer = "ANSWER: 130.0, 22.4, 3.0, 124.9"
-    events = [
+    cli = write_fake_cli(tmp_path, "codex", events=[
         {"type": "thread.started", "thread_id": "fake"},
         {"type": "item.completed", "item": {"type": "agent_message", "phase": "final_answer", "text": answer}},
         {"type": "turn.completed", "usage": {"input_tokens": 3, "output_tokens": 4}},
-    ]
-    cli = write_fake_cli(tmp_path, "codex", events=events)
+    ])
     snapshot = TargetSnapshot("codex", "a"*64, "b"*64, "official", cli_version="1", effective_model="demo",
                               capabilities=("text", "native_image", "observed_tools"))
     target = Target(TargetChoice("codex"), snapshot, "standardized", str(cli), CliParamsConfig(), True)
-    profile = BotProfile(alias="main", cli_type="codex", cli_path=str(cli), working_dir=str(tmp_path))
-    manager = SimpleNamespace(get_profile=lambda alias: profile)
-    store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
+    access = permissions(tmp_path)
+    store = BenchmarkStore(access, path=tmp_path / "benchmark.sqlite3")
     run = store.create_run(OWNER, "main", "legacy-24@1.0", [snapshot], request_key="coord", question_ids=["dials-0"])
-    target_id = store.get_run(OWNER, run)["targets"][0]["id"]
-    monkeypatch.setattr("bot.benchmarks.coordinator.revalidate", lambda _profile, candidate: target)
-    coordinator = RunCoordinator(store, manager, max_concurrency=1)
-    await asyncio.wait_for(coordinator.start(OWNER, run, {target_id: target}), timeout=10)
+    monkeypatch.setattr(module, "revalidate", lambda _bot, candidate: candidate)
+    await asyncio.wait_for(RunCoordinator(store, access.manager).start(
+        OWNER, run, {store.get_run(OWNER, run)["targets"][0]["id"]: target}), 10)
     detail = store.get_run(OWNER, run)
-    assert detail["status"] == "completed"
-    instance = detail["instances"][0]
-    assert instance["status"] == "passed"
-    artifacts = store.get_instance(OWNER, instance["id"])["artifacts"]
-    assert {item["logical_name"] for item in artifacts} == {"response.txt"}
+    assert (detail["status"], statuses(detail)) == ("completed", ["passed"])
+    artifacts = store.get_instance(OWNER, detail["instances"][0]["id"])["artifacts"]
+    assert [item["logical_name"] for item in artifacts] == ["response.txt"]
     assert store.read_artifact(OWNER, artifacts[0]["id"])[1].decode() == answer
+
+
+@pytest.mark.asyncio
+async def test_questions_alternate_between_targets(bench):
+    state = await bench.drain(*bench.create(("a", "b", "c"), repetitions=2))
+    assert [model for model, _ in bench.sent] == ["a", "b", "c"] * 6
+    assert state["status"] == "completed" and bench.peak == 1
+    assert len({fields["attempt_id"] for fields in bench.costs}) == 18 == len(bench.quotas)
+    # The account's name, as its chats record it.
+    assert {(fields["alias"], fields["user"], fields["run_id"]) for fields in bench.costs} == {
+        ("main", "127.0.0.1", state["id"])}
+
+
+@pytest.mark.asyncio
+async def test_runs_share_the_ceiling_of_the_host(bench):
+    bench.coordinator = RunCoordinator(bench.store, bench.access.manager, max_concurrency=2)
+    bench.script["*"] = "hang"
+    for key in ("one", "two"):
+        bench.coordinator.start(OWNER, *bench.create(key=key, concurrency=3))
+    await bench.wait_sent(2)
+    await asyncio.sleep(0.05)
+    assert len(bench.sent) == 2 and bench.coordinator.is_busy()
+    await asyncio.wait_for(bench.coordinator.close(), 5)
+    assert not bench.coordinator.is_busy()
+
+
+@pytest.mark.asyncio
+async def test_question_that_cannot_be_graded_or_asked_never_costs_a_call(bench):
+    state = await bench.drain(*bench.create(questions=["registers-0", "exprlang-0"]))
+    assert [name for _, name in bench.sent] == ["registers-0"]
+    assert [item["skip_reason"] for item in state["instances"]] == [None, "requires_isolated_python"]
+    assert statuses(state)[1] == "unsupported" and state["status"] == "incomplete"
+
+
+@pytest.mark.asyncio
+async def test_changed_target_stops_alone_without_a_call(bench, monkeypatch):
+    def revalidate(_bot, target):
+        if target.snapshot.effective_model == "a":
+            raise BenchmarkError("benchmark_target_changed", "changed")
+        return target
+    monkeypatch.setattr(module, "revalidate", revalidate)
+    state = await bench.drain(*bench.create(("a", "b")))
+    assert {model for model, _ in bench.sent} == {"b"} and len(bench.sent) == 3
+    assert [t["stop_reason"] for t in state["targets"]] == ["benchmark_target_changed", None]
+    assert [t["status"] for t in state["targets"]] == ["interrupted", "completed"]
+
+
+@pytest.mark.asyncio
+async def test_failing_service_stops_its_target_and_a_failing_question_only_itself(bench):
+    bench.script["registers-0"] = ("provider_error", "cli_busy")
+    bench.script["registers-1"] = ("provider_error", "cli_usage_limit")
+    state = await bench.drain(*bench.create())
+    assert [name for _, name in bench.sent] == ["registers-0", "registers-1"]
+    assert statuses(state) == ["provider_error"] * 3
+    assert state["targets"][0]["stop_reason"] == "cli_usage_limit"
+
+
+@pytest.mark.asyncio
+async def test_revoked_rights_end_the_run_without_another_call(bench, monkeypatch):
+    def refuse(*_args, **_kwargs):
+        raise BenchmarkError("benchmark_forbidden", "revoked", status=403)
+    run, targets = bench.create()
+    monkeypatch.setattr(bench.access, "require_run", refuse)
+    state = await bench.drain(run, targets)
+    assert not bench.sent and statuses(state) == ["interrupted"] * 3
+    assert (state["status"], state["stop_reason"]) == ("interrupted", "benchmark_forbidden")
+
+
+@pytest.mark.asyncio
+async def test_busy_bot_makes_questions_wait_unclaimed(bench, monkeypatch):
+    refusals = 5
+
+    @contextmanager
+    def slot(_manager, _bot, _scope):
+        nonlocal refusals
+        if refusals:
+            refusals -= 1
+            assert "running" not in statuses(bench.store.get_run(OWNER, run))
+            raise WebApiError(409, "bot_chat_capacity", "busy")
+        yield
+    monkeypatch.setattr(module, "reserve_bot_chat_slot", slot)
+    run, targets = bench.create()
+    state = await bench.drain(run, targets)
+    assert refusals == 0 and len(bench.sent) == 3 and state["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_run_timeout_ends_the_run_and_its_call(bench):
+    bench.script["*"] = "hang"
+    state = await bench.drain(*bench.create(run_timeout_seconds=1, timeout_seconds=77))
+    assert bench.timeouts == [77]
+    assert statuses(state) == ["interrupted"] * 3 and state["stop_reason"] == "run_timeout"
+    attempt = bench.store.get_instance(OWNER, state["instances"][0]["id"])["attempts"][0]
+    assert attempt["error_code"] == "run_timeout" and attempt["finished_at"]
+
+
+@pytest.mark.asyncio
+async def test_cancelling_a_question_a_target_and_the_run_ends_running_calls(bench):
+    bench.script["*"] = "hang"
+    run, targets = bench.create(("a", "b"))
+    task = bench.coordinator.start(OWNER, run, targets)
+    first, second = list(targets)
+    await bench.wait_sent(1)
+    instances = bench.store.get_run(OWNER, run)["instances"]
+    await bench.coordinator.cancel(OWNER, run, instance_id=instances[0]["id"])
+    await bench.wait_sent(2)
+    assert bench.sent[1][0] == "b"
+    await bench.coordinator.cancel(OWNER, run, target_id=second)
+    await bench.wait_sent(3)
+    state = bench.store.get_run(OWNER, run)
+    assert state["status"] == "running" and state["targets"][1]["status"] == "cancelled"
+    assert bench.sent[2] == ("a", QUESTIONS[1])
+    await asyncio.wait_for(bench.coordinator.cancel(OWNER, run), 5)
+    assert task.done()
+    state = bench.store.get_run(OWNER, run)
+    assert state["status"] == "cancelled" and set(statuses(state)) == {"cancelled"} and len(bench.sent) == 3
+
+
+@pytest.mark.asyncio
+async def test_resuming_during_the_last_call_of_a_paused_run_loses_no_question(bench):
+    bench.script.update({QUESTIONS[0]: "hang", QUESTIONS[1]: "hang"})
+    run, targets = bench.create(concurrency=2)
+    task = bench.coordinator.start(OWNER, run, targets)
+    await bench.wait_sent(2)
+    calls = [adapter for _, adapter in bench.coordinator._runs[run].calls.values()]
+    bench.store.set_paused(OWNER, run, True)
+    calls[1].cancel("model_timeout", "question_timeout")
+    # Its worker finds the run paused and leaves the third question queued.
+    while len(bench.quotas) < 1 or bench.coordinator._runs[run].queue:
+        await asyncio.sleep(0.005)
+    await asyncio.sleep(0.05)
+    assert statuses(bench.store.get_run(OWNER, run)) == ["running", "model_timeout", "queued"]
+
+    bench.store.set_paused(OWNER, run, False)
+    assert bench.coordinator.start(OWNER, run, targets) is task
+    calls[0].cancel("model_timeout", "question_timeout")
+    await asyncio.wait_for(task, 10)
+    assert len(bench.sent) == 3 and "queued" not in statuses(bench.store.get_run(OWNER, run))
+
+
+@pytest.mark.asyncio
+async def test_run_that_starts_paused_waits_for_its_resume(bench):
+    run, targets = bench.create()
+    bench.store.set_paused(OWNER, run, True)
+    assert statuses(await bench.drain(run, targets)) == ["queued"] * 3
+    bench.store.set_paused(OWNER, run, False)
+    assert (await bench.drain(run, targets))["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_result_that_cannot_be_stored_ends_the_run_and_leaves_nothing_running(bench, monkeypatch):
+    def full(*_args, **_kwargs):
+        raise sqlite3.OperationalError("database or disk is full")
+    monkeypatch.setattr(bench.store, "finish_attempt", full)
+    state = await bench.drain(*bench.create())
+    # No further call is paid for, and the one that was is on the Cost page.
+    assert len(bench.sent) == len(bench.costs) == 1
+    assert statuses(state) == ["interrupted"] * 3 and state["stop_reason"] == "coordinator_failed"
+
+
+@pytest.mark.asyncio
+async def test_grader_failure_and_unstorable_answer_stay_with_their_question(bench, monkeypatch):
+    bench.answer = "ANSWER: \ud800"
+    grade = module.grade
+    monkeypatch.setattr(module, "grade", lambda material, answer, **kw: 1 / 0 if material.question.question_id == QUESTIONS[0]
+                        else grade(material, answer, **kw))
+    state = await bench.drain(*bench.create())
+    assert statuses(state)[0] == "grader_error" and len(bench.sent) == 3
+    assert "running" not in statuses(state) and "interrupted" not in statuses(state)
+
+
+@pytest.mark.asyncio
+async def test_shutdown_while_a_target_is_checked_starts_no_call(bench, monkeypatch):
+    checking, release = threading.Event(), threading.Event()
+
+    def revalidate(_bot, target):
+        checking.set()
+        release.wait(5)
+        return target
+    monkeypatch.setattr(module, "revalidate", revalidate)
+    run, targets = bench.create()
+    bench.coordinator.start(OWNER, run, targets)
+    await asyncio.to_thread(checking.wait, 5)
+    closing = asyncio.create_task(bench.coordinator.close())
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.wait_for(closing, 5)
+    assert not bench.sent and statuses(bench.store.get_run(OWNER, run)) == ["interrupted"] * 3
+
+
+@pytest.mark.asyncio
+async def test_host_shutdown_records_every_run_while_storage_is_blocked(bench):
+    host = BenchmarkHost(bench.access, blocked=lambda: bench.blocked)
+    host._store, host._coordinator = bench.store, bench.coordinator
+    bench.script["*"] = "hang"
+    runs = []
+    for key in ("one", "two"):
+        run, targets = bench.create(key=key)
+        await host.start(OWNER, run, targets)
+        runs.append(run)
+    await bench.wait_sent(2)
+    assert host.is_busy()
+    bench.blocked = True
+    await asyncio.wait_for(host.close(), 5)
+    assert bench.running == 0 and not bench.quotas and not host.is_busy()
+    with pytest.raises(BenchmarkError):
+        bench.store.get_run(OWNER, runs[0])
+    after = BenchmarkStore(bench.access, path=bench.store.database.path)
+    for run in runs:
+        state = after.get_run(OWNER, run)
+        assert statuses(state) == ["interrupted"] * 3 and state["stop_reason"] == "host_interrupted"

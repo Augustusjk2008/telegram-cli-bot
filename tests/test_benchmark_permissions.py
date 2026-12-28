@@ -33,6 +33,7 @@ def test_benchmark_grant_is_opt_in_and_cannot_be_delegated_by_someone_without_it
     assert CAP_RUN_BENCHMARKS in LOCAL_ADMIN_CAPABILITIES
     assert CAP_RUN_BENCHMARKS not in MEMBER_CAPABILITIES | GUEST_CAPABILITIES
     member = _member(access)
+    assert access.accounts.username_of(member) == "member"
     assert access.require_run(member, "main")
     with pytest.raises(BenchmarkError):
         access.require_run("guest", "main")

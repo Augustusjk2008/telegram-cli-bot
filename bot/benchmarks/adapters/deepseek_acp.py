@@ -1,7 +1,6 @@
-"""DeepSeek Harness ACP transport for benchmark turns.
+"""Images reach the DeepSeek Harness over ACP, its only transport with native image input.
 
-The ACP path is the benchmark's native multimodal transport. The ordinary
-Orbit chat path continues to use the headless JSON CLI.
+Text questions use the headless JSON CLI, as Orbit chats do: only that one reports token usage.
 """
 
 from __future__ import annotations
@@ -12,16 +11,29 @@ import os
 import queue
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from bot.agent_providers.failures import classify_failure
 from bot.platform.processes import build_chat_cli_process_kwargs, resume_suspended_process
 from bot.web import api_service as cli
 
 from ..errors import BenchmarkError
 from ..records import AttemptMetrics
-from .commands import Command
-from .protocol import Invocation
+from ..targets import Target
+from .commands import Command, acp_command
+from .process import MAX_LINE, MAX_STREAM
+from .protocol import Invocation, identity_mismatch, model_name, provider_name
+
+# Starting, opening a session and choosing a model take seconds. None of them reaches a model.
+_HANDSHAKE_SECONDS = 60
+_CLOSE_SECONDS = 3
+_STOPS = {"max_tokens": "model_token_limit", "refusal": "model_refusal"}
+
+
+class AcpError(Exception):
+    """The Harness answered a request with an error."""
 
 
 def _choices(option: Any) -> list[str]:
@@ -41,288 +53,248 @@ def _choices(option: Any) -> list[str]:
     return found
 
 
-def _select_option(options: list[dict[str, Any]], ids: tuple[str, ...]) -> dict[str, Any] | None:
-    return next(
-        (
-            option for option in options
-            if str(option.get("id") or option.get("configId") or "") in ids
-            or str(option.get("category") or "") in ids
-        ),
-        None,
-    )
+def _find(options: Any, *names: str) -> dict[str, Any]:
+    return next((
+        option for option in options or [] if isinstance(option, dict)
+        and (str(option.get("id") or option.get("configId") or "") in names or option.get("category") in names)
+    ), {})
 
 
 class _AcpProcess:
-    def __init__(self, command: Command, root: Path, *, allow_tools: bool):
+    def __init__(self, command: Command, root: Path, label: str, on_update: Callable[[dict[str, Any]], None]):
         self.command = command
         self.root = root
-        self.allow_tools = allow_tools
+        self.label = label
+        self.on_update = on_update
         self.process: subprocess.Popen[str] | None = None
         self.lifecycle = None
         self.lines: queue.Queue[Any] = queue.Queue(maxsize=32)
-        self.stderr_reader = None
         self._request_id = 0
-        self._send_lock = asyncio.Lock()
-        self.updates: list[dict[str, Any]] = []
 
     async def start(self) -> None:
-        windows_breakaway = os.name == "nt"
+        breakaway = os.name == "nt"
         self.process = subprocess.Popen(
-            self.command.argv,
-            cwd=str(self.root / "work"),
-            env=self.command.env,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            **build_chat_cli_process_kwargs(
-                suspended=not windows_breakaway,
-                breakaway_from_job=windows_breakaway,
-            ),
+            self.command.argv, cwd=str(self.root / "work"), env=self.command.env,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace",
+            **build_chat_cli_process_kwargs(suspended=not breakaway, breakaway_from_job=breakaway),
         )
         self.lifecycle = cli._create_cli_process_lifecycle(
-            self.process,
-            contain_process_tree=not windows_breakaway,
-            agent_label="benchmark.deepseek",
+            self.process, contain_process_tree=not breakaway, agent_label=self.label,
         )
-        self.stderr_reader = cli._start_process_stderr_reader(self.process, max_bytes=8192)
-        self.lifecycle.stderr_reader = self.stderr_reader
+        self.lifecycle.stderr_reader = cli._start_process_stderr_reader(self.process, max_bytes=8192)
         self.lifecycle.reader = cli._start_process_stdout_reader(
-            self.process,
-            self.lines,
-            max_line_bytes=4 * 1024 * 1024,
-            max_total_bytes=16 * 1024 * 1024,
+            self.process, self.lines, max_line_bytes=MAX_LINE, max_total_bytes=MAX_STREAM,
         )
-        if not windows_breakaway:
-            try:
-                await asyncio.to_thread(resume_suspended_process, self.process, self.lifecycle.process_tree)
-            except Exception as exc:
-                raise BenchmarkError("benchmark_process_isolation_failed", "DeepSeek ACP 进程隔离初始化失败") from exc
+        if not breakaway:
+            await asyncio.to_thread(resume_suspended_process, self.process, self.lifecycle.process_tree)
+
+    def _write(self, encoded: str) -> None:
+        self.process.stdin.write(encoded)
+        self.process.stdin.flush()
+
+    def _close_input(self) -> None:
+        try:
+            self.process.stdin.close()
+        except OSError:
+            pass
 
     async def _send(self, message: dict[str, Any]) -> None:
-        if self.process is None or self.process.stdin is None:
-            raise BenchmarkError("benchmark_cli_error", "DeepSeek ACP 输入流不可用")
-        encoded = json.dumps(message, ensure_ascii=False) + "\n"
-        async with self._send_lock:
-            try:
-                await asyncio.to_thread(self.process.stdin.write, encoded)
-                await asyncio.to_thread(self.process.stdin.flush)
-            except (BrokenPipeError, OSError) as exc:
-                raise BenchmarkError("benchmark_cli_error", "DeepSeek ACP 进程已退出") from exc
+        try:
+            await asyncio.to_thread(self._write, json.dumps({"jsonrpc": "2.0", **message}, ensure_ascii=False) + "\n")
+        except (OSError, ValueError) as exc:
+            raise BenchmarkError("cli_failed", "DeepSeek ACP 进程已退出") from exc
 
-    async def _permission(self, message: dict[str, Any]) -> None:
-        options = ((message.get("params") or {}).get("options") or [])
-        preferred = ("allow_once",) if self.allow_tools else (
-            "reject_once", "deny_once", "reject_always", "deny_always",
-        )
-        selected = next(
-            (
-                option.get("optionId") for option in options
-                if isinstance(option, dict) and option.get("kind") in preferred
-            ),
-            options[0].get("optionId") if options and isinstance(options[0], dict) else "reject_once",
-        )
-        await self._send({
-            "jsonrpc": "2.0",
-            "id": message.get("id"),
-            "result": {"outcome": {"outcome": "selected", "optionId": selected}},
-        })
-
-    async def request(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
-        self._request_id += 1
-        request_id = self._request_id
-        await self._send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
-        deadline = time.monotonic() + timeout
+    async def _read(self, method: str, deadline: float | None) -> dict[str, Any]:
         while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise BenchmarkError("benchmark_timeout", f"DeepSeek ACP 请求超时: {method}")
+            if deadline is not None and time.monotonic() >= deadline:
+                raise BenchmarkError("handshake_timeout", f"DeepSeek ACP 请求超时: {method}")
             try:
-                line = await asyncio.to_thread(self.lines.get, True, min(remaining, 0.25))
+                line = await asyncio.to_thread(self.lines.get, True, 0.25)
             except queue.Empty:
-                if self.process is not None and self.process.poll() is not None:
-                    raise BenchmarkError("benchmark_cli_error", "DeepSeek ACP 进程提前退出")
                 continue
             if line is cli._PROCESS_STDOUT_EOF:
-                raise BenchmarkError("benchmark_cli_error", "DeepSeek ACP 输出流已结束")
+                raise BenchmarkError("cli_failed", "DeepSeek ACP 输出流已结束")
             if isinstance(line, cli.CliOutputLimitError):
                 raise BenchmarkError("benchmark_output_limit", "DeepSeek ACP 输出超出限制")
             if isinstance(line, Exception):
                 raise BenchmarkError("benchmark_invalid_output", "DeepSeek ACP 输出读取失败") from line
+            if not line.strip():
+                continue
             try:
-                message = json.loads(str(line))
-            except (json.JSONDecodeError, TypeError) as exc:
+                message = json.loads(line)
+            except (ValueError, RecursionError) as exc:
                 raise BenchmarkError("benchmark_invalid_output", "DeepSeek ACP 返回了无效 JSON") from exc
-            if not isinstance(message, dict):
-                continue
-            if message.get("method") == "session/update":
-                update = ((message.get("params") or {}).get("update"))
-                if isinstance(update, dict):
-                    self.updates.append(update)
-                continue
-            if message.get("method") == "session/request_permission":
-                await self._permission(message)
-                continue
-            if "method" in message and "id" in message:
-                await self._send({
-                    "jsonrpc": "2.0",
-                    "id": message.get("id"),
-                    "error": {"code": -32601, "message": "method not found"},
-                })
-                continue
-            if message.get("id") != request_id:
-                continue
-            if "error" in message:
-                raise BenchmarkError("benchmark_cli_error", "DeepSeek ACP 请求失败")
-            result = message.get("result")
-            return result if isinstance(result, dict) else {}
+            if isinstance(message, dict):
+                return message
 
-    async def close(self) -> None:
+    async def request(self, method: str, params: dict[str, Any], timeout: float | None = _HANDSHAKE_SECONDS) -> dict[str, Any]:
+        self._request_id += 1
+        await self._send({"id": self._request_id, "method": method, "params": params})
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            message = await self._read(method, deadline)
+            called = message.get("method")
+            if called == "session/update":
+                update = (message.get("params") or {}).get("update")
+                if isinstance(update, dict):
+                    self.on_update(update)
+            elif called == "session/request_permission":
+                await self._refuse(message)
+            elif called is not None:
+                if "id" in message:
+                    await self._send({"id": message["id"], "error": {"code": -32601, "message": "method not found"}})
+            elif message.get("id") == self._request_id:
+                if message.get("error"):
+                    error = message["error"]
+                    raise AcpError(str(error.get("message") if isinstance(error, dict) else error))
+                result = message.get("result")
+                return result if isinstance(result, dict) else {}
+
+    async def _refuse(self, message: dict[str, Any]) -> None:
+        """No question may use a tool, so an option that would allow one is never chosen."""
+        refusal = next((
+            option["optionId"] for option in (message.get("params") or {}).get("options") or []
+            if isinstance(option, dict) and str(option.get("kind") or "").startswith("reject") and option.get("optionId")
+        ), None)
+        outcome = {"outcome": "selected", "optionId": refusal} if refusal else {"outcome": "cancelled"}
+        await self._send({"id": message.get("id"), "result": {"outcome": outcome}})
+
+    async def initialize(self) -> bool:
+        """Open the protocol. Returns whether the configured model reads images."""
+        hello = await self.request("initialize", {
+            "protocolVersion": 1,
+            "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False},
+            "clientInfo": {"name": "orbit-benchmark", "version": "1"},
+        })
+        prompts = (hello.get("agentCapabilities") or {}).get("promptCapabilities") or {}
+        return prompts.get("image") is True
+
+    async def close(self, session_id: str = "") -> None:
         if self.process is None:
             return
         try:
-            if self.process.stdin is not None:
-                self.process.stdin.close()
-        except OSError:
+            if session_id and self.process.poll() is None:
+                await asyncio.wait_for(self.request("session/close", {"sessionId": session_id}), _CLOSE_SECONDS)
+        except (BenchmarkError, AcpError, asyncio.TimeoutError):
             pass
-        if self.lifecycle is not None:
-            await cli._cleanup_cli_process_lifecycle(self.lifecycle, abort=True)
-        else:
-            try:
-                await asyncio.to_thread(self.process.wait, 3)
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-
-    async def cancel(self) -> None:
-        if self.lifecycle is not None:
-            await cli._terminate_cli_process_lifecycle(self.lifecycle)
+        finally:
+            if self.lifecycle is not None:
+                await cli._cleanup_cli_process_lifecycle(self.lifecycle, abort=True)
+            else:
+                self.process.kill()
+            # A write that the process never read ends with it, so this cannot block.
+            await asyncio.to_thread(self._close_input)
 
 
-class DeepSeekAcpAdapter:
-    def __init__(self, command: Command, root: Path, emit):
+async def supports_images(target: Target, root: Path) -> bool:
+    """Ask the Harness about the model of this launch. Opens no session and sends no prompt."""
+    client = _AcpProcess(acp_command(target, root, []), root, "benchmark.check.deepseek", lambda _: None)
+    try:
+        await client.start()
+        return await client.initialize()
+    except (AcpError, BenchmarkError, OSError, RuntimeError, subprocess.SubprocessError):
+        return False
+    finally:
+        await client.close()
+
+
+class AcpTurn:
+    """One question in a session of its own, with the same ``run``/``finish`` split as the JSON CLIs."""
+
+    def __init__(self, target: Target, command: Command, root: Path, emit: Callable[[str], None], label: str):
+        self.target = target
         self.command = command
-        self.root = root
         self.emit = emit
-        self.client: _AcpProcess | None = None
+        self.client = _AcpProcess(command, root, label, self._update)
+        self.start = time.monotonic()
+        self.first_response: int | None = None
+        self.messages: dict[str, str] = {}
+        self.tools: set[str] = set()
+        self.route: tuple[str | None, str | None] = (None, None)
+        self.outcome: tuple[str, str | None] = ("cli_error", "incomplete_protocol")
 
-    def cancel(self, reason: str = "cancelled") -> None:
-        if self.client is not None:
-            asyncio.create_task(self.client.cancel())
+    def _update(self, update: dict[str, Any]) -> None:
+        kind = update.get("sessionUpdate")
+        if kind == "agent_message_chunk":
+            content = update.get("content")
+            if isinstance(content, dict) and content.get("type") == "text":
+                key = str(update.get("messageId") or "")
+                self.messages[key] = self.messages.get(key, "") + str(content.get("text") or "")
+                if self.first_response is None:
+                    self.first_response = time.time_ns() // 1_000_000
+                    self.emit("progress")
+        elif kind in {"tool_call", "tool_call_update"} and update.get("toolCallId"):
+            if update["toolCallId"] not in self.tools:
+                self.tools.add(update["toolCallId"])
+                self.emit("tool_called")
 
-    async def run(self, timeout: float) -> Invocation:
-        self.client = _AcpProcess(self.command, self.root, allow_tools=self.command.allow_tools)
-        started = time.monotonic()
-        first_response = None
-        tool_ids: set[str] = set()
-        messages: dict[str, list[str]] = {}
-        order: list[str] = []
+    async def _choose(self, session_id: str, options: Any, name: str, value: str, missing: str) -> Any:
+        option = _find(options, *({"model": ("model",)}.get(name, (name, "thought_level"))))
+        if option.get("currentValue") == value:
+            return options
+        if value not in _choices(option):
+            raise BenchmarkError(missing, "Harness 未提供选定的模型或思考深度")
+        changed = await self.client.request("session/set_config_option", {
+            "sessionId": session_id, "configId": option.get("id") or option.get("configId") or name, "value": value,
+        })
+        return changed.get("configOptions") or options
+
+    async def run(self) -> tuple[int, str]:
         session_id = ""
         try:
             await self.client.start()
-            self.emit("started")
-            await self.client.request(
-                "initialize",
-                {
-                    "protocolVersion": 1,
-                    "clientCapabilities": {
-                        "fs": {"readTextFile": False, "writeTextFile": False},
-                        "terminal": False,
-                    },
-                    "clientInfo": {"name": "orbit-benchmark", "version": "1"},
-                },
-                min(60, timeout),
-            )
+            if not await self.client.initialize():
+                self.outcome = ("unsupported", "requires_native_image")
+                return 0, ""
             session = await self.client.request(
-                "session/new",
-                {"cwd": str(self.root / "work"), "mcpServers": []},
-                min(60, timeout),
+                "session/new", {"cwd": str(self.client.root / "work"), "mcpServers": []},
             )
             session_id = str(session.get("sessionId") or "")
             if not session_id:
                 raise BenchmarkError("benchmark_invalid_output", "DeepSeek ACP 未返回会话 ID")
             self.emit("session_created")
-            options = session.get("configOptions") or []
-            model_option = _select_option(options, ("model",))
-            if model_option is not None:
-                desired = json.dumps(
-                    [self.client.command.env.get("ORBIT_DSH_PROVIDER", ""), self.client.command.env.get("ORBIT_DSH_MODEL", "")],
-                    separators=(",", ":"),
-                )
-                values = _choices(model_option)
-                current = str(model_option.get("currentValue") or "")
-                if desired != current:
-                    if desired not in values:
-                        raise BenchmarkError("benchmark_model_unavailable", "ACP 未提供选定模型")
-                    await self.client.request(
-                        "session/set_config_option",
-                        {"sessionId": session_id, "configId": model_option.get("id", "model"), "value": desired},
-                        min(60, timeout),
-                    )
-            effort_option = _select_option(options, ("reasoning_effort", "thought_level"))
-            effort = self.client.command.env.get("ORBIT_DSH_EFFORT", "")
-            if effort:
-                if effort_option is None or effort not in _choices(effort_option):
-                    raise BenchmarkError("benchmark_effort_unavailable", "ACP 未提供选定思考深度")
-                if str(effort_option.get("currentValue") or "") != effort:
-                    await self.client.request(
-                        "session/set_config_option",
-                        {"sessionId": session_id, "configId": effort_option.get("id", "reasoning_effort"), "value": effort},
-                        min(60, timeout),
-                    )
-            remaining = max(1.0, timeout - (time.monotonic() - started))
-            await self.client.request(
-                "session/prompt",
-                {"sessionId": session_id, "prompt": self.command.structured_prompt or []},
-                remaining,
+            options = session.get("configOptions")
+            if self.target.route:
+                options = await self._choose(session_id, options, "model", json.dumps(
+                    self.target.route, separators=(",", ":"), ensure_ascii=False,
+                ), "benchmark_model_unavailable")
+            if effort := self.target.snapshot.effective_effort:
+                options = await self._choose(session_id, options, "reasoning_effort", effort, "benchmark_effort_unavailable")
+            try:
+                provider, model = json.loads(_find(options, "model").get("currentValue") or "")
+                self.route = provider_name(provider), model_name(model)
+            except (ValueError, TypeError):
+                pass
+            # The runner bounds the whole turn.
+            result = await self.client.request(
+                "session/prompt", {"sessionId": session_id, "prompt": self.command.prompt_blocks}, None,
             )
-            for update in self.client.updates:
-                kind = update.get("sessionUpdate")
-                if kind == "agent_message_chunk":
-                    message_id = str(update.get("messageId") or "_")
-                    if message_id not in messages:
-                        messages[message_id] = []
-                        order.append(message_id)
-                    content = update.get("content") or {}
-                    if isinstance(content, dict) and content.get("type") == "text":
-                        messages[message_id].append(str(content.get("text") or ""))
-                        if first_response is None:
-                            first_response = time.time_ns() // 1_000_000
-                            self.emit("progress")
-                elif kind in {"tool_call", "tool_call_update"}:
-                    tool_id = str(update.get("toolCallId") or "")
-                    if tool_id:
-                        tool_ids.add(tool_id)
-                        self.emit("tool_called")
-                elif kind == "tool_result":
-                    self.emit("tool_completed")
-            answer = "".join(messages[order[-1]]) if order else ""
-            if not answer.strip():
-                raise BenchmarkError("benchmark_incomplete_protocol", "DeepSeek ACP 未返回最终回答")
-            self.emit("completed")
-            return Invocation(
-                "completed",
-                answer,
-                AttemptMetrics(
-                    first_response_at=first_response,
-                    duration_ms=int((time.monotonic() - started) * 1000),
-                    tool_count=len(tool_ids),
-                    tool_categories=("acp_tool",) if tool_ids else (),
-                    tool_policy_status="observed",
-                    reported_model=self.client.command.env.get("ORBIT_DSH_MODEL") or None,
-                    reported_provider=self.client.command.env.get("ORBIT_DSH_PROVIDER") or None,
-                ),
-            )
-        except asyncio.CancelledError:
-            self.emit("cancelled")
-            return Invocation("cancelled", "", AttemptMetrics(
-                duration_ms=int((time.monotonic() - started) * 1000), error_code="cancelled",
-            ))
-        except BenchmarkError as exc:
-            self.emit("failed")
-            return Invocation("cli_error", "", AttemptMetrics(
-                duration_ms=int((time.monotonic() - started) * 1000), error_code=exc.code,
-            ))
+            stop = result.get("stopReason")
+            if stop == "end_turn":
+                self.outcome = ("completed", None)
+            elif stop in _STOPS:
+                self.outcome = ("cli_error", _STOPS[stop])
+        except AcpError as exc:
+            failure = classify_failure(str(exc))
+            self.outcome = ("provider_error", f"cli_{failure.kind}") if failure else ("cli_error", "cli_failed")
         finally:
-            await self.client.close()
+            await self.client.close(session_id)
+        return 0, ""
+
+    def finish(self, _code: int | None, _stderr: str = "", *, status: str = "", error: str | None = None) -> Invocation:
+        answer = next(reversed(self.messages.values()), "")
+        if not status:
+            status, error = self.outcome
+            if status == "completed" and not answer.strip():
+                status, error = "cli_error", "incomplete_protocol"
+        provider, model = self.route
+        self.emit("completed" if status == "completed" else "cancelled" if status == "cancelled" else "failed")
+        return Invocation(status, answer, AttemptMetrics(
+            first_response_at=self.first_response, duration_ms=int((time.monotonic() - self.start) * 1000),
+            tool_count=len(self.tools), tool_categories=("tool_call",) if self.tools else (),
+            tool_policy_status="observed", error_code=error,
+            output_truncated=error in {"model_token_limit", "benchmark_output_limit"},
+            reported_model=model, reported_provider=provider,
+            identity_mismatch=identity_mismatch(self.target, provider, model),
+        ))

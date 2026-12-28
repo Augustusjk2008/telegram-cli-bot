@@ -682,6 +682,16 @@ class WebAuthStore:
         access = self.current_access(account_id)
         return access[1] if access is not None else None
 
+    def username_of(self, account_id: str) -> str:
+        """The name that a chat of this account records, for work without a Web session."""
+        normalized = str(account_id or "").strip()
+        if normalized == "local-admin":
+            return "127.0.0.1"
+        with self._lock:
+            return next((self._read_username_from_item(item)
+                         for item in self._items(self._read_json(self.users_path))
+                         if str(item.get("account_id") or "").strip() == normalized), "")
+
     def current_access(self, account_id: str) -> tuple[str, frozenset[str]] | None:
         """Read role and capabilities together for work that outlives a Web session."""
         normalized = str(account_id or "").strip()
