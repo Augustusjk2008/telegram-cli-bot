@@ -28,7 +28,7 @@ function report(id: string, results: Record<string, BenchmarkResultStatus[]>[], 
       id: `${id}-${index}-${questionId}-${item}`, targetId: `${id}-${index}`, questionId, family: questionId.split("-")[0],
       repetition: item + 1, status, comparisonKey: `same-${questionId}`, maxScore: 100,
       score: { passed: 100, partial: 50, incorrect: 0 }[status as string] ?? null,
-      durationMs: 1000, outputTokens: 10, costAmount: "0.1", costCurrency: "USD", errorCode: null, ...change,
+      startedAt: 1, durationMs: 1000, outputTokens: 10, costAmount: "0.1", costCurrency: "USD", errorCode: null, ...change,
     })))),
   };
 }
@@ -161,6 +161,17 @@ test("ticked targets of different runs are laid side by side, down to one questi
   expect(question.getByRole("group", { name: "重复" })).toBeInTheDocument();
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("region", { name: "寄存器推演 1" })).not.toBeInTheDocument();
+});
+
+test("targets of one run can be reduced to the questions that all of them were asked", async () => {
+  const { user } = await openPage();
+  await user.click(within(screen.getByRole("navigation", { name: "评测记录" })).getAllByRole("button", { name: /旧版 24 题/ })[0]);
+  const result = within(await screen.findByRole("article", { name: "评测结果" }));
+  // The third target cannot read pictures.
+  expect(result.getByRole("region", { name: "图形计数" })).toBeInTheDocument();
+  await user.click(result.getByRole("button", { name: "共同题目 9" }));
+  expect(result.queryByRole("region", { name: "图形计数" })).not.toBeInTheDocument();
+  expect(result.getByRole("row", { name: /gpt-6.3-astra/ })).toHaveTextContent(/\/[789]/);
 });
 
 test("an older host is reported instead of an empty page", async () => {

@@ -58,8 +58,10 @@ async def test_a_run_from_its_check_to_its_deletion(bench, api):  # noqa: F811
         {"type": "turn.completed", "usage": {"input_tokens": 3, "output_tokens": 4}},
     ])
     status, catalog = await api.call("GET", "/api/benchmarks/catalog")
-    families = {item["id"]: item for item in catalog["suites"][0]["families"]}
-    assert status == 200 and catalog["suites"][0]["id"] == SUITE
+    assert status == 200
+    # The page offers the first one.
+    assert [item["id"] for item in catalog["suites"]][:2] == ["core@1.0", "challenge@1.0"]
+    families = {item["id"]: item for suite in catalog["suites"] if suite["id"] == SUITE for item in suite["families"]}
     assert (families["dials"]["unavailable"], families["dials"]["image"], len(families["dials"]["question_ids"])) == (None, True, 3)
     assert families["exprlang"]["unavailable"] and families["solid_drawing"]["unavailable"]
 
@@ -92,6 +94,7 @@ async def test_a_run_from_its_check_to_its_deletion(bench, api):  # noqa: F811
 
     (listed,) = (await api.call("GET", "/api/benchmarks/runs"))[1]["runs"]
     assert listed["targets"][0]["counts"] == {"passed": 1, "partial": 1}
+    assert listed["targets"][0]["results"] == [["passed", 1], ["partial", 1]]
     details = [(await api.call("GET", f"/api/benchmarks/instances/{item['id']}"))[1] for item in (first, second)]
     assert details[0]["answer"] == details[0]["question"]["expected"] == "ANSWER: 0,23,37,79"
     assert set(details[0]["checks"].values()) == {True} and not details[0]["question"]["images"]

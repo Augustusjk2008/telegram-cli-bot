@@ -10,7 +10,7 @@ from zipfile import ZipFile
 import pytest
 
 from bot.benchmarks.bank import BankError, QuestionBank
-from bot.benchmarks.bank.registry import LEGACY
+from bot.benchmarks.bank.registry import LEGACY, ORBIT, ORBIT_PINS, PINS
 from bot.benchmarks.contracts import QuestionInput
 
 
@@ -43,6 +43,34 @@ def test_manifest_identity_and_overlapping_anchors():
             bank.inputs(other)
 
 
+def test_quick_suite_shares_its_anchors_with_older_runs():
+    bank = QuestionBank()
+    anchors = [q for q in bank.suite("core@1.0") if q.original_grader]
+    assert len(anchors) == 9
+    for q in anchors:
+        older = bank.question("legacy-96@1.0", q.question_id)
+        assert q.instance_digest == older.instance_digest and q.suite_digest != older.suite_digest
+        assert bank.grading(q) == replace(bank.grading(older), question=q)
+    # Every question of the new suites can be graded without a sandbox.
+    for suite_id in ORBIT_PINS:
+        assert not {r for q in bank.suite(suite_id) for r in q.requirements} - {"native_image"}
+
+
+def test_rejects_changed_orbit_data(tmp_path):
+    root = tmp_path / "orbit"
+    shutil.copytree(ORBIT, root)
+    bank = QuestionBank(orbit=root)
+    with ZipFile(ORBIT / "grading.zip") as original, ZipFile(root / "grading.zip", "w") as changed:
+        for info in original.infolist():
+            changed.writestr(info, original.read(info).replace(b"accept", b"ACCEPT", 1))
+    with pytest.raises(BankError):
+        bank.grading(bank.question("challenge@1.0", "machine-0"))
+    bank.grading(bank.question("core@1.0", "registers-1"))
+    (root / "core@1.0.json").write_bytes((ORBIT / "core@1.0.json").read_bytes() + b" ")
+    with pytest.raises(BankError):
+        QuestionBank(orbit=root)
+
+
 def test_documents_and_permutations_are_distinct_from_instance_identity():
     bank = QuestionBank()
     questions = bank.suite("legacy-long@1.0")
@@ -55,7 +83,7 @@ def test_documents_and_permutations_are_distinct_from_instance_identity():
 
 def test_input_identity_includes_images_but_excludes_grading_wrappers():
     bank = QuestionBank()
-    questions = [q for suite in bank.suite_ids for q in bank.suite(suite)]
+    questions = [q for suite in PINS for q in bank.suite(suite)]
     assert len({q.input_digest for q in questions}) == 112
     assert len({q.problem_digest for q in questions}) == 111
     first, second = bank.question("legacy-24@1.0", "dials-0"), bank.question("legacy-24@1.0", "dials-1")

@@ -34,19 +34,21 @@ type Props = {
   footer?: (block: SheetBlock, column: number) => ReactNode;
   active?: { row: string; column: number } | null;
   onOpen?: (row: string, column: number) => void;
+  /** The light goes to and fro over the sheet while its questions are checked. */
+  checking?: boolean;
 };
 
 /** A question is a row and a target is a letter, so a row shows at a glance who solved it. */
-export function AnswerSheet({ label, blocks, columns, markAt, isMarked, header, number, footer, active, onOpen }: Props) {
+export function AnswerSheet({ label, blocks, columns, markAt, isMarked, header, number, footer, active, onOpen, checking }: Props) {
   const large = columns <= 4 && blocks.every((block) => block.rows.length <= 3);
   const letters = Array.from({ length: columns }, (_, column) => letterOf(column));
   return (
-    <div className="bench-sheet" data-large={large || undefined} role="group" aria-label={label} style={{ "--columns": columns } as CSSProperties}>
+    <div className="bench-sheet" data-large={large || undefined} data-checking={checking || undefined} role="group" aria-label={label} style={{ "--columns": columns } as CSSProperties}>
       {blocks.map((block) => (
         <section key={block.key} className="bench-block" aria-label={block.label}>
           {header ? header(block) : <h3 className="bench-block-name">{block.label}</h3>}
           {block.rows.map((row) => (
-            <div key={row.key} className="bench-row" data-marked={isMarked?.(row.key) || undefined}>
+            <div key={row.key} className="bench-row" data-row={row.key} data-marked={isMarked?.(row.key) || undefined}>
               <i className="bench-tick" aria-hidden="true" />
               {number ? number(block, row) : <span className="bench-number">{row.number}</span>}
               {letters.map((letter, column) => {

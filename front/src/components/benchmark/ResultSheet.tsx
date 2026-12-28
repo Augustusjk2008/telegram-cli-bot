@@ -1,16 +1,23 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { WebBotClient } from "../../services/webBotClient";
-import { getBotIdentityTextStyle } from "../../utils/botVisual";
 import { formatCostAmount } from "../admin/costStatsModel";
 import { AnswerPanel } from "./AnswerPanel";
 import { AnswerSheet, Bubble, type SheetMark } from "./AnswerSheet";
+import { Barcode, barPlaces } from "./Barcode";
 import { cliName, letterOf, type SheetBlock } from "./bank";
+import { Elapsed } from "./Elapsed";
 import { formatDuration, formatMoment, formatTokens, targetDetails } from "./format";
-import { columnResults, isSolved, isSplit, passRate, RESULT_NAMES, totalsOf, type Column, type Mark, type MarkKind, type Sheet, type Totals } from "./results";
+import {
+  columnResults, isActive, isSolved, isSplit, passRate, RESULT_NAMES, rowCount, totalsOf,
+  type Column, type Mark, type MarkKind, type Sheet, type Totals,
+} from "./results";
+import { useReadingLight } from "./useReadingLight";
 
 type Props = {
   client: WebBotClient;
   sheet: Sheet;
+  /** The same without the questions that some target was not asked. */
+  shared?: Sheet;
   /** Says of each target when it was asked. */
   dated?: boolean;
 };
@@ -27,9 +34,25 @@ function describe(mark: Mark) {
   return LEGEND.find(([kind]) => kind === mark.kind)![1];
 }
 
-/** The targets with their numbers, and below them the sheet itself. */
-export function ResultSheet({ client, sheet, dated }: Props) {
+/** The question under the pointer is lit on the sheet and in every barcode. */
+function lightRow(page: HTMLElement, target: EventTarget | null) {
+  const row = target instanceof Element ? target.closest<HTMLElement | SVGElement>("[data-row]")?.dataset.row : undefined;
+  for (const item of page.querySelectorAll<HTMLElement | SVGElement>("[data-row]")) {
+    if (row !== undefined && item.dataset.row === row) item.dataset.lit = "";
+    else delete item.dataset.lit;
+  }
+}
+
+/** The reader with one lane for each target, and below it the sheet itself. */
+export function ResultSheet({ client, sheet: whole, shared, dated }: Props) {
+  const [sharedOnly, setSharedOnly] = useState(false);
   const [splitOnly, setSplitOnly] = useState(false);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const lightRef = useRef<HTMLElement>(null);
+  useReadingLight(pageRef, lightRef, whole.columns.every(({ run }) => !isActive(run.status)));
+  const sharedRows = shared ? rowCount(shared) : 0;
+  const canShare = sharedRows > 0 && sharedRows < rowCount(whole);
+  const sheet = shared && canShare && sharedOnly ? shared : whole;
   const [open, setOpen] = useState<{ row: string; column: number } | null>(null);
   const { columns } = sheet;
   const totals = useMemo(() => columns.map((column) => totalsOf(columnResults(sheet, column))), [columns, sheet]);
@@ -58,30 +81,45 @@ export function ResultSheet({ client, sheet, dated }: Props) {
   const place = open && sheet.blocks.flatMap((block) => block.rows.map((row) => ({ block, row }))).find(({ row }) => row.key === open.row);
   return (
     <>
-      <TargetTable columns={columns} totals={totals} dated={dated} />
-      <div className="bench-sheet-head">
-        <ul className="bench-legend" aria-label="图例">
-          {LEGEND.filter(([kind]) => kinds.has(kind)).map(([kind, name]) => (
-            <li key={kind}><Bubble letter="A" kind={kind} credit={0.5} />{name}</li>
-          ))}
-        </ul>
-        {split.size ? (
-          <button type="button" className="bench-split" aria-pressed={onlySplit} onClick={() => setSplitOnly(!splitOnly)}>
-            <i className="bench-tick" aria-hidden="true" />
-            {split.size} 题有分歧{columns.length === 2 ? soleWins(columns, split) : ""}
-          </button>
-        ) : null}
+      <div
+        ref={pageRef}
+        className="bench-reading"
+        onPointerOver={(event) => lightRow(event.currentTarget, event.target)}
+        onPointerLeave={(event) => lightRow(event.currentTarget, null)}
+      >
+        <i ref={lightRef} className="bench-light" aria-hidden="true" />
+        <Reader sheet={sheet} totals={totals} dated={dated} markAt={markAt} onOpen={(row, column) => setOpen({ row, column })} />
+        <div className="bench-sheet-head">
+          <ul className="bench-legend" aria-label="图例">
+            {LEGEND.filter(([kind]) => kinds.has(kind)).map(([kind, name]) => (
+              <li key={kind}><Bubble letter="A" kind={kind} credit={0.5} />{name}</li>
+            ))}
+          </ul>
+          <div className="bench-filters">
+            {canShare ? (
+              <button type="button" className="bench-split" aria-pressed={sharedOnly} onClick={() => setSharedOnly(!sharedOnly)}>
+                共同题目 {sharedRows}
+              </button>
+            ) : null}
+            {split.size ? (
+              <button type="button" className="bench-split" aria-pressed={onlySplit} onClick={() => setSplitOnly(!splitOnly)}>
+                <i className="bench-tick" aria-hidden="true" />
+                {split.size} 题有分歧{columns.length === 2 ? soleWins(columns, split) : ""}
+              </button>
+            ) : null}
+          </div>
+        </div>
+        <AnswerSheet
+          label="答题卡"
+          blocks={blocks}
+          columns={columns.length}
+          markAt={markAt}
+          isMarked={(row) => split.has(row)}
+          footer={solved}
+          active={open}
+          onOpen={(row, column) => setOpen({ row, column })}
+        />
       </div>
-      <AnswerSheet
-        label="答题卡"
-        blocks={blocks}
-        columns={columns.length}
-        markAt={markAt}
-        isMarked={(row) => split.has(row)}
-        footer={solved}
-        active={open}
-        onOpen={(row, column) => setOpen({ row, column })}
-      />
       {open && place ? (
         <AnswerPanel
           key={open.row}
@@ -104,53 +142,104 @@ function soleWins(columns: Column[], split: Set<string>) {
   return `：仅 ${letterOf(0)} 通过 ${wins[0]}，仅 ${letterOf(1)} 通过 ${wins[1]}`;
 }
 
-function TargetTable({ columns, totals, dated }: { columns: Column[]; totals: Totals[]; dated?: boolean }) {
+/** The machine that reads the sheet: every target with its whole paper as a barcode, and its numbers. */
+function Reader({ sheet, totals, dated, markAt, onOpen }: {
+  sheet: Sheet;
+  totals: Totals[];
+  dated?: boolean;
+  markAt: (row: string, column: number) => SheetMark | undefined;
+  onOpen: (row: string, column: number) => void;
+}) {
+  const { blocks, columns } = sheet;
+  const names = new Map(blocks.flatMap((block) => block.rows.map((row) => [row.key, `${block.label} ${row.number}`])));
+  const { starts, total: width } = barPlaces(blocks.map((block) => block.rows.length));
   return (
-    <table className="bench-targets">
-      <thead>
-        <tr>
-          <th scope="col">评测对象</th>
-          <th scope="col">通过</th>
-          <th scope="col">平均得分</th>
-          <th scope="col">中位耗时</th>
-          <th scope="col">输出 tokens</th>
-          <th scope="col">费用</th>
-        </tr>
-      </thead>
-      <tbody>
-        {columns.map((column, index) => {
-          const { target, run } = column;
-          const total = totals[index];
-          const problems = total.failures.map(([status, count]) => `${RESULT_NAMES[status]} ${count}`);
-          return (
-            <tr key={column.key}>
-              <th scope="row">
-                <div className="bench-target">
-                  <Bubble letter={letterOf(index)} kind="passed" className="bench-bubble--key" />
-                  <div>
-                    <div className="bench-target-model">{target.model || "默认模型"}</div>
-                    <div className="bench-target-notes">
-                      <span style={getBotIdentityTextStyle(target.cliType)}>{cliName(target.cliType)} {target.cliVersion}</span>
-                      {targetDetails(target) ? <span>{targetDetails(target)}</span> : null}
-                      {dated ? <span>{formatMoment(run.createdAt)}</span> : null}
-                      {dated ? <span>{run.settings.executionProfile === "existing" ? "沿用我的配置" : "统一条件"}</span> : null}
+    <div className="bench-reader">
+      <table data-many={columns.length > 3 || undefined}>
+        <thead>
+          <tr>
+            <th scope="col">评测对象</th>
+            <th scope="col"><span className="sr-only">答题</span></th>
+            <th scope="col">通过</th>
+            <th scope="col">平均得分</th>
+            <th scope="col">中位耗时</th>
+            <th scope="col">输出 tokens</th>
+            <th scope="col">费用</th>
+          </tr>
+        </thead>
+        <tbody>
+          {columns.map((column, index) => {
+            const { target, run } = column;
+            const total = totals[index];
+            const letter = letterOf(index);
+            return (
+              <tr key={column.key}>
+                <th scope="row">
+                  <div className="bench-target">
+                    <Bubble letter={letter} kind="passed" className="bench-bubble--key" />
+                    <div>
+                      <div className="bench-target-model">{target.model || "默认模型"}</div>
+                      <div className="bench-target-notes">
+                        <span>{cliName(target.cliType)} {target.cliVersion}</span>
+                        {targetDetails(target) ? <span>{targetDetails(target)}</span> : null}
+                        {dated ? <span>{formatMoment(run.createdAt)}</span> : null}
+                        {dated ? <span>{run.settings.executionProfile === "existing" ? "沿用我的配置" : "统一条件"}</span> : null}
+                      </div>
+                      <Writing column={column} names={names} />
                     </div>
                   </div>
-                </div>
-              </th>
-              <td data-label="通过">
-                <span className="bench-score"><b>{total.passed}</b>/{total.graded}</span>
-                {total.graded ? <span className="bench-rate">{Math.round((total.passed / total.graded) * 100)}%</span> : null}
-                {problems.length ? <span className="bench-trouble">{problems.join(" · ")}</span> : null}
-              </td>
-              <td data-label="平均得分">{total.credit === null ? "—" : Math.round(total.credit * 100)}</td>
-              <td data-label="中位耗时">{formatDuration(total.durationMs)}</td>
-              <td data-label="输出 tokens">{formatTokens(total.outputTokens)}</td>
-              <td data-label="费用">{total.costs.map(({ amount, currency }) => formatCostAmount(amount, currency)).join(" + ") || "—"}</td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+                </th>
+                <td className="bench-lane">
+                  <Barcode
+                    blocks={blocks}
+                    markAt={(row) => {
+                      const mark = markAt(row, index);
+                      return mark && { kind: mark.kind, credit: mark.credit ?? 0, label: `${letter} · ${names.get(row)} · ${mark.label}` };
+                    }}
+                    onOpen={(row) => onOpen(row, index)}
+                  />
+                </td>
+                <td className="bench-total">
+                  <span className="bench-score"><b data-score={total.passed} style={{ minWidth: `${String(total.passed).length}ch` }}>{total.passed}</b>/{total.graded}</span>
+                  {total.failures.map(([status, count]) => (
+                    <span key={status} className="bench-trouble" data-status={status}>{RESULT_NAMES[status]} {count}</span>
+                  ))}
+                </td>
+                <td data-label="平均得分">{total.credit === null ? "—" : Math.round(total.credit * 100)}</td>
+                <td data-label="中位耗时">{formatDuration(total.durationMs)}</td>
+                <td data-label="输出 tokens">{formatTokens(total.outputTokens)}</td>
+                <td data-label="费用">{total.costs.map(({ amount, currency }) => formatCostAmount(amount, currency)).join(" + ") || "—"}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+        <tfoot aria-hidden="true">
+          <tr>
+            <td />
+            <td>
+              <div className="bench-lane-names">
+                {blocks.map((block, index) => (
+                  <span key={block.key} style={{ left: `${(starts[index] / width) * 100}%` }}>{block.label}</span>
+                ))}
+              </div>
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  );
+}
+
+/** What a target is writing at this moment. */
+function Writing({ column, names }: { column: Column; names: Map<string, string> }) {
+  const running = [...column.marks].flatMap(([row, mark]) => mark.results
+    .filter((result) => result.status === "running").map((result) => ({ row, result })));
+  if (!running.length) return null;
+  return (
+    <div className="bench-writing">
+      {running.map(({ row, result }) => (
+        <span key={result.id}>{names.get(row)}{result.startedAt ? <Elapsed from={result.startedAt} to={null} /> : null}</span>
+      ))}
+    </div>
   );
 }

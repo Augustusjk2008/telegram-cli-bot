@@ -22,6 +22,7 @@ _RULES = {
     "dials": {"syntax": "final decimal list", "inclusive_ticks": 1, "ticks": TICKS},
     "lines": {"words": "NFC, space separated", "credit": "per mechanical rule"},
     "relevance": {"syntax": "single line, ordered ids and integer net", "credit": "per field"},
+    "fields": {"syntax": "last answer, one JSON object", "credit": "per field, or per position of an each field"},
     "exprlang": {"worker": "evaluate", "type": "int or null", "limit": WORKER_LIMIT},
     "ledger": {"worker": "process", "type": "bool array and integer balances", "limit": WORKER_LIMIT},
     "solid": {

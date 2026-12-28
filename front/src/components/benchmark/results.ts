@@ -1,6 +1,7 @@
 /** From single results to the answer sheet and its totals. Pure functions. */
 import type {
   BenchmarkCounts,
+  BenchmarkRunSummary,
   BenchmarkReport,
   BenchmarkResult,
   BenchmarkResultStatus,
@@ -169,6 +170,13 @@ export function totalsOf(results: BenchmarkResult[]): Totals {
 export function columnResults(sheet: Sheet, column: Column) {
   return sheet.blocks.flatMap((block) => block.rows.flatMap((row) => column.marks.get(row.key)?.results || []));
 }
+
+/** The questions of a target in the order of the sheet, for the barcode in the list of runs. */
+export function markKinds(target: BenchmarkRunSummary["targets"][number]) {
+  return (target.results || []).flatMap(([status, count]) => Array.from({ length: count }, () => KIND_OF[status]));
+}
+
+export const rowCount = (sheet: Sheet) => sum(sheet.blocks.map((block) => block.rows.length));
 
 /** The same numbers for the list of runs, which only knows how many questions ended how. */
 export function countTotals(counts: BenchmarkCounts) {

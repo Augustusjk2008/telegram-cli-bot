@@ -9,9 +9,13 @@ const FAMILY_NAMES: Record<string, string> = {
   registers: "寄存器推演", gridpaths: "网格路径", lines: "限定写作", exprlang: "表达式求值", shapes: "图形计数",
   tangle: "缠线追踪", dials: "仪表读数", solid_drawing: "看图建模", schedule: "作业排序", relevance: "数据筛选",
   ledger: "账本程序", solid_text: "文字建模", longlog: "长日志",
+  machine: "未知指令", conflict: "规则冲突", journal: "残缺流水", folding: "翻滚立方", circuit: "看图走线", wiring: "照表走线",
+  revisions: "多次改口", repair: "最少修复", evidence: "时钟证词", exprvalue: "陌生运算", views: "三面投影",
 };
 
-const SUITE_NAMES: Record<string, string> = { "legacy-24": "24 题", "legacy-96": "96 题", "legacy-long": "长日志" };
+const SUITE_NAMES: Record<string, string> = {
+  core: "快速 12 题", challenge: "挑战 27 题", "legacy-24": "旧版 24 题", "legacy-96": "旧版 96 题", "legacy-long": "长日志",
+};
 
 const CLI_NAMES: Record<BenchmarkCli, string> = { codex: "Codex", claude: "Claude Code", deepseek: "DeepSeek Harness" };
 
@@ -48,10 +52,17 @@ export function suiteBlocks(suite: BenchmarkSuite) {
 
 const CHECK_NAMES: Record<string, string> = {
   ids: "商品编号", net: "合计", line_count: "行数", commas: "逗号", last_word: "末词长度", no_digits: "不含数字",
+  undetermined: "无法确定的状态", conflict: "冲突的规则", drop: "舍弃的规则", cost: "代价", order: "顺序", delay: "延误",
+  refused: "被拒绝的条目", balances: "余额", replay: "重放后的余额", up: "字母朝向", never: "未触地的面", exits: "出口", filled: "实心开关",
+  edits: "修改", fails: "反例", returns: "返回值", still: "仍出错的输入", answers: "判断", gap: "间隔", badge: "门禁钟偏差",
+  false: "不实证词", unproven: "未证实的证词", values: "算式", max: "最多", min: "最少", certain: "必有的位置",
+  top1: "第一次朝上", top2: "第二次朝上", top3: "最后朝上", run1: "程序 1", run2: "程序 2", run3: "程序 3",
 };
 
 /** What was graded on its own: a position of the answer, a line, or one rule. */
-export function checkName(check: string) {
+export function checkName(check: string): string {
+  const [name, position] = check.split(".");
+  if (position) return `${checkName(name)} ${position}`;
   return CHECK_NAMES[check] || (/^\d+$/.test(check) ? `第 ${check} 项` : check.replace(/^line_(\d+)$/, "第 $1 行"));
 }
 
@@ -63,6 +74,8 @@ const REASONS: Record<string, string> = {
   benchmark_bot_changed: "智能体已变更", benchmark_bot_unavailable: "智能体不可用", benchmark_forbidden: "权限已收回",
   bot_forbidden: "权限已收回", expected_single_final_answer: "没有唯一的 ANSWER 行", invalid_number_list: "答案不是要求的数列",
   invalid_endpoint: "答案超出范围", expected_single_line: "答案不是单行", invalid_relevance_object: "答案不是要求的 JSON",
+  expected_final_answer: "没有 ANSWER 行", expected_answer_object: "答案不是要求的 JSON", invalid_json: "答案不是有效的 JSON",
+  duplicate_key: "答案有重复的字段", non_integer_number: "答案含有非整数",
   line_count: "行数不符", invalid_word: "含有无效的词", empty_line: "含有空行",
 };
 

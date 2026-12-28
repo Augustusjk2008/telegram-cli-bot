@@ -9,7 +9,8 @@ import pytest
 from bot.benchmarks.bank import QuestionBank
 from bot.benchmarks.contracts import Grade
 from bot.benchmarks.graders import grade, grade_worker_results
-from bot.benchmarks.graders.definitions import TEXT_LIMIT, WORKER_LIMIT
+from bot.benchmarks.graders.definitions import TEXT_LIMIT, WORKER_LIMIT, corrected_grader
+from scripts.benchmarks.orbit import solve
 from scripts.benchmarks.verify_graders import verify_graders
 
 
@@ -20,7 +21,47 @@ def material():
 
 
 def test_references_and_mutants_across_all_suites():
-    assert verify_graders() == {"legacy-24@1.0": 24, "legacy-96@1.0": 96, "legacy-long@1.0": 16}
+    assert verify_graders() == {
+        "core@1.0": 12, "challenge@1.0": 27, "legacy-24@1.0": 24, "legacy-96@1.0": 96, "legacy-long@1.0": 16,
+    }
+
+
+def test_new_questions_have_exactly_the_stored_answers():
+    """Solved again from the text alone, by other means than the generators."""
+    assert solve.main() == 30
+
+
+def test_named_answers(material):
+    reference = {"fields": {
+        "exits": {"shape": "each", "accept": [[4, 3, 2]]},
+        "drop": {"shape": "set", "accept": [["R1", "R2"], ["R3"]]},
+        "fails": {"shape": "value", "accept": [[0, 1], [2, 2]]},
+        "order": {"shape": "value", "accept": ["CAB"]},
+    }}
+    old = material["registers"]
+    question = replace(old.question, grader=corrected_grader("fields"))
+    m = replace(old, question=question, reference=json.dumps(reference).encode())
+
+    def answer(**change):
+        value = {"exits": [4, 3, 2], "drop": ["R2", "R1"], "fails": [2, 2], "order": "CAB", **change}
+        return grade(m, "Some work.\nANSWER: " + json.dumps(value))
+
+    assert answer().passed and answer(drop=["R3"], order=" cab ", more=1).passed
+    partial = answer(exits=[4, 0, 2])
+    assert (partial.status, partial.details["checks"]["exits.2"]) == ("partial", False)
+    assert partial.score == pytest.approx(100 * 5 / 6)
+    for change in ({"drop": ["R1"]}, {"drop": ["R1", "R1"]}, {"drop": ["R1", "R2", "R3"]}, {"drop": "R3"},
+                   {"fails": [0, 2]}, {"fails": [0, True]}, {"order": ["CAB"]}, {"order": None}):
+        assert answer(**change).score == pytest.approx(100 * 5 / 6), change
+    for change in ({"exits": [4, 3]}, {"exits": 432}, {"exits": [4, 3, 2, 2]}):
+        assert answer(**change).score == pytest.approx(100 * 3 / 6), change
+    # Only the last answer counts, with or without a code fence around it.
+    good = json.dumps({"exits": [4, 3, 2], "drop": ["R3"], "fails": [0, 1], "order": "CAB"})
+    assert grade(m, f"ANSWER: {{}}\n**ANSWER:**\n```json\n{good}\n```\n").passed
+    assert grade(m, f"ANSWER: {{}}\n```\nANSWER: {good}\n```\n").passed
+    for text in ("", good, "ANSWER: [1]", "ANSWER: {}", f"ANSWER: {good} Done.", 'ANSWER: {"order": 1.5}',
+                 'ANSWER: {"order": "CAB", "order": "CAB"}'):
+        assert grade(m, text).status == "format_error", text
 
 
 @pytest.mark.parametrize("family", ["registers", "shapes", "schedule", "gridpaths", "tangle", "dials", "lines", "relevance"])

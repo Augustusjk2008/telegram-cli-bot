@@ -4,9 +4,44 @@ The [question and grading protocol](PROTOCOL.md) describes the portable Python
 loader and corrected 2.0.0 graders. The original Legacy releases and scores
 keep their original identifiers and grading rules.
 
+## Orbit suites
+
+The [Orbit bank](../data/benchmarks/orbit/) holds the project's own questions.
+All of them can be graded without running a program. How hard they are for real
+models is unknown, so `difficulty` stays null until they have been calibrated.
+
+| Suite | Questions | PNGs | Contents |
+| --- | ---: | ---: | --- |
+| core@1.0 | 12 | 6 | A quick check. Nine questions of legacy-96@1.0, which stay comparable with older runs, two `exprvalue` and one `views` |
+| challenge@1.0 | 27 | 6 | Nine new families with three questions each |
+
+| Family | Task |
+| --- | --- |
+| machine | Infer unknown instructions from observations, predict programs and name what stays undetermined |
+| conflict | Find a minimal conflict, the cheapest rules to drop and the best remaining schedule |
+| journal | Recover two unreadable amounts of a bank journal with holds, reversals and a merge, then replay it |
+| folding | Fold a pictured cube net and roll the cube |
+| circuit, wiring | The same switch network as a picture and as a table. The three pairs separate seeing from reasoning |
+| revisions | Follow orders that are changed, refused, locked and withdrawn |
+| repair | Choose the smallest set of edits that repairs a function for every input |
+| evidence | Order events that were recorded by clocks with unknown differences |
+| exprvalue | Evaluate expressions of a language with its own precedence |
+| views | Count cubes from three outlines |
+
+[Generators](../../scripts/benchmarks/orbit/) with fixed seeds produce them and list every
+accepted answer. [solve.py](../../scripts/benchmarks/orbit/solve.py) then solves each question
+a second time from its text alone, by other means and without importing a
+generator. It must find exactly the stored answers. A changed question needs a
+new suite version and new pins.
+
+```bash
+python -m scripts.benchmarks.orbit.solve
+python -m scripts.benchmarks.orbit.build --check    # needs the authoring dependencies
+```
+
 ## Legacy v1 inventory and grader audit
 
-The [frozen bank](../data/benchmarks/legacy/) contains three immutable manifests.
+The [frozen Legacy bank](../data/benchmarks/legacy/) contains three immutable manifests.
 The overlap is intentional. The compact set selects 24 of the 96 short inputs.
 
 | Suite | Seeds | Questions | PNGs | Source |

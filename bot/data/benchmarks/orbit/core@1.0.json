@@ -1,0 +1,110 @@
+{
+ "suite_id": "core@1.0",
+ "generator_version": "1.0.0",
+ "questions": [
+  {
+   "from": "legacy-96@1.0",
+   "question_id": "registers-1"
+  },
+  {
+   "from": "legacy-96@1.0",
+   "question_id": "gridpaths-1"
+  },
+  {
+   "from": "legacy-96@1.0",
+   "question_id": "lines-1"
+  },
+  {
+   "from": "legacy-96@1.0",
+   "question_id": "lines-4"
+  },
+  {
+   "from": "legacy-96@1.0",
+   "question_id": "shapes-2"
+  },
+  {
+   "from": "legacy-96@1.0",
+   "question_id": "dials-0"
+  },
+  {
+   "from": "legacy-96@1.0",
+   "question_id": "dials-1"
+  },
+  {
+   "from": "legacy-96@1.0",
+   "question_id": "tangle-0"
+  },
+  {
+   "from": "legacy-96@1.0",
+   "question_id": "tangle-2"
+  },
+  {
+   "question_id": "exprvalue-0",
+   "family": "exprvalue",
+   "level": null,
+   "seed": 0,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 1227,
+    "sha256": "557376f13a548db916b7d4aed43ca7ff7111618eae09f6898bdb09eb2b584da6"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 67,
+    "sha256": "5a39b9d85e58425fb87b658b70bf66fd5d070d4e196d4e3aefbb2755fe4025a0"
+   },
+   "grader": "fields"
+  },
+  {
+   "question_id": "exprvalue-1",
+   "family": "exprvalue",
+   "level": null,
+   "seed": 1,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 1220,
+    "sha256": "ef4b41d452d32d8643da8cc60d957b40456d00183aeb2a794d9c158b1bc5fbd1"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 64,
+    "sha256": "f50530bc928881bb6a587933baccd87c300326b6151716035be27784e4f63648"
+   },
+   "grader": "fields"
+  },
+  {
+   "question_id": "views-0",
+   "family": "views",
+   "level": null,
+   "seed": 0,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 862,
+    "sha256": "c50b9b15b31968a7846d8f5d41ab1a4c18d147f28fa321384312e9611554349f"
+   },
+   "attachments": [
+    {
+     "name": "image.png",
+     "size": 10366,
+     "sha256": "c332fbe09effc5559d70c2ef678f03e29e016af6d25091993c6e1983a5858324"
+    }
+   ],
+   "reference": {
+    "name": "answer.json",
+    "size": 129,
+    "sha256": "9b8f14c855e2f69c64e650d0317eb2435c58f1c53ff88b9a4d65a9bf610531f5"
+   },
+   "grader": "fields",
+   "parameters": {
+    "name": "source.json",
+    "size": 175,
+    "sha256": "830559e7581672f0ee885f5dcc72addb0f007fbd292c282ebc2aef43bdc69e08"
+   }
+  }
+ ]
+}

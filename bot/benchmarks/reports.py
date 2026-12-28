@@ -11,6 +11,7 @@ from .bank import QuestionBank
 from .bank.registry import BankError
 from .contracts import Question
 from .errors import BenchmarkError, not_found
+from .graders.fields import model_answer
 from .preflight import REQUIREMENTS
 from .store import BenchmarkStore
 from .targets import CAPABILITIES
@@ -57,7 +58,7 @@ def catalog(bank: QuestionBank) -> dict:
 
 
 def list_runs(store: BenchmarkStore, owner: str, *, limit: int = 50, offset: int = 0) -> dict:
-    """Newest first, with how many questions of each target ended how."""
+    """Newest first, with how the questions of each target ended."""
     store.permissions.account(owner)
     if store.database.is_empty():
         return {"runs": [], "more": False}
@@ -68,13 +69,18 @@ def list_runs(store: BenchmarkStore, owner: str, *, limit: int = 50, offset: int
         )]
         shown = {run["id"]: run for run in runs[:limit]}
         marks = ",".join("?" * len(shown))
-        targets = {row["id"]: {**_row(row), "counts": {}} for row in db.execute(
+        targets = {row["id"]: {**_row(row), "counts": {}, "results": []} for row in db.execute(
             f"SELECT {_TARGET} FROM benchmark_targets WHERE run_id IN ({marks}) ORDER BY run_id,ordinal", tuple(shown))}
-        for target_id, status, count in db.execute(
-            f"""SELECT target_id,status,count(*) FROM benchmark_instances
-                WHERE run_id IN ({marks}) GROUP BY target_id,status""", tuple(shown),
+        for target_id, status in db.execute(
+            f"SELECT target_id,status FROM benchmark_instances WHERE run_id IN ({marks}) ORDER BY run_id,ordinal", tuple(shown),
         ):
-            targets[target_id]["counts"][status] = count
+            counts, results = targets[target_id]["counts"], targets[target_id]["results"]
+            counts[status] = counts.get(status, 0) + 1
+            # In the order of the sheet, equal neighbours together.
+            if results and results[-1][0] == status:
+                results[-1][1] += 1
+            else:
+                results.append([status, 1])
     for run in shown.values():
         run["targets"] = [target for target in targets.values() if target["run_id"] == run["id"]]
     return {"runs": list(shown.values()), "more": len(runs) > limit}
@@ -142,6 +148,8 @@ def _question(bank: QuestionBank, suite_id: str, stored: dict) -> dict | None:
 
 def _expected(bank: QuestionBank, question: Question) -> str | None:
     reference = bank.grading(question).reference
+    if question.output_type == "json_fields":
+        return model_answer(reference)
     if len(reference) > _MAX_EXPECTED or question.output_type not in ("structured_text", "text", "json"):
         return None
     return reference.decode("utf-8", "replace")

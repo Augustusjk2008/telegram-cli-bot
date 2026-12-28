@@ -5,13 +5,14 @@ from __future__ import annotations
 from ..contracts import Grade, GradingMaterial
 from .common import InvalidAnswer, InvalidReference, Result, read_text
 from .definitions import OBJ_LIMIT, TEXT_LIMIT, WORKER_LIMIT, corrected_grader
+from .fields import fields
 from .geometry import solid
 from .programming import check_outputs
 from .text import dials, lines, numbers, relevance
 
 _DIRECT = {
     "exact": numbers, "tangle": numbers, "dials": dials,
-    "lines": lines, "relevance": relevance, "solid": solid,
+    "lines": lines, "relevance": relevance, "solid": solid, "fields": fields,
 }
 _PROGRAMS = {"exprlang", "ledger"}
 

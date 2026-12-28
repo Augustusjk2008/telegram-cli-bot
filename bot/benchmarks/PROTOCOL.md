@@ -21,7 +21,7 @@ assert result.passed and result.grader_version == "2.0.0"
 ```
 
 [QuestionBank](bank/registry.py) resolves the packaged files relative to the
-module. Its optional root argument is for trusted installation paths or tests.
+module. Its optional path arguments are for trusted installation paths or tests.
 Loading the catalog checks the manifest pins and original grader definitions.
 Reads restrict ZIP membership, check names and sizes, and verify each requested
 member against its SHA-256. Use `verify()` before accepting work to check every
@@ -55,7 +55,10 @@ Static grading of an existing OBJ file needs only the Python standard library.
 | `problem_digest` | Groups identical inputs and equivalent long-log queries independently of the order of their bins |
 | `document_sha256` | Groups all queries over one underlying document |
 
-The three suites have 136 entries with 91 distinct prompt texts and 112
+A question that a newer suite takes over from an older one keeps its
+`instance_digest`, so results of both suites can be compared.
+
+The three Legacy suites have 136 entries with 91 distinct prompt texts and 112
 distinct inputs once images are included. The three overlapping programming
 questions have different reference wrappers, so their input identities match
 but their full grading fingerprints remain separate. The 16 long-log
@@ -85,6 +88,7 @@ diagnostic score while setting credited points to zero and pass to false.
 | Dials | Four ordinary decimal readings. Each is compared to its unrounded reference with an inclusive tolerance of one fortieth of that gauge's scale. |
 | Lines | Nine nonempty lines. Separate words by one or more ASCII spaces. Internal apostrophes and hyphens stay within a word. Normalize to NFC, ignore surrounding punctuation for required words, and count letters in the final word. All 13 mechanical checks have equal weight. Literary quality is outside this score. |
 | Relevance | One JSON line with exactly `ids` then `net`. Ordered product IDs and integer total are scored separately and equally. Duplicate keys and coerced numeric types are invalid. |
+| Named answers | The last `ANSWER:` is followed by one JSON object. Each field has equal weight, and in a listed sequence each position. A missing, extra-long or mistyped value is wrong by itself. Unknown fields are ignored. Duplicate keys, fractions and text after the object are malformed. Sets may come in any order, and every accepted alternative is listed in the reference. |
 | Programming | Isolated worker required. Each case has equal weight after structural validation. |
 | Solid | Bounded, connected, consistently oriented OBJ with a positive signed volume. A topology failure gets zero. Geometry credit and pass thresholds are described below. |
 
@@ -280,6 +284,9 @@ opens from the Bot switcher for an account with `run_benchmarks`.
 
 Checking and starting need `run_benchmarks`. Reading, stopping and deleting
 one's own runs work without it. Another account's run is reported as missing.
+
+The list of runs also says of each target how its questions ended (`results`),
+as pairs of a status and a count in the order of the questions.
 
 The page puts targets side by side by the questions that were sent to all of
 them under the same `comparisonKey`. With repetitions the majority of a

@@ -1,10 +1,11 @@
 import { Pin } from "lucide-react";
 import { MAX_BENCHMARK_TARGETS, type BenchmarkRunSummary } from "../../services/benchmarks";
 import { Bubble } from "./AnswerSheet";
+import { BarcodeThumb } from "./Barcode";
 import { cliName, letterOf, suiteName } from "./bank";
 import type { Pick } from "./CompareView";
 import { formatMoment, targetName } from "./format";
-import { countTotals, isActive, RUN_NAMES } from "./results";
+import { countTotals, isActive, markKinds, RUN_NAMES } from "./results";
 
 type Props = {
   runs: BenchmarkRunSummary[];
@@ -52,6 +53,7 @@ export function RunList({ runs, more, openRunId, picks, onOpen, onPick, onCompar
                     <Bubble letter={letterOf(index)} kind="queued" />
                     <span>{target.model || cliName(target.cliType)}<small>{target.effort}</small></span>
                     <b>{totals[index].passed}/{totals[index].graded}</b>
+                    {target.results?.length ? <BarcodeThumb kinds={markKinds(target)} /> : null}
                   </label>
                 ))}
               </li>

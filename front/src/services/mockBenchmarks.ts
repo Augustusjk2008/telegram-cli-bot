@@ -32,7 +32,17 @@ function families(kinds: typeof FAMILIES, count: number): BenchmarkFamily[] {
   }));
 }
 
+const NEW_FAMILIES = ["machine", "conflict", "journal", "folding", "circuit", "wiring", "revisions", "repair", "evidence"];
+
+/** The quick suite repeats some questions of the older ones. */
+const QUICK: [string, boolean, number[]][] = [
+  ["registers", false, [1]], ["gridpaths", false, [1]], ["lines", false, [1, 4]], ["shapes", true, [2]], ["dials", true, [0, 1]],
+  ["tangle", true, [0, 2]], ["exprvalue", false, [0, 1]], ["views", true, [0]],
+];
+
 const SUITES: BenchmarkSuite[] = [
+  { id: "core@1.0", families: QUICK.map(([id, image, seeds]) => ({ id, image, unavailable: null, questionIds: seeds.map((seed) => `${id}-${seed}`) })) },
+  { id: "challenge@1.0", families: families(NEW_FAMILIES.map((id) => [id, id === "folding" || id === "circuit", null]), 3) },
   { id: "legacy-24@1.0", families: families(FAMILIES, 3) },
   { id: "legacy-96@1.0", families: families([...FAMILIES, ...MORE_FAMILIES], 8) },
   {
@@ -64,15 +74,16 @@ export class MockBenchmarks implements BenchmarkClient {
   private serial = 0;
 
   constructor() {
-    const questionIds = SUITES[0].families.filter((family) => !family.unavailable).flatMap((family) => family.questionIds);
+    const suite = SUITES.find((item) => item.id === "legacy-24@1.0")!;
+    const questionIds = suite.families.filter((family) => !family.unavailable).flatMap((family) => family.questionIds);
     const settings = { executionProfile: "standardized" as const, repetitions: 1, concurrency: 1 };
     const claude = { cliType: "claude" as const, provider: "official", effort: "high" };
     this.add("main", {
-      suiteId: SUITES[0].id, questionIds, settings: { ...settings, repetitions: 3 },
+      suiteId: suite.id, questionIds, settings: { ...settings, repetitions: 3 },
       targets: [{ ...claude, model: "claude-sonnet-5-6" }],
     }, Date.now() - 26 * 3_600_000);
     this.add("main", {
-      suiteId: SUITES[0].id, questionIds, settings,
+      suiteId: suite.id, questionIds, settings,
       targets: [
         { cliType: "codex", provider: "official", model: "gpt-6.3-astra", effort: "medium" },
         { ...claude, model: "claude-opus-5-6" },
@@ -91,7 +102,7 @@ export class MockBenchmarks implements BenchmarkClient {
       .flatMap((repetition) => targets.map((target): BenchmarkResult => ({
         id: `${target.id}_${questionId}_${repetition}`, targetId: target.id, questionId, repetition, family: familyOf(questionId).id,
         status: familyOf(questionId).image && !readsImages(target) ? "unsupported" : "queued",
-        comparisonKey: `key-${questionId}`, maxScore: 100, score: null, durationMs: null, outputTokens: null,
+        comparisonKey: `key-${questionId}`, maxScore: 100, score: null, startedAt: null, durationMs: null, outputTokens: null,
         costAmount: null, costCurrency: null, errorCode: null,
       }))));
     this.held.unshift({
@@ -115,6 +126,7 @@ export class MockBenchmarks implements BenchmarkClient {
       const next = index < answered ? "done" : index < answered + report.settings.concurrency ? "running" : "queued";
       if (next === "done") this.grade(report, result);
       changed ||= next !== result.status;
+      if (next === "running" && result.status !== next) result.startedAt = Date.now();
       if (next !== "done") result.status = next;
     });
     const done = answered >= sent.length;
@@ -189,8 +201,9 @@ export class MockBenchmarks implements BenchmarkClient {
         ...run,
         targets: run.targets.map((target) => {
           const counts: BenchmarkRunSummary["targets"][number]["counts"] = {};
-          for (const result of instances) if (result.targetId === target.id) counts[result.status] = (counts[result.status] || 0) + 1;
-          return { ...target, counts };
+          const own = instances.filter((result) => result.targetId === target.id);
+          for (const result of own) counts[result.status] = (counts[result.status] || 0) + 1;
+          return { ...target, counts, results: own.map((result) => [result.status, 1]) };
         }),
       };
     });

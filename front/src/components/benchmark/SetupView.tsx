@@ -127,6 +127,7 @@ export function SetupView({ client, suites, bots, options, draft, onChange, onSt
 
         <AnswerSheet
           label="题目"
+          checking={busy === "check"}
           columns={targets.length}
           blocks={blocks.map((block) => (block.unavailable ? { ...block, rows: [] } : block))}
           markAt={(row, column) => {

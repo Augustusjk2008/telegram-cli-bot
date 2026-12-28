@@ -5,7 +5,8 @@ import type { WebBotClient } from "../../services/webBotClient";
 import { getErrorMessage } from "../../utils/errorMessage";
 import { ChatConfirmDialog } from "../ChatConfirmDialog";
 import { reasonName, suiteName } from "./bank";
-import { formatDuration, formatMoment } from "./format";
+import { Elapsed } from "./Elapsed";
+import { formatMoment } from "./format";
 import { buildSheet, isActive, RUN_NAMES, totalsOf } from "./results";
 import { ResultSheet } from "./ResultSheet";
 import { usePolling } from "./usePolling";
@@ -42,7 +43,10 @@ export function RunView({ client, runId, botName, onAgain, onChanged, onRemoved 
 
   useEffect(() => { if (status) onChanged(); }, [status]);
 
-  const sheet = useMemo(() => run && buildSheet(run.targets.map((target) => ({ run, targetId: target.id }))), [run]);
+  const [sheet, shared] = useMemo(() => {
+    const targets = run?.targets.map((target) => ({ run, targetId: target.id })) || [];
+    return [run && buildSheet(targets), run && targets.length > 1 && !isActive(run.status) ? buildSheet(targets, true) : undefined];
+  }, [run]);
   if (!run || !sheet) {
     return error ? <p className="bench-note" data-tone="danger" role="alert">{error}</p> : (
       <p className="bench-wait" role="status"><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />正在加载</p>
@@ -107,7 +111,7 @@ export function RunView({ client, runId, botName, onAgain, onChanged, onRemoved 
       </header>
       {error ? <p className="bench-note" data-tone="danger" role="alert">{error}</p> : null}
       {reasons.length ? <p className="bench-note" data-tone="warning">{reasons.map(reasonName).join("；")}</p> : null}
-      <ResultSheet client={client} sheet={sheet} />
+      <ResultSheet client={client} sheet={sheet} shared={shared} />
       {confirming === "cancel" ? (
         <ChatConfirmDialog label="停止评测" title="停止评测？" description={`还有 ${totals.open} 次调用未完成，已有的结果会保留。`} confirmLabel="停止" cancelLabel="继续评测" tone="danger"
           onCancel={() => setConfirming("")}
@@ -120,15 +124,4 @@ export function RunView({ client, runId, botName, onAgain, onChanged, onRemoved 
       ) : null}
     </article>
   );
-}
-
-function Elapsed({ from, to }: { from: number; to: number | null }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (to) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [to]);
-  const seconds = Math.max(0, Math.floor(((to ?? now) - from) / 1000));
-  return <span>{seconds < 10 ? `${seconds} 秒` : formatDuration(seconds * 1000)}</span>;
 }

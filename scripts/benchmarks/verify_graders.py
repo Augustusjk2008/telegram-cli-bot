@@ -8,6 +8,7 @@ import re
 from bot.benchmarks.bank import QuestionBank
 from bot.benchmarks.contracts import GradingMaterial
 from bot.benchmarks.graders import grade, grade_worker_results
+from bot.benchmarks.graders.fields import model_answer
 
 from .reference_mesh import reference_obj
 from .reference_programs import expression_outputs, ledger_outputs
@@ -29,6 +30,12 @@ def _examples(material: GradingMaterial):
         good = json.dumps(oracle(material.prompt, arguments)).encode()
         bad = json.dumps(oracle(mutant, arguments)).encode()
         return grade_worker_results, good, bad
+
+    if kind == "fields":
+        good = model_answer(material.reference)
+        answer = json.loads(good.removeprefix("ANSWER: "))
+        answer[next(iter(answer))] = "wrong"
+        return grade, good, "ANSWER: " + json.dumps(answer)
 
     good = material.reference.decode()
     if kind == "lines":

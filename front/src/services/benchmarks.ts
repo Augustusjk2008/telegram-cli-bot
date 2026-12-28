@@ -88,7 +88,13 @@ export type BenchmarkRun = {
   pinned: boolean;
 };
 
-export type BenchmarkRunSummary = BenchmarkRun & { targets: (BenchmarkTarget & { counts: BenchmarkCounts })[] };
+export type BenchmarkRunSummary = BenchmarkRun & {
+  targets: (BenchmarkTarget & {
+    counts: BenchmarkCounts;
+    /** In the order of the sheet, equal neighbours together. Missing from an older host. */
+    results?: [BenchmarkResultStatus, number][];
+  })[];
+};
 
 export type BenchmarkResult = {
   id: string;
@@ -102,6 +108,8 @@ export type BenchmarkResult = {
   maxScore: number;
   /** Null without a grade. */
   score: number | null;
+  /** Null before the question was sent. */
+  startedAt: number | null;
   durationMs: number | null;
   outputTokens: number | null;
   /** A decimal number, as the host adds costs up exactly. */
