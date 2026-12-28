@@ -1,0 +1,71 @@
+"""Check every corrected grader with independent reference and mutant submissions."""
+
+from __future__ import annotations
+
+import json
+import re
+
+from bot.benchmarks.bank import QuestionBank
+from bot.benchmarks.contracts import GradingMaterial
+from bot.benchmarks.graders import grade, grade_worker_results
+
+from .reference_mesh import reference_obj
+from .reference_programs import expression_outputs, ledger_outputs
+
+
+def _examples(material: GradingMaterial):
+    kind = material.question.grader.kind
+    if kind == "solid":
+        part = json.loads(material.reference)
+        return grade, reference_obj(part), reference_obj({**part, "rot": 90 - part["rot"]})
+    if kind in ("exprlang", "ledger"):
+        arguments = [arg for arg, _ in json.loads(material.parameters)]
+        if kind == "exprlang":
+            oracle = expression_outputs
+            mutant = material.prompt.replace("right-associative", "left-associative")
+        else:
+            oracle = ledger_outputs
+            mutant = re.sub(r"n\*\d+/1000", "n*0/1000", material.prompt)
+        good = json.dumps(oracle(material.prompt, arguments)).encode()
+        bad = json.dumps(oracle(mutant, arguments)).encode()
+        return grade_worker_results, good, bad
+
+    good = material.reference.decode()
+    if kind == "lines":
+        bad = good.replace(",", "", 1)
+    elif kind == "relevance":
+        obj = json.loads(good)
+        obj["ids"].reverse()
+        bad = json.dumps(obj)
+    else:
+        values = good.removeprefix("ANSWER: ").split(",")
+        if kind == "tangle":
+            values[0], values[1] = values[1], values[0]
+        elif kind == "dials":
+            values[0] = "0"
+        else:
+            values[0] = str(int(values[0]) + 1)
+        bad = "ANSWER: " + ",".join(values)
+    return grade, good, bad
+
+
+def verify_graders() -> dict[str, int]:
+    bank = QuestionBank()
+    bank.verify()
+    counts = {}
+    for suite in bank.suite_ids:
+        questions = bank.suite(suite)
+        for question in questions:
+            material = bank.grading(question)
+            check, good, bad = _examples(material)
+            accepted, rejected = check(material, good), check(material, bad)
+            if (not accepted.passed or rejected.status not in ("incorrect", "partial")
+                    or accepted != check(material, good) or rejected != check(material, bad)):
+                raise ValueError(f"{suite}/{question.question_id}: {accepted} / {rejected}")
+        counts[suite] = len(questions)
+    return counts
+
+
+if __name__ == "__main__":
+    for name, count in verify_graders().items():
+        print(f"{name}  {count} reference and mutant pairs verified")

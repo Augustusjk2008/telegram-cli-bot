@@ -1,0 +1,3 @@
+# Developer-only dependencies for rebuilding the pinned Legacy v1 data.
+numpy>=1.24
+Pillow>=10

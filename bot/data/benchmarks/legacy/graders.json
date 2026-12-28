@@ -1,0 +1,83 @@
+{
+  "exact": {
+    "version": "1.0.0",
+    "sources": {
+      "tasks.py:last": "9e5d45429573074ae4ebd5df1329d8c7e69e75d2799b3e2d0b4c9f2be77ec03c",
+      "tasks.py:exact": "d46f84bbbb6581c4eae072a6782b70b7597865c2588f162986024c844ada3fd8"
+    },
+    "max_score": 1,
+    "rule": "Last ANSWER line, case insensitive. Strip whitespace, stars, backticks and periods from response. All or nothing."
+  },
+  "lines": {
+    "version": "1.0.0",
+    "sources": {
+      "tasks.py:lines": "b879549e11f420247473865de0b58f32d4b1c2f0d907ce7a715741aed6bd1367"
+    },
+    "max_score": 1,
+    "rule": "Fraction of 13 mechanical checks. Ignore blank lines and tokenize with [A-Za-z']+. All required."
+  },
+  "relevance": {
+    "version": "1.0.0",
+    "sources": {
+      "tasks.py:_relevance": "d9cda8bf215117d53e053f358f7bba6cbee793378bd403584dbe7a37b60b90b1"
+    },
+    "max_score": 1,
+    "rule": "70% for the correct JSON data, 30% for the correct one-line object with ordered keys. Both required."
+  },
+  "exprlang": {
+    "version": "1.0.0",
+    "sources": {
+      "tasks.py:exprlang": "5ea97f266740307e97c21340e94b4bdf6d5631012daa81fae6b26a30685bdc5d",
+      "tasks.py:run_hidden": "52ff94c567db9ead61f1174e00abdaf39d5b72f2f7eef7ed6c4b1477422fc47a"
+    },
+    "max_score": 1,
+    "rule": "Longest Python fenced block, evaluate(s). One minus zipped mismatches / case count. Pass on no mismatches."
+  },
+  "ledger": {
+    "version": "1.0.0",
+    "sources": {
+      "tasks.py:ledger": "a94a8e91e28653a82ab126aec37d080ce1ce73f7809f31843ccf52fa3b344e28",
+      "tasks.py:run_hidden": "52ff94c567db9ead61f1174e00abdaf39d5b72f2f7eef7ed6c4b1477422fc47a"
+    },
+    "max_score": 1,
+    "rule": "solution.py, process(events). One minus zipped mismatches / case count. Pass on no mismatches."
+  },
+  "tangle": {
+    "version": "1.0.0",
+    "sources": {
+      "tasks.py:last": "9e5d45429573074ae4ebd5df1329d8c7e69e75d2799b3e2d0b4c9f2be77ec03c",
+      "tasks.py:tangle": "7b4211b9b2bdf55c09fb2da154fe3dcb4407ec16e9f55ec02bf4c77f64737cc5"
+    },
+    "max_score": 1,
+    "rule": "Digit sequences in last ANSWER. Exact count, fraction of positions correct. All required."
+  },
+  "dials": {
+    "version": "1.0.0",
+    "sources": {
+      "tasks.py:last": "9e5d45429573074ae4ebd5df1329d8c7e69e75d2799b3e2d0b4c9f2be77ec03c",
+      "tasks.py:dials": "e84ab115474dd68b5652eca30e0f8a260814cea4de64acc63f570da0e0c252fd"
+    },
+    "max_score": 1,
+    "rule": "Four decimal readings in last ANSWER. Fraction within 0.0225 of full scale inclusive. All required."
+  },
+  "solid": {
+    "version": "1.0.0",
+    "sources": {
+      "tasks.py:part_fn": "b463b09b24b452c3215f2df15e9179fc4ba8c826867e22690a7f2dafcfbb1ebb",
+      "tasks.py:slot": "534206c4cb03a4ea4b53e0c55075a0da9c5ce81342d82d05ad34c18882deb7ba",
+      "tasks.py:part_grade": "53e44de4d0c1e5af9cc103976780131327d3e08cd7745400ddd8f108ffb221fa",
+      "mesh.py": "924af5e9a202540c8d0ad1433480fc6f185ca924604004c574d4e631b2706482"
+    },
+    "max_score": 1,
+    "rule": "out.obj. 40% IoU, 40% fraction of seven features >= 0.93, 10% bounds error <= 0.01, 10% even edge counts. Pass requires IoU >= 0.96 and all other checks."
+  },
+  "exprlang_windows": {
+    "version": "1.0.0",
+    "sources": {
+      "tasks.py:exprlang": "5ea97f266740307e97c21340e94b4bdf6d5631012daa81fae6b26a30685bdc5d",
+      "tasks.py:run_hidden": "e093ed63816d0897c776e292baea4fa70811eb0c0c2dfaf88ffd5aa7f96d5269"
+    },
+    "max_score": 1,
+    "rule": "Longest Python fenced block, evaluate(s). One minus zipped mismatches / case count. Pass on no mismatches."
+  }
+}

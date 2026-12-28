@@ -1,0 +1,626 @@
+{
+  "suite_id": "legacy-24@1.0",
+  "generator_version": "1.0.0",
+  "archive": "codex-iq-check-24-windows-2026-12-28.zip",
+  "archive_sha256": "83bf954df65e3e14026e55e729f75cff005b67ff23cdeb6aea26614cc2e376ab",
+  "questions": [
+    {
+      "question_id": "registers-0",
+      "family": "registers",
+      "level": null,
+      "seed": 0,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 504,
+        "sha256": "b2ca9ae73f69d562aaa8df4d37e4cdc902fc670b6ee944fd189267c75b5c3a34"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 18,
+        "sha256": "231bbf73d6857f704824c9fdf1676eb0e9aa2821e59275f047c102b6b8a2aeda"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2"
+    },
+    {
+      "question_id": "registers-1",
+      "family": "registers",
+      "level": null,
+      "seed": 1,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 504,
+        "sha256": "955d3e4aaaac4fc1cbf3799974b01ca936a08c6c594edb0c9f62efb62971fb95"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 19,
+        "sha256": "c2f2fef5306754d2d7223e2baf4c14f1f8472481c569dba81f29129dd34611b4"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2"
+    },
+    {
+      "question_id": "registers-2",
+      "family": "registers",
+      "level": null,
+      "seed": 2,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 504,
+        "sha256": "69e2c35946ec8526889e0edcc251bbf7655f4ebd91b69d3dcb3aaee7dc2cf707"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 19,
+        "sha256": "38e5c12803a0eddde77ebb34574b8f1dc282dd380b15002ce19513bf84a2bd26"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2"
+    },
+    {
+      "question_id": "gridpaths-0",
+      "family": "gridpaths",
+      "level": null,
+      "seed": 0,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 375,
+        "sha256": "3c12dcbc1513f5d0f4751d0aa21597a13bbcb7f055317ee87cc205168684126d"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 11,
+        "sha256": "fe2183c8b03ffe273b73ec1a8500a77e9d43328f499d7b5e976f6d559fcd36f0"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2"
+    },
+    {
+      "question_id": "gridpaths-1",
+      "family": "gridpaths",
+      "level": null,
+      "seed": 1,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 368,
+        "sha256": "56719217efa171991299f9744f4196ac87a97a708d15580917bf54c020545c84"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 10,
+        "sha256": "1ef15e982f3a5bacf56849c294e9a75341050820ef6340ba1002de0851581007"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2"
+    },
+    {
+      "question_id": "gridpaths-2",
+      "family": "gridpaths",
+      "level": null,
+      "seed": 2,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 368,
+        "sha256": "728919546bb97f5cd05f084826d15d57e3d522bccc32933e42ff3338b2b8d5a3"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 10,
+        "sha256": "04d54f1311fe22f8abbfd45cca935a236eb5596d6b45b73f9c7deb7d213cdbed"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2"
+    },
+    {
+      "question_id": "lines-0",
+      "family": "lines",
+      "level": null,
+      "seed": 0,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 1266,
+        "sha256": "75b589800b6f3034b2277c1d3678a90d10480a9adbdfbaec789b23eab3cb75d7"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "example_valid_answer.txt",
+        "size": 539,
+        "sha256": "f3535aff4abac7b0f06a03beba23ee3fca985deb0786ba0a0d01bbb14ed77193"
+      },
+      "grader": "lines",
+      "grader_sha256": "d0b78babb6a69a75e9d99482674012939bb54bbd5d4092d136cebb8d55173202"
+    },
+    {
+      "question_id": "lines-1",
+      "family": "lines",
+      "level": null,
+      "seed": 1,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 1272,
+        "sha256": "69116ed459f9caa268f6841ad9977e6a4c5f3b715fe2b0bb9a0c0c3797ef37ef"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "example_valid_answer.txt",
+        "size": 522,
+        "sha256": "584459822e12b5f9d70bb277921b0a3724ed3c84f3e85dfdc834c1d95b3db47d"
+      },
+      "grader": "lines",
+      "grader_sha256": "d0b78babb6a69a75e9d99482674012939bb54bbd5d4092d136cebb8d55173202"
+    },
+    {
+      "question_id": "lines-2",
+      "family": "lines",
+      "level": null,
+      "seed": 2,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 1270,
+        "sha256": "253524e0d9f6c2475c4aea19889a400d09c0859a5c51265f40dc62138290ce65"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "example_valid_answer.txt",
+        "size": 549,
+        "sha256": "4ad464eda62fd748d9e8577562524ff02f35c3b8f2ceb1107d1154f181a6018f"
+      },
+      "grader": "lines",
+      "grader_sha256": "d0b78babb6a69a75e9d99482674012939bb54bbd5d4092d136cebb8d55173202"
+    },
+    {
+      "question_id": "exprlang-0",
+      "family": "exprlang",
+      "level": null,
+      "seed": 0,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 1291,
+        "sha256": "00f84684140569d28665e7150cbacf565d99500b71200f725ec79330b538e068"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "reference_solution.py",
+        "size": 1806,
+        "sha256": "b949e8b843474590eea4fe120298f0fc9a1c6d98ea428d8e8a8b91504d083fd0"
+      },
+      "grader": "exprlang_windows",
+      "grader_sha256": "6c0a5eb09ae9b779a382ef32af2ebc485a9bcbc4ba8760545f9ecb2f3fa1d3da",
+      "parameters": {
+        "name": "cases.json",
+        "size": 2432,
+        "sha256": "5553e2287e4c2b51d5b0768f280369a86f558f890650633bd47cd9158aa6ae34"
+      }
+    },
+    {
+      "question_id": "exprlang-1",
+      "family": "exprlang",
+      "level": null,
+      "seed": 1,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 1291,
+        "sha256": "ed8d17ea6458eb77f2f9781099e41c6051171eb1f4a56516358c7254d34b3d13"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "reference_solution.py",
+        "size": 1806,
+        "sha256": "798f495d32074dbc38a90cc67bbc10be24fab84b1d674bf935a9ff2032f2d299"
+      },
+      "grader": "exprlang_windows",
+      "grader_sha256": "6c0a5eb09ae9b779a382ef32af2ebc485a9bcbc4ba8760545f9ecb2f3fa1d3da",
+      "parameters": {
+        "name": "cases.json",
+        "size": 2377,
+        "sha256": "098c865044153df93902757dc3f9fa2315fd2d4fe2552b9cf15ece9fb7d8662b"
+      }
+    },
+    {
+      "question_id": "exprlang-2",
+      "family": "exprlang",
+      "level": null,
+      "seed": 2,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 1291,
+        "sha256": "b4e3b08f718c34bbb6ab6a082ea1132b781ed852efdb69d3662f980413b2aa58"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "reference_solution.py",
+        "size": 1806,
+        "sha256": "2bcfad7e79a9679fee4761021e565fa2fa241d286cba35c6f0006325661486a6"
+      },
+      "grader": "exprlang_windows",
+      "grader_sha256": "6c0a5eb09ae9b779a382ef32af2ebc485a9bcbc4ba8760545f9ecb2f3fa1d3da",
+      "parameters": {
+        "name": "cases.json",
+        "size": 2461,
+        "sha256": "86ab87c7ff475e7ef30855a43583da1ab2cfb6ca7331d65fa8920cfba7067314"
+      }
+    },
+    {
+      "question_id": "shapes-0",
+      "family": "shapes",
+      "level": null,
+      "seed": 0,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 240,
+        "sha256": "73e71fe5cc894ea0d876c55ceaf8f9b98ff0b2c33b519ffdd67c338582f8d5dd"
+      },
+      "attachments": [
+        {
+          "name": "image.png",
+          "size": 22675,
+          "sha256": "6630bfc2e2929b854d7b20643bade58b07796c663438d9649f5c6a5ee5f5ee84"
+        }
+      ],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 16,
+        "sha256": "a6f9c66120d71d1d86fe9e6a1d2471d6a4c805733b68af9af17f670b9b3a7b27"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2"
+    },
+    {
+      "question_id": "shapes-1",
+      "family": "shapes",
+      "level": null,
+      "seed": 1,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 237,
+        "sha256": "c950f40fed58a780b0faf0493016274ebda1747dbffd26f78bde2439cff06f3e"
+      },
+      "attachments": [
+        {
+          "name": "image.png",
+          "size": 20972,
+          "sha256": "304329d028a260af65d27c984b29b72d0988d766de80f360aa6fa901a20f8f07"
+        }
+      ],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 16,
+        "sha256": "be547b36f5e8b29f4175c95445f2a2135dff9c349bd9d3135acf5ef5e56e9ac9"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2"
+    },
+    {
+      "question_id": "shapes-2",
+      "family": "shapes",
+      "level": null,
+      "seed": 2,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 239,
+        "sha256": "80a7c89b466ddc546999fad89f5e1e45470e33cb8b57167065c12a32a92110dd"
+      },
+      "attachments": [
+        {
+          "name": "image.png",
+          "size": 23130,
+          "sha256": "00bfdd497b6171bc2baebc6c1eb82fec775c0158a71f8d3e3ca675b18dae0360"
+        }
+      ],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 17,
+        "sha256": "8467187cf79047679c99d2833b479ff3b546eacea33b1ba7eb6794b01178f562"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2"
+    },
+    {
+      "question_id": "tangle-0",
+      "family": "tangle",
+      "level": null,
+      "seed": 0,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 304,
+        "sha256": "e2db36b3378ef9814d0362023eab0776d457b4800c136297cbeed5eba794e39e"
+      },
+      "attachments": [
+        {
+          "name": "image.png",
+          "size": 30992,
+          "sha256": "3792b43c08fbe3620e4099685da0ac00cc2c103dd0054f01ae43a1e4942f8d01"
+        }
+      ],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 19,
+        "sha256": "f64cf10e37f359127f00dcb9958015e874fd0365ee04e9591585ae13cf76908a"
+      },
+      "grader": "tangle",
+      "grader_sha256": "77f86eaa1d2af5a2535e0cd2f547550b0b61b1ab379eaaf54e3c99195b370329"
+    },
+    {
+      "question_id": "tangle-1",
+      "family": "tangle",
+      "level": null,
+      "seed": 1,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 304,
+        "sha256": "e2db36b3378ef9814d0362023eab0776d457b4800c136297cbeed5eba794e39e"
+      },
+      "attachments": [
+        {
+          "name": "image.png",
+          "size": 28078,
+          "sha256": "f9c447708f15b655b6d3aa2fa7f4a04240ddb1d5b9772574c013b868d82d96f8"
+        }
+      ],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 19,
+        "sha256": "148ab6d8629280feeb1946dba774f985042ca8acf1e6166376aa4d7ab0cb757f"
+      },
+      "grader": "tangle",
+      "grader_sha256": "77f86eaa1d2af5a2535e0cd2f547550b0b61b1ab379eaaf54e3c99195b370329"
+    },
+    {
+      "question_id": "tangle-2",
+      "family": "tangle",
+      "level": null,
+      "seed": 2,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 304,
+        "sha256": "e2db36b3378ef9814d0362023eab0776d457b4800c136297cbeed5eba794e39e"
+      },
+      "attachments": [
+        {
+          "name": "image.png",
+          "size": 28090,
+          "sha256": "5f64bcf4412439cc2180b714d2aade3cd18fd9d87bea1b3276f68760a204a23b"
+        }
+      ],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 19,
+        "sha256": "90454fca39b391598dd551ab2f2efaa3b7189af740f98b80bd5d821f7e655d02"
+      },
+      "grader": "tangle",
+      "grader_sha256": "77f86eaa1d2af5a2535e0cd2f547550b0b61b1ab379eaaf54e3c99195b370329"
+    },
+    {
+      "question_id": "dials-0",
+      "family": "dials",
+      "level": null,
+      "seed": 0,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 265,
+        "sha256": "ee7514d1a76bb5ee1893e108695b955fed590b1e75aacec9cd8ee5a6b27ef31e"
+      },
+      "attachments": [
+        {
+          "name": "image.png",
+          "size": 17530,
+          "sha256": "cbf3962e918ad51dd749ef5ea5c259c7defb6ecd29577803175d0a42d6afec25"
+        }
+      ],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 31,
+        "sha256": "e9605daf6481b00d4addb8865f39074aab05ca1c5a28efc10555e3c6ba1f7abe"
+      },
+      "grader": "dials",
+      "grader_sha256": "180826d5ff46067947c693816af7e0d05fc0ddca41c13aadc83a6bfedb8e0c59",
+      "parameters": {
+        "name": "readings.json",
+        "size": 100,
+        "sha256": "002e660b62316b7b6da17be2626ff66fe1b084e2c0875644b37390f56c6169ab"
+      }
+    },
+    {
+      "question_id": "dials-1",
+      "family": "dials",
+      "level": null,
+      "seed": 1,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 265,
+        "sha256": "ee7514d1a76bb5ee1893e108695b955fed590b1e75aacec9cd8ee5a6b27ef31e"
+      },
+      "attachments": [
+        {
+          "name": "image.png",
+          "size": 18395,
+          "sha256": "6764616dcc8faaf401be960b3d1cc5bc9025da127e8d5821d5e462816a7edd71"
+        }
+      ],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 30,
+        "sha256": "eeadfedfddcf667556de126dec62208bc20a3bb07f68cd28b448d29dbe68aec3"
+      },
+      "grader": "dials",
+      "grader_sha256": "180826d5ff46067947c693816af7e0d05fc0ddca41c13aadc83a6bfedb8e0c59",
+      "parameters": {
+        "name": "readings.json",
+        "size": 96,
+        "sha256": "76a9ad4d52bf28f2c72243a5ca1de99db24995b1026497b3f57e280b4d4dddf2"
+      }
+    },
+    {
+      "question_id": "dials-2",
+      "family": "dials",
+      "level": null,
+      "seed": 2,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 265,
+        "sha256": "ee7514d1a76bb5ee1893e108695b955fed590b1e75aacec9cd8ee5a6b27ef31e"
+      },
+      "attachments": [
+        {
+          "name": "image.png",
+          "size": 16671,
+          "sha256": "9c7ba0e7512718b435663f7009fc7ac6f0d656761514c5408d9085e4cc264605"
+        }
+      ],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 31,
+        "sha256": "e57e7fe2771b902d62c489df49a33cb2b71e5b518d0253e55ae6483803be4e6a"
+      },
+      "grader": "dials",
+      "grader_sha256": "180826d5ff46067947c693816af7e0d05fc0ddca41c13aadc83a6bfedb8e0c59",
+      "parameters": {
+        "name": "readings.json",
+        "size": 99,
+        "sha256": "bb6657615deb2760aa01f99e95e3be7ea62a883e546b6b43925db7d1fde3c31a"
+      }
+    },
+    {
+      "question_id": "solid_drawing-0",
+      "family": "solid_drawing",
+      "level": null,
+      "seed": 0,
+      "tool_policy": "professional_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 460,
+        "sha256": "8198381170bcdcd9ab3a39abf50089462659c7da7cf646397a729667c341dc2c"
+      },
+      "attachments": [
+        {
+          "name": "drawing.png",
+          "size": 54636,
+          "sha256": "aba530205dd4c2d451cbb738465c6e76ae4a656fa20d0c35414f14bff4a9c516"
+        }
+      ],
+      "reference": {
+        "name": "standard_answer.json",
+        "size": 184,
+        "sha256": "5f5a6402c035f6577239629711335123b0541ae20b2de2d477e86121af0eb1a1"
+      },
+      "grader": "solid",
+      "grader_sha256": "6a498d78a4b1a85045d02e968c005c628b5458a9a386fa5529243922eab547eb",
+      "fixtures": [
+        {
+          "name": "good.obj",
+          "size": 53614,
+          "sha256": "45d54107e1887fea6b281713205725b0ca140d72f8c029f3113e5664ec9b9746"
+        },
+        {
+          "name": "bad.obj",
+          "size": 44605,
+          "sha256": "2275ac70b61867836372512a70a095db03e4f581b5290b892786643fb13ac96b"
+        }
+      ]
+    },
+    {
+      "question_id": "solid_drawing-1",
+      "family": "solid_drawing",
+      "level": null,
+      "seed": 1,
+      "tool_policy": "professional_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 460,
+        "sha256": "8198381170bcdcd9ab3a39abf50089462659c7da7cf646397a729667c341dc2c"
+      },
+      "attachments": [
+        {
+          "name": "drawing.png",
+          "size": 54190,
+          "sha256": "072a0caed8518d62bf7ccbab17cd9a8630292a884f36ad2b3c1235a61a113320"
+        }
+      ],
+      "reference": {
+        "name": "standard_answer.json",
+        "size": 186,
+        "sha256": "da28ebdf1ce286990f777aa25b1be487b85e1bdadf53d5dfad87062ba7352eb2"
+      },
+      "grader": "solid",
+      "grader_sha256": "6a498d78a4b1a85045d02e968c005c628b5458a9a386fa5529243922eab547eb",
+      "fixtures": [
+        {
+          "name": "good.obj",
+          "size": 53796,
+          "sha256": "30ad5f7df68eb7b2ea08ad831c0aaf0a10710e8bb3ba93e649cba21ac56162e3"
+        },
+        {
+          "name": "bad.obj",
+          "size": 44709,
+          "sha256": "f5d12843326d8ad06b84debd948b2dac17eb847c67a1255c11f693919940fcd2"
+        }
+      ]
+    },
+    {
+      "question_id": "solid_drawing-2",
+      "family": "solid_drawing",
+      "level": null,
+      "seed": 2,
+      "tool_policy": "professional_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 460,
+        "sha256": "8198381170bcdcd9ab3a39abf50089462659c7da7cf646397a729667c341dc2c"
+      },
+      "attachments": [
+        {
+          "name": "drawing.png",
+          "size": 53560,
+          "sha256": "7c83bc8491e1e56b6ce84bd9e522afcc4e3d070d9dcd8a01f6ef2b5da9ad38ac"
+        }
+      ],
+      "reference": {
+        "name": "standard_answer.json",
+        "size": 184,
+        "sha256": "8831d6603792688cd05f02853a52d433f43d405f7e7402cef3495773d83961e1"
+      },
+      "grader": "solid",
+      "grader_sha256": "6a498d78a4b1a85045d02e968c005c628b5458a9a386fa5529243922eab547eb",
+      "fixtures": [
+        {
+          "name": "good.obj",
+          "size": 53817,
+          "sha256": "2d955684d939d5c9df3bc57f0dc582544e20d570ebdc24091e4183346204e86a"
+        },
+        {
+          "name": "bad.obj",
+          "size": 44710,
+          "sha256": "0bdb71f36ec04cbf3145b9a47263fec6581dc6f8aa9bad2c2fd8cc3521bfa257"
+        }
+      ]
+    }
+  ]
+}

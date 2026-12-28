@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import stat
+from dataclasses import FrozenInstanceError, replace
+from zipfile import ZipFile
+
+import pytest
+
+from bot.benchmarks.bank import BankError, QuestionBank
+from bot.benchmarks.bank.registry import LEGACY
+from bot.benchmarks.contracts import QuestionInput
+
+
+def test_manifest_identity_and_overlapping_anchors():
+    bank = QuestionBank()
+    q = bank.question("legacy-24@1.0", "dials-0")
+    full = bank.question("legacy-96@1.0", "dials-0")
+    assert q.suite_digest != full.suite_digest
+    assert q.instance_digest == full.instance_digest
+    assert q.original_grader.version == "1.0.0"
+    assert q.grader.version == "2.0.0"
+    assert q.original_grader.digest != q.grader.digest
+    payload = json.loads(json.dumps(q.payload()))
+    assert payload["suite_version"] == "1.0"
+    assert payload["input_modalities"] == ["text", "image"]
+    assert payload["requirements"] == ["native_image"]
+    assert payload["instance_digest"] == q.instance_digest
+    assert q.max_points == 100
+    with pytest.raises(FrozenInstanceError):
+        q.level = 1
+
+    for change in (
+        {"level": 2}, {"seed": 1}, {"generator_version": "3.0.0"}, {"reference_digest": "0" * 64},
+        {"grader": q.original_grader}, {"prompt": replace(q.prompt, sha256="1" * 64)},
+        {"attachments": ()}, {"tool_policy": "read_only"},
+    ):
+        other = replace(q, **change)
+        assert other.instance_digest != q.instance_digest
+        with pytest.raises(BankError):
+            bank.inputs(other)
+
+
+def test_documents_and_permutations_are_distinct_from_instance_identity():
+    bank = QuestionBank()
+    questions = bank.suite("legacy-long@1.0")
+    assert len({q.instance_digest for q in questions}) == 16
+    assert len({q.problem_digest for q in questions}) == 15
+    assert len({q.document_sha256 for q in questions}) == 2
+    assert bank.inputs(questions[-1]).prompt.endswith("Do not run code or use any tool.")
+    assert len(bank.inputs(questions[-1]).prompt.encode()) == 970137
+
+
+def test_input_identity_includes_images_but_excludes_grading_wrappers():
+    bank = QuestionBank()
+    questions = [q for suite in bank.suite_ids for q in bank.suite(suite)]
+    assert len({q.input_digest for q in questions}) == 112
+    assert len({q.problem_digest for q in questions}) == 111
+    first, second = bank.question("legacy-24@1.0", "dials-0"), bank.question("legacy-24@1.0", "dials-1")
+    assert first.prompt == second.prompt and first.input_digest != second.input_digest
+    compact, full = (bank.question(suite, "exprlang-0") for suite in ("legacy-24@1.0", "legacy-96@1.0"))
+    assert compact.input_digest == full.input_digest
+    assert compact.instance_digest != full.instance_digest
+
+
+def test_loader_is_portable_and_materializes_only_model_inputs(tmp_path, monkeypatch):
+    root = tmp_path / "搬迁 题库"
+    shutil.copytree(LEGACY, root)
+    monkeypatch.chdir(tmp_path)
+    bank = QuestionBank(root)
+    for q in bank.suite("legacy-24@1.0"):
+        output = tmp_path / q.question_id
+        public = bank.inputs(q)
+        public.write_to(output)
+        assert public == QuestionBank().inputs(q)
+        assets = (q.prompt, *q.attachments)
+        assert {p.name for p in output.iterdir()} == {asset.name for asset in assets}
+        for asset in assets:
+            assert hashlib.sha256((output / asset.name).read_bytes()).hexdigest() == asset.sha256
+        with pytest.raises(FileExistsError):
+            public.write_to(output)
+    assert "isolated_python" in bank.question("legacy-24@1.0", "exprlang-0").requirements
+    assert set(bank.question("legacy-96@1.0", "ledger-0").requirements) == {"isolated_python", "isolated_workspace"}
+    solid = bank.question("legacy-24@1.0", "solid_drawing-0")
+    assert set(solid.requirements) == {"native_image", "isolated_workspace", "blender"}
+
+
+def test_unknown_ids_and_unsafe_materialization_fail_closed(tmp_path):
+    bank = QuestionBank()
+    with pytest.raises(BankError):
+        bank.suite("../legacy")
+    with pytest.raises(BankError):
+        bank.question("legacy-24@1.0", "ledger-0")
+    with pytest.raises(BankError):
+        bank.question("legacy-96@1.0", "../grading.zip")
+    for name in ("../answer.txt", "C:\\answer", "cases.json"):
+        with pytest.raises(ValueError):
+            QuestionInput("test", ((name, b"data"),)).write_to(tmp_path / "inputs")
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("change", ["same_size", "symlink", "truncated", "duplicate"])
+def test_rejects_changed_private_payloads_even_after_catalog_read(tmp_path, change):
+    root = tmp_path / "bank"
+    shutil.copytree(LEGACY, root)
+    bank = QuestionBank(root)
+    q = bank.question("legacy-24@1.0", "exprlang-0")
+    path = root / "grading.zip"
+    if change == "truncated":
+        path.write_bytes(b"truncated")
+    else:
+        with ZipFile(LEGACY / path.name) as original, ZipFile(path, "w") as changed:
+            for info in original.infolist():
+                data = original.read(info)
+                if info.filename == "exprlang-0/cases.json":
+                    if change == "same_size":
+                        data = data.replace(b"null", b"true", 1)
+                    elif change == "symlink":
+                        info.external_attr = stat.S_IFLNK << 16
+                changed.writestr(info, data)
+            if change == "duplicate":
+                with pytest.warns(UserWarning, match="Duplicate"):
+                    changed.writestr("exprlang-0/cases.json", b"[]")
+    assert bank.inputs(q).attachments == ()
+    with pytest.raises(BankError):
+        bank.grading(q)

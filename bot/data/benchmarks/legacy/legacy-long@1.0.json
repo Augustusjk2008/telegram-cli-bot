@@ -1,0 +1,424 @@
+{
+  "suite_id": "legacy-long@1.0",
+  "generator_version": "1.0.0",
+  "archive": "codex-iq-check-2026-12-27.zip",
+  "archive_sha256": "cdf4aea6af6c35d64436060d15792ee1f71f173cc5f2ef5aa927e802c06a3087",
+  "questions": [
+    {
+      "question_id": "longlog-1500-0",
+      "family": "longlog",
+      "level": 1500,
+      "seed": 0,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 59440,
+        "sha256": "b5bd90944161366e7fe8207817aaae65d318ab893062e827c980e912713ed1d3"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 18,
+        "sha256": "35ff05143a7df89cf95b8361aa76ff4b997a73a517f0c69e1d27ed83327a86e7"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2",
+      "document_sha256": "e771c3ce8000879c7c13926a9950691e3ad4dd3d76eed26df76216f1dadad4eb",
+      "bins": [
+        "P3",
+        "D7",
+        "X4"
+      ]
+    },
+    {
+      "question_id": "longlog-1500-1",
+      "family": "longlog",
+      "level": 1500,
+      "seed": 1,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 59440,
+        "sha256": "de719dbd87710b16990f6a2e286992eb7c3609d49fd4a3966ca2a3928c0b3bdb"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 18,
+        "sha256": "47df9443144f935ef6c09c457c64df141dd5e3cd8914a3e0928e6c90f10f7f58"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2",
+      "document_sha256": "e771c3ce8000879c7c13926a9950691e3ad4dd3d76eed26df76216f1dadad4eb",
+      "bins": [
+        "X3",
+        "H3",
+        "Z9"
+      ]
+    },
+    {
+      "question_id": "longlog-1500-2",
+      "family": "longlog",
+      "level": 1500,
+      "seed": 2,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 59440,
+        "sha256": "bb0cf411ce886107d8f3ea94c161843c338ba78d16273fa77708f90bc2819870"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 18,
+        "sha256": "9093c15c6d8da0752e9ca950ee4d7335aa75fae0db13481abd1244fc15df4e34"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2",
+      "document_sha256": "e771c3ce8000879c7c13926a9950691e3ad4dd3d76eed26df76216f1dadad4eb",
+      "bins": [
+        "F7",
+        "T2",
+        "T4"
+      ]
+    },
+    {
+      "question_id": "longlog-1500-3",
+      "family": "longlog",
+      "level": 1500,
+      "seed": 3,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 59440,
+        "sha256": "c94abbc52a701c76a897e5452f609bf3a89a750e5b3eae1756f09b095981f439"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 18,
+        "sha256": "330dca08c0b7ba20a4efbfe51c070e73076bc21a71c6d5a4ab96583ce0cc8904"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2",
+      "document_sha256": "e771c3ce8000879c7c13926a9950691e3ad4dd3d76eed26df76216f1dadad4eb",
+      "bins": [
+        "L4",
+        "N3",
+        "B9"
+      ]
+    },
+    {
+      "question_id": "longlog-1500-4",
+      "family": "longlog",
+      "level": 1500,
+      "seed": 4,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 59440,
+        "sha256": "aa03ff02b00f6f1eca67003b0cd53c3864dc1607cb94a32a95fd6b72ba7437e7"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 17,
+        "sha256": "f1df9b651210c05ad4299feb1fd57979ecf4e421cb1b807c83bbe5345607947f"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2",
+      "document_sha256": "e771c3ce8000879c7c13926a9950691e3ad4dd3d76eed26df76216f1dadad4eb",
+      "bins": [
+        "H6",
+        "W8",
+        "R8"
+      ]
+    },
+    {
+      "question_id": "longlog-1500-5",
+      "family": "longlog",
+      "level": 1500,
+      "seed": 5,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 59440,
+        "sha256": "170ba5958dd8d7e8a2815be43dc2b5cdc0d49974f9e66369e04d3f9c9f80419e"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 19,
+        "sha256": "7c6819304f26a703011ea1975f558c64138a1918bfa962cd04706f679112ef23"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2",
+      "document_sha256": "e771c3ce8000879c7c13926a9950691e3ad4dd3d76eed26df76216f1dadad4eb",
+      "bins": [
+        "L9",
+        "W7",
+        "D9"
+      ]
+    },
+    {
+      "question_id": "longlog-1500-6",
+      "family": "longlog",
+      "level": 1500,
+      "seed": 6,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 59440,
+        "sha256": "beba419ae9bffdd90e67448398926057545b321272057637d08c4ef057080690"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 18,
+        "sha256": "b9ac276eb332af2051b1b39a56272a00299328de2518d91469bdf6799b255dec"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2",
+      "document_sha256": "e771c3ce8000879c7c13926a9950691e3ad4dd3d76eed26df76216f1dadad4eb",
+      "bins": [
+        "T3",
+        "B6",
+        "M2"
+      ]
+    },
+    {
+      "question_id": "longlog-1500-7",
+      "family": "longlog",
+      "level": 1500,
+      "seed": 7,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 59440,
+        "sha256": "2098ea191ab0d6280adbb075ae3d120a17d6891715753621569f72716e0689ac"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 19,
+        "sha256": "1a940b37954dfc449dfadacf6c7801d31e3d00ca665a250dbe89511bc971bf5e"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2",
+      "document_sha256": "e771c3ce8000879c7c13926a9950691e3ad4dd3d76eed26df76216f1dadad4eb",
+      "bins": [
+        "D7",
+        "W8",
+        "B8"
+      ]
+    },
+    {
+      "question_id": "longlog-24000-0",
+      "family": "longlog",
+      "level": 24000,
+      "seed": 0,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 970137,
+        "sha256": "74aa754fceedc3ebefd50835b188f73e543db16eb76ed856a5ca92578c45c4e8"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 18,
+        "sha256": "72a73df09f5461c4384efe79d3e252eec2bb1cd166ee9117c157b36dfa79c9ea"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2",
+      "document_sha256": "076907723ae4ab77f029da90533744e81a342050319ff26076a4bf12a76b61c9",
+      "bins": [
+        "V9",
+        "D8",
+        "Q4"
+      ]
+    },
+    {
+      "question_id": "longlog-24000-1",
+      "family": "longlog",
+      "level": 24000,
+      "seed": 1,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 970137,
+        "sha256": "a66df2d6b17e6c8d4de72a513def3150512478a14f794e07bf6a729c383dcb50"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 18,
+        "sha256": "6558ac81222d3d9b810dec5f0cb3c7e0f6a19dd0c5b13c302b82fa933b6515ff"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2",
+      "document_sha256": "076907723ae4ab77f029da90533744e81a342050319ff26076a4bf12a76b61c9",
+      "bins": [
+        "L5",
+        "L2",
+        "X3"
+      ]
+    },
+    {
+      "question_id": "longlog-24000-2",
+      "family": "longlog",
+      "level": 24000,
+      "seed": 2,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 970137,
+        "sha256": "079038a2abe6b97c85130ff3415590598a33475fab733ebe14d4f40613ba4f20"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 17,
+        "sha256": "59f9d42ff34fdb95be7ec0d5e21a413dc36f12a1e930d2c7dd9411e3cf77626e"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2",
+      "document_sha256": "076907723ae4ab77f029da90533744e81a342050319ff26076a4bf12a76b61c9",
+      "bins": [
+        "H9",
+        "M3",
+        "K7"
+      ]
+    },
+    {
+      "question_id": "longlog-24000-3",
+      "family": "longlog",
+      "level": 24000,
+      "seed": 3,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 970137,
+        "sha256": "ad2fe093e5f50af0dc2f989fd6d3c237825916907a47a1ac9327160ecc2a2a82"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 19,
+        "sha256": "25b3adb2ae2d4f51f1aaa48c2b763e2238dddb9ee3ffb40cce9db60bf17b9c9b"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2",
+      "document_sha256": "076907723ae4ab77f029da90533744e81a342050319ff26076a4bf12a76b61c9",
+      "bins": [
+        "N5",
+        "R7",
+        "C5"
+      ]
+    },
+    {
+      "question_id": "longlog-24000-4",
+      "family": "longlog",
+      "level": 24000,
+      "seed": 4,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 970137,
+        "sha256": "7825d71e7ff06c3fe9c6accb0f39052ccfbf8d02709f1d7ec3104edc1e874c47"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 19,
+        "sha256": "72b5096f7aec9a72a29113febe0aeb634291bcfb85996d36865c0bcb30437f87"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2",
+      "document_sha256": "076907723ae4ab77f029da90533744e81a342050319ff26076a4bf12a76b61c9",
+      "bins": [
+        "M3",
+        "X3",
+        "R4"
+      ]
+    },
+    {
+      "question_id": "longlog-24000-5",
+      "family": "longlog",
+      "level": 24000,
+      "seed": 5,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 970137,
+        "sha256": "3f1dc97b2b20c2dbe90054b85da949809a059e9faf334e7d90f2c2fab5150fe1"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 18,
+        "sha256": "e4bac5406fe55326996f5d8d03ef1f91ca347eca69b657e4cbfe710229aec623"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2",
+      "document_sha256": "076907723ae4ab77f029da90533744e81a342050319ff26076a4bf12a76b61c9",
+      "bins": [
+        "Q4",
+        "D8",
+        "V9"
+      ]
+    },
+    {
+      "question_id": "longlog-24000-6",
+      "family": "longlog",
+      "level": 24000,
+      "seed": 6,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 970137,
+        "sha256": "cbbe046f005e530a543cf67b99fae241a63b0fe4d5ebc67c403be91aa1b5ff56"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 19,
+        "sha256": "5dd4d2f18d730ef4d1d0ba3d3e0e89fbd4ea1505e3971da15b727f54e7ba9071"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2",
+      "document_sha256": "076907723ae4ab77f029da90533744e81a342050319ff26076a4bf12a76b61c9",
+      "bins": [
+        "C5",
+        "Q4",
+        "M3"
+      ]
+    },
+    {
+      "question_id": "longlog-24000-7",
+      "family": "longlog",
+      "level": 24000,
+      "seed": 7,
+      "tool_policy": "no_tools",
+      "prompt": {
+        "name": "question.txt",
+        "size": 970137,
+        "sha256": "a478f0474167ef07b63ba44c510cf7d9fe3cad24a0abc941ff933848f7d17ded"
+      },
+      "attachments": [],
+      "reference": {
+        "name": "standard_answer.txt",
+        "size": 19,
+        "sha256": "a181e271d48f1dc84cf651a6f85f9dd05010321e70d7fd18a66e15ead2a3fdee"
+      },
+      "grader": "exact",
+      "grader_sha256": "703626f79e9ee26888156980fcdcc82c886e828faa58e31e57f9ca074d1ba0e2",
+      "document_sha256": "076907723ae4ab77f029da90533744e81a342050319ff26076a4bf12a76b61c9",
+      "bins": [
+        "D8",
+        "C5",
+        "C8"
+      ]
+    }
+  ]
+}
