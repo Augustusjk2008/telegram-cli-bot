@@ -24,6 +24,12 @@ async def stop_all_agent_processes(server: Any | None = None) -> dict[str, Any]:
     from bot.sessions import sessions, sessions_lock
 
     errors: list[str] = []
+    benchmarks = getattr(server, "benchmarks", None)
+    if benchmarks is not None:
+        try:
+            await benchmarks.close()
+        except Exception as exc:
+            errors.append(str(exc))
     # Chat-history maintenance rewrites database pages in the background; a write
     # during the copy would fail its checkpoint or hash check.
     from bot.web.chat_store import pause_chat_store_maintenance

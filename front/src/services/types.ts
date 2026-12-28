@@ -35,6 +35,7 @@ export type Capability =
   | "create_workdir_directory"
   | "view_plugins"
   | "run_plugins"
+  | "run_benchmarks"
   | "run_unsafe_cli"
   | "manage_register_codes"
   | "admin_ops";

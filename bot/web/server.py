@@ -33,6 +33,7 @@ from aiohttp import web
 
 from bot import config
 from bot.agent_providers.catalog import MANAGED_CLI_TYPES
+from bot.benchmarks.permissions import BenchmarkPermissions
 from bot.cluster.config import TIER_EDITOR_HEADER
 from bot.chat_identity import chat_session_user_id
 from bot.codex_usage import close_codex_usage_service_sync, get_codex_usage_service
@@ -185,6 +186,7 @@ from .terminal_manager import (
 from .tunnel_service import TunnelService
 from .html_preview_service import HtmlPreviewStore
 from .storage_migration_api import StorageMigrationApi, StorageMigrationApiError
+from .benchmark_host import BenchmarkHost
 
 _RUNTIME_ENV_BINDINGS = (
     "ALLOWED_USER_IDS",
@@ -1304,6 +1306,13 @@ class WebApiServer:
         self._agent_providers = None
         self._update_readiness = None
         self._update_exit_pending = False
+        self.benchmarks = BenchmarkHost(
+            BenchmarkPermissions(_WEB_AUTH_STORE, _BOT_PERMISSION_STORE, manager),
+            blocked=lambda: (
+                self.storage_migration_api.maintenance or self._update_exit_pending or config.UPDATE_DRAINING
+                or config.UPDATE_REQUESTED or config.RESTART_REQUESTED
+            ),
+        )
         self._update_active_requests = 0
         self._runner: web.AppRunner | None = None
         self._site: web.TCPSite | None = None
@@ -5813,12 +5822,13 @@ class WebApiServer:
         delete_workspace = str(request.query.get("delete_workspace", "")).strip().lower() in {"1", "true", "yes", "on"}
         if delete_workspace:
             _require_capability(auth, CAP_WRITE_FILES)
-        data = await remove_managed_bot_with_history(
-            self.manager,
-            alias,
-            delete_history=delete_history,
-            delete_workspace=delete_workspace,
-        )
+        async with self.benchmarks.changing_bot(alias):
+            data = await remove_managed_bot_with_history(
+                self.manager,
+                alias,
+                delete_history=delete_history,
+                delete_workspace=delete_workspace,
+            )
         _BOT_PERMISSION_STORE.remove_bot_owner(alias)
         _WEB_AUTH_STORE.remove_register_code_bot(alias)
         return _json({"ok": True, "data": data})
@@ -5838,7 +5848,8 @@ class WebApiServer:
     async def admin_archive_bot(self, request: web.Request) -> web.Response:
         auth = await self._with_capability(request, CAP_ADMIN_OPS)
         alias = self._manager_alias(request)
-        data = await archive_managed_bot(self.manager, alias)
+        async with self.benchmarks.changing_bot(alias):
+            data = await archive_managed_bot(self.manager, alias)
         _BOT_PERMISSION_STORE.revoke_bot_grants(alias)
         _WEB_AUTH_STORE.remove_register_code_bot(alias)
         return _json({"ok": True, "data": {**data, "bot": self._decorate_bot_for_auth(auth, data["bot"])}})
@@ -5883,7 +5894,8 @@ class WebApiServer:
         new_profile = self.manager.managed_profiles.get(new_alias)
         completed = alias not in self.manager.managed_profiles and getattr(new_profile, "last_renamed_from", "") == alias
         auth = self._bot_auth(auth, new_alias if completed else alias)
-        data = await rename_managed_bot(self.manager, alias, new_alias)
+        async with self.benchmarks.changing_bot(alias):
+            data = await rename_managed_bot(self.manager, alias, new_alias)
         return _json({"ok": True, "data": {**data, "bot": self._decorate_bot_for_auth(auth, data["bot"])}})
 
     async def admin_update_workdir(self, request: web.Request) -> web.Response:
@@ -5967,6 +5979,8 @@ class WebApiServer:
     def _update_idle_reason(self):
         if self._update_active_requests:
             return "宿主仍有执行中的变更请求"
+        if self.benchmarks.is_busy():
+            return "模型评测仍有排队或运行中的任务"
         if self.storage_migration_api.maintenance or self.storage_migration_api._begin_in_progress:
             return "存储迁移正在进行中"
         if any(task is not None and not task.done() for task in (
@@ -6836,6 +6850,7 @@ class WebApiServer:
             )
 
     async def stop(self, *, preserve_tunnel: bool = False):
+        await self.benchmarks.close()
         if self._runner is None:
             onboarding = getattr(self, "weixin_onboarding", None)
             if onboarding is not None:

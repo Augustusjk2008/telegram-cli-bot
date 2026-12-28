@@ -1,0 +1,409 @@
+"""Owner-scoped benchmark history, atomic invocation claims and result collection."""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import sqlite3
+import time
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import asdict
+from pathlib import Path
+
+from .artifacts import Artifact, check_artifacts
+from .bank import QuestionBank
+from .contracts import Grade, digest
+from .database import Database
+from .errors import BenchmarkError, not_found
+from .permissions import BenchmarkPermissions
+from .records import AttemptMetrics, RunSettings, TargetSnapshot
+
+_GRADED = {"passed", "incorrect", "partial", "format_error", "rule_violation"}
+_UNSCORED = {"model_timeout", "provider_error", "cli_error", "sandbox_error", "grader_error",
+             "unsupported", "cancelled", "interrupted"}
+_ACTIVE = {"queued", "running", "cancelling"}
+
+
+def _now() -> int:
+    return time.time_ns() // 1_000_000
+
+
+def _id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex}"
+
+
+def _json(value: object) -> str:
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def _payload(row: sqlite3.Row) -> dict:
+    data = {}
+    for key, value in dict(row).items():
+        if key in {"owner_account_id", "anchor_identity", "storage_key", "request_key", "request_digest"}:
+            continue
+        if key.endswith("_json"):
+            data[key[:-5]] = json.loads(value)
+        elif key in {"passed", "usage_complete", "cancel_requested", "pinned"} and value is not None:
+            data[key] = bool(value)
+        else:
+            data[key] = value
+    return data
+
+
+def _owned(db: sqlite3.Connection, owner: str, run_id: str) -> sqlite3.Row:
+    row = db.execute("SELECT * FROM benchmark_runs WHERE owner_account_id=? AND id=?", (owner, run_id)).fetchone()
+    if row is None:
+        raise not_found()
+    return row
+
+
+class BenchmarkStore:
+    """Host callers supply the authenticated Web account ID, never the shared chat user ID."""
+
+    def __init__(self, permissions: BenchmarkPermissions, *, path: Path | None = None,
+                 blocked: Callable[[], bool] | None = None, clock: Callable[[], int] = _now):
+        self.permissions = permissions
+        self.database = Database(path, blocked=blocked)
+        self._clock = clock
+        self._bank = QuestionBank()
+
+    def create_run(
+        self, owner: str, alias: str, suite_id: str, targets: Sequence[TargetSnapshot], *,
+        request_key: str, title: str = "", question_ids: Sequence[str] | None = None,
+        settings: RunSettings = RunSettings(),
+    ) -> str:
+        """Materialize exactly one durable run for an account's idempotency key."""
+        if (not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", request_key)
+                or not isinstance(title, str) or len(title) > 160):
+            raise ValueError("invalid run key or title")
+        targets = tuple(targets)
+        if type(settings) is not RunSettings or any(type(t) is not TargetSnapshot for t in targets):
+            raise ValueError("expected normalized benchmark snapshots")
+        questions = (self._bank.suite(suite_id) if question_ids is None else
+                     tuple(self._bank.question(suite_id, qid) for qid in question_ids))
+        if not targets or not questions or len(set(questions)) != len(questions):
+            raise ValueError("empty selection or repeated question")
+        count = len(targets) * len(questions) * settings.repetitions
+        if count > 100_000 or (settings.max_invocations is not None and count > settings.max_invocations):
+            raise ValueError("invocation budget exceeded")
+        seed_manifest = [q.payload() for q in questions]
+        fingerprint = digest([alias, title, suite_id, seed_manifest, [asdict(t) for t in targets], asdict(settings)])
+        with self.database.transaction(write=True) as db:
+            identity = self.permissions.require_run(owner, alias)
+            existing = db.execute(
+                "SELECT id,request_digest FROM benchmark_runs WHERE owner_account_id=? AND request_key=?",
+                (owner, request_key),
+            ).fetchone()
+            if existing:
+                if existing["request_digest"] != fingerprint:
+                    raise BenchmarkError("benchmark_request_conflict", "该请求已用于其他评测设置")
+                return existing["id"]
+            run_id = _id("run")
+            db.execute(
+                """INSERT INTO benchmark_runs
+                   (id,owner_account_id,anchor_bot_alias,anchor_identity,title,suite_id,suite_version,suite_digest,
+                    execution_profile,seed_manifest_json,settings_json,request_key,request_digest,status,
+                    created_at,retention_days)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?)""",
+                (run_id, owner, alias, identity, title, suite_id, questions[0].suite_version, questions[0].suite_digest,
+                 settings.execution_profile, _json(seed_manifest), _json(asdict(settings)), request_key, fingerprint,
+                 self._clock(), settings.retention_days),
+            )
+            for position, target in enumerate(targets):
+                target_id = _id("target")
+                db.execute(
+                    """INSERT INTO benchmark_targets
+                       (id,run_id,ordinal,cli_type,cli_version,executable_fingerprint,provider_identity,requested_model,
+                        effective_model,requested_effort,effective_effort,configuration_digest,target_fingerprint,
+                        capabilities_json,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'queued')""",
+                    (target_id, run_id, position, target.cli_type, target.cli_version, target.executable_fingerprint,
+                     target.provider_identity, target.requested_model, target.effective_model, target.requested_effort,
+                     target.effective_effort, target.configuration_digest, target.fingerprint, _json(target.capabilities)),
+                )
+                db.executemany(
+                    """INSERT INTO benchmark_instances
+                       (id,run_id,target_id,ordinal,question_id,family,difficulty,seed,instance_digest,input_digest,
+                        problem_digest,prompt_digest,attachment_digest,grader_version,grader_digest,max_score,
+                        tool_policy,repetition,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'queued')""",
+                    (
+                        (_id("instance"), run_id, target_id, (n * len(questions) + index) * len(targets) + position,
+                         q.question_id, q.family, q.difficulty, q.seed, q.instance_digest, q.input_digest, q.problem_digest,
+                         q.prompt.sha256, digest([a.sha256 for a in q.attachments]), q.grader.version, q.grader.digest,
+                         q.max_points, q.tool_policy, n + 1)
+                        for n in range(settings.repetitions) for index, q in enumerate(questions)
+                    ),
+                )
+        return run_id
+
+    def list_runs(self, owner: str, *, limit: int = 100, offset: int = 0) -> list[dict]:
+        self.permissions.account(owner)
+        if type(limit) is not int or type(offset) is not int or not 1 <= limit <= 500 or offset < 0:
+            raise ValueError("invalid history page")
+        with self.database.transaction() as db:
+            return [_payload(row) for row in db.execute(
+                """SELECT id,title,anchor_bot_alias,suite_id,suite_version,suite_digest,execution_profile,
+                          status,created_at,started_at,finished_at,revision,pinned,cancel_requested
+                   FROM benchmark_runs WHERE owner_account_id=? ORDER BY created_at DESC,id LIMIT ? OFFSET ?""",
+                (owner, limit, offset),
+            )]
+
+    def get_run(self, owner: str, run_id: str) -> dict:
+        self.permissions.account(owner)
+        with self.database.transaction() as db:
+            result = _payload(_owned(db, owner, run_id))
+            for key in ("targets", "instances"):
+                result[key] = [_payload(row) for row in db.execute(
+                    f"SELECT * FROM benchmark_{key} WHERE run_id=? ORDER BY ordinal", (run_id,)
+                )]
+            return result
+
+    def get_instance(self, owner: str, instance_id: str) -> dict:
+        self.permissions.account(owner)
+        with self.database.transaction() as db:
+            instance = db.execute(
+                """SELECT i.* FROM benchmark_instances i JOIN benchmark_runs r ON r.id=i.run_id
+                   WHERE i.id=? AND r.owner_account_id=?""", (instance_id, owner),
+            ).fetchone()
+            if instance is None:
+                raise not_found()
+            result = _payload(instance)
+            for key in ("attempts", "grades", "artifacts"):
+                result[key] = [_payload(row) for row in db.execute(
+                    f"SELECT * FROM benchmark_{key} WHERE instance_id=? ORDER BY rowid", (instance_id,)
+                )]
+            return result
+
+    def read_artifact(self, owner: str, artifact_id: str) -> tuple[dict, bytes]:
+        self.permissions.account(owner)
+        with self.database.transaction() as db:
+            row = db.execute(
+                """SELECT a.* FROM benchmark_artifacts a JOIN benchmark_runs r ON r.id=a.run_id
+                   WHERE a.id=? AND r.owner_account_id=?""", (artifact_id, owner),
+            ).fetchone()
+            if row is None:
+                raise not_found()
+            return _payload(row), self.database.files.read(row)
+
+    def claim_attempt(self, owner: str, run_id: str, instance_id: str) -> str | None:
+        """Only one writer can change this scheduled invocation from queued to running."""
+        with self.database.transaction(write=True) as db:
+            run = _owned(db, owner, run_id)
+            if run["status"] not in ("queued", "running") or run["cancel_requested"]:
+                return None
+            self.permissions.require_run(owner, run["anchor_bot_alias"], expected_identity=run["anchor_identity"])
+            claimed = db.execute(
+                """UPDATE benchmark_instances SET status='running'
+                   WHERE run_id=? AND id=? AND status='queued'""", (run_id, instance_id),
+            )
+            if not claimed.rowcount:
+                return None
+            attempt_id, now = _id("attempt"), self._clock()
+            db.execute(
+                """INSERT INTO benchmark_attempts
+                   (id,run_id,instance_id,stage_id,attempt_number,attempt_kind,status,started_at)
+                   VALUES (?,?,?,'',1,'initial','running',?)""", (attempt_id, run_id, instance_id, now),
+            )
+            db.execute(
+                """UPDATE benchmark_runs SET status='running',started_at=coalesce(started_at,?),revision=revision+1
+                   WHERE id=?""", (now, run_id),
+            )
+            db.execute(
+                """UPDATE benchmark_targets SET status='running'
+                   WHERE id=(SELECT target_id FROM benchmark_instances WHERE id=?)""", (instance_id,),
+            )
+            return attempt_id
+
+    @staticmethod
+    def _insert_grade(db: sqlite3.Connection, attempt: sqlite3.Row, grade: Grade, now: int) -> None:
+        scored = grade.status in _GRADED
+        if (grade.status not in _GRADED | _UNSCORED or grade.question_id != attempt["question_id"]
+                or grade.max_score != attempt["max_score"]):
+            raise ValueError("grade does not match question")
+        if scored:
+            if (type(grade.passed) is not bool or grade.passed != (grade.status == "passed")
+                    or any(type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v <= grade.max_score
+                           for v in (grade.score, grade.diagnostic_score))
+                    or grade.score != (0 if grade.status == "rule_violation" else grade.diagnostic_score)):
+                raise ValueError("invalid score")
+        elif any(v is not None for v in (grade.score, grade.diagnostic_score, grade.passed)):
+            raise ValueError("unscored attempt cannot have points")
+        db.execute(
+            """INSERT INTO benchmark_grades
+               (id,run_id,instance_id,attempt_id,grader_version,grader_digest,instance_digest,status,
+                score,diagnostic_score,max_score,passed,details_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (_id("grade"), attempt["run_id"], attempt["instance_id"], attempt["id"], grade.grader_version,
+             grade.grader_digest, grade.instance_digest, grade.status, grade.score, grade.diagnostic_score,
+             grade.max_score, grade.passed, _json(grade.details), now),
+        )
+
+    @staticmethod
+    def _attempt(db: sqlite3.Connection, owner: str, attempt_id: str) -> sqlite3.Row:
+        row = db.execute(
+            """SELECT a.*,i.target_id,i.instance_digest,i.input_digest,i.question_id,i.max_score,
+                      i.grader_digest,i.grader_version FROM benchmark_attempts a
+               JOIN benchmark_instances i ON i.id=a.instance_id JOIN benchmark_runs r ON r.id=a.run_id
+               WHERE a.id=? AND r.owner_account_id=?""", (attempt_id, owner),
+        ).fetchone()
+        if row is None:
+            raise not_found()
+        return row
+
+    def finish_attempt(
+        self, owner: str, attempt_id: str, grade: Grade, *, metrics: AttemptMetrics = AttemptMetrics(),
+        artifacts: Sequence[Artifact] = (),
+    ) -> None:
+        """Trusted completion, even if permission to start the next attempt has been revoked."""
+        artifacts = tuple(artifacts)
+        check_artifacts(artifacts)
+        keys = tuple(_id("art") for _ in artifacts)
+        if keys:
+            with self.database.transaction(write=True) as db:
+                row = self._attempt(db, owner, attempt_id)
+                if row["status"] != "running":
+                    raise BenchmarkError("benchmark_attempt_finished", "此调用已结束")
+                db.executemany(
+                    "INSERT INTO benchmark_unlinks (artifact_id,run_id,staging) VALUES (?,?,1)",
+                    ((key, row["run_id"]) for key in keys),
+                )
+        try:
+            with self.database.transaction(write=True) as db:
+                row = self._attempt(db, owner, attempt_id)
+                if row["status"] != "running":
+                    raise BenchmarkError("benchmark_attempt_finished", "此调用已结束")
+                if (grade.instance_digest != row["instance_digest"] or grade.grader_digest != row["grader_digest"]
+                        or grade.grader_version != row["grader_version"]):
+                    raise ValueError("grade does not match claimed instance")
+                now = self._clock()
+                self._insert_grade(db, row, grade, now)
+                for artifact, key in zip(artifacts, keys, strict=True):
+                    self.database.files.write(db, row, artifact, now, key)
+                db.execute(
+                    """UPDATE benchmark_attempts SET status=?,finished_at=?,first_response_at=?,duration_ms=?,
+                       input_tokens=?,cached_input_tokens=?,output_tokens=?,reasoning_tokens=?,cost_amount=?,
+                       cost_currency=?,usage_complete=?,tool_count=?,tool_policy_status=?,error_code=? WHERE id=?""",
+                    (grade.status, now, metrics.first_response_at, metrics.duration_ms, metrics.input_tokens,
+                     metrics.cached_input_tokens, metrics.output_tokens, metrics.reasoning_tokens, metrics.cost_amount,
+                     metrics.cost_currency, metrics.usage_complete, metrics.tool_count, metrics.tool_policy_status,
+                     metrics.error_code, attempt_id),
+                )
+                db.execute("UPDATE benchmark_instances SET status=? WHERE id=?", (grade.status, row["instance_id"]))
+                _refresh(db, row["run_id"], now, row["target_id"])
+        except BaseException:
+            if keys:
+                self.database.retry_unlinks(abandoned=keys)
+            raise
+
+    def append_regrade(self, owner: str, attempt_id: str, grade: Grade) -> None:
+        """An updated grader can append a result for the very same input, never overwrite the original."""
+        self.permissions.account(owner)
+        with self.database.transaction(write=True) as db:
+            row = self._attempt(db, owner, attempt_id)
+            run = _owned(db, owner, row["run_id"])
+            question = self._bank.question(run["suite_id"], row["question_id"])
+            if (row["status"] == "running" or question.input_digest != row["input_digest"]
+                    or grade.instance_digest != question.instance_digest
+                    or grade.grader_digest != question.grader.digest or grade.grader_version != question.grader.version):
+                raise ValueError("incompatible regrade")
+            self._insert_grade(db, row, grade, self._clock())
+            db.execute("UPDATE benchmark_runs SET revision=revision+1 WHERE id=?", (row["run_id"],))
+
+    def request_cancel(self, owner: str, run_id: str) -> None:
+        self.permissions.account(owner)
+        with self.database.transaction(write=True) as db:
+            if _owned(db, owner, run_id)["status"] not in _ACTIVE:
+                return
+            db.execute("UPDATE benchmark_runs SET cancel_requested=1 WHERE id=?", (run_id,))
+            db.execute("UPDATE benchmark_instances SET status='cancelled' WHERE run_id=? AND status='queued'", (run_id,))
+            _refresh(db, run_id, self._clock())
+
+    def interrupt_unfinished(self) -> int:
+        """Startup recovery only, before admission opens. Never retry a billable attempt."""
+        if not self.database.path.exists():
+            return 0
+        with self.database.transaction(write=True) as db:
+            now = self._clock()
+            # Called exclusively before admissions, so no staged writer is live.
+            db.execute("UPDATE benchmark_unlinks SET staging=0 WHERE staging=1")
+            rows = db.execute("SELECT id FROM benchmark_runs WHERE status IN ('queued','running','cancelling')").fetchall()
+            for row in rows:
+                db.execute(
+                    """UPDATE benchmark_attempts SET status='interrupted',finished_at=?,error_code='host_interrupted'
+                       WHERE run_id=? AND status='running'""", (now, row["id"]),
+                )
+                db.execute(
+                    """UPDATE benchmark_instances SET status='interrupted'
+                       WHERE run_id=? AND status IN ('queued','running')""", (row["id"],),
+                )
+                _refresh(db, row["id"], now)
+            return len(rows)
+
+    def set_pinned(self, owner: str, run_id: str, pinned: bool) -> None:
+        self.permissions.account(owner)
+        if type(pinned) is not bool:
+            raise ValueError("expected boolean pin flag")
+        with self.database.transaction(write=True) as db:
+            _owned(db, owner, run_id)
+            db.execute("UPDATE benchmark_runs SET pinned=?,revision=revision+1 WHERE id=?", (int(pinned), run_id))
+
+    def delete_run(self, owner: str, run_id: str) -> None:
+        self.permissions.account(owner)
+        with self.database.transaction(write=True) as db:
+            run = _owned(db, owner, run_id)
+            if run["status"] in _ACTIVE:
+                raise BenchmarkError("benchmark_run_busy", "请先停止评测")
+            if run["pinned"] or _referenced(db, run_id):
+                raise BenchmarkError("benchmark_run_protected", "请先解除固定、评审、基线或发布引用")
+            db.execute("DELETE FROM benchmark_runs WHERE id=?", (run_id,))
+        self.database.retry_unlinks()
+
+    def expire_artifacts(self) -> int:
+        """Host maintenance. Retain result summaries and every protected or active run."""
+        with self.database.transaction(write=True) as db:
+            expired = db.execute(
+                """SELECT id FROM benchmark_runs WHERE pinned=0 AND finished_at IS NOT NULL
+                   AND finished_at + retention_days * 86400000 <= ?
+                   AND EXISTS (SELECT 1 FROM benchmark_artifacts WHERE run_id=benchmark_runs.id)""",
+                (self._clock(),),
+            ).fetchall()
+            for row in expired:
+                if not _referenced(db, row["id"]):
+                    db.execute("DELETE FROM benchmark_artifacts WHERE run_id=?", (row["id"],))
+                    db.execute("UPDATE benchmark_runs SET revision=revision+1 WHERE id=?", (row["id"],))
+        return self.database.retry_unlinks()
+
+
+def _referenced(db: sqlite3.Connection, run_id: str) -> bool:
+    return any(db.execute(f"SELECT 1 FROM {table} WHERE run_id=? LIMIT 1", (run_id,)).fetchone()
+               for table in ("benchmark_reviews", "benchmark_baseline_runs", "benchmark_publication_runs"))
+
+
+def _status(statuses: set[str], cancelling: bool) -> str:
+    if statuses & {"running", "queued"}:
+        if cancelling:
+            return "cancelling"
+        return "queued" if statuses == {"queued"} else "running"
+    for state in ("interrupted", "cancelled"):
+        if state in statuses:
+            return state
+    return "completed" if statuses <= _GRADED else "incomplete"
+
+
+def _refresh(db: sqlite3.Connection, run_id: str, now: int, target_id: str | None = None) -> None:
+    cancel, = db.execute("SELECT cancel_requested FROM benchmark_runs WHERE id=?", (run_id,)).fetchone()
+    states = set()
+    by_target: dict[str, set[str]] = {}
+    for key, status in db.execute(
+        "SELECT DISTINCT target_id,status FROM benchmark_instances WHERE run_id=?", (run_id,)
+    ):
+        by_target.setdefault(key, set()).add(status)
+        states.add(status)
+    for key, target_states in by_target.items():
+        if target_id is None or key == target_id:
+            db.execute("UPDATE benchmark_targets SET status=? WHERE id=?", (_status(target_states, cancel), key))
+    status = _status(states, cancel)
+    db.execute(
+        "UPDATE benchmark_runs SET status=?,finished_at=?,revision=revision+1 WHERE id=?",
+        (status, None if status in _ACTIVE else now, run_id),
+    )

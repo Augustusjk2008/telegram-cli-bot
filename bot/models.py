@@ -7,6 +7,7 @@ import subprocess
 import threading
 import time
 import unicodedata
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -390,6 +391,10 @@ class BotProfile:
     chat_translation_enabled: bool = True
     remote_workspace: Dict[str, Any] = field(default_factory=dict)
     display_name: str = ""
+
+    # A queued benchmark binds to this live Bot, even if its alias is reused.
+    # Deliberately never serialized. Resuming after restart requires fresh admission.
+    runtime_identity: str = field(default_factory=lambda: uuid.uuid4().hex, init=False, repr=False, compare=False)
 
     @property
     def label(self) -> str:

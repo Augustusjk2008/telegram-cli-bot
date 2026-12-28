@@ -963,6 +963,21 @@ test("Cost 页面在 Usage 右侧，切换维度只在本地重算，粒度与�
   expect(await screen.findByText("Claude 费用统计已关闭，历史记录仍可查询。")).toBeInTheDocument();
 });
 
+test("没有模型评测权限的账号管理员不能在用户或邀请页授予该权限", async () => {
+  const user = userEvent.setup();
+  const client = createAdminClient();
+  client.listAdminUsers.mockResolvedValue([{
+    accountId: "member", username: "alice", role: "member", disabled: false, capabilities: ["chat_send"],
+    createdAt: "2026-12-28T00:00:00Z", allowedBots: [], ownedBots: [], ownedBotCount: 0, botCreateLimit: 10,
+  }]);
+  render(<AdminCenterScreen client={client} onClose={() => undefined} initialBots={[]}
+    viewerIsAdmin={false} viewerCapabilities={["manage_register_codes", "chat_send"]} />);
+  expect(await screen.findByRole("checkbox", { name: "alice 账号能力 运行模型评测" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "alice 账号能力 聊天" })).toBeEnabled();
+  await user.click(screen.getByRole("tab", { name: "邀请" }));
+  expect(await screen.findByRole("checkbox", { name: "新邀请码账号能力 运行模型评测" })).toBeDisabled();
+});
+
 test("邀请码携带权限预设与可操作 Bot，未选 Bot 时提示，生成后给出注册链接", async () => {
   const user = userEvent.setup();
   const client = createAdminClient();
@@ -981,6 +996,10 @@ test("邀请码携带权限预设与可操作 Bot，未选 Bot 时提示，生�
   expect(screen.queryByRole("checkbox", { name: "新邀请码账号能力 邀请码/用户" })).not.toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "开发者" }));
+  const benchmarks = screen.getByRole("checkbox", { name: "新邀请码账号能力 运行模型评测" });
+  expect(benchmarks).not.toBeChecked();
+  await user.click(benchmarks);
+  expect(screen.getByText(/模型评测会消耗模型额度/)).toBeInTheDocument();
   await user.click(mainBot);
   expect(screen.getByText("未选择 Bot：注册后看不到任何内容")).toBeInTheDocument();
   await user.click(screen.getByRole("checkbox", { name: "新邀请码可操作 Bot team2" }));
@@ -994,7 +1013,7 @@ test("邀请码携带权限预设与可操作 Bot，未选 Bot 时提示，生�
         "view_bots", "view_bot_status", "view_file_tree", "mutate_browse_state", "view_chat_history",
         "view_chat_trace", "read_file_content", "view_plugins",
         "chat_send", "inline_completion", "write_files", "terminal_exec", "debug_exec", "git_ops",
-        "create_workdir_directory", "run_plugins",
+        "create_workdir_directory", "run_plugins", "run_benchmarks",
       ],
       allowedBots: ["team2"],
     },

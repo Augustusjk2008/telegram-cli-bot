@@ -125,3 +125,63 @@ from the part dimensions and independently computes [programming results](../../
 from the prompts and test inputs. It never imports reference programs, runs
 submissions or calls a model. The [inventory](README.md) includes source
 comparison and focused test commands.
+
+## Private run storage
+
+[BenchmarkHost](../web/benchmark_host.py) opens a single
+[BenchmarkStore](store.py) lazily per Web host. The store is synchronous.
+Run its operations off the event loop. The current milestone exposes the
+storage and permission layer internally. It launches no agents.
+
+### Account and Bot boundaries
+
+Supply the account ID from the authenticated Web context. Never read this ID
+from a request body or substitute the shared chat user ID. The store checks
+the current Web role and capabilities again for each claim. An enabled local
+Bot, `chat_send`, `run_benchmarks` and Bot access are all required. The host
+blocks admission during updates, restarts and storage maintenance. It also
+reserves an alias while the Web administrator renames, archives or removes
+the Bot, and refuses the change while evaluations are queued or running.
+An in-memory Bot identity prevents a replacement Bot from taking over an old
+claim. Resuming after a host restart requires a fresh authorization decision.
+
+Owners retain their history and cancellation rights after execution privileges
+are revoked. A disabled account cannot open its records. Completion of work
+already claimed by the host can still preserve its results. An administrator
+cannot read another account's private run by supplying its ID. Host limits
+require `admin_ops`. An official edition additionally requires its designated
+administrator curator.
+
+### Persistence and recovery
+
+- Runtime paths come from [runtime_paths.py](../runtime_paths.py). The active
+  app data root contains `benchmarks/benchmark.sqlite3` and `benchmarks/artifacts/`.
+  A fresh host uses the committed locator after a storage move.
+- The [schema](migrations.py) uses SQLite `user_version`, foreign keys and a
+  writer transaction for each additive migration. A newer schema is refused.
+  Connections close after each operation. UTC timestamps use milliseconds.
+- A request key is unique within one account. Repeating it with the same
+  configuration returns the same run ID. Changing the configuration needs a
+  fresh key. The store materializes up to 100,000 question instances per run.
+  Store only normalized [target snapshots](records.py), including executable
+  and configuration fingerprints. Keep paths, keys, environment and raw
+  command arguments out of the snapshots.
+- A claim moves a queued instance to running and reserves its attempt in one
+  transaction. The store records unknown measurements as null. A result and
+  its files become visible together. Regrading appends a separate record for
+  a matching input and leaves the first grade intact. Startup marks unfinished
+  work interrupted and never starts it automatically.
+- [Artifact collection](artifacts.py) accepts bounded bytes or one named file
+  from a stopped, disposable workspace. Each attempt allows up to 64 files,
+  16 MiB per file and 64 MiB combined. Names are display metadata. The store
+  uses generated IDs to locate opaque files and verifies size and SHA-256
+  on read. Treat the bytes as untrusted even after verification.
+- New files have a durable cleanup entry until the result transaction commits.
+  Expiry or deletion queues physical removal in the same transaction that
+  removes file metadata. Host recovery retries pending cleanup. A locked file
+  can be retried later without blocking other accounts' history.
+- `RunSettings.retention_days` defaults to 30 days from completion. Use
+  `None` to retain files until manual deletion. The host checks expiry when
+  opening existing storage. `expire_artifacts()` can also run as maintenance.
+  Summaries and grades survive expiry. A pin, review, baseline or publication
+  reference protects the entire run until released.

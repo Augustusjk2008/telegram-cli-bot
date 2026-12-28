@@ -13,6 +13,7 @@ export const ACCOUNT_CAPABILITY_OPTIONS: Array<{ id: Capability; label: string }
   { id: "manage_bots", label: "管理智能体" },
   { id: "create_workdir_directory", label: "新建工作目录" },
   { id: "run_plugins", label: "运行插件" },
+  { id: "run_benchmarks", label: "运行模型评测" },
   { id: "run_unsafe_cli", label: "高风险 CLI" },
   { id: "admin_ops", label: "管理操作" },
   { id: "manage_register_codes", label: "邀请码/用户" },
@@ -187,6 +188,11 @@ export function RegisterCodeGrantEditor({ labelPrefix, draft, onChange, bots, is
           );
         })}
       </div>
+      {draft.extraCapabilities.includes("run_benchmarks") ? (
+        <p className="admin-tint px-3 py-2 text-xs" data-tone="warning">
+          模型评测会消耗模型额度或余额，需要同时授予聊天权限和本地 Bot 访问权限。
+        </p>
+      ) : null}
       {draft.extraCapabilities.includes("run_unsafe_cli") ? (
         <p className="admin-tint px-3 py-2 text-xs" data-tone="warning">
           高风险 CLI 允许新账号以跳过审批（yolo）等不安全参数运行智能体，请只发给可信的人。

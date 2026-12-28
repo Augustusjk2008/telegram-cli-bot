@@ -36,6 +36,7 @@ CAP_MANAGE_BOTS = "manage_bots"
 CAP_CREATE_WORKDIR_DIRECTORY = "create_workdir_directory"
 CAP_VIEW_PLUGINS = "view_plugins"
 CAP_RUN_PLUGINS = "run_plugins"
+CAP_RUN_BENCHMARKS = "run_benchmarks"
 CAP_RUN_UNSAFE_CLI = "run_unsafe_cli"
 CAP_ADMIN_OPS = "admin_ops"
 CAP_MANAGE_REGISTER_CODES = "manage_register_codes"
@@ -52,6 +53,7 @@ _HIGH_RISK_MEMBER_CAPABILITIES = frozenset(
         CAP_MANAGE_BOTS,
         CAP_MANAGE_CLI_PARAMS,
         CAP_RUN_UNSAFE_CLI,
+        CAP_RUN_BENCHMARKS,
         CAP_RUN_PLUGINS,
         CAP_TERMINAL_EXEC,
         CAP_WRITE_FILES,
@@ -677,20 +679,25 @@ class WebAuthStore:
 
     def current_capabilities(self, account_id: str) -> frozenset[str] | None:
         """Current capabilities of a stored account; ``None`` when missing or disabled."""
+        access = self.current_access(account_id)
+        return access[1] if access is not None else None
+
+    def current_access(self, account_id: str) -> tuple[str, frozenset[str]] | None:
+        """Read role and capabilities together for work that outlives a Web session."""
         normalized = str(account_id or "").strip()
         if not normalized:
             return None
         if normalized == "local-admin":
-            return LOCAL_ADMIN_CAPABILITIES
+            return ROLE_ADMIN, LOCAL_ADMIN_CAPABILITIES
         if normalized == "guest":
-            return GUEST_CAPABILITIES
+            return ROLE_GUEST, GUEST_CAPABILITIES
         with self._lock:
             for item in self._items(self._read_json(self.users_path)):
                 if str(item.get("account_id") or "").strip() != normalized:
                     continue
                 if bool(item.get("disabled")):
                     return None
-                return self._capabilities_for_item(item)
+                return str(item.get("role") or ROLE_MEMBER), self._capabilities_for_item(item)
         return None
 
     def build_local_admin_session(self, username: str = "127.0.0.1") -> WebAuthSession:
@@ -1101,6 +1108,7 @@ __all__ = [
     "CAP_MANAGE_REGISTER_CODES",
     "CAP_MUTATE_BROWSE_STATE",
     "CAP_READ_FILE_CONTENT",
+    "CAP_RUN_BENCHMARKS",
     "CAP_RUN_PLUGINS",
     "CAP_RUN_UNSAFE_CLI",
     "CAP_TERMINAL_EXEC",

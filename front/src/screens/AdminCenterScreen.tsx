@@ -1494,6 +1494,7 @@ export function AdminCenterScreen({
                               type="checkbox"
                               aria-label={`${user.username} 账号能力 ${capability.label}`}
                               checked={user.capabilities.includes(capability.id)}
+                              disabled={isCapabilityGrantable && !isCapabilityGrantable(capability.id)}
                               onChange={(event) => void updateUserCapabilityGrant(user, capability.id, event.target.checked)}
                             />
                             <span className="admin-permission-toggle-label" title={capability.label}>{capability.label}</span>

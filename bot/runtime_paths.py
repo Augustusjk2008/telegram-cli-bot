@@ -348,6 +348,18 @@ def get_scheduler_db_path() -> Path:
     return get_app_data_root() / "scheduler" / "scheduler.sqlite3"
 
 
+def get_benchmark_root() -> Path:
+    return get_app_data_root() / "benchmarks"
+
+
+def get_benchmark_db_path() -> Path:
+    return get_benchmark_root() / "benchmark.sqlite3"
+
+
+def get_benchmark_artifacts_dir() -> Path:
+    return get_benchmark_root() / "artifacts"
+
+
 def get_lan_chat_config_path() -> Path:
     return get_app_data_root() / "lan_chat" / "config.json"
 

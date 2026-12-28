@@ -399,7 +399,9 @@ const MEMBER_CAPABILITIES: Capability[] = [
   "run_plugins",
   "admin_ops",
 ];
-const SUPER_ADMIN_CAPABILITIES: Capability[] = [...MEMBER_CAPABILITIES, "inline_completion", "manage_register_codes"];
+const SUPER_ADMIN_CAPABILITIES: Capability[] = [
+  ...MEMBER_CAPABILITIES, "inline_completion", "run_benchmarks", "manage_register_codes",
+];
 const REGISTER_CODE_BASE_CAPABILITIES: Capability[] = [
   "view_bots",
   "view_bot_status",
