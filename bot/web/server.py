@@ -33,6 +33,7 @@ from aiohttp import web
 
 from bot import config
 from bot.agent_providers.catalog import MANAGED_CLI_TYPES
+from bot.benchmarks.errors import BenchmarkError
 from bot.benchmarks.permissions import BenchmarkPermissions
 from bot.cluster.config import TIER_EDITOR_HEADER
 from bot.chat_identity import chat_session_user_id
@@ -210,6 +211,7 @@ from .routes import (
     agent_provider_routes,
     announcement_routes,
     auth_routes,
+    benchmark_routes,
     bot_settings_routes,
     chat_read_routes,
     chat_routes,
@@ -1143,6 +1145,8 @@ async def error_middleware(request: web.Request, handler):
         return _error_response(exc)
     except RemoteWorkspaceError as exc:
         return _error_response(web_api_error_from_remote(exc))
+    except BenchmarkError as exc:
+        return _error_response(WebApiError(exc.status, exc.code, exc.message))
     except ChatStoreOverloadedError as exc:
         return _json(
             {"ok": False, "error": {"code": "chat_store_busy", "message": str(exc)}},
@@ -6541,6 +6545,7 @@ class WebApiServer:
             theme_routes,
             schedule_routes,
             agent_provider_routes,
+            benchmark_routes,
         ):
             module.register(app, self)
         app.router.add_get("/api/admin/update/jobs/current", self.admin_get_update)

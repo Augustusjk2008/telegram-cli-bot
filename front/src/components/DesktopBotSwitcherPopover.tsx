@@ -1,7 +1,7 @@
 import { workspaceLabel } from "../services/remoteWorkspace";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { clsx } from "clsx";
-import { CheckCircle2, Copy, LogIn, Search, Settings, ShieldCheck, X } from "lucide-react";
+import { CheckCircle2, ClipboardCheck, Copy, LogIn, Search, Settings, ShieldCheck, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { BotStatus, BotSummary } from "../services/types";
 import { premiumMotion, resolveMotionProps } from "../motion/premiumMotion";
@@ -27,6 +27,8 @@ type Props = {
   showInviteManager?: boolean;
   inviteManagerActive?: boolean;
   onOpenInviteManager?: () => void;
+  /** Missing without the right to run evaluations. */
+  onOpenBenchmark?: () => void;
   onClose: () => void;
 };
 
@@ -97,6 +99,7 @@ export function DesktopBotSwitcherPopover({
   showInviteManager = false,
   inviteManagerActive = false,
   onOpenInviteManager,
+  onOpenBenchmark,
   onClose,
 }: Props) {
   const [query, setQuery] = useState("");
@@ -409,6 +412,16 @@ export function DesktopBotSwitcherPopover({
                         >
                           <ShieldCheck className="h-4 w-4" />
                           管理中心
+                        </button>
+                      ) : null}
+                      {onOpenBenchmark ? (
+                        <button
+                          type="button"
+                          onClick={onOpenBenchmark}
+                          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-medium hover:bg-[var(--surface-strong)]"
+                        >
+                          <ClipboardCheck className="h-4 w-4" />
+                          模型评测
                         </button>
                       ) : null}
                     </div>

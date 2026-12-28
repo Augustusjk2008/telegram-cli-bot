@@ -34,6 +34,10 @@ class Database:
         """No SQLite I/O in the host's update idle check."""
         return not self._closed and (self._lock.locked() or bool(self._pending))
 
+    def is_empty(self) -> bool:
+        """Whether no run has ever been stored. Asking creates no database."""
+        return not self._ready and not self.path.exists()
+
     def bot_busy(self, alias: str) -> bool:
         # Wait for any admission already past its permissions check to commit.
         with self._lock:

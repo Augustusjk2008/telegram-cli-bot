@@ -13,6 +13,7 @@ import {
   type AgentProviderOverview,
   type AgentSourceOffer,
 } from "./agentProviders";
+import { createBenchmarkClient } from "./benchmarks";
 import { mapRemoteWorkspace, remoteConnectionBody } from "./remoteWorkspace";
 import { cliTypeLabel, isCodexCli } from "../utils/cliType";
 import {
@@ -9081,8 +9082,14 @@ export class RealWebBotClient implements WebBotClient {
     return mapCliParamsPayload(data);
   }
 
+  readonly benchmarks = createBenchmarkClient((path, method, body) => this.requestOfNewHost(path, method, body));
+
   private agentProviderRequest(path = "", method = "GET", body?: object): Promise<unknown> {
-    return this.requestJson<unknown>(`/api/admin/agent-providers${path}`, {
+    return this.requestOfNewHost(`/api/admin/agent-providers${path}`, method, body);
+  }
+
+  private requestOfNewHost(path: string, method = "GET", body?: object): Promise<unknown> {
+    return this.requestJson<unknown>(path, {
       method,
       ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
     }, async () => {

@@ -81,10 +81,9 @@ class BenchmarkStore:
         targets = tuple(targets)
         if type(settings) is not RunSettings or any(type(t) is not TargetSnapshot for t in targets):
             raise ValueError("expected normalized benchmark snapshots")
-        questions = (self.bank.suite(suite_id) if question_ids is None else
-                     tuple(self.bank.question(suite_id, qid) for qid in question_ids))
-        if not targets or not questions or len(set(questions)) != len(questions):
-            raise ValueError("empty selection or repeated question")
+        questions = self.bank.select(suite_id, question_ids)
+        if not targets:
+            raise ValueError("expected a target")
         missing = {(position, q.question_id): q.missing(target.capabilities)
                    for position, target in enumerate(targets) for q in questions}
         # Questions that cannot be asked or graded are listed as unsupported and cost nothing.

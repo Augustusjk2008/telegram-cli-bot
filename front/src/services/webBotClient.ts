@@ -6,6 +6,7 @@ import type {
   AgentProviderOverview,
   AgentSourceOffer,
 } from "./agentProviders";
+import type { BenchmarkClient } from "./benchmarks";
 import type {
   ActivitySnapshot,
   ThemeLibrary,
@@ -212,6 +213,7 @@ import type {
 } from "./types";
 
 export interface WebBotClient {
+  readonly benchmarks: BenchmarkClient;
   getPublicHostInfo(): Promise<PublicHostInfo>;
   login(input: { username: string; password: string } | string): Promise<SessionState>;
   register(input: { username: string; password: string; registerCode: string }): Promise<SessionState>;

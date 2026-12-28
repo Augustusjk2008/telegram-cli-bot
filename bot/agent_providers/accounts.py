@@ -68,9 +68,13 @@ async def _open_codex() -> CodexServerClient:
 async def _read_codex() -> AccountStatus:
     client = await _open_codex()
     try:
-        answer = await client.request("account/read", {"refreshToken": False})
+        return codex_account(await client.request("account/read", {"refreshToken": False}))
     finally:
         await client.close()
+
+
+def codex_account(answer: dict[str, Any]) -> AccountStatus:
+    """What the app-server's ``account/read`` says."""
     account = answer.get("account")
     if not isinstance(account, dict):
         return AccountStatus(SIGNED_OUT)

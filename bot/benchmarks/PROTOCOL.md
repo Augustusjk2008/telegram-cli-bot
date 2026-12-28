@@ -189,7 +189,7 @@ administrator curator.
 
 An evaluation runs on Codex exec (`codex`), Claude Code (`claude`) and the
 DeepSeek Harness (`deepseek`). Codex app-server, OpenCode and Antigravity are
-left out for now. No route or page starts a run yet.
+left out for now.
 
 ### Targets
 
@@ -222,6 +222,69 @@ with an image use [ACP](adapters/deepseek_acp.py), which reports no token usage.
 Whether the chosen model reads images is asked in an ACP `initialize`. The
 Harness files a session for every call. Orbit deletes the one of its own
 temporary folder afterwards.
+
+### Preflight
+
+`POST /api/bots/{alias}/benchmarks/preflight` [checks a planned run](preflight.py)
+and sends no prompt. The body has a `suite_id`, up to eight `targets`
+(`cli_type`, `provider`, `model`, `effort`) and optional `question_ids` and
+`settings`. Any other field is refused. The answer has the number of calls and
+one report for each target, in order:
+
+| Status | Meaning |
+| --- | --- |
+| `ready` | It can answer every selected question |
+| `limited` | `unsupported` lists what is missing, with the questions that cost no call |
+| `blocked` | `problems` says why it cannot run |
+
+A blocked target blocks the whole plan. It is never left out and never replaced
+by another model. So do a damaged bank, less than 512 MiB of free disk space
+and more calls than `max_invocations`. Storage migration, a pending update and
+missing rights refuse the request.
+
+`warnings` do not block: a model or effort that the service does not list, as
+custom names are allowed, a third-party model whose image input is unknown, an
+unreadable sign-in state, the last failure of the service, and an option that
+Claude Code's help does not list.
+
+| CLI | Asked without a prompt |
+| --- | --- |
+| Codex | `--help` after the real options, which fails on an unknown one. For the official service also the account and its models with image input and efforts, from the app-server |
+| Claude | `--help` as a list of options, and `claude auth status` for the official service |
+| DeepSeek | The tool rows of both profiles, the catalog and an ACP `initialize` for each model |
+
+Each program starts once for all of its targets, except for the checks of one
+launch. Whether a DeepSeek key works and how much quota is left stay unknown.
+Continuing a conversation is not checked, because no question needs it yet.
+
+A plan that is ready gets a `revision` for ten minutes, bound to the account and
+the Bot and kept in memory only. `BenchmarkHost.start_checked` resolves the
+targets again and starts exactly that plan. A changed target needs a new check.
+
+### Web API and page
+
+[The routes](../web/routes/benchmark_routes.py) serve the 模型评测 page, which
+opens from the Bot switcher for an account with `run_benchmarks`.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/benchmarks/catalog` | Suites and their questions, without prompts or answers |
+| `POST /api/bots/{alias}/benchmarks/preflight` | Checks a plan |
+| `POST /api/bots/{alias}/benchmarks/runs` | Starts a checked plan. The body is its `{"revision"}` alone, and sending it again returns the same run |
+| `GET /api/benchmarks/runs` | The account's runs, newest first (`limit`, `offset`) |
+| `GET /api/benchmarks/runs/{id}` | One run with every question. With the known `revision` an unchanged run is not sent again |
+| `POST /api/benchmarks/runs/{id}/cancel` | Stops a run and keeps its results |
+| `PATCH /api/benchmarks/runs/{id}` | `{"pinned"}` |
+| `DELETE /api/benchmarks/runs/{id}` | Deletes a finished run |
+| `GET /api/benchmarks/instances/{id}` | Question, images, answer, reference and grade of one call |
+
+Checking and starting need `run_benchmarks`. Reading, stopping and deleting
+one's own runs work without it. Another account's run is reported as missing.
+
+The page puts targets side by side by the questions that were sent to all of
+them under the same `comparisonKey`. With repetitions the majority of a
+target's attempts decides whether it solved a question. Failed calls have no
+grade and are shown apart from wrong answers.
 
 ### Scheduling
 

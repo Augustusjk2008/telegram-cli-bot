@@ -1,0 +1,183 @@
+/** From single results to the answer sheet and its totals. Pure functions. */
+import type {
+  BenchmarkCounts,
+  BenchmarkReport,
+  BenchmarkResult,
+  BenchmarkResultStatus,
+  BenchmarkRunStatus,
+  BenchmarkTarget,
+} from "../../services/benchmarks";
+import { questionPlace, type SheetBlock } from "./bank";
+
+/** How a bubble looks. Several repetitions of a question share one bubble. */
+export type MarkKind = "passed" | "partial" | "missed" | "running" | "queued" | "error" | "stopped" | "skipped";
+
+export type Mark = {
+  kind: MarkKind;
+  /** The mean share of the points, from 0 to 1. */
+  credit: number;
+  results: BenchmarkResult[];
+};
+
+export type Column = {
+  /** The ID of the target. */
+  key: string;
+  target: BenchmarkTarget;
+  run: BenchmarkReport;
+  /** By row of the sheet. */
+  marks: Map<string, Mark>;
+};
+
+export type Sheet = { blocks: SheetBlock[]; columns: Column[] };
+
+const KIND_OF: Record<BenchmarkResultStatus, MarkKind> = {
+  queued: "queued", running: "running", passed: "passed", partial: "partial",
+  incorrect: "missed", format_error: "missed", rule_violation: "missed",
+  model_timeout: "error", provider_error: "error", cli_error: "error", sandbox_error: "error", grader_error: "error",
+  unsupported: "skipped", cancelled: "stopped", interrupted: "stopped",
+};
+
+const GRADED = new Set<MarkKind>(["passed", "partial", "missed"]);
+
+export const RESULT_NAMES: Record<BenchmarkResultStatus, string> = {
+  queued: "排队中", running: "作答中", passed: "通过", partial: "部分得分", incorrect: "未通过",
+  format_error: "格式错误", rule_violation: "违反规则", model_timeout: "超时", provider_error: "服务出错",
+  cli_error: "CLI 出错", sandbox_error: "隔离环境出错", grader_error: "评分出错", unsupported: "未发送",
+  cancelled: "已停止", interrupted: "已中断",
+};
+
+export const RUN_NAMES: Record<BenchmarkRunStatus, string> = {
+  queued: "排队中", running: "评测中", paused: "已暂停", cancelling: "停止中", completed: "已完成",
+  incomplete: "未全部完成", interrupted: "已中断", cancelled: "已停止",
+};
+
+export const isGraded = (result: BenchmarkResult) => GRADED.has(KIND_OF[result.status]);
+export const isActive = (status: BenchmarkRunStatus) => status === "queued" || status === "running" || status === "cancelling";
+
+function credit(result: BenchmarkResult) {
+  return result.maxScore ? (result.score ?? 0) / result.maxScore : 0;
+}
+
+export function markOf(results: BenchmarkResult[]): Mark {
+  const kinds = results.map((result) => KIND_OF[result.status]);
+  const graded = results.filter(isGraded);
+  const mean = graded.length ? graded.reduce((sum, result) => sum + credit(result), 0) / graded.length : 0;
+  let kind = kinds[0];
+  if (kinds.includes("running")) kind = "running";
+  else if (graded.length) {
+    kind = graded.every((result) => result.status === "passed") ? "passed" : mean > 0 ? "partial" : "missed";
+  } else if (kinds.includes("queued")) kind = "queued";
+  return { kind, credit: mean, results };
+}
+
+/**
+ * One column for each target. A comparison leaves only the questions that were put to all of them, and
+ * only the same question with the same grading counts as one.
+ */
+export function buildSheet(chosen: { run: BenchmarkReport; targetId: string }[], sharedOnly = false): Sheet {
+  const columns = chosen.flatMap(({ run, targetId }): Column[] => {
+    const target = run.targets.find((item) => item.id === targetId);
+    if (!target) return [];
+    const byRow = new Map<string, BenchmarkResult[]>();
+    for (const result of run.instances) {
+      if (result.targetId !== targetId) continue;
+      const row = `${result.questionId}|${result.comparisonKey}`;
+      byRow.set(row, [...(byRow.get(row) || []), result]);
+    }
+    return [{ key: target.id, target, run, marks: new Map([...byRow].map(([row, results]) => [row, markOf(results)])) }];
+  });
+  const blocks = new Map<string, SheetBlock>();
+  for (const row of new Set(columns.flatMap((column) => [...column.marks.keys()]))) {
+    if (sharedOnly && !columns.every((column) => wasSent(column.marks.get(row)))) continue;
+    const mark = columns.map((column) => column.marks.get(row)).find(Boolean)!;
+    const { questionId, family } = mark.results[0];
+    const place = questionPlace(questionId, family);
+    if (!blocks.has(place.block)) blocks.set(place.block, { key: place.block, label: place.label, rows: [] });
+    blocks.get(place.block)!.rows.push({ key: row, number: place.number });
+  }
+  return { blocks: [...blocks.values()], columns };
+}
+
+function wasSent(mark: Mark | undefined) {
+  return Boolean(mark) && mark!.kind !== "skipped" && mark!.kind !== "stopped";
+}
+
+/** How often a question was solved, from 0 to 1. Null without a grade. */
+export function passRate(mark: Mark | undefined) {
+  const graded = mark?.results.filter(isGraded) || [];
+  return graded.length ? graded.filter((result) => result.status === "passed").length / graded.length : null;
+}
+
+/** Repetitions differ by chance, so most of them decide. */
+export const isSolved = (mark: Mark | undefined) => (passRate(mark) ?? 0) > 0.5;
+
+/** Some targets solved this question and others did not. */
+export function isSplit(columns: Column[], row: string) {
+  const graded = columns.map((column) => column.marks.get(row)).filter((mark) => passRate(mark) !== null);
+  return graded.some(isSolved) && !graded.every(isSolved);
+}
+
+export type Totals = {
+  passed: number;
+  graded: number;
+  /** The mean share of the points, null before the first grade. */
+  credit: number | null;
+  durationMs: number | null;
+  outputTokens: number | null;
+  costs: { currency: string; amount: number }[];
+  /** Attempts without a grade, by reason. */
+  failures: [BenchmarkResultStatus, number][];
+  open: number;
+  skipped: number;
+};
+
+const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+
+export function totalsOf(results: BenchmarkResult[]): Totals {
+  const graded = results.filter(isGraded);
+  const durations = graded.flatMap((result) => result.durationMs ?? []).sort((left, right) => left - right);
+  const middle = Math.floor(durations.length / 2);
+  const tokens = results.flatMap((result) => result.outputTokens ?? []);
+  const costs = new Map<string, number>();
+  const failures = new Map<BenchmarkResultStatus, number>();
+  let open = 0;
+  let skipped = 0;
+  for (const result of results) {
+    const kind = KIND_OF[result.status];
+    if (result.costAmount !== null && result.costCurrency) {
+      costs.set(result.costCurrency, (costs.get(result.costCurrency) || 0) + Number(result.costAmount));
+    }
+    if (kind === "error" || kind === "stopped") failures.set(result.status, (failures.get(result.status) || 0) + 1);
+    else if (kind === "queued" || kind === "running") open += 1;
+    else if (kind === "skipped") skipped += 1;
+  }
+  return {
+    passed: graded.filter((result) => result.status === "passed").length,
+    graded: graded.length,
+    credit: graded.length ? sum(graded.map(credit)) / graded.length : null,
+    durationMs: !durations.length ? null
+      : durations.length % 2 ? durations[middle] : (durations[middle - 1] + durations[middle]) / 2,
+    outputTokens: tokens.length ? sum(tokens) : null,
+    costs: [...costs].map(([currency, amount]) => ({ currency, amount })),
+    failures: [...failures],
+    open,
+    skipped,
+  };
+}
+
+/** The results of a target on the questions of the sheet. */
+export function columnResults(sheet: Sheet, column: Column) {
+  return sheet.blocks.flatMap((block) => block.rows.flatMap((row) => column.marks.get(row.key)?.results || []));
+}
+
+/** The same numbers for the list of runs, which only knows how many questions ended how. */
+export function countTotals(counts: BenchmarkCounts) {
+  const totals = { passed: counts.passed || 0, graded: 0, failed: 0, open: 0 };
+  for (const [status, count] of Object.entries(counts) as [BenchmarkResultStatus, number][]) {
+    const kind = KIND_OF[status];
+    if (GRADED.has(kind)) totals.graded += count;
+    else if (kind === "error") totals.failed += count;
+    else if (kind === "queued" || kind === "running") totals.open += count;
+  }
+  return totals;
+}

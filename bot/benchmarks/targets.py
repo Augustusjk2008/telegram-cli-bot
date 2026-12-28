@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
@@ -13,7 +15,7 @@ from pathlib import Path
 from bot.agent_providers import choices, launch
 from bot.agent_providers.agents import dsh_home
 from bot.agent_providers.catalog import OFFICIAL
-from bot.agent_providers.store import get_provider_store
+from bot.agent_providers.store import ProviderError, get_provider_store
 from bot.agent_providers.turns import find_turn_service
 from bot.cli import resolve_cli_executable
 from bot.cli_params import CliParamsConfig, coerce_param_value, normalize_deepseek_value
@@ -30,6 +32,8 @@ from .records import TargetSnapshot
 from .workspace import workspace
 
 SUPPORTED = ("codex", "claude", "deepseek")
+# The most that a target can have. A question that needs more is not asked yet.
+CAPABILITIES = ("text", "observed_tools", "native_image")
 
 
 @dataclass(frozen=True)
@@ -244,36 +248,63 @@ def _codex_servers() -> tuple[str, ...]:
     return tuple(sorted(names))
 
 
-async def resolve_target(bot: BotProfile, choice: TargetChoice, profile: str) -> Target:
-    """Read-only preflight. No prompts, user arguments, extra patches or shell commands."""
-    kind = choice.cli_type
+@dataclass(frozen=True)
+class CliProbe:
+    """What an installed CLI says about itself. Every target of one check can share it."""
+
+    version: str
+    disabled_rows: tuple[str, ...] = ()
+    catalog: dict = field(default_factory=dict, repr=False)
+
+
+@contextmanager
+def _reading_configuration(kind: str) -> Iterator[None]:
+    """Name what is wrong with a service, but no file of the user."""
     try:
+        yield
+    except (ValueError, OSError) as exc:
+        if isinstance(exc, ProviderError) and exc.code in ("provider_unavailable", "provider_model_required"):
+            raise BenchmarkError(exc.code, exc.message) from exc
+        raise BenchmarkError("benchmark_invalid_target", f"请检查 {kind} 配置、供应商和模型") from exc
+
+
+async def probe_cli(bot: BotProfile, kind: str, profile: str) -> CliProbe:
+    """Read-only. No prompts, user arguments, extra patches or shell commands."""
+    with _reading_configuration(kind), workspace(bot.working_dir) as root:
         path = await asyncio.to_thread(_locate, bot, kind)
         command = build_executable_invocation(path)
-        with workspace(bot.working_dir) as root:
-            raw = await inspect_cli([*command, "--version"], kind, root)
-            match = re.search(r"\b\d+\.\d+(?:\.\d+)?(?:-[a-zA-Z0-9.-]+)?", raw)
-            if not match:
-                raise BenchmarkError("benchmark_version_unknown", "无法确认评测工具版本")
-            catalog, disabled = {}, ()
-            if kind == "deepseek":
-                dumps = [await inspect_cli([*command, "--profile", name, "--dump-config"], kind, root)
-                         for name in ("headless", "acp")]
-                disabled = tuple(sorted({row for dump in dumps for row in _harness_rows(dump, profile == "standardized")}))
-                catalog = await asyncio.to_thread(discover_deepseek_catalog, path, str(root / "work"), force=True)
-                if catalog.get("status") != "ready":
-                    catalog = {}
-            elif kind == "codex":
-                disabled = await asyncio.to_thread(_codex_servers)
-            target = await asyncio.to_thread(
-                _bind, bot, choice, profile, match[0], catalog, disabled, ("text", "observed_tools", "native_image"),
-            )
-            if kind == "deepseek":
-                from .adapters.deepseek_acp import supports_images
+        raw = await inspect_cli([*command, "--version"], kind, root)
+        match = re.search(r"\b\d+\.\d+(?:\.\d+)?(?:-[a-zA-Z0-9.-]+)?", raw)
+        if not match:
+            raise BenchmarkError("benchmark_version_unknown", "无法确认评测工具版本")
+        if kind == "codex":
+            return CliProbe(match[0], await asyncio.to_thread(_codex_servers))
+        if kind != "deepseek":
+            return CliProbe(match[0])
+        dumps = [await inspect_cli([*command, "--profile", name, "--dump-config"], kind, root)
+                 for name in ("headless", "acp")]
+        disabled = {row for dump in dumps for row in _harness_rows(dump, profile == "standardized")}
+        catalog = await asyncio.to_thread(discover_deepseek_catalog, path, str(root / "work"), force=True)
+        return CliProbe(match[0], tuple(sorted(disabled)), catalog if catalog.get("status") == "ready" else {})
 
-                # The Harness knows which of its models read images.
+
+def without_images(target: Target) -> Target:
+    capabilities = tuple(name for name in target.snapshot.capabilities if name != "native_image")
+    return replace(target, snapshot=replace(target.snapshot, capabilities=capabilities))
+
+
+async def resolve_target(bot: BotProfile, choice: TargetChoice, profile: str, probe: CliProbe | None = None) -> Target:
+    kind = choice.cli_type
+    probe = probe or await probe_cli(bot, kind, profile)
+    with _reading_configuration(kind):
+        target = await asyncio.to_thread(
+            _bind, bot, choice, profile, probe.version, probe.catalog, probe.disabled_rows, CAPABILITIES,
+        )
+        if kind == "deepseek":
+            from .adapters.deepseek_acp import supports_images
+
+            # The Harness knows which of its models read images.
+            with workspace(bot.working_dir) as root:
                 if not await supports_images(target, root):
-                    target = replace(target, snapshot=replace(target.snapshot, capabilities=("text", "observed_tools")))
-            return target
-    except (ValueError, OSError) as exc:
-        raise BenchmarkError("benchmark_invalid_target", f"请检查 {kind} 配置、供应商和模型") from exc
+                    target = without_images(target)
+        return target

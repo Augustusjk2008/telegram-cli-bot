@@ -1,7 +1,7 @@
 import { workspaceLabel } from "../services/remoteWorkspace";
 import { BotSummary } from "../services/types";
 import { clsx } from "clsx";
-import { Settings2, ShieldCheck, X } from "lucide-react";
+import { ClipboardCheck, Settings2, ShieldCheck, X } from "lucide-react";
 import { BotActivitySummary } from "./BotActivitySummary";
 import { BotSwitcherCounts } from "./BotSwitcherCounts";
 import { RemoteWorkspaceStatusPill } from "./RemoteWorkspaceStatusPill";
@@ -20,6 +20,8 @@ type Props = {
   showInviteManager?: boolean;
   inviteManagerActive?: boolean;
   onOpenInviteManager?: () => void;
+  /** Missing without the right to run evaluations. */
+  onOpenBenchmark?: () => void;
   onClose: () => void;
 };
 
@@ -33,8 +35,10 @@ export function BotSwitcherSheet({
   showInviteManager = false,
   inviteManagerActive = false,
   onOpenInviteManager,
+  onOpenBenchmark,
   onClose,
 }: Props) {
+  const actions = [showManageButton, showInviteManager, onOpenBenchmark].filter(Boolean).length;
   return (
     <div className="fixed inset-0 z-50 flex flex-col justify-end">
       <div className="absolute inset-0 bg-[var(--overlay-backdrop-40)]" onClick={onClose} />
@@ -59,11 +63,11 @@ export function BotSwitcherSheet({
             <X className="h-5 w-5" />
           </button>
         </div>
-        {showManageButton || showInviteManager ? (
+        {actions ? (
           <div
             className={clsx(
               "grid gap-2 border-b border-[var(--border)] px-3 py-2",
-              showManageButton && showInviteManager ? "grid-cols-2" : "grid-cols-1",
+              ["grid-cols-1", "grid-cols-2", "grid-cols-3"][actions - 1],
             )}
           >
             {showManageButton ? (
@@ -92,6 +96,16 @@ export function BotSwitcherSheet({
               >
                 <ShieldCheck className="h-4 w-4 shrink-0" />
                 <span className="truncate">管理中心</span>
+              </button>
+            ) : null}
+            {onOpenBenchmark ? (
+              <button
+                type="button"
+                onClick={onOpenBenchmark}
+                className="flex min-h-10 min-w-0 items-center justify-center gap-2 rounded-lg border border-[var(--border)] px-3 text-sm font-medium hover:bg-[var(--surface-strong)]"
+              >
+                <ClipboardCheck className="h-4 w-4 shrink-0" />
+                <span className="truncate">模型评测</span>
               </button>
             ) : null}
           </div>

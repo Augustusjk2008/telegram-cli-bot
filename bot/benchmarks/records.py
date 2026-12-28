@@ -73,13 +73,16 @@ class RunSettings:
     def __post_init__(self) -> None:
         if self.execution_profile not in ("standardized", "existing"):
             raise ValueError("unknown execution profile")
-        for value in (self.repetitions, self.concurrency):
-            if type(value) is not int or value < 1:
+        for value, limit in ((self.repetitions, 100), (self.concurrency, 20)):
+            if type(value) is not int or not 1 <= value <= limit:
                 raise ValueError("invalid execution settings")
-        for value in (self.timeout_seconds, self.run_timeout_seconds, self.max_invocations):
-            if value is not None and (type(value) is not int or value < 1):
+        for value, limit in ((self.timeout_seconds, 86_400), (self.run_timeout_seconds, 30 * 86_400),
+                             (self.max_invocations, 100_000)):
+            if value is not None and (type(value) is not int or not 1 <= value <= limit):
                 raise ValueError("invalid execution budget")
-        if self.retention_days is not None and (type(self.retention_days) is not int or self.retention_days < 0):
+        if self.retention_days is not None and (
+            type(self.retention_days) is not int or not 0 <= self.retention_days <= 36_500
+        ):
             raise ValueError("invalid retention")
 
 

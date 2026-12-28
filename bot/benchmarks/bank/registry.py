@@ -6,6 +6,7 @@ import hashlib
 import json
 import stat
 import zlib
+from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -141,6 +142,15 @@ class QuestionBank:
             return self._suites[suite_id][question_id].definition
         except KeyError as exc:
             raise BankError("unknown suite or question") from exc
+
+    def select(self, suite_id: str, question_ids: Sequence[str] | None = None) -> tuple[Question, ...]:
+        """The questions of a run. Without IDs, the whole suite."""
+        if question_ids is None:
+            return self.suite(suite_id)
+        questions = tuple(self.question(suite_id, name) for name in question_ids)
+        if not questions or len(set(questions)) != len(questions):
+            raise BankError("empty selection or repeated question")
+        return questions
 
     def _entry(self, question: Question) -> _Entry:
         if self.question(question.suite_id, question.question_id) != question:

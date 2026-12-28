@@ -70,3 +70,41 @@ def write_fake_acp_cli(directory: Path, *, image=True, stop="end_turn", error=""
 def acp_log(cli: Path) -> list[dict]:
     """What the client sent, in order."""
     return [json.loads(line) for line in Path(f"{cli}.log").read_text(encoding="utf-8").splitlines()]
+
+
+CHECKED = '''
+arguments = sys.argv[1:]
+log = open(__file__ + ".log", "a")
+
+def note(entry):
+    log.write(json.dumps(entry) + "\\n")
+    log.flush()
+
+if "--version" in arguments:
+    note("version")
+    print("cli 1.2.3")
+elif "--help" in arguments:
+    note("help")
+    print(CONFIG["help"])
+    sys.exit(2 if CONFIG["rejects"] in arguments else 0)
+elif "app-server" in arguments:
+    for raw in sys.stdin:
+        message = json.loads(raw)
+        note(message["method"])
+        result = {"initialize": {"userAgent": "orbit/0.179.0 (test)"}, "account/read": {"account": CONFIG["account"]},
+                  "model/list": {"data": CONFIG["models"]}}.get(message["method"], {})
+        if "id" in message:
+            print(json.dumps({"id": message["id"], "result": result}), flush=True)
+else:
+    note("prompt")
+    for event in CONFIG["events"]:
+        print(json.dumps(event), flush=True)
+    sys.exit(0 if CONFIG["events"] else 9)
+'''
+
+
+def write_checked_cli(directory: Path, kind: str, *, models=(), account=None, help_text="", rejects="",
+                      events=()) -> Path:
+    """Answers what a preflight asks, and notes everything it was asked. ``events`` answer a prompt."""
+    config = {"models": list(models), "account": account, "help": help_text, "rejects": rejects, "events": list(events)}
+    return _script(directory / f"checked-{kind}.py", f"CONFIG = {config!r}\n{CHECKED}")

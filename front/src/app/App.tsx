@@ -60,6 +60,7 @@ import {
 import { hasCapability, isGuest } from "../utils/capabilities";
 import {
   LazyAdminCenterScreen as AdminCenterScreen,
+  LazyBenchmarkScreen as BenchmarkScreen,
   LazyBotListScreen as BotListScreen,
   LazyDesktopBotManagerScreen as DesktopBotManagerScreen,
   LazyDesktopWorkbench as DesktopWorkbench,
@@ -290,6 +291,8 @@ function AppContent() {
   const [currentBot, setCurrentBot] = useState<string | null>(null);
   const [showBotManager, setShowBotManager] = useState(false);
   const [showAdminCenter, setShowAdminCenter] = useState(false);
+  /** Lies over the workbench, which stays as it is. */
+  const [showBenchmark, setShowBenchmark] = useState(false);
   const [showSwitcher, setShowSwitcher] = useState(false);
   const [botSwitcherAnchorRect, setBotSwitcherAnchorRect] = useState<DOMRect | null>(null);
   const [desktopHasDirtyTabs, setDesktopHasDirtyTabs] = useState(false);
@@ -329,6 +332,7 @@ function AppContent() {
   const canRunUnsafeCli = hasCapability(session, "run_unsafe_cli") || hasCapability(session, "admin_ops");
   const canOpenAdminCenter = hasCapability(session, "admin_ops");
   const canManageEnvConfig = hasCapability(session, "admin_ops");
+  const canRunBenchmarks = hasCapability(session, "run_benchmarks") && !isGuest(session);
   const canManageRegisterCodes = hasCapability(session, "manage_register_codes");
   const displayBots = useMemo(() => buildDisplayBots(bots, unreadBots, botActivityOverrides), [botActivityOverrides, bots, unreadBots]);
   const botSummaryByAlias = useMemo(() => new Map(displayBots.map((bot) => [bot.alias, bot] as const)), [displayBots]);
@@ -388,6 +392,7 @@ function AppContent() {
   const visibleChatBotAlias = currentBot
     && !showBotManager
     && !showAdminCenter
+    && !showBenchmark
     && (
       effectiveLayoutMode === "desktop"
         ? (Boolean(remoteWorkspace) || desktopChatPaneVisible)
@@ -454,6 +459,11 @@ function AppContent() {
     setShowSwitcher(false);
     setIsChatImmersive(false);
     setIsTerminalImmersive(false);
+  }
+
+  function openBenchmark() {
+    setShowBenchmark(true);
+    closeBotSwitcher();
   }
 
   function openBotSettings(alias: string | null = currentBot) {
@@ -586,6 +596,7 @@ function AppContent() {
     if (!isLoggedIn) document.title = APP_NAME;
   }, [isLoggedIn]);
   const browserTabPage: BrowserTabPage = showAdminCenter ? { title: "管理中心" }
+    : showBenchmark ? { title: "模型评测" }
     : showBotManager || !currentBot ? { title: "智能体管理" }
       : currentTab === "terminal" ? { title: "终端" }
         : { title: currentBotName, botAlias: currentBot };
@@ -1251,6 +1262,7 @@ function AppContent() {
         onOpenInviteManager={() => {
           openAdminCenter();
         }}
+        onOpenBenchmark={canRunBenchmarks ? openBenchmark : undefined}
         onClose={closeBotSwitcher}
       />
     ) : (
@@ -1274,68 +1286,77 @@ function AppContent() {
         onOpenInviteManager={() => {
           openAdminCenter();
         }}
+        onOpenBenchmark={canRunBenchmarks ? openBenchmark : undefined}
         onClose={closeBotSwitcher}
       />
     )
   ) : null;
+  const benchmark = showBenchmark ? (
+    <Suspense fallback={<div className="fixed inset-0 z-[60] bg-[var(--bg)]">{lazyFallback}</div>}>
+      <BenchmarkScreen client={client} bots={bots} botAlias={currentBot} onClose={() => setShowBenchmark(false)} />
+    </Suspense>
+  ) : null;
   if (effectiveLayoutMode === "desktop") {
     return (
       <>
-        <PersistentTerminalProvider client={client}>
-          <Suspense fallback={lazyFallback}>
-            <DesktopWorkbench
-              authToken={session?.token || ""}
-              accountId={accountKey}
-              botAlias={currentBot}
-              botName={currentBotName}
-              remoteWorkspace={remoteWorkspace}
-              client={client}
-              structureOnly={structureOnly}
-              canWriteFiles={canWriteCurrentBotFiles}
-              gitWorkspaceIdentity={gitWorkspaceIdentity}
-              reconnectRevision={remoteReconnectRevision}
-              canBrowseExternalPaths={!remoteWorkspace && hasCapability(session, "admin_ops") && canOperateCurrentBot}
-              canOpenSystemFolder={!remoteWorkspace && Boolean(session?.isLocalAdmin) && hasCapability(session, "admin_ops") && canOperateCurrentBot}
-              canUseInlineCompletion={!remoteWorkspace && canOperateCurrentBot && canUseInlineCompletion}
-              chatReadOnly={chatReadOnly || !canOperateCurrentBot}
-              chatDisabledReason={chatDisabledReason}
-              botCanOperate={canOperateCurrentBot}
-              canManageRemoteConnection={canManageBots}
-              terminalDisabledReason={terminalDisabledReason}
-              allowTrace={allowTrace}
-              allowCodeJump={!remoteWorkspace && !structureOnly && !isGuest(session)}
-              themeName={themeName}
-              chatEnterToSend={chatEnterToSend}
-              sessionCapabilities={session?.capabilities}
-              viewMode={viewMode}
-              hasUnreadOtherBots={hasUnreadOtherBots}
-              clearUnreadAction={clearUnreadButton}
-              lanChatReadRevision={lanChatReadRevision}
-              onLanChatUnreadChange={setHasUnreadLanChat}
-              announcementAction={announcementButton}
-              chatStatus={currentBot ? desktopChatStatusByBot[currentBot] : undefined}
-              chatPaneContent={renderDesktopChatStack}
-              deferRemoteFileTreeUntilChat
-              onViewModeChange={setViewMode}
-              onOpenBotSwitcher={(anchorRect) => {
-                void openBotSwitcher(anchorRect);
-              }}
-              onOpenBotManager={canManageBots
-                ? () => {
-                    setShowBotManager(true);
-                    setShowAdminCenter(false);
-                    setShowSwitcher(false);
-                    setIsChatImmersive(false);
-                    setIsTerminalImmersive(false);
-                  }
-                : undefined}
-              onLogout={handleLogout}
-              onDirtyTabsChange={setDesktopHasDirtyTabs}
-              onChatPaneVisibilityChange={handleDesktopChatPaneVisibilityChange}
-              onRemoteReconnect={() => setRemoteReconnectRevision((revision) => revision + 1)}
-            />
-          </Suspense>
-        </PersistentTerminalProvider>
+        <div className="contents" inert={showBenchmark}>
+          <PersistentTerminalProvider client={client}>
+            <Suspense fallback={lazyFallback}>
+              <DesktopWorkbench
+                authToken={session?.token || ""}
+                accountId={accountKey}
+                botAlias={currentBot}
+                botName={currentBotName}
+                remoteWorkspace={remoteWorkspace}
+                client={client}
+                structureOnly={structureOnly}
+                canWriteFiles={canWriteCurrentBotFiles}
+                gitWorkspaceIdentity={gitWorkspaceIdentity}
+                reconnectRevision={remoteReconnectRevision}
+                canBrowseExternalPaths={!remoteWorkspace && hasCapability(session, "admin_ops") && canOperateCurrentBot}
+                canOpenSystemFolder={!remoteWorkspace && Boolean(session?.isLocalAdmin) && hasCapability(session, "admin_ops") && canOperateCurrentBot}
+                canUseInlineCompletion={!remoteWorkspace && canOperateCurrentBot && canUseInlineCompletion}
+                chatReadOnly={chatReadOnly || !canOperateCurrentBot}
+                chatDisabledReason={chatDisabledReason}
+                botCanOperate={canOperateCurrentBot}
+                canManageRemoteConnection={canManageBots}
+                terminalDisabledReason={terminalDisabledReason}
+                allowTrace={allowTrace}
+                allowCodeJump={!remoteWorkspace && !structureOnly && !isGuest(session)}
+                themeName={themeName}
+                chatEnterToSend={chatEnterToSend}
+                sessionCapabilities={session?.capabilities}
+                viewMode={viewMode}
+                hasUnreadOtherBots={hasUnreadOtherBots}
+                clearUnreadAction={clearUnreadButton}
+                lanChatReadRevision={lanChatReadRevision}
+                onLanChatUnreadChange={setHasUnreadLanChat}
+                announcementAction={announcementButton}
+                chatStatus={currentBot ? desktopChatStatusByBot[currentBot] : undefined}
+                chatPaneContent={renderDesktopChatStack}
+                deferRemoteFileTreeUntilChat
+                onViewModeChange={setViewMode}
+                onOpenBotSwitcher={(anchorRect) => {
+                  void openBotSwitcher(anchorRect);
+                }}
+                onOpenBotManager={canManageBots
+                  ? () => {
+                      setShowBotManager(true);
+                      setShowAdminCenter(false);
+                      setShowSwitcher(false);
+                      setIsChatImmersive(false);
+                      setIsTerminalImmersive(false);
+                    }
+                  : undefined}
+                onLogout={handleLogout}
+                onDirtyTabsChange={setDesktopHasDirtyTabs}
+                onChatPaneVisibilityChange={handleDesktopChatPaneVisibilityChange}
+                onRemoteReconnect={() => setRemoteReconnectRevision((revision) => revision + 1)}
+              />
+            </Suspense>
+          </PersistentTerminalProvider>
+        </div>
+        {benchmark}
         {switcher}
         {notificationCenter}
         {announcementDialog}
@@ -1345,53 +1366,56 @@ function AppContent() {
 
   return (
     <>
-      <PersistentTerminalProvider client={client}>
-        <MobileShell
-          session={session}
-          currentBot={currentBot}
-          currentBotName={currentBotName}
-          currentTab={currentTab}
-          allowedTabs={allowedTabs}
-          hideOuterChrome={hideOuterChrome}
-          activeScreen={<Suspense fallback={lazyFallback}>{activeScreen}</Suspense>}
-          renderChat={renderMobileChat}
-          renderFiles={(open) => <Suspense fallback={lazyFallback}>{renderMobileFiles(open)}</Suspense>}
-          renderPlugins={(actions) => <Suspense fallback={lazyFallback}>{renderMobilePlugins(actions)}</Suspense>}
-          previewScope={{
-            client,
-            accountId: accountKey,
-            botAlias: currentBot,
-            workspace: remoteWorkspace?.root || currentBotSummary?.workingDir || "",
-            remote: remoteWorkspace,
-            canRead: Boolean(currentBotSummary) && canReadCurrentBotFiles,
-            canWrite: canWriteCurrentBotFiles,
-            canUsePlugins: canViewPlugins && canRunPlugins,
-            canReadAbsolute: hasCapability(session, "admin_ops"),
-          }}
-          viewMode={viewMode}
-          hasUnreadOtherBots={hasUnreadOtherBots}
-          clearUnreadAction={clearUnreadButton}
-          announcementAction={announcementButton}
-          remoteAction={remoteWorkspace ? <RemoteSshMenu client={client} botAlias={currentBot} remote={remoteWorkspace} compact disabled={!canManageBots || !canOperateCurrentBot} onConnected={() => setRemoteReconnectRevision((revision) => revision + 1)} /> : undefined}
-          onOpenBotSwitcher={() => {
-            void openBotSwitcher();
-          }}
-          onViewModeChange={setViewMode}
-          onTabChange={(tab) => {
-            if (remoteWorkspace && desktopHasDirtyTabs && tab !== currentTab && !window.confirm("当前远程文件有未保存修改，确定离开？")) return;
-            setCurrentTab(tab);
-            if (tab === "chat" && currentBot) {
-              markBotRead(currentBot);
-            }
-            if (tab !== "chat") {
-              setIsChatImmersive(false);
-            }
-            if (tab !== "terminal") {
-              setIsTerminalImmersive(false);
-            }
-          }}
-        />
-      </PersistentTerminalProvider>
+      <div className="contents" inert={showBenchmark}>
+        <PersistentTerminalProvider client={client}>
+          <MobileShell
+            session={session}
+            currentBot={currentBot}
+            currentBotName={currentBotName}
+            currentTab={currentTab}
+            allowedTabs={allowedTabs}
+            hideOuterChrome={hideOuterChrome}
+            activeScreen={<Suspense fallback={lazyFallback}>{activeScreen}</Suspense>}
+            renderChat={renderMobileChat}
+            renderFiles={(open) => <Suspense fallback={lazyFallback}>{renderMobileFiles(open)}</Suspense>}
+            renderPlugins={(actions) => <Suspense fallback={lazyFallback}>{renderMobilePlugins(actions)}</Suspense>}
+            previewScope={{
+              client,
+              accountId: accountKey,
+              botAlias: currentBot,
+              workspace: remoteWorkspace?.root || currentBotSummary?.workingDir || "",
+              remote: remoteWorkspace,
+              canRead: Boolean(currentBotSummary) && canReadCurrentBotFiles,
+              canWrite: canWriteCurrentBotFiles,
+              canUsePlugins: canViewPlugins && canRunPlugins,
+              canReadAbsolute: hasCapability(session, "admin_ops"),
+            }}
+            viewMode={viewMode}
+            hasUnreadOtherBots={hasUnreadOtherBots}
+            clearUnreadAction={clearUnreadButton}
+            announcementAction={announcementButton}
+            remoteAction={remoteWorkspace ? <RemoteSshMenu client={client} botAlias={currentBot} remote={remoteWorkspace} compact disabled={!canManageBots || !canOperateCurrentBot} onConnected={() => setRemoteReconnectRevision((revision) => revision + 1)} /> : undefined}
+            onOpenBotSwitcher={() => {
+              void openBotSwitcher();
+            }}
+            onViewModeChange={setViewMode}
+            onTabChange={(tab) => {
+              if (remoteWorkspace && desktopHasDirtyTabs && tab !== currentTab && !window.confirm("当前远程文件有未保存修改，确定离开？")) return;
+              setCurrentTab(tab);
+              if (tab === "chat" && currentBot) {
+                markBotRead(currentBot);
+              }
+              if (tab !== "chat") {
+                setIsChatImmersive(false);
+              }
+              if (tab !== "terminal") {
+                setIsTerminalImmersive(false);
+              }
+            }}
+          />
+        </PersistentTerminalProvider>
+      </div>
+      {benchmark}
       {switcher}
       {notificationCenter}
       {announcementDialog}

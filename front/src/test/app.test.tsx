@@ -476,6 +476,33 @@ test.each([true, false])("portrait Plugins tab opens catalog views full-page, or
   expect(screen.getByTestId("plugins-catalog").closest("[inert]")).toBeNull();
 });
 
+test.each([["127.0.0.1", true], ["member", false]])("the evaluation page lies over the workbench of an account that may run evaluations (%s)", async (account, allowed) => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.type(screen.getByLabelText("访问口令"), account);
+  await user.type(screen.getByLabelText("密码"), "password");
+  await user.click(screen.getByRole("button", { name: "登录" }));
+  const switchButton = await screen.findByRole("button", { name: "main" });
+  const closeAnnouncement = screen.queryByRole("button", { name: "关闭公告" });
+  if (closeAnnouncement) await user.click(closeAnnouncement);
+  const composer = await screen.findByPlaceholderText(/^输入消息/);
+  await user.type(composer, "还没发送");
+  await user.click(switchButton);
+  const switcher = within(await screen.findByRole("dialog", { name: "智能体切换" }));
+  if (!allowed) {
+    expect(switcher.queryByRole("button", { name: "模型评测" })).not.toBeInTheDocument();
+    return;
+  }
+  await user.click(switcher.getByRole("button", { name: "模型评测" }));
+
+  const page = within(await screen.findByRole("dialog", { name: "模型评测" }));
+  expect(composer.closest("[inert]")).not.toBeNull();
+  await user.click(page.getByRole("button", { name: "返回" }));
+  expect(screen.queryByRole("dialog", { name: "模型评测" })).not.toBeInTheDocument();
+  expect(composer.closest("[inert]")).toBeNull();
+  expect(composer).toHaveValue("还没发送");
+});
+
 test("without unsafe CLI permission, create form disables bypass and submits false", async () => {
   const user = userEvent.setup();
   const originalLogin = MockWebBotClient.prototype.login;

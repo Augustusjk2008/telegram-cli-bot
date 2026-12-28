@@ -2,6 +2,7 @@ import { lazy } from "react";
 import { FRONTEND_FEATURE_FLAGS } from "./featureFlags";
 
 const loadAdminCenterScreen = () => import("../screens/AdminCenterScreen").then((module) => ({ default: module.AdminCenterScreen }));
+const loadBenchmarkScreen = () => import("../screens/BenchmarkScreen").then((module) => ({ default: module.BenchmarkScreen }));
 const loadBotListScreen = () => import("../screens/BotListScreen").then((module) => ({ default: module.BotListScreen }));
 const loadDesktopBotManagerScreen = () => import("../screens/DesktopBotManagerScreen").then((module) => ({ default: module.DesktopBotManagerScreen }));
 const loadFilesScreen = () => import("../screens/FilesScreen").then((module) => ({ default: module.FilesScreen }));
@@ -15,6 +16,7 @@ const loadDesktopWorkbench = () => import("../workbench/DesktopWorkbench").then(
 if (!FRONTEND_FEATURE_FLAGS.routeLazyLoading) {
   void Promise.all([
     loadAdminCenterScreen(),
+    loadBenchmarkScreen(),
     loadBotListScreen(),
     loadDesktopBotManagerScreen(),
     loadFilesScreen(),
@@ -28,6 +30,7 @@ if (!FRONTEND_FEATURE_FLAGS.routeLazyLoading) {
 }
 
 export const LazyAdminCenterScreen = lazy(loadAdminCenterScreen);
+export const LazyBenchmarkScreen = lazy(loadBenchmarkScreen);
 export const LazyBotListScreen = lazy(loadBotListScreen);
 export const LazyDesktopBotManagerScreen = lazy(loadDesktopBotManagerScreen);
 export const LazyFilesScreen = lazy(loadFilesScreen);

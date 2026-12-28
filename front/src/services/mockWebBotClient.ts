@@ -22,6 +22,7 @@ import type {
   AgentSourceOffer,
 } from "./agentProviders";
 import { MockAgentProviders } from "./mockAgentProviders";
+import { MockBenchmarks } from "./mockBenchmarks";
 import type {
   UiTheme,
   ThemeAppearance,
@@ -9753,6 +9754,8 @@ export class MockWebBotClient implements WebBotClient {
   }
 
   readonly agentProviders = new MockAgentProviders();
+
+  readonly benchmarks = new MockBenchmarks();
 
   async getAgentProviders(): Promise<AgentProviderOverview> {
     return this.agentProviders.overview();
