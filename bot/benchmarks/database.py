@@ -45,9 +45,9 @@ class Database:
             self._closed = True
 
     @contextmanager
-    def transaction(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+    def transaction(self, *, write: bool = False, finishing: bool = False) -> Iterator[sqlite3.Connection]:
         with self._lock:
-            if self._closed or (self._blocked and self._blocked()):
+            if self._closed or (not finishing and self._blocked and self._blocked()):
                 raise BenchmarkError("benchmark_storage_busy", "评测存储暂不可用")
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             check_path(self.path.parent, directory=True)
@@ -68,7 +68,7 @@ class Database:
                 if write or not self._ready:
                     pending = frozenset(row[0] for row in db.execute(
                         """SELECT DISTINCT anchor_bot_alias FROM benchmark_runs
-                           WHERE status IN ('queued','running','cancelling')"""
+                           WHERE status IN ('queued','running','paused','cancelling')"""
                     ))
                 db.commit()
                 self._pending = pending

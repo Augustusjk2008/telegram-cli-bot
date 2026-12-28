@@ -355,7 +355,7 @@ WEIXIN_ALLOWED_USER_IDS=<微信私聊用户 ID，逗号分隔>
 ### 管理与扩展
 
 - Admin Center 管理用户权限、唯一管理员账号、邀请码、公告、更新和运行状态，也可以请求重启后端；确认框中的“重启并重建前端”会先在宿主上运行 `npm run build`（需要已安装前端依赖和 Node.js 22.13+），产物写入暂存目录，构建成功后才替换 `front/dist` 并重启，构建失败时保留现有前端且不重启。邀请码携带注册者的账号能力和可操作 Bot，修改只影响此后的注册；邀请码不能授予「邀请码/用户」管理能力，持有该能力的非管理员只能授予自己拥有的能力和 Bot，且不能修改管理员账号或账号角色。本地 `127.0.0.1` 登录可在没有指定管理员账号时把一个已有账号设为管理员；已有管理员时不能再指定第二个。
-- 「管理中心 → 用户 / 邀请」可单独授予「运行模型评测」（`run_benchmarks`）。管理员拥有此权限，访客和所有邀请码预设默认不包含它。评测还需要聊天权限和目标本地 Bot 的访问权限。授权本身不会调用模型或消耗额度。评测记录和文件按发起账号隔离。当前版本已提供[离线评分与存储](bot/benchmarks/PROTOCOL.md)，尚未开放发起评测的页面。
+- 「管理中心 → 用户 / 邀请」可单独授予「运行模型评测」（`run_benchmarks`）。管理员拥有此权限，访客和所有邀请码预设默认不包含它。评测还需要聊天权限和目标本地 Bot 的访问权限。授权本身不会调用模型或消耗额度。评测记录和文件按发起账号隔离。当前版本已提供[离线评分与存储](bot/benchmarks/PROTOCOL.md)，尚未开放发起评测的页面。 当前执行里程碑已支持 Codex exec、Claude Code 和 DeepSeek Harness ACP 适配器，OpenCode 与 Antigravity 后续接入。
 - 管理员通过「管理中心 → 公告」向本站用户发布通知。新部署的公告列表为空。公告正文和已读状态保存在当前 TCB 应用数据目录的 `announcements/` 下。项目版本说明可在更新中心查看。
 - 主题库随版本发布，包含「钢铁核心」「阿波罗计划」「薄荷柑橘」「轻音少女」「赛博朋克」「Deepseek」「雾岚纸境」和「墨砚铜章」八套预置主题，每套主题同时定义配色、材质（圆角、玻璃、光效与阴影）和插画；所有账户（包括管理员）都只能选择和应用主题，不能编辑、导入、删除或上传主题资源。登录后的主题选择按账户分别保存，登录页的预览选择保存在当前浏览器。
 - Codex CLI 用量统计可按本地自然日、Provider 和模型聚合展示；Claude 订阅额度单独采集。
@@ -418,7 +418,7 @@ CLI 选择和默认命令如下；`CLI_PATH` / `cli_path` 也可填写对应可�
 | `codex_server` | `codex` | 常驻 `codex app-server --stdio`，执行模式为 `cli` |
 | `claude` | `claude` | Claude CLI |
 | `antigravity` | `agy` | Antigravity print / stream-json |
-| `deepseek` | `dsh` | DeepSeek Harness headless / JSONL |
+| `deepseek` | `dsh` | DeepSeek Harness headless / JSONL for chat, ACP for benchmark image input |
 | `opencode` | `opencode` | OpenCode V2 `opencode run` / JSONL |
 
 DeepSeek Harness 同时支持 npm 版和官方 Desktop 版。npm 版使用本机 Node.js，可在「[智能体接入](#智能体接入)」中安装，或运行 `npm install -g @deepseek-ai/dsh`；Desktop 版安装官方 Windows 应用后，可在 `Manage dsh Command → Install` 注册命令（见官方 [Terminal command](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#terminal-command) 说明），也可以在 Orbit 中填写完整路径，例如 `D:\Programs\dsh\resources\runtime\cli\bin\dsh.cmd`。Desktop CLI 使用应用内置运行时，关闭 Desktop 窗口后仍可执行 headless 任务。

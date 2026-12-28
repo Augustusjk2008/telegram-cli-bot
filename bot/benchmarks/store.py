@@ -23,7 +23,7 @@ from .records import AttemptMetrics, RunSettings, TargetSnapshot
 _GRADED = {"passed", "incorrect", "partial", "format_error", "rule_violation"}
 _UNSCORED = {"model_timeout", "provider_error", "cli_error", "sandbox_error", "grader_error",
              "unsupported", "cancelled", "interrupted"}
-_ACTIVE = {"queued", "running", "cancelling"}
+_ACTIVE = {"queued", "running", "paused", "cancelling"}
 
 
 def _now() -> int:
@@ -45,7 +45,7 @@ def _payload(row: sqlite3.Row) -> dict:
             continue
         if key.endswith("_json"):
             data[key[:-5]] = json.loads(value)
-        elif key in {"passed", "usage_complete", "cancel_requested", "pinned"} and value is not None:
+        elif key in {"passed", "usage_complete", "cancel_requested", "pinned", "identity_mismatch", "output_truncated"} and value is not None:
             data[key] = bool(value)
         else:
             data[key] = value
@@ -72,7 +72,7 @@ class BenchmarkStore:
     def create_run(
         self, owner: str, alias: str, suite_id: str, targets: Sequence[TargetSnapshot], *,
         request_key: str, title: str = "", question_ids: Sequence[str] | None = None,
-        settings: RunSettings = RunSettings(),
+        settings: RunSettings = RunSettings(), expected_identity: str | None = None,
     ) -> str:
         """Materialize exactly one durable run for an account's idempotency key."""
         if (not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", request_key)
@@ -91,7 +91,7 @@ class BenchmarkStore:
         seed_manifest = [q.payload() for q in questions]
         fingerprint = digest([alias, title, suite_id, seed_manifest, [asdict(t) for t in targets], asdict(settings)])
         with self.database.transaction(write=True) as db:
-            identity = self.permissions.require_run(owner, alias)
+            identity = self.permissions.require_run(owner, alias, expected_identity=expected_identity)
             existing = db.execute(
                 "SELECT id,request_digest FROM benchmark_runs WHERE owner_account_id=? AND request_key=?",
                 (owner, request_key),
@@ -259,7 +259,7 @@ class BenchmarkStore:
         check_artifacts(artifacts)
         keys = tuple(_id("art") for _ in artifacts)
         if keys:
-            with self.database.transaction(write=True) as db:
+            with self.database.transaction(write=True, finishing=True) as db:
                 row = self._attempt(db, owner, attempt_id)
                 if row["status"] != "running":
                     raise BenchmarkError("benchmark_attempt_finished", "此调用已结束")
@@ -268,7 +268,7 @@ class BenchmarkStore:
                     ((key, row["run_id"]) for key in keys),
                 )
         try:
-            with self.database.transaction(write=True) as db:
+            with self.database.transaction(write=True, finishing=True) as db:
                 row = self._attempt(db, owner, attempt_id)
                 if row["status"] != "running":
                     raise BenchmarkError("benchmark_attempt_finished", "此调用已结束")
@@ -282,11 +282,14 @@ class BenchmarkStore:
                 db.execute(
                     """UPDATE benchmark_attempts SET status=?,finished_at=?,first_response_at=?,duration_ms=?,
                        input_tokens=?,cached_input_tokens=?,output_tokens=?,reasoning_tokens=?,cost_amount=?,
-                       cost_currency=?,usage_complete=?,tool_count=?,tool_policy_status=?,error_code=? WHERE id=?""",
+                       cost_currency=?,usage_complete=?,tool_count=?,tool_policy_status=?,error_code=?,
+                       reported_model=?,reported_provider=?,identity_mismatch=?,output_truncated=?,tool_categories_json=?
+                       WHERE id=?""",
                     (grade.status, now, metrics.first_response_at, metrics.duration_ms, metrics.input_tokens,
                      metrics.cached_input_tokens, metrics.output_tokens, metrics.reasoning_tokens, metrics.cost_amount,
                      metrics.cost_currency, metrics.usage_complete, metrics.tool_count, metrics.tool_policy_status,
-                     metrics.error_code, attempt_id),
+                     metrics.error_code, metrics.reported_model, metrics.reported_provider, metrics.identity_mismatch,
+                     metrics.output_truncated, _json(metrics.tool_categories), attempt_id),
                 )
                 db.execute("UPDATE benchmark_instances SET status=? WHERE id=?", (grade.status, row["instance_id"]))
                 _refresh(db, row["run_id"], now, row["target_id"])
@@ -309,13 +312,52 @@ class BenchmarkStore:
             self._insert_grade(db, row, grade, self._clock())
             db.execute("UPDATE benchmark_runs SET revision=revision+1 WHERE id=?", (row["run_id"],))
 
-    def request_cancel(self, owner: str, run_id: str) -> None:
+    def request_cancel(self, owner: str, run_id: str, *, target_id: str | None = None,
+                       instance_id: str | None = None) -> None:
         self.permissions.account(owner)
+        if target_id is not None and instance_id is not None:
+            raise ValueError("select one cancellation scope")
         with self.database.transaction(write=True) as db:
             if _owned(db, owner, run_id)["status"] not in _ACTIVE:
                 return
-            db.execute("UPDATE benchmark_runs SET cancel_requested=1 WHERE id=?", (run_id,))
-            db.execute("UPDATE benchmark_instances SET status='cancelled' WHERE run_id=? AND status='queued'", (run_id,))
+            condition, args = "run_id=?", [run_id]
+            if target_id is not None or instance_id is not None:
+                condition += " AND target_id=?" if target_id is not None else " AND id=?"
+                args.append(target_id if target_id is not None else instance_id)
+                if not db.execute(f"SELECT 1 FROM benchmark_instances WHERE {condition}", args).fetchone():
+                    raise not_found()
+            else:
+                db.execute("UPDATE benchmark_runs SET cancel_requested=1 WHERE id=?", (run_id,))
+            db.execute(f"UPDATE benchmark_instances SET status='cancelled' WHERE {condition} AND status='queued'", args)
+            _refresh(db, run_id, self._clock())
+
+    def set_paused(self, owner: str, run_id: str, paused: bool) -> None:
+        self.permissions.account(owner)
+        with self.database.transaction(write=True) as db:
+            run = _owned(db, owner, run_id)
+            if run["status"] not in (("running", "queued") if paused else ("paused",)):
+                raise BenchmarkError("benchmark_state", "当前评测状态不允许此操作")
+            if not paused:
+                self.permissions.require_run(owner, run["anchor_bot_alias"], expected_identity=run["anchor_identity"])
+            db.execute("UPDATE benchmark_runs SET status=?, revision=revision+1 WHERE id=?",
+                       ("paused" if paused else "running", run_id))
+
+    def stop_pending(self, owner: str, run_id: str, reason: str, *, status: str = "interrupted",
+                     target_id: str | None = None) -> None:
+        """Host-side stop after revocation, timeout or shutdown, including for a disabled owner."""
+        if status not in _UNSCORED or not re.fullmatch(r"[a-z0-9_]{1,80}", reason):
+            raise ValueError("invalid stop reason")
+        with self.database.transaction(write=True, finishing=True) as db:
+            if _owned(db, owner, run_id)["status"] not in _ACTIVE:
+                return
+            db.execute("UPDATE benchmark_runs SET stop_reason=? WHERE id=?", (reason, run_id))
+            db.execute("""UPDATE benchmark_attempts SET status=?, finished_at=?, error_code=?
+                          WHERE run_id=? AND status='running'
+                          AND (? IS NULL OR instance_id IN
+                              (SELECT id FROM benchmark_instances WHERE target_id=?))""",
+                       (status, self._clock(), reason, run_id, target_id, target_id))
+            db.execute("""UPDATE benchmark_instances SET status=? WHERE run_id=? AND status IN ('queued','running')
+                          AND (? IS NULL OR target_id=?)""", (status, run_id, target_id, target_id))
             _refresh(db, run_id, self._clock())
 
     def interrupt_unfinished(self) -> int:
@@ -326,7 +368,7 @@ class BenchmarkStore:
             now = self._clock()
             # Called exclusively before admissions, so no staged writer is live.
             db.execute("UPDATE benchmark_unlinks SET staging=0 WHERE staging=1")
-            rows = db.execute("SELECT id FROM benchmark_runs WHERE status IN ('queued','running','cancelling')").fetchall()
+            rows = db.execute("SELECT id FROM benchmark_runs WHERE status IN ('queued','running','paused','cancelling')").fetchall()
             for row in rows:
                 db.execute(
                     """UPDATE benchmark_attempts SET status='interrupted',finished_at=?,error_code='host_interrupted'
@@ -391,7 +433,9 @@ def _status(statuses: set[str], cancelling: bool) -> str:
 
 
 def _refresh(db: sqlite3.Connection, run_id: str, now: int, target_id: str | None = None) -> None:
-    cancel, = db.execute("SELECT cancel_requested FROM benchmark_runs WHERE id=?", (run_id,)).fetchone()
+    cancel, current = db.execute(
+        "SELECT cancel_requested,status FROM benchmark_runs WHERE id=?", (run_id,)
+    ).fetchone()
     states = set()
     by_target: dict[str, set[str]] = {}
     for key, status in db.execute(
@@ -403,6 +447,8 @@ def _refresh(db: sqlite3.Connection, run_id: str, now: int, target_id: str | Non
         if target_id is None or key == target_id:
             db.execute("UPDATE benchmark_targets SET status=? WHERE id=?", (_status(target_states, cancel), key))
     status = _status(states, cancel)
+    if current == "paused" and not cancel and "queued" in states:
+        status = "paused"
     db.execute(
         "UPDATE benchmark_runs SET status=?,finished_at=?,revision=revision+1 WHERE id=?",
         (status, None if status in _ACTIVE else now, run_id),

@@ -185,3 +185,18 @@ administrator curator.
   opening existing storage. `expire_artifacts()` can also run as maintenance.
   Summaries and grades survive expiry. A pin, review, baseline or publication
   reference protects the entire run until released.
+## Execution adapters and coordinator
+
+The current execution milestone supports codex (Codex exec), claude (Claude Code) and deepseek (DeepSeek Harness ACP). OpenCode and Antigravity are intentionally deferred. The three adapters are thin wrappers around Orbit's existing command builders, provider launch resolution, JSON stream parsers, process-tree ownership and cost calculation.
+
+Target resolution in targets.py reads the trusted Bot executable and a credential-free model catalog. It works on a detached copy of the Bot parameters. It records a non-secret executable/configuration fingerprint, provider, requested and effective model/effort, CLI version and capability snapshot. A queued target is revalidated before its claim. A provider or CLI change pauses admission for that target. A new Bot object with a reused alias cannot take over the old identity.
+
+The standardized profile disables project rules and customization where the CLI supports it. Codex disables configured MCP rows and multi-agent features. Claude starts with an empty built-in tool list, strict MCP settings and no slash commands. DeepSeek's ACP profile is inspected with --dump-config and a per-invocation patch sets the ACP provider/model and disables tool, skill, web, MCP and agent-team rows. The existing profile preserves the user's tool configuration. Results then record observed tool categories. All three profiles use a fresh, non-user workspace, read-only or no-approval settings and no cluster injection. DeepSeek benchmark turns use its ACP profile with native image content blocks. Codex and Claude image inputs use their native interfaces. The ordinary Orbit chat path continues to use DeepSeek headless JSON.
+
+RunCoordinator in coordinator.py claims one durable instance at a time, runs targets in deterministic round-robin order and applies run and host concurrency limits. It holds the selected Bot's existing chat-capacity slot only for the owned invocation. Each child process is attached through Orbit's process-tree lifecycle with a benchmark.<cli> resource label. Cancellation and timeout terminate that tree and release the slot. No UserSession, ChatStore, notification, gateway, cluster or normal conversation is created.
+
+The coordinator uses Orbit's parser terminal events. Codex requires a successful turn.completed, Claude consumes every distinct result_index, and DeepSeek requires a session, final answer and completed turn_end. Invalid JSON, late events, missing terminal events, oversized output and CLI failures become explicit attempt statuses. Provider and quota errors are classified from the CLI's terminal diagnostic only. A model answer is never used as a service failure diagnostic.
+
+Usage remains nullable when a CLI does not report complete measurements. Codex turn usage uses Orbit's in-turn token accounting. Claude's per-result reported cost is deduplicated. DeepSeek's step usage is summed only over common fields. A reported model or provider mismatch is recorded and does not silently switch the target.
+
+The adapter stores the final response and declared files from the disposable workspace as private artifacts, including unsuccessful submissions. It never stores unrestricted raw stdout, stderr or hidden reasoning. The host commits the grade, metrics and artifact metadata together. A browser disconnect cannot cancel a run. Restart recovery marks unfinished attempts interrupted, and resuming requires a new explicit coordinator start after target revalidation.

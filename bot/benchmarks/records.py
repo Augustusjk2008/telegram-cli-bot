@@ -95,6 +95,11 @@ class AttemptMetrics:
     tool_count: int | None = None
     tool_policy_status: str = "unverified"
     error_code: str | None = None
+    tool_categories: tuple[str, ...] = ()
+    reported_model: str | None = None
+    reported_provider: str | None = None
+    identity_mismatch: bool = False
+    output_truncated: bool = False
 
     def __post_init__(self) -> None:
         for value in (self.first_response_at, self.duration_ms, self.input_tokens, self.cached_input_tokens,
@@ -107,6 +112,11 @@ class AttemptMetrics:
             raise ValueError("incomplete usage")
         if self.tool_policy_status not in ("enforced", "observed", "unverified"):
             raise ValueError("invalid tool policy status")
+        _name(self.reported_model)
+        if self.reported_provider is not None and not _ID.fullmatch(self.reported_provider):
+            raise ValueError("invalid provider identifier")
+        if any(not _ID.fullmatch(name) for name in self.tool_categories):
+            raise ValueError("invalid tool category")
         if self.error_code is not None and not _ID.fullmatch(self.error_code):
             raise ValueError("expected error code, not raw diagnostics")
         if self.cost_amount is not None or self.cost_currency is not None:

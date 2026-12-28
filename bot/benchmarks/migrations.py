@@ -128,7 +128,15 @@ _INITIAL = (
             ON DELETE RESTRICT
     )""",
 )
-_MIGRATIONS = (_INITIAL,)
+_EXECUTION = (
+    "ALTER TABLE benchmark_attempts ADD COLUMN reported_model TEXT",
+    "ALTER TABLE benchmark_attempts ADD COLUMN reported_provider TEXT",
+    "ALTER TABLE benchmark_attempts ADD COLUMN identity_mismatch INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE benchmark_attempts ADD COLUMN output_truncated INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE benchmark_attempts ADD COLUMN tool_categories_json TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE benchmark_runs ADD COLUMN stop_reason TEXT",
+)
+_MIGRATIONS = (_INITIAL, _EXECUTION)
 
 
 def migrate(db: sqlite3.Connection) -> None:
