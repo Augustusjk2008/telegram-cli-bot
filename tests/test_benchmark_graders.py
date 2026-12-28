@@ -22,13 +22,15 @@ def material():
 
 def test_references_and_mutants_across_all_suites():
     assert verify_graders() == {
-        "core@1.0": 12, "challenge@1.0": 27, "legacy-24@1.0": 24, "legacy-96@1.0": 96, "legacy-long@1.0": 16,
+        "core@1.0": 12, "challenge@1.0": 27, "challenge@1.1": 41, "quick@1.0": 12, "full@1.0": 57,
+        "quick@1.1": 12, "full@1.1": 60,
+        "legacy-24@1.0": 24, "legacy-96@1.0": 96, "legacy-long@1.0": 16,
     }
 
 
 def test_new_questions_have_exactly_the_stored_answers():
     """Solved again from the text alone, by other means than the generators."""
-    assert solve.main() == 30
+    assert solve.main() == 87
 
 
 def test_named_answers(material):

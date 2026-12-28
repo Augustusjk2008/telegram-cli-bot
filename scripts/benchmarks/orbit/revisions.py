@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .item import Item, chosen, ending, rng, value
+from .item import HARD, Item, chosen, ending, rng, value
 
 RANK = {"Mara": 3, "Theo": 2, "Ines": 1, "Omar": 1}
 NUMBERS = {"retries": (2, 9), "timeout": (20, 90), "workers": (2, 16), "batch": (10, 80), "cache": (64, 256)}
@@ -115,7 +115,7 @@ def _messages(r, count, start):
 
 def make(seed: int) -> Item:
     r = rng("revisions", seed)
-    count = (16, 20, 24)[seed % 3]
+    count = 44 if seed == HARD["revisions"] else (16, 20, 24)[seed % 3]
     start = {**{k: r.randint(*v) for k, v in NUMBERS.items()}, **{k: r.choice(v) for k, v in WORDS.items()}}
     while True:
         messages = _messages(r, count, start)
@@ -130,7 +130,7 @@ def make(seed: int) -> Item:
             elif op[0] == "change":
                 naive[op[1]] += op[2]
         # Reading only the last mention of a setting has to go wrong often.
-        if (twice and 4 <= len(refused) <= 7 and "tie" in kinds and "lock" in kinds and "unlock" in kinds
+        if (twice and 4 <= len(refused) <= (16 if seed == HARD["revisions"] else 7) and "tie" in kinds and "lock" in kinds and "unlock" in kinds
                 and kinds.count("if") >= 2 and sum(naive[k] != values[k] for k in values) >= 4
                 and all(v > 0 for v in values.values() if isinstance(v, int))
                 and sum(values[k] != start[k] for k in values) >= 6):

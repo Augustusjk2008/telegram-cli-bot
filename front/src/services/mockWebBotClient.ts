@@ -9755,7 +9755,7 @@ export class MockWebBotClient implements WebBotClient {
 
   readonly agentProviders = new MockAgentProviders();
 
-  readonly benchmarks = new MockBenchmarks();
+  readonly benchmarks = new MockBenchmarks(buildMockCliParams);
 
   async getAgentProviders(): Promise<AgentProviderOverview> {
     return this.agentProviders.overview();

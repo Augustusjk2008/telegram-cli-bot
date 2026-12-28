@@ -7,13 +7,27 @@ keep their original identifiers and grading rules.
 ## Orbit suites
 
 The [Orbit bank](../data/benchmarks/orbit/) holds the project's own questions.
-All of them can be graded without running a program. How hard they are for real
-models is unknown, so `difficulty` stays null until they have been calibrated.
+All of them can be graded without running a program. Too few models
+have tried them to say how hard they are, so `difficulty` stays null.
 
 | Suite | Questions | PNGs | Contents |
 | --- | ---: | ---: | --- |
-| core@1.0 | 12 | 6 | A quick check. Nine questions of legacy-96@1.0, which stay comparable with older runs, two `exprvalue` and one `views` |
-| challenge@1.0 | 27 | 6 | Nine new families with three questions each |
+| quick@1.1 | 12 | 3 | For each ability an older question, a harder one and one of the deepest, drawn by lot |
+| full@1.1 | 60 | 14 | 26 older questions, which weaker models can solve too, 22 harder ones and 12 that go deepest. Contains quick@1.1 |
+
+A new run can choose only these two. The suites below, like the Legacy ones, stay
+for older runs and as the source of the questions, which are the same ones and
+therefore stay comparable.
+
+| Older suite | Questions | Contents |
+| --- | ---: | --- |
+| core@1.0 | 12 | Nine questions of legacy-96@1.0, two `exprvalue` and one `views`. GPT-6.3 Astra had missed all nine in an earlier run, so its results here are biased against that model |
+| challenge@1.0 | 27 | Nine families with three questions each |
+| challenge@1.1 | 41 | The 27 of challenge@1.0 and 14 more for coding and following instructions |
+| quick@1.0 | 12 | For each ability one older question and two harder ones |
+| full@1.0 | 57 | The 26 older questions and 31 harder ones |
+
+Which model solved a question before must not decide whether a suite contains it.
 
 | Family | Task |
 | --- | --- |
@@ -27,6 +41,39 @@ models is unknown, so `difficulty` stays null until they have been calibrated.
 | evidence | Order events that were recorded by clocks with unknown differences |
 | exprvalue | Evaluate expressions of a language with its own precedence |
 | views | Count cubes from three outlines |
+| threads | Find every result that a few interleaved threads can have, with and without a lock |
+| mutants | Tell which faulty variants of a function the tests notice, and which no test ever can |
+| alias | Follow a Python program in which several names mean the same list |
+| policy | Decide permission requests by a handbook of overlapping rules while roles and rules change |
+| records | Turn a table into a sorted list of labels by rules that touch each other |
+| rotor | Count where tens of thousands of tokens leave a network of flipping switches with wires that lead back |
+| ricochet | Find the shortest solution for sliding robots that are obstacles for each other |
+| towers | Complete a Latin square from a few numbers of visible towers |
+| matches | Count the strings that two regular expressions accept, alone and together |
+| steps | Say what slow loops return for large arguments |
+| cipher | Recover a lost constant of a mixing program from one example, then undo the program |
+| maze | Follow the ways of a pictured maze that falls into separate parts |
+| gears | Work out turns and directions in a pictured gear train with belts |
+| differ | Find the few differences between two crowded pictures |
+| typeset | Set a text into lines and pages by character counts and rules for divisions |
+| draft | Find the value and the best first moves of a game in which items unlock each other |
+| twenty | Count the records that satisfy twelve overlapping rules, with and without one of them |
+| swaps | Explore the permutations that swaps of neighbouring values can reach |
+| vigil | Apply the first matching of five clauses to nine counters on 360 days |
+| guests | Find the largest group of people of whom no two have quarrelled |
+| flowshop | Find the fastest order of ten jobs on five machines |
+| unlock | Find the best start in a game with 24 items that open each other |
+| network | Tell which arrays a sorting network with missing steps leaves unsorted |
+| strands | Follow lines of one colour through hundreds of crossings |
+| scribe | Edit a long text without meaning letter by letter in many steps |
+
+The 12 deepest questions are those of the last six families and the largest question of `ricochet`,
+`maze` and `differ`. Their size was tried out on two models with other seeds, so no question was chosen
+by a result. They and the 22 harder ones have a limit of 30 minutes instead of 15.
+
+DeepSeek V4.1 Flash wrote `draft`, `twenty`, `swaps` and `vigil`, without giving or storing any
+answers. [guest.py](../../scripts/benchmarks/orbit/guest.py) holds its texts word for word and
+computes the answers. Results of that model on these four may be flattered.
 
 [Generators](../../scripts/benchmarks/orbit/) with fixed seeds produce them and list every
 accepted answer. [solve.py](../../scripts/benchmarks/orbit/solve.py) then solves each question

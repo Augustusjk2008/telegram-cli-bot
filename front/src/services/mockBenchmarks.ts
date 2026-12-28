@@ -1,18 +1,22 @@
 /** An in-memory stand-in for the evaluations of a host: a run that answers a question every second, and two older ones. */
-import type {
-  BenchmarkAnswer,
-  BenchmarkCheck,
-  BenchmarkChoice,
-  BenchmarkClient,
-  BenchmarkFamily,
-  BenchmarkPlan,
-  BenchmarkReport,
-  BenchmarkResult,
-  BenchmarkResultStatus,
-  BenchmarkRunSummary,
-  BenchmarkSuite,
+import {
+  BENCHMARK_CLIS,
+  type BenchmarkAnswer,
+  type BenchmarkCheck,
+  type BenchmarkChoice,
+  type BenchmarkCli,
+  type BenchmarkClient,
+  type BenchmarkFamily,
+  type BenchmarkPlan,
+  type BenchmarkReport,
+  type BenchmarkResult,
+  type BenchmarkResultStatus,
+  type BenchmarkRunSummary,
+  type BenchmarkSuite,
+  type CliOptions,
+  type BenchmarkLadder, type BenchmarkTarget, type LadderAbility, type LadderWeights,
 } from "./benchmarks";
-import { WebApiClientError } from "./types";
+import { WebApiClientError, type CliParamsPayload } from "./types";
 
 const CALL_MS = 900;
 const NO_PYTHON = "评分需要运行模型编写的程序，隔离执行环境尚未提供";
@@ -32,30 +36,44 @@ function families(kinds: typeof FAMILIES, count: number): BenchmarkFamily[] {
   }));
 }
 
-const NEW_FAMILIES = ["machine", "conflict", "journal", "folding", "circuit", "wiring", "revisions", "repair", "evidence"];
-
-/** The quick suite repeats some questions of the older ones. */
-const QUICK: [string, boolean, number[]][] = [
-  ["registers", false, [1]], ["gridpaths", false, [1]], ["lines", false, [1, 4]], ["shapes", true, [2]], ["dials", true, [0, 1]],
-  ["tangle", true, [0, 2]], ["exprvalue", false, [0, 1]], ["views", true, [0]],
-];
-
+const PICTURES = ["shapes", "dials", "tangle", "views", "folding", "circuit", "maze", "gears", "differ", "strands"];
+const suiteOf = (id: string, questionIds: string[]): BenchmarkSuite => ({
+  id,
+  families: [...new Set(questionIds.map((question) => question.split("-")[0]))].map((family) => ({
+    id: family, image: PICTURES.includes(family), unavailable: null, questionIds: questionIds.filter((question) => question.startsWith(`${family}-`)),
+  })),
+});
 const SUITES: BenchmarkSuite[] = [
-  { id: "core@1.0", families: QUICK.map(([id, image, seeds]) => ({ id, image, unavailable: null, questionIds: seeds.map((seed) => `${id}-${seed}`) })) },
-  { id: "challenge@1.0", families: families(NEW_FAMILIES.map((id) => [id, id === "folding" || id === "circuit", null]), 3) },
-  { id: "legacy-24@1.0", families: families(FAMILIES, 3) },
-  { id: "legacy-96@1.0", families: families([...FAMILIES, ...MORE_FAMILIES], 8) },
-  {
-    id: "legacy-long@1.0",
-    families: [{
-      id: "longlog", image: false, unavailable: null,
-      questionIds: ["1500", "24000"].flatMap((lines) => Array.from({ length: 8 }, (_, index) => `longlog-${lines}-${index}`)),
-    }],
-  },
+  suiteOf("quick@1.1", [
+    "journal-0", "conflict-3", "ricochet-2", "mutants-1", "threads-3", "network-0", "dials-0", "maze-1", "differ-2", "policy-3", "revisions-3",
+    "scribe-0",
+  ]),
+  suiteOf("full@1.1", [
+    "registers-0", "gridpaths-0", "machine-0", "machine-3", "conflict-0", "conflict-3", "journal-0", "wiring-0", "evidence-0", "rotor-1",
+    "ricochet-1", "towers-1", "draft-0", "twenty-0", "ricochet-2", "guests-0", "flowshop-0", "unlock-0", "exprvalue-0", "repair-0", "threads-0",
+    "threads-3", "mutants-0", "mutants-1", "alias-0", "alias-2", "matches-1", "steps-1", "cipher-0", "swaps-0", "network-0", "network-1", "shapes-0",
+    "dials-0", "tangle-0", "views-0", "folding-0", "circuit-0", "circuit-3", "maze-1", "gears-1", "differ-1", "maze-2", "differ-2", "strands-0",
+    "strands-1", "lines-0", "lines-1", "revisions-0", "revisions-2", "revisions-3", "policy-0", "policy-3", "policy-4", "records-0", "records-3",
+    "typeset-1", "vigil-0", "scribe-0", "scribe-1",
+  ]),
 ];
+SUITES[1].ladder = true;
+/** Whatever is not listed is reasoning. */
+const ABILITIES: Record<Exclude<LadderAbility, "reasoning">, string[]> = {
+  coding: ["exprvalue", "repair", "threads", "mutants", "alias", "matches", "steps", "cipher", "swaps", "network"],
+  seeing: PICTURES,
+  instructions: ["lines", "revisions", "policy", "records", "typeset", "vigil", "scribe"],
+};
+const abilityOf = (family: string) => (Object.keys(ABILITIES) as (keyof typeof ABILITIES)[]).find((id) => ABILITIES[id].includes(family)) || "reasoning";
+/** How often the models on the ladder are right. */
+const SKILLS: Record<string, number> = {
+  "claude-opus-5-6 high": 0.95, "claude-opus-5-6 low": 0.84, "gpt-6.3-astra high": 0.86, "deepseek-v4-pro high": 0.9, "claude-sonnet-5-6 high": 0.62,
+};
+/** Two older runs were made with this one, which is no longer offered. */
+const OLDER: BenchmarkSuite = { id: "legacy-24@1.0", families: families(FAMILIES, 3) };
 
 const readsImages = (choice: BenchmarkChoice) => choice.cliType !== "deepseek";
-const familyOf = (questionId: string) => SUITES.flatMap((suite) => suite.families).find((family) => family.questionIds.includes(questionId))!;
+const familyOf = (questionId: string) => [...SUITES, OLDER].flatMap((suite) => suite.families).find((family) => family.questionIds.includes(questionId))!;
 
 /** The same number for the same text, from 0 to 1. */
 function chance(text: string) {
@@ -66,24 +84,37 @@ function chance(text: string) {
   return ((hash ^ (hash >>> 16)) >>> 0) / 2 ** 32;
 }
 
-type Run = { report: BenchmarkReport; botAlias: string; startedAt: number };
+type Run = { report: BenchmarkReport; startedAt: number };
 
 export class MockBenchmarks implements BenchmarkClient {
-  private checked = new Map<string, { botAlias: string; plan: BenchmarkPlan; runId?: string }>();
+  private checked = new Map<string, { plan: BenchmarkPlan; runId?: string }>();
   private held: Run[] = [];
   private serial = 0;
+  private weights: LadderWeights = { reasoning: 40, coding: 25, seeing: 20, instructions: 15 };
 
-  constructor() {
-    const suite = SUITES.find((item) => item.id === "legacy-24@1.0")!;
-    const questionIds = suite.families.filter((family) => !family.unavailable).flatMap((family) => family.questionIds);
+  constructor(private readonly readOptions: (cliType: BenchmarkCli) => CliParamsPayload) {
+    const questionIds = OLDER.families.filter((family) => !family.unavailable).flatMap((family) => family.questionIds);
     const settings = { executionProfile: "standardized" as const, repetitions: 1, concurrency: 1 };
     const claude = { cliType: "claude" as const, provider: "official", effort: "high" };
-    this.add("main", {
-      suiteId: suite.id, questionIds, settings: { ...settings, repetitions: 3 },
+    const [codex, deepseek]: BenchmarkChoice[] = [
+      { cliType: "codex", provider: "official", model: "gpt-6.3-astra", effort: "high" },
+      { cliType: "deepseek", provider: "deepseek", model: "deepseek-v4-pro", effort: "high" },
+    ];
+    for (const [days, targets] of [
+      [9, [{ ...claude, model: "claude-opus-5-6" }, codex, deepseek]],
+      [5, [{ ...claude, model: "claude-opus-5-6" }, { ...claude, model: "claude-opus-5-6", effort: "low" }]],
+      [4, [{ ...claude, model: "claude-sonnet-5-6" }]],
+    ] as [number, BenchmarkChoice[]][]) {
+      this.add({ suiteId: SUITES[1].id, questionIds: SUITES[1].families.flatMap((family) => family.questionIds), settings, targets }, Date.now() - days * 86_400_000);
+      this.advance(this.held[0]);
+      for (const target of this.held[0].report.targets) target.onLadder = true;
+    }
+    this.add({
+      suiteId: OLDER.id, questionIds, settings: { ...settings, repetitions: 3 },
       targets: [{ ...claude, model: "claude-sonnet-5-6" }],
     }, Date.now() - 26 * 3_600_000);
-    this.add("main", {
-      suiteId: suite.id, questionIds, settings,
+    this.add({
+      suiteId: OLDER.id, questionIds, settings,
       targets: [
         { cliType: "codex", provider: "official", model: "gpt-6.3-astra", effort: "medium" },
         { ...claude, model: "claude-opus-5-6" },
@@ -92,7 +123,7 @@ export class MockBenchmarks implements BenchmarkClient {
     }, Date.now() - 3 * 3_600_000);
   }
 
-  private add(botAlias: string, plan: BenchmarkPlan, startedAt: number) {
+  private add(plan: BenchmarkPlan, startedAt: number) {
     const id = `run_${++this.serial}`;
     const targets = plan.targets.map((choice, index) => ({
       ...choice, id: `${id}_${index}`, cliVersion: choice.cliType === "codex" ? "0.180.0" : choice.cliType === "claude" ? "2.1.358" : "0.3.0",
@@ -106,9 +137,9 @@ export class MockBenchmarks implements BenchmarkClient {
         costAmount: null, costCurrency: null, errorCode: null,
       }))));
     this.held.unshift({
-      botAlias, startedAt,
+      startedAt,
       report: {
-        id, title: "", botAlias, suiteId: plan.suiteId, settings: plan.settings, status: "queued", stopReason: null,
+        id, title: "", suiteId: plan.suiteId, settings: plan.settings, status: "queued", stopReason: null,
         createdAt: startedAt, startedAt, finishedAt: null, revision: 1, pinned: false, targets, instances,
       },
     });
@@ -139,7 +170,10 @@ export class MockBenchmarks implements BenchmarkClient {
     const target = report.targets.find((item) => item.id === result.targetId)!;
     const text = `${target.model}|${result.questionId}|${result.repetition}`;
     const luck = chance(text);
-    const status: BenchmarkResultStatus = luck < 0.68 ? "passed" : luck < 0.8 ? "partial" : luck < 0.96 ? "incorrect" : "cli_error";
+    const skill = SKILLS[`${target.model} ${target.effort}`];
+    const status: BenchmarkResultStatus = report.suiteId === SUITES[1].id && skill
+      ? (chance(`${report.id}|${target.effort}|${text}`) < skill ? "passed" : "incorrect")
+      : luck < 0.68 ? "passed" : luck < 0.8 ? "partial" : luck < 0.96 ? "incorrect" : "cli_error";
     Object.assign(result, {
       status,
       score: status === "passed" ? 100 : status === "partial" ? 25 + 25 * Math.floor(chance(`${text}s`) * 3) : status === "incorrect" ? 0 : null,
@@ -162,7 +196,11 @@ export class MockBenchmarks implements BenchmarkClient {
     return structuredClone(SUITES);
   }
 
-  async check(botAlias: string, plan: BenchmarkPlan): Promise<BenchmarkCheck> {
+  async options() {
+    return Object.fromEntries(BENCHMARK_CLIS.map((cliType) => [cliType, this.readOptions(cliType)])) as CliOptions;
+  }
+
+  async check(plan: BenchmarkPlan): Promise<BenchmarkCheck> {
     if (new Set(plan.targets.map((target) => JSON.stringify(target))).size < plan.targets.length) {
       throw new WebApiClientError("请选择 1 到 8 个不同的评测对象", { status: 400, code: "benchmark_invalid_selection" });
     }
@@ -180,16 +218,16 @@ export class MockBenchmarks implements BenchmarkClient {
     });
     const ready = targets.every((target) => !target.problems.length);
     const revision = ready ? `checked_${++this.serial}` : null;
-    if (revision) this.checked.set(revision, { botAlias, plan: structuredClone(plan) });
+    if (revision) this.checked.set(revision, { plan: structuredClone(plan) });
     return { calls: targets.reduce((sum, target) => sum + target.calls, 0), ready, problems: [], targets, revision };
   }
 
-  async start(botAlias: string, revision: string) {
+  async start(revision: string) {
     const checked = this.checked.get(revision);
-    if (checked?.botAlias !== botAlias) {
+    if (!checked) {
       throw new WebApiClientError("检查结果已失效，请重新检查", { status: 409, code: "benchmark_preflight_expired" });
     }
-    checked.runId ??= this.add(botAlias, checked.plan, Date.now());
+    checked.runId ??= this.add(checked.plan, Date.now());
     return checked.runId;
   }
 
@@ -230,7 +268,55 @@ export class MockBenchmarks implements BenchmarkClient {
 
   async remove(runId: string) {
     const run = this.find(runId);
+    if (run.report.targets.some((target) => target.onLadder)) {
+      throw new WebApiClientError("请先解除固定，或移出天梯", { status: 409, code: "benchmark_run_protected" });
+    }
     this.held = this.held.filter((item) => item !== run);
+  }
+
+  private standing(target: BenchmarkTarget, { instances }: BenchmarkReport) {
+    const solved = { reasoning: 0, coding: 0, seeing: 0, instructions: 0 };
+    let unanswered = 0;
+    for (const result of instances) {
+      if (result.targetId !== target.id) continue;
+      if (result.score === null) unanswered += 1;
+      if (result.status === "passed") solved[abilityOf(result.family)] += 1;
+    }
+    return { solved, unanswered };
+  }
+
+  async ladder(): Promise<BenchmarkLadder> {
+    return structuredClone({
+      suiteId: SUITES[1].id,
+      abilities: (Object.keys(this.weights) as LadderAbility[]).map((id) => ({
+        id, weight: this.weights[id],
+        questions: SUITES[1].families.filter((family) => abilityOf(family.id) === id).reduce((sum, family) => sum + family.questionIds.length, 0),
+      })),
+      results: this.held.flatMap(({ report }) => report.targets.filter((target) => target.onLadder)
+        .map((target) => ({ ...target, runId: report.id, createdAt: report.createdAt, ...this.standing(target, report) }))),
+    });
+  }
+
+  private onLadder(targetId: string) {
+    const { report } = this.held.find((run) => run.report.targets.some((target) => target.id === targetId))!;
+    return { report, target: report.targets.find((target) => target.id === targetId)! };
+  }
+
+  async enterLadder(targetId: string, acceptUnanswered: boolean) {
+    const { report, target } = this.onLadder(targetId);
+    const { unanswered } = this.standing(target, report);
+    if (unanswered && !acceptUnanswered) {
+      throw new WebApiClientError(`有 ${unanswered} 题没有该模型的有效结果，在天梯上按 0 分计。`, { status: 409, code: "benchmark_ladder_unanswered" });
+    }
+    target.onLadder = true;
+  }
+
+  async leaveLadder(targetId: string) {
+    this.onLadder(targetId).target.onLadder = false;
+  }
+
+  async setLadderWeights(weights: LadderWeights) {
+    this.weights = weights;
   }
 
   async answer(resultId: string): Promise<BenchmarkAnswer> {

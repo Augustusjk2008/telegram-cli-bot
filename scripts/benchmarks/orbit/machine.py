@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from itertools import permutations
 
-from .item import Item, chosen, ending, rng, value
+from .item import HARD, Item, chosen, ending, rng, value
 
 REG = "ABC"
 PAIRS = tuple(permutations(range(3), 2))
@@ -97,9 +97,10 @@ def _show(state) -> str:
 
 def make(seed: int) -> Item:
     r = rng("machine", seed)
-    names = r.sample(["VEX", "ZIM", "ORB", "TAL", "QUO", "NIB", "KEF", "DRU"], 4)
-    alone, second, hidden, half = names
-    size = (5, 6, 7)[seed % 3]
+    names = r.sample(["VEX", "ZIM", "ORB", "TAL", "QUO", "NIB", "KEF", "DRU"], 6 if seed == HARD["machine"] else 4)
+    # The hard version has two more instructions that never run alone.
+    alone, second, hidden, *more, half = names
+    size = 10 if seed == HARD["machine"] else (5, 6, 7)[seed % 3]
     while True:
         ops = {name: _op(r) for name in names}
         traces = []
@@ -122,12 +123,18 @@ def make(seed: int) -> Item:
                 program = (hidden, second) if truth else (second, hidden)
                 add(program, lambda s, t=truth, p=program: test(
                     ops[hidden][0], s if p[0] == hidden else step(ops[second], s)) is t)
+        for known_, new in zip((hidden, *more), more):
+            for truth in (True, False):
+                for _ in range(3):
+                    program = (known_, new) if truth else (new, known_)
+                    add(program, lambda s, t=truth, p=program, n=new: test(
+                        ops[n][0], s if p[0] == n else step(ops[p[0]], s)) is t)
         add((alone, hidden, second))
         # The last instruction only ever shows one of its two branches.
         for _ in range(4):
             add((half,), lambda s: test(ops[half][0], s))
         known = learn(traces, names)
-        if any(len(known[name]) > 40 for name in (alone, second, hidden)):
+        if any(len(known[name]) > 40 for name in names[:-1]):
             continue
 
         def predictable(program, state):
@@ -141,7 +148,7 @@ def make(seed: int) -> Item:
         runs = []
         for _ in range(4000):
             program = [r.choice(names) for _ in range(size)]
-            if len(set(program)) < 4 or any(a == b for a, b in zip(program, program[1:])):
+            if len(set(program)) < len(names) or any(a == b for a, b in zip(program, program[1:])):
                 continue
             state = _state(r)
             final = predictable(program, state)
@@ -161,7 +168,7 @@ def make(seed: int) -> Item:
     asked = "\n".join(f"run{i}: {' '.join(p)} starting from {_show(s)}" for i, (p, s, _) in enumerate(runs, 1))
     prompt = f"""A small machine has three registers A, B and C. Each holds an integer from 0 to 99, and all arithmetic wraps around modulo 100, so 95 + 8 gives 3 and 2 - 5 gives 97.
 
-It knows four instructions: {listing_names(names)}. The meaning of each instruction is fixed but unknown. Every one of them has the form
+It knows {'six' if more else 'four'} instructions: {listing_names(names)}. The meaning of each instruction is fixed but unknown. Every one of them has the form
 
   if TEST then FIRST else SECOND
 

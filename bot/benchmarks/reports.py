@@ -8,7 +8,7 @@ import sqlite3
 from collections.abc import Iterable
 
 from .bank import QuestionBank
-from .bank.registry import BankError
+from .bank.registry import LADDER, OFFERED, BankError
 from .contracts import Question
 from .errors import BenchmarkError, not_found
 from .graders.fields import model_answer
@@ -17,22 +17,23 @@ from .store import BenchmarkStore
 from .targets import CAPABILITIES
 
 _MAX_EXPECTED = 4096
-_RUN = """id,title,anchor_bot_alias AS bot_alias,suite_id,execution_profile,settings_json,status,stop_reason,
+_RUN = """id,title,suite_id,execution_profile,settings_json,status,stop_reason,
           created_at,started_at,finished_at,revision,pinned,cancel_requested"""
-_TARGET = """id,run_id,cli_type,cli_version,provider_identity AS provider,effective_model AS model,
-             effective_effort AS effort,target_fingerprint AS fingerprint,status,stop_reason"""
+TARGET = """id,run_id,cli_type,cli_version,provider_identity AS provider,effective_model AS model,
+             effective_effort AS effort,target_fingerprint AS fingerprint,status,stop_reason,
+            EXISTS (SELECT 1 FROM benchmark_ladder WHERE target_id=benchmark_targets.id) AS on_ladder"""
 # The newest attempt of a question and the newest grade of that attempt.
-_RESULT = """
+RESULT = """
     SELECT i.id,i.target_id,i.question_id,i.family,i.repetition,i.status,i.skip_reason,i.instance_digest AS comparison_key,
            i.max_score,g.score,a.started_at,a.duration_ms,a.input_tokens,a.output_tokens,a.reasoning_tokens,
            a.cost_amount,a.cost_currency,a.error_code,a.identity_mismatch
     FROM benchmark_instances i
     LEFT JOIN benchmark_attempts a ON a.rowid=(SELECT max(rowid) FROM benchmark_attempts WHERE instance_id=i.id)
     LEFT JOIN benchmark_grades g ON g.rowid=(SELECT max(rowid) FROM benchmark_grades WHERE attempt_id=a.id)"""
-_FLAGS = {"pinned", "cancel_requested", "identity_mismatch", "output_truncated", "usage_complete"}
+_FLAGS = {"pinned", "on_ladder", "cancel_requested", "identity_mismatch", "output_truncated", "usage_complete"}
 
 
-def _row(row: sqlite3.Row) -> dict:
+def read_row(row: sqlite3.Row) -> dict:
     return {
         key.removesuffix("_json"): json.loads(value) if key.endswith("_json")
         else bool(value) if key in _FLAGS and value is not None else value
@@ -43,7 +44,7 @@ def _row(row: sqlite3.Row) -> dict:
 def catalog(bank: QuestionBank) -> dict:
     """The suites by question family. All questions of a family need the same capabilities."""
     suites = []
-    for suite_id in bank.suite_ids:
+    for suite_id in OFFERED:
         families: dict[str, dict] = {}
         for question in bank.suite(suite_id):
             lacking = question.missing(CAPABILITIES)
@@ -53,7 +54,7 @@ def catalog(bank: QuestionBank) -> dict:
                 "unavailable": REQUIREMENTS.get(lacking, lacking) if lacking else None, "question_ids": [],
             })
             family["question_ids"].append(question.question_id)
-        suites.append({"id": suite_id, "families": list(families.values())})
+        suites.append({"id": suite_id, "ladder": suite_id == LADDER, "families": list(families.values())})
     return {"suites": suites}
 
 
@@ -63,14 +64,14 @@ def list_runs(store: BenchmarkStore, owner: str, *, limit: int = 50, offset: int
     if store.database.is_empty():
         return {"runs": [], "more": False}
     with store.database.transaction() as db:
-        runs = [_row(row) for row in db.execute(
+        runs = [read_row(row) for row in db.execute(
             f"SELECT {_RUN} FROM benchmark_runs WHERE owner_account_id=? ORDER BY created_at DESC,id LIMIT ? OFFSET ?",
             (owner, limit + 1, offset),
         )]
         shown = {run["id"]: run for run in runs[:limit]}
         marks = ",".join("?" * len(shown))
-        targets = {row["id"]: {**_row(row), "counts": {}, "results": []} for row in db.execute(
-            f"SELECT {_TARGET} FROM benchmark_targets WHERE run_id IN ({marks}) ORDER BY run_id,ordinal", tuple(shown))}
+        targets = {row["id"]: {**read_row(row), "counts": {}, "results": []} for row in db.execute(
+            f"SELECT {TARGET} FROM benchmark_targets WHERE run_id IN ({marks}) ORDER BY run_id,ordinal", tuple(shown))}
         for target_id, status in db.execute(
             f"SELECT target_id,status FROM benchmark_instances WHERE run_id IN ({marks}) ORDER BY run_id,ordinal", tuple(shown),
         ):
@@ -98,11 +99,11 @@ def run_report(store: BenchmarkStore, owner: str, run_id: str, *, known_revision
         if row["revision"] == known_revision:
             return {"unchanged": True, "revision": known_revision}
         return {
-            **_row(row),
-            "targets": [_row(item) for item in db.execute(
-                f"SELECT {_TARGET} FROM benchmark_targets WHERE run_id=? ORDER BY ordinal", (run_id,))],
-            "instances": [_row(item) for item in db.execute(
-                f"{_RESULT} WHERE i.run_id=? ORDER BY i.ordinal", (run_id,))],
+            **read_row(row),
+            "targets": [read_row(item) for item in db.execute(
+                f"SELECT {TARGET} FROM benchmark_targets WHERE run_id=? ORDER BY ordinal", (run_id,))],
+            "instances": [read_row(item) for item in db.execute(
+                f"{RESULT} WHERE i.run_id=? ORDER BY i.ordinal", (run_id,))],
         }
 
 
@@ -112,7 +113,7 @@ def instance_report(store: BenchmarkStore, owner: str, instance_id: str) -> dict
         raise not_found()
     stored = store.get_instance(owner, instance_id)
     with store.database.transaction() as db:
-        result = _row(db.execute(f"{_RESULT} WHERE i.id=?", (instance_id,)).fetchone())
+        result = read_row(db.execute(f"{RESULT} WHERE i.id=?", (instance_id,)).fetchone())
         suite_id = db.execute("SELECT suite_id FROM benchmark_runs WHERE id=?", (stored["run_id"],)).fetchone()[0]
     attempt = stored["attempts"][-1] if stored["attempts"] else None
     attempt_id = attempt["id"] if attempt else None

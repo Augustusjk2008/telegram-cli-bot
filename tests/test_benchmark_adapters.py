@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -14,7 +16,8 @@ from bot.benchmarks.contracts import QuestionInput
 from bot.benchmarks.errors import BenchmarkError
 from bot.benchmarks.records import TargetSnapshot
 from bot.benchmarks.targets import Target, TargetChoice
-from bot.benchmarks.workspace import workspace
+from bot.benchmarks import workspace as workspaces
+from bot.benchmarks.workspace import clear_leftovers, workspace
 from bot.cli_params import CliParamsConfig
 from tests.benchmark_fakes import acp_log, write_fake_acp_cli, write_fake_cli
 
@@ -40,7 +43,7 @@ def target(kind: str, cli="cli", *, profile="standardized", model="demo", **fiel
 
 
 async def ask(tmp_path, t: Target, inputs=TEXT, timeout: float = 10, emit=lambda _: None):
-    with workspace(str(tmp_path)) as root:
+    with workspace() as root:
         return await CliAdapter(t, emit).run_turn(build_command(t, inputs, root), root, "test.benchmark", timeout)
 
 
@@ -83,7 +86,7 @@ def deepseek_events(answer="ANSWER: 1", reason="completed"):
 
 def test_commands_reuse_orbit_builders_and_keep_input_out_of_argv(tmp_path):
     for kind, expected in (("codex", "--image"), ("claude", "--input-format"), ("deepseek", "acp")):
-        with workspace(str(tmp_path)) as root:
+        with workspace() as root:
             command = build_command(target(kind), IMAGE, root)
             assert "What" not in " ".join(command.argv)
             assert expected in command.argv
@@ -104,7 +107,7 @@ def test_commands_reuse_orbit_builders_and_keep_input_out_of_argv(tmp_path):
 
 @pytest.mark.parametrize("profile", ["standardized", "existing"])
 def test_harness_text_question_uses_the_reporting_cli_without_tools(tmp_path, profile):
-    with workspace(str(tmp_path)) as root:
+    with workspace() as root:
         command = build_command(target("deepseek", profile=profile), TEXT, root)
         assert command.prompt_blocks is None and "headless" in command.argv
         patch = json.loads(open(command.argv[command.argv.index("--patch") + 1]).read())
@@ -235,7 +238,7 @@ async def test_timeout_and_cancellation_end_the_call_with_their_own_status(tmp_p
     result = await ask(tmp_path, t, inputs, timeout=1.5)
     assert (result.status, result.metrics.error_code) == ("model_timeout", "question_timeout")
 
-    with workspace(str(tmp_path)) as root:
+    with workspace() as root:
         adapter, command = CliAdapter(t, lambda _: None), build_command(t, inputs, root)
         call = asyncio.create_task(adapter.run_turn(command, root, "test.cancel", 30))
         await asyncio.sleep(.5)
@@ -250,24 +253,54 @@ async def test_timeout_and_cancellation_end_the_call_with_their_own_status(tmp_p
         assert events == ["cancelled"]
 
 
+def harness_session(home, folder: str, name: str):
+    session = home / "sessions" / folder / name
+    session.mkdir(parents=True)
+    summary = home / "storages" / "session_projcache" / "sessions" / f"{name}.json"
+    summary.parent.mkdir(parents=True, exist_ok=True)
+    summary.write_text("{}")
+    return session, summary
+
+
 @pytest.mark.asyncio
-async def test_harness_history_keeps_other_sessions(tmp_path, harness_home):
-    mine = harness_home / "sessions" / "--home-user-project--"
-    mine.mkdir(parents=True)
+async def test_harness_history_keeps_only_other_sessions(tmp_path, harness_home):
+    mine = harness_session(harness_home, "--home-user-project--", "mine")
     t = target("deepseek", write_fake_cli(tmp_path, "deepseek", events=deepseek_events()))
-    with workspace(str(tmp_path)) as root:
-        session = harness_home / "sessions" / f"--tmp-{root.name}-work--"
-        session.mkdir()
+    with workspace() as root:
+        asked = harness_session(harness_home, f"--tmp-{root.name}-work--", "asked")
         await CliAdapter(t, lambda _: None).run_turn(build_command(t, TEXT, root), root, "test.history", 10)
-    assert mine.is_dir() and not session.exists()
+    assert all(path.exists() for path in mine) and not any(path.exists() for path in asked)
 
 
-def test_workspace_falls_back_to_app_data_when_system_temp_is_the_bot_workspace(tmp_path, monkeypatch):
+def test_only_old_leftovers_of_evaluations_are_removed(tmp_path, harness_home, monkeypatch):
     import tempfile
 
-    bot_dir = tmp_path / "bot"
-    bot_dir.mkdir()
-    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(bot_dir))
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr("bot.benchmarks.workspace.get_benchmark_root", lambda: tmp_path / "app")
+    old = [tmp_path / "orbit-benchmark-old", tmp_path / "app" / "work" / "orbit-benchmark-old"]
+    kept = [tmp_path / "orbit-benchmark-new", tmp_path / "somebody-else"]
+    for folder in (*old, *kept):
+        (folder / "work").mkdir(parents=True)
+    crashed = harness_session(harness_home, "--tmp-orbit-benchmark-old-work--", "crashed")
+    running = harness_session(harness_home, "--tmp-orbit-benchmark-new-work--", "running")
+    chat = harness_session(harness_home, "--home-user-project--", "chat")
+    three_days_ago = time.time() - 3 * 86_400
+    for path in (*old, kept[1], crashed[0].parent, chat[0].parent):
+        os.utime(path, (three_days_ago, three_days_ago))
+    clear_leftovers()
+    assert not any(path.exists() for path in (*old, *crashed))
+    assert all(path.exists() for path in (*kept, *running, *chat))
+
+
+def test_workspace_is_new_and_never_inside_the_program(tmp_path, monkeypatch):
+    import tempfile
+
+    with workspace() as root, workspace() as other:
+        assert root != other and not list((root / "work").iterdir())
+        (root / "work" / "left behind.txt").write_text("x", encoding="utf-8")
+    assert not root.exists() and not other.exists()
+    program = Path(workspaces.__file__).parents[2]
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(program / "tests"))
     monkeypatch.setattr("bot.benchmarks.workspace.get_benchmark_root", lambda: tmp_path / "app" / "benchmarks")
-    with workspace(str(bot_dir)) as root:
+    with workspace() as root:
         assert root.parent == (tmp_path / "app" / "benchmarks" / "work").resolve()

@@ -28,7 +28,8 @@ member against its SHA-256. Use `verify()` before accepting work to check every
 member, including the reference meshes. A missing or changed asset raises
 `BankError` and must stop admission before spending quota.
 
-Use `suite_ids` and `suite(id)` for discovery. Only `bank.inputs(q)` belongs
+Use `suite_ids` and `suite(id)` for discovery. The catalog offers
+only the suites in `OFFERED`. Older runs still need the others. Only `bank.inputs(q)` belongs
 in a model invocation. It provides the verbatim prompt and named attachment
 bytes. `write_to(directory)` creates a fresh input directory and refuses to
 reuse an existing one. The caller must provide an isolated parent. Creating
@@ -40,7 +41,8 @@ and all grading material outside the agent's reach.
 [Question and Grade](contracts.py) expose JSON-serializable `payload()` data
 for the host. Legacy difficulty is uncalibrated and remains null. The original
 level, seed, generator version, language-independent capability requirements
-and original 900-second timeout are available separately. A modeling task still
+and the timeout (900 seconds, 1800 for the harder Orbit questions) are available
+separately. The timeout is not part of the question's identity. A modeling task still
 requires an isolated workspace and Blender to produce the requested file.
 Static grading of an existing OBJ file needs only the Python standard library.
 
@@ -136,17 +138,15 @@ comparison and focused test commands.
 [BenchmarkStore](store.py) lazily per Web host. The store is synchronous.
 Run its operations off the event loop.
 
-### Account and Bot boundaries
+### Account boundaries
 
 Supply the account ID from the authenticated Web context. Never read this ID
 from a request body or substitute the shared chat user ID. The store checks
-the current Web role and capabilities again for each claim. An enabled local
-Bot, `chat_send`, `run_benchmarks` and Bot access are all required. The host
-blocks admission during updates, restarts and storage maintenance. It also
-reserves an alias while the Web administrator renames, archives or removes
-the Bot, and refuses the change while evaluations are queued or running.
-An in-memory Bot identity prevents a replacement Bot from taking over an old
-claim. Resuming after a host restart requires a fresh authorization decision.
+the current Web role and capabilities again for each claim. `chat_send` and
+`run_benchmarks` are both required. An evaluation belongs to no Bot, so neither
+Bot access nor a Bot's settings, workspace or changes matter to it. The host
+blocks admission during updates, restarts and storage maintenance. Runs from
+before 2026-12-29 still name their Bot in the database, and nothing reads it.
 
 Owners retain their history and cancellation rights after execution privileges
 are revoked. A disabled account cannot open its records. Completion of work
@@ -186,8 +186,8 @@ administrator curator.
 - `RunSettings.retention_days` defaults to 30 days from completion. Use
   `None` to retain files until manual deletion. The host checks expiry when
   opening existing storage. `expire_artifacts()` can also run as maintenance.
-  Summaries and grades survive expiry. A pin, review, baseline or publication
-  reference protects the entire run until released.
+  Summaries and grades survive expiry. A pin, a place on the ladder, a review,
+  baseline or publication reference protects the entire run until released.
 
 ## Execution
 
@@ -197,12 +197,12 @@ left out for now.
 
 ### Targets
 
-[Target resolution](targets.py) reads the Bot's trusted executable, the service
-that a chat would use and a credential-free model catalog. It works on a copy
-of the Bot parameters and sends no prompt. Before every claim the target is
-resolved again. If its executable, service, model, effort or the configuration
+[Target resolution](targets.py) finds the installed CLI as Admin Center does,
+the service it uses and a credential-free model catalog. What a choice leaves
+open follows the CLI's own configuration. No prompt is sent. Before every claim
+the target is resolved again. If its executable, service, model, effort or the configuration
 that its launch reads has changed, only that target stops
-(`benchmark_target_changed`). File dates, other services, other Bots and the
+(`benchmark_target_changed`). File dates, other services and the
 folders in which Codex was opened do not count as a change.
 
 `target_fingerprint` identifies a target for comparisons over time: CLI and
@@ -223,13 +223,23 @@ anyway is recorded and breaks the rules of a tool-free question.
 
 DeepSeek text questions use the headless JSON CLI, as chats do. Only questions
 with an image use [ACP](adapters/deepseek_acp.py), which reports no token usage.
-Whether the chosen model reads images is asked in an ACP `initialize`. The
-Harness files a session for every call. Orbit deletes the one of its own
-temporary folder afterwards.
+Whether the chosen model reads images is asked in an ACP `initialize`.
+
+### Temporary files
+
+Nothing that a call needs only while it runs is kept. Each call works in a new
+[folder](workspace.py) in the system's temporary directory, or under the app data
+root when that directory lies inside the program. It is removed as soon as the call
+ends, however it ends. Codex and
+Claude file no session. The Harness does, with a summary next to it, and Orbit
+deletes both. It leaves the Harness's copies of the pictures, which are stored once per
+picture and shared with other sessions. After each run, Orbit also removes
+folders and Harness sessions of evaluations that are older than two days, which
+only a crash or a locked file can leave behind.
 
 ### Preflight
 
-`POST /api/bots/{alias}/benchmarks/preflight` [checks a planned run](preflight.py)
+`POST /api/benchmarks/preflight` [checks a planned run](preflight.py)
 and sends no prompt. The body has a `suite_id`, up to eight `targets`
 (`cli_type`, `provider`, `model`, `effort`) and optional `question_ids` and
 `settings`. Any other field is refused. The answer has the number of calls and
@@ -262,7 +272,7 @@ launch. Whether a DeepSeek key works and how much quota is left stay unknown.
 Continuing a conversation is not checked, because no question needs it yet.
 
 A plan that is ready gets a `revision` for ten minutes, bound to the account and
-the Bot and kept in memory only. `BenchmarkHost.start_checked` resolves the
+kept in memory only. `BenchmarkHost.start_checked` resolves the
 targets again and starts exactly that plan. A changed target needs a new check.
 
 ### Web API and page
@@ -273,17 +283,22 @@ opens from the Bot switcher for an account with `run_benchmarks`.
 | Route | Purpose |
 | --- | --- |
 | `GET /api/benchmarks/catalog` | Suites and their questions, without prompts or answers |
-| `POST /api/bots/{alias}/benchmarks/preflight` | Checks a plan |
-| `POST /api/bots/{alias}/benchmarks/runs` | Starts a checked plan. The body is its `{"revision"}` alone, and sending it again returns the same run |
+| `GET /api/benchmarks/clis` | What each installed CLI offers: services, models, efforts and the usual choice. Null for one that cannot tell |
+| `POST /api/benchmarks/preflight` | Checks a plan |
 | `GET /api/benchmarks/runs` | The account's runs, newest first (`limit`, `offset`) |
+| `POST /api/benchmarks/runs` | Starts a checked plan. The body is its `{"revision"}` alone, and sending it again returns the same run |
 | `GET /api/benchmarks/runs/{id}` | One run with every question. With the known `revision` an unchanged run is not sent again |
 | `POST /api/benchmarks/runs/{id}/cancel` | Stops a run and keeps its results |
 | `PATCH /api/benchmarks/runs/{id}` | `{"pinned"}` |
 | `DELETE /api/benchmarks/runs/{id}` | Deletes a finished run |
 | `GET /api/benchmarks/instances/{id}` | Question, images, answer, reference and grade of one call |
+| `GET /api/benchmarks/ladder` | The entered results by ability, and the weights |
+| `PUT /api/benchmarks/ladder/targets/{id}` | Enters the result of one target. The body is `{"accept_unanswered"}` |
+| `DELETE /api/benchmarks/ladder/targets/{id}` | Takes it off the ladder again |
+| `PUT /api/benchmarks/ladder/weights` | Whole numbers for all four abilities, adding up to 100 |
 
-Checking and starting need `run_benchmarks`. Reading, stopping and deleting
-one's own runs work without it. Another account's run is reported as missing.
+Reading what the CLIs offer, checking and starting need `run_benchmarks`. Reading, stopping and deleting
+one's own runs and changing one's ladder work without it. Another account's run is reported as missing.
 
 The list of runs also says of each target how its questions ended (`results`),
 as pairs of a status and a count in the order of the questions.
@@ -301,15 +316,13 @@ never retries it.
 - Questions go out in their stored order, which alternates between the targets.
   A run uses `concurrency` calls at a time, one by default. All runs together
   use at most four.
-- Each call holds one of the Bot's chat slots. While the Bot is busy the
-  question stays queued and unclaimed.
 - A question that needs a missing capability (`requires_isolated_python`,
   `requires_native_image`) is stored as `unsupported` when the run is created
   and never costs a call.
 - A failed call affects its own question. A usage limit, an empty balance, a
   failed sign-in or an unavailable model also stops the rest of that target.
-  Revoked rights, a changed Bot, `run_timeout_seconds` and a result that cannot
-  be stored stop the run.
+  Revoked rights, `run_timeout_seconds` and a result that cannot be stored stop
+  the run.
 - Cancelling a question, a target or a run also ends its calls in progress.
   A pause lets them finish, and resuming needs a new start.
 - Host shutdown and storage migration end every call and record it as
@@ -327,16 +340,39 @@ measurements stay null. A reported model or service that differs from the
 target sets `identity_mismatch`. Aliases and dated versions of the same model
 do not.
 
+### Ladder
+
+Each account has [a ladder](ladder.py) for the results of the full suite
+(`LADDER` in [registry.py](bank/registry.py)). A result enters only when the
+account says so, one target of a finished run at a time.
+
+- **Score:** 0 to 100. Every solved question adds its share of the weight of its
+  ability (reasoning, coding, seeing, instructions). Partial credit adds
+  nothing, and each repetition counts for its share of a question. The host
+  returns what was solved and the page adds it up, so other weights need no new run.
+- **Entry:** CLI, service, model and thinking depth together. The best entered
+  result counts as a whole. A lead of no more than one question shares the rank.
+- **No result:** a failed or stopped call, a missing question, an answer of another
+  model, and pictures that the Harness or a third-party service could not pass on.
+  They count as unsolved, and entering such a result needs `accept_unanswered`
+  (`benchmark_ladder_unanswered` otherwise). Questions with pictures count as
+  unsolved without asking when the vendor itself says that the model reads none.
+- **Falling behind:** a finished run is compared with the entry of the same model
+  over the questions they share, also after a quick run. The page says so when a sign
+  test at 5 % over the questions that only one of the two solved shows a loss,
+  which takes at least five lost ones. Calls without a grade do not count.
+
 ### Usage and cost
 
 [Evaluation calls count like chat turns](accounting.py) in Orbit's own
 statistics, under the same switches and rules:
 
-- The Cost page adds each Codex and Claude call to the anchor Bot, under the
-  account that owns the run. The row has the agent ID `benchmark`, the run as
-  its conversation and the attempt as its turn. Third-party services and
-  DeepSeek have no rows, as in chats. The evaluation still keeps an estimate
-  for DeepSeek's official service.
+- The Cost page lists the Codex and Claude calls as 模型评测 beside the Bots,
+  under the account that owns the run. Their rows have the Bot name `@benchmark`,
+  which no Bot can have, the run as their conversation and the attempt as their
+  turn. Rows from before 2026-12-29 stay with the Bot they were recorded for.
+  Third-party services and DeepSeek have no rows, as in chats. The evaluation
+  still keeps an estimate for DeepSeek's official service.
 - Calls that may spend the account's quota add a sample to the remaining-quota
   curve, except while the host closes.
 - A stopped call is marked partial. Claude reports usage while it answers.

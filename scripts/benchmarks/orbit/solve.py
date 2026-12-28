@@ -144,7 +144,7 @@ def conflict(prompt, _):
     rules, costs = {}, {}
     for name, cost, text in re.findall(r"^(R\d+) \(cost (\d+)\): (.+)$", prompt, re.M):
         costs[name] = int(cost)
-        jobs, digits = re.findall(r"\b[A-G]\b", text), _numbers(text)
+        jobs, digits = re.findall(r"\b[A-H]\b", text), _numbers(text)
         if "Exactly" in text:
             rules[name] = lambda s, j=jobs, d=digits: abs(s[j[0]] - s[j[1]]) - 1 == d[0]
         elif "neighbouring" in text:
@@ -157,9 +157,9 @@ def conflict(prompt, _):
             rules[name] = lambda s, j=jobs, d=digits: s[j[0]] in d
         else:
             rules[name] = lambda s, j=jobs: s[j[0]] < s[j[1]]
-    weights = {k: int(v) for k, v in re.findall(r"([A-G])=(\d+)", prompt)}
+    weights = {k: int(v) for k, v in re.findall(r"([A-H])=(\d+)", prompt)}
     broken = {}
-    for order in permutations("ABCDEFG"):
+    for order in permutations(weights):
         slots = {job: i for i, job in enumerate(order, 1)}
         broken.setdefault(frozenset(n for n, rule in rules.items() if not rule(slots)), []).append(order)
     least = [b for b in broken if not any(o < b for o in broken)]
@@ -519,6 +519,750 @@ def evidence(prompt, _):
             "false": {w for w, v in said.items() if v == "no"}, "unproven": {w for w, v in said.items() if v == "unknown"}}
 
 
+def threads(prompt, _):
+    """All states that can be reached, with the orders that lead to each."""
+    x, y = map(int, re.search(r"At the start x = (-?\d+), y = (-?\d+)", prompt).groups())
+    lines = {name: re.findall(rf"^  {name}\d: (.+)$", prompt, re.M) for name in "ABC"}
+    block = int(re.search(r"protects the first (\d+) lines of thread A and also the first \1 lines of thread B", prompt)[1])
+    wanted = int(re.search(r"after which x is (-?\d+) at the end", prompt)[1])
+
+    def step(line, state):
+        limit, target, words = re.fullmatch(r"(if \w > \d+: )?(\w) = (.+)", line).groups()
+        if limit:
+            name, bound = re.findall(r"if (\w) > (\d+)", limit)[0]
+            if state[name] <= int(bound):
+                return state
+        amount = lambda word: int(word) if word.isdigit() else state[word]  # noqa: E731
+        first, *rest = words.split()
+        result = amount(first)
+        for sign, word in zip(rest[::2], rest[1::2]):
+            result = {"+": result + amount(word), "-": result - amount(word), "*": result * amount(word)}[sign]
+        return {**state, target: result}
+
+    def reach(lock):
+        front = {((0, 0, 0), None, (("x", x), ("y", y), ("a", 0), ("b", 0), ("c", 0))): {""}}
+        for _ in range(sum(map(len, lines.values()))):
+            following: dict = {}
+            for (at, holder, state), ways in front.items():
+                for i, name in enumerate("ABC"):
+                    if at[i] == len(lines[name]):
+                        continue
+                    inside = lock and name != "C" and at[i] < block
+                    if inside and holder not in (None, name):
+                        continue
+                    after = step(lines[name][at[i]], dict(state))
+                    done = tuple(n + (j == i) for j, n in enumerate(at))
+                    held = (None if done[i] == block else name) if inside else holder
+                    following.setdefault((done, held, tuple(after.items())), set()).update(w + name for w in ways)
+            front = following
+        ends: dict = {}
+        for (_, _, state), ways in front.items():
+            ends.setdefault((dict(state)["x"], dict(state)["y"]), set()).update(ways)
+        return ends
+
+    ends = reach(False)
+    pairs = re.findall(r"^(P\d): x = (-?\d+), y = (-?\d+)$", prompt, re.M)
+    return {"finals": {x for x, _ in ends}, "order": sorted(set().union(*(w for (x, _), w in ends.items() if x == wanted))),
+            "locked": {x for x, _ in reach(True)}, "pairs": {p for p, x, y in pairs if (int(x), int(y)) in ends}}
+
+
+def mutants(prompt, _):
+    """Run the packaged lines of the prompt on every input. Sets of tests are bit masks here."""
+    code = re.findall(r"^ ?\d+ \| (.*)$", prompt, re.M)
+    if "string of 6" in prompt:
+        inputs = ["".join(v) for v in product("abc", repeat=6)]
+    else:
+        inputs = [list(v) for v in product(range(4), repeat=5)]
+
+    def outputs(lines):
+        scope: dict = {}
+        exec("\n".join(lines), scope)  # noqa: S102
+        return [scope["solve"](v) for v in inputs]
+
+    right = outputs(code)
+    faults = {}
+    for name, line, text in re.findall(r"^(M\d): line (\d+) becomes \|(.*)$", prompt, re.M):
+        lines = [text if i == int(line) else old for i, old in enumerate(code, 1)]
+        faults[name] = [v for v, a, b in zip(inputs, right, outputs(lines)) if a != b]
+    tests = [json.loads(v) for v in re.findall(r"^T\d: v = (.+)$", prompt, re.M)]
+    mask = {name: sum(1 << i for i, v in enumerate(tests) if v in shown) for name, shown in faults.items()}
+    part = sum(1 << (int(n) - 1) for n in _numbers(re.search(r"none of the three tests (.+)\?", prompt)[1].replace("T", " ")))
+    need = [m for m in mask.values() if m]
+    hits = [m for m in range(256) if all(m & n for n in need)]
+    fewest = min(bin(m).count("1") for m in hits)
+    (missed,) = [name for name in faults if faults[name] and not mask[name]]
+    return {"alive": {n for n, m in mask.items() if not m & part}, "equal": {n for n, shown in faults.items() if not shown},
+            "smallest": [{f"T{i + 1}" for i in range(8) if m >> i & 1} for m in hits if bin(m).count("1") == fewest],
+            "input": faults[missed]}
+
+
+def alias(prompt, _):
+    """The packaged program itself, as the prompt prints it."""
+    code = re.search(r"without an error:\n\n(.+?)\n\n1\. ", prompt, re.S)[1]
+    scope: dict = {}
+    exec(code, scope)  # noqa: S102
+    names = re.search(r"^1\. (.+?): give the value", prompt, re.M)[1].split(", ")
+    pairs = re.findall(r"^(P\d): (.+) is (.+)$", prompt, re.M)
+    return {**{name: json.loads(json.dumps(scope[name])) for name in names},
+            "same": {p for p, a, b in pairs if id(eval(a, scope)) == id(eval(b, scope))}}  # noqa: S307
+
+
+def policy(prompt, _):
+    """Play the day from top to bottom, and let the rules drop out one by one."""
+    table = re.findall(r"^  R(\d+) +(allow|ask|deny) +(\w+) +(\w+) +(\S+)(?: +(override|freeze|no freeze))?$", prompt, re.M)
+    without = re.search(r"suppose that R(\d+) had never existed", prompt)[1]
+
+    def day(rules):
+        roles = dict(pair.split() for pair in re.search(r"the roles are: (.+?)\.", prompt)[1].split(", "))
+        freeze, approved, rules, answers = False, [], list(rules), []
+        for hour, minute, text in re.findall(r"^  (\d\d):(\d\d)  (.+)$", prompt, re.M):
+            now = int(hour) * 60 + int(minute)
+            if found := re.fullmatch(r"(\w+) becomes (\w+)", text):
+                roles[found[1]] = found[2]
+            elif found := re.fullmatch(r"a freeze (begins|ends)", text):
+                freeze = found[1] == "begins"
+            elif found := re.fullmatch(r"R(\d+) is withdrawn", text):
+                rules = [rule for rule in rules if rule[0] != found[1]]
+            elif found := re.fullmatch(r"(\w+) approves: (.+)", text):
+                if roles[found[1]] == "lead":
+                    approved.append((now, found[1], found[2]))
+            else:
+                who, action, path = re.fullmatch(r"Q\d+: (\w+) wants to (\w+) (\S+)", text).groups()
+                names = {"lead": ("any", "editor", "lead")}.get(roles[who], ("any", roles[who]))
+                order = []
+                for number, effect, role, does, where, mark in rules:
+                    pattern = re.escape(where).replace(r"\*\*", ".+").replace(r"\*", "[^/]+")
+                    if (role in names and does in ("any", action) and re.fullmatch(pattern, path)
+                            and not (mark == "freeze" and not freeze or mark == "no freeze" and freeze)):
+                        fixed = len([part for part in where.split("/") if "*" not in part])
+                        # The smallest tuple is the rule that survives every step of the handbook.
+                        order.append((mark != "override", -fixed, role != roles[who], does != action,
+                                      ("deny", "ask", "allow").index(effect), int(number), effect))
+                first = min(order, default=None)
+                effect, name = (first[-1], f"R{first[-2]}") if first else ("ask", "none")
+                if effect == "ask" and any(now - at <= 60 and by != who and what == f"{action} {path}" for at, by, what in approved):
+                    effect = "allow"
+                answers.append((effect, name))
+        return answers
+
+    real, other = day(table), day([rule for rule in table if rule[0] != without])
+    return {"decisions": [effect for effect, _ in real], "rules": [name for _, name in real],
+            "changed": {f"Q{i}" for i, (a, b) in enumerate(zip(real, other), 1) if a[0] != b[0]}}
+
+
+def records(prompt, _):
+    """Read the rules from their sentences, then sort by repeatedly taking the next parcel."""
+    rows = re.findall(r"^  (\d+)  (\w+) +(\w\w)  May (\d+) +(\d+)  (paid|open)(?: +(express))?$", prompt, re.M)
+    pick = {"smallest": min, "largest": max}[re.search(r"parcel is the (\w+) number of its orders", prompt)[1]]
+    least = int(re.search(r"total below (\d+)", prompt)[1])
+    banned, over = re.search(r"Parcels to (\w\w) are left out.+more than (\d+):", prompt).groups()
+    early = re.search(r"by day, the (\w+) day first", prompt)[1] == "earliest"
+    large = re.search(r"same day the (\w+) total first", prompt)[1] == "larger"
+    every = {"third": 3, "fourth": 4}[re.search(r"every (\w+) label", prompt)[1]]
+    left, out = [], set()
+    for who, day in dict.fromkeys((row[1], row[3]) for row in rows):
+        group = [row for row in rows if (row[1], row[3]) == (who, day)]
+        number, total = pick(int(row[0]) for row in group), sum(int(row[4]) for row in group)
+        paid, express, land = {row[5] for row in group} == {"paid"}, "express" in {row[6] for row in group}, group[0][2]
+        stays = (paid and total >= least) or express
+        if land == banned:
+            stays = paid and total > int(over)
+        if stays:
+            left.append((express, int(day), total, number, f"{who[:2]}-{number}" + (f"+{len(group)}" if group[1:] else ""), land))
+        else:
+            out.add(number)
+    texts, hidden, before = [], 0, None
+    while left:
+        if urgent := [p for p in left if p[0]]:
+            following = min(urgent, key=lambda p: p[3])
+        else:
+            day = (min if early else max)(p[1] for p in left)
+            following = (max if large else min)((p for p in left if p[1] == day), key=lambda p: p[2])
+        left.remove(following)
+        text, land = following[4:]
+        if (len(texts) + 1) % every == 0:
+            text += "-X"
+        if land == before:
+            hidden += following[2]
+        else:
+            text += f"-{land}"
+        texts.append(text)
+        before = land
+    return {"labels": texts, "out": out, "total": hidden}
+
+
+def rotor(prompt, _):
+    """The order of the tokens does not matter, so the visits are the least solution of the balance at every switch."""
+    rows = {m[0]: (m[1] == "filled", m[2], m[3]) for m in re.findall(
+        r"^(\w): (filled|hollow), solid wire to (\w), dashed wire to (\w)$", prompt, re.M)}
+    count, entry = re.search(r"(\d+) tokens enter one after another at switch (\w)", prompt).groups()
+    passed: dict = {}
+    while True:
+        arrived = {entry: int(count)}
+        for name, number in passed.items():
+            if name in rows:
+                filled, solid, dashed = rows[name]
+                for target, share in ((solid, (number + filled) // 2), (dashed, (number + (not filled)) // 2)):
+                    arrived[target] = arrived.get(target, 0) + share
+        if arrived == passed:
+            break
+        passed = arrived
+    asked = re.search(r"did a token reach switch (\w)", prompt)[1]
+    return {"exits": [passed[k] for k in sorted(passed) if k.isdigit()], "visits": passed[asked],
+            "filled": {n for n, (filled, *_) in rows.items() if filled == (passed[n] % 2 == 0)}}
+
+
+def ricochet(prompt, _):
+    """Every position of a round carries all the shortest ways to it."""
+    board = [line.split() for line in re.findall(r"^  ([#.*ABC](?: [#.*ABC])+)$", prompt, re.M)]
+    spots = {sign: complex(col, row) for row, line in enumerate(board) for col, sign in enumerate(line) if sign in "ABC*"}
+    floor = {complex(col, row) for row, line in enumerate(board) for col, sign in enumerate(line) if sign != "#"}
+    front = {(spots["A"], spots["B"], spots["C"]): [()]}
+    seen = set(front)
+    while True:
+        following: dict = {}
+        for robots, ways in front.items():
+            for i, name in enumerate("ABC"):
+                for way, step in (("N", -1j), ("E", 1), ("S", 1j), ("W", -1)):
+                    at = robots[i]
+                    while at + step in floor and at + step not in robots:
+                        at += step
+                    after = tuple(at if j == i else other for j, other in enumerate(robots))
+                    if after not in seen:
+                        following.setdefault(after, []).extend((*w, name + way) for w in ways)
+        seen |= following.keys()
+        front = following
+        if found := [list(w) for robots, ways in front.items() if robots[0] == spots["*"] for w in ways]:
+            return {"moves": len(found[0]), "solution": found}
+
+
+def towers(prompt, _):
+    """Rows and columns as sets of possible orders that thin each other out."""
+    frame = [line.split() for line in re.findall(r"^ +([-\d.](?:  ?[-\d.])+)$", prompt, re.M)]
+    size = len(frame[0])
+    seen_from = lambda line: sum(all(v > u for u in line[:i]) for i, v in enumerate(line))  # noqa: E731
+    every = [(line, str(seen_from(line)), str(seen_from(line[::-1]))) for line in permutations(range(1, size + 1))]
+
+    def possible(front, back):
+        return [line for line, a, b in every if front in ("-", a) and back in ("-", b)]
+
+    lines = {("row", i): possible(row[0], row[-1]) for i, row in enumerate(frame[1:-1])}
+    lines |= {("col", i): possible(frame[0][i], frame[-1][i]) for i in range(size)}
+
+    def search(lines):
+        while True:
+            before = sum(map(len, lines.values()))
+            for a, b in (("row", "col"), ("col", "row")):
+                for i in range(size):
+                    allowed = [{other[i] for other in lines[b, k]} for k in range(size)]
+                    lines = {**lines, (a, i): [line for line in lines[a, i] if all(v in ok for v, ok in zip(line, allowed))]}
+            if sum(map(len, lines.values())) == before:
+                break
+        if not all(lines.values()):
+            return []
+        key = min((k for k in lines if len(lines[k]) > 1), key=lambda k: len(lines[k]), default=None)
+        if key is None:
+            rows = [lines["row", i][0] for i in range(size)]
+            return [rows] if all(len(set(col)) == size for col in zip(*rows)) else []
+        return [found for line in lines[key] for found in search({**lines, key: [line]})]
+
+    (rows,) = search(lines)
+    return {"rows": ["".join(map(str, row)) for row in rows]}
+
+
+def matches(prompt, _):
+    """Derivatives of the expression, so that every state is what may still follow."""
+    none, empty = ("set", ""), ("empty",)
+
+    def both(a, b):
+        return none if none in (a, b) else b if a == empty else a if b == empty else ("then", a, b)
+
+    def either(*parts):
+        flat = {q for p in parts for q in (p[1] if p[0] == "or" else (p,)) if q != none}
+        return none if not flat else flat.pop() if len(flat) == 1 else ("or", frozenset(flat))
+
+    def parse(text):
+        """One alternative after the other. Returns the expression and what is left of the text."""
+        options, chain = [], empty
+        while text and text[0] != ")":
+            if text[0] == "|":
+                options, chain, text = [*options, chain], empty, text[1:]
+                continue
+            if text[0] == "(":
+                part, text = parse(text[1:])
+                text = text[1:]
+            elif text[0] == "[":
+                part, text = ("set", text[1:text.index("]")]), text[text.index("]") + 1:]
+            else:
+                part, text = ("set", "abc" if text[0] == "." else text[0]), text[1:]
+            if text[:1] == "{":
+                part, text = both(part, part), text[3:]
+            elif text[:1] in ("*", "+", "?") and text:
+                star = ("star", part)
+                part, text = {"*": star, "+": both(part, star), "?": either(part, empty)}[text[0]], text[1:]
+            chain = both(chain, part)
+        return either(*options, chain), text
+
+    def ends(e) -> bool:
+        return {"set": lambda: False, "empty": lambda: True, "star": lambda: True, "then": lambda: ends(e[1]) and ends(e[2]),
+                "or": lambda: any(map(ends, e[1])), "without": lambda: ends(e[1]) and not ends(e[2])}[e[0]]()
+
+    def after(e, c):
+        kind = e[0]
+        if kind == "set":
+            return empty if c in e[1] else none
+        if kind == "empty":
+            return none
+        if kind == "star":
+            return both(after(e[1], c), e)
+        if kind == "or":
+            return either(*(after(p, c) for p in e[1]))
+        if kind == "without":
+            return "without", after(e[1], c), after(e[2], c)
+        rest = both(after(e[1], c), e[2])
+        return either(rest, after(e[2], c)) if ends(e[1]) else rest
+
+    def expression(text):
+        ban = re.match(r"\(\?!(.+?)\)", text)
+        if not ban:
+            return parse(text)[0]
+        return "without", parse(text[ban.end():])[0], parse(ban[1] + ".*")[0]
+
+    p, q = (expression(re.search(rf"^  {name} = (.+)$", prompt, re.M)[1]) for name in "PQ")
+    length = int(re.search(r"strings of length (\d+)", prompt)[1])
+    states, shortest = {(p, q): [""]}, []
+    counts: dict = {(p, q): 1}
+    while not shortest:
+        shortest = [w for (a, b), words in states.items() if ends(b) and not ends(a) for w in words]
+        following: dict = {}
+        for (a, b), words in states.items():
+            for c in "abc":
+                following.setdefault((after(a, c), after(b, c)), []).extend(w + c for w in words)
+        states = following
+    for _ in range(length):
+        following = {}
+        for (a, b), number in counts.items():
+            for c in "abc":
+                key = after(a, c), after(b, c)
+                following[key] = following.get(key, 0) + number
+        counts = following
+    return {"p": sum(n for (a, _), n in counts.items() if ends(a)), "q": sum(n for (_, b), n in counts.items() if ends(b)),
+            "both": sum(n for (a, b), n in counts.items() if ends(a) and ends(b)), "shortest": shortest}
+
+
+def steps(prompt, _):
+    """By number theory, without running the loops."""
+    calls = {name: int(n) for name, n in re.findall(r"^  ([fgh])\((\d+)\)$", prompt, re.M)}
+    f, g, h = calls["f"], calls["g"], calls["h"]
+    if "import gcd" in prompt:
+        stride, prime = int(re.search(r"n \+ 1, (\d+)\)", prompt)[1]), int(re.search(r"i % (\d+) == 0", prompt)[1])
+        total, power = 0, prime
+        while power <= f:
+            # The multiples of the power that the loop meets.
+            total += sum(1 for m in range(1, stride + 1) if m * power % stride == 1 for _ in range(m, f // power + 1, stride))
+            power *= prime
+        m, rest = map(int, re.search(r"% (\d+) == (\d+):\n +total", prompt).groups())
+        size = [(g - r) // m + (r > 0) for r in range(m)]
+        ordered = sum(size[a] * size[b] for a, b in product(range(m), repeat=2) if (a * a + b * b) % m == rest)
+        same = sum(size[a] for a in range(m) if 2 * a * a % m == rest)
+        # All pairs without a common divisor and of different parity grow from (2, 1).
+        found, queue = 0, [(2, 1)]
+        while queue:
+            a, b = queue.pop()
+            if a <= h:
+                found += 1
+                queue += [(2 * a - b, a), (2 * a + b, a), (a + 2 * b, b)]
+        return {"f": total, "g": (ordered - same) // 2, "h": found}
+    skip = int(re.search(r"i % (\d+) != 0", prompt)[1])
+    lit, power = 0, 1
+    while power <= f:
+        root = math.isqrt(f // power)
+        lit += root - root // skip
+        power *= skip
+    m, rest, banned = re.search(r"% (\d+) == (\d+) and \"(\d\d)\" not in", prompt).groups()
+    front = {("", 0): 1}
+    top = str(g)
+    if top.strip("0") != top[0]:
+        raise ValueError("a round number is expected")
+    for place in range(len(top)):
+        following: dict = {}
+        for (last, total), number in front.items():
+            for digit in map(str, range(int(top[0]) if not place else 10)):
+                if last + digit != banned:
+                    key = digit, (total + int(digit)) % int(m)
+                    following[key] = following.get(key, 0) + number
+        front = following
+    a, c, prime = map(int, re.search(r"x = \((\d+) \* x \+ (\d+)\) % (\d+)", prompt).groups())
+    x, seen = int(re.search(r"^    x = (\d+)$", prompt, re.M)[1]), []
+    while x not in seen:
+        seen.append(x)
+        x = (a * x + c) % prime
+    start = seen.index(x)
+    return {"f": lit, "g": sum(n for (_, total), n in front.items() if total == int(rest)),
+            "h": seen[start + (h - start) % (len(seen) - start)]}
+
+
+def cipher(prompt, _):
+    """Meet in the middle for the key, and every line backwards for the input."""
+    table = re.search(r"KEYS = \[(.+)\]", prompt)[1].split(", ")
+    s, t = map(int, re.findall(r"rot\(\w \^ \w, (\d)\)", prompt))
+    back = lambda x, by: (x >> by | x << 8 - by) & 255  # noqa: E731
+
+    def undo(state, keys):
+        a, b, c, d = state
+        for k in reversed(keys):
+            b = back(b, t) ^ c
+            c = (c - d) % 256
+            d = back(d, s) ^ a
+            a = (a - k * b) % 256
+        return [a, b, c, d]
+
+    given = [int(v) for v in re.search(r"mix\((.+?)\) returned", prompt)[1].split(", ")]
+    image, wanted = (json.loads(v) for v in re.findall(r"return(?:ed|s) (\[[\d, ]+\])", prompt))
+    at = table.index("?")
+    head, tail = [int(k) for k in table[:at]], [int(k) for k in table[at + 1:]]
+    behind = undo(image, tail)
+    (key,) = [k for k in range(256) if undo(undo(behind, [k]), head) == given]
+    return {"key": key, "input": undo(wanted, [*head, key, *tail])}
+
+
+def typeset(prompt, _):
+    """Lines as pairs of positions in the text, and pages by counting."""
+    width, height = int(re.search(r"at most (\d+) characters", prompt)[1]), int(re.search(r"at most (\d+) lines", prompt)[1])
+    blocks: list[list] = []
+    previous, first = None, True
+    for kind, text in re.findall(r"^\[(paragraph|item)\] (.+)$", prompt, re.M):
+        if kind == "paragraph" or previous != kind:
+            blocks.append([])
+        indent = 2 if kind == "item" else 0 if first else 3
+        previous, first = kind, False
+        left, line = width - indent, []
+        for word in text.split(" "):
+            parts = word.split("·")
+            while parts:
+                room = left - bool(line)
+                # The longest beginning that fits: the whole rest, or a part of it with a hyphen.
+                size = max((k for k in range(1, len(parts) + 1)
+                            if sum(map(len, parts[:k])) + (k < len(parts)) <= room), default=0)
+                if size:
+                    piece = "".join(parts[:size]) + "-" * (size < len(parts))
+                    left = room - len(piece)
+                    line.append(piece)
+                    parts = parts[size:]
+                if parts:
+                    blocks[-1].append(line)
+                    left, line = width - (2 if kind == "item" else 0), []
+        blocks[-1].append(line)
+    used, pages, tops = 0, [], []
+    for lines in blocks:
+        used += 0 < used < height
+        done = 0
+        while done < len(lines):
+            rest = len(lines) - done
+            now = rest if rest <= height - used else min(height - used, rest - 2)
+            if now < min(2, rest):
+                now = 0
+            if used == height or not now:
+                pages.append(used)
+                used = 0
+                continue
+            if not used:
+                tops.append(lines[done][0].strip(".,"))
+            used, done = used + now, done + now
+    return {"lines": [len(b) for b in blocks], "divided": [line[-1] for b in blocks for line in b if line[-1].endswith("-")],
+            "pages": [*pages, used], "tops": tops}
+
+
+def circuit(prompt, source):
+    """The table of the picture, as the other question spells it out."""
+    rows = [f"{name}: {'filled' if filled else 'hollow'}, solid wire to {solid}, dashed wire to {dashed}"
+            for name, filled, solid, dashed in source]
+    return wiring("\n".join([*rows, prompt]), None)
+
+
+def maze(prompt, source):
+    """Walk with a hand on the wall, forgetting every way back."""
+    start, letters, doors = source
+    names = {(row, col): name for row, col, name in letters}
+    near: dict = {}
+    for a, b in doors:
+        near.setdefault(tuple(a), []).append(tuple(b))
+        near.setdefault(tuple(b), []).append(tuple(a))
+    goal = re.search(r"from the orange dot to (\w)\.", prompt)[1]
+    reach, way = set(), None
+    stack = [[tuple(start)]]
+    while stack:
+        path = stack.pop()
+        if path[-1] in names:
+            reach.add(names[path[-1]])
+            if names[path[-1]] == goal:
+                way = path
+        stack += [[*path, cell] for cell in near[path[-1]] if cell not in path]
+    return {"reach": reach, "way": [names[cell] for cell in way if cell in names], "cells": len(way)}
+
+
+def gears(prompt, source):
+    """How many teeth pass by, from wheel to wheel. The sign is the direction."""
+    _, _, _, wheels, links = source
+    teeth, shaft = {w: t for w, _, t in wheels}, {w: s for w, s, _ in wheels}
+    driver, laps = re.search(r"Wheel (\w) turns clockwise and makes exactly (\d+) full", prompt).groups()
+    passed, queue = {driver: int(laps) * teeth[driver]}, [driver]
+    for wheel in queue:
+        for other in teeth:
+            if other not in passed and shaft[other] == shaft[wheel]:
+                passed[other] = passed[wheel] * teeth[other] / teeth[wheel]
+                queue.append(other)
+        for kind, a, b in links:
+            if wheel in (a, b) and (other := b if wheel == a else a) not in passed:
+                passed[other] = passed[wheel] if kind == "open" else -passed[wheel]
+                queue.append(other)
+    asked = re.findall(r"\b[A-Z]\b", re.search(r"do the wheels (.+) make meanwhile", prompt)[1])
+    return {"turns": [round(abs(passed[w]) / teeth[w], 6) for w in asked], "clockwise": {w for w, n in passed.items() if n > 0}}
+
+
+def differ(_, source):
+    one, other = ({f"{'ABCDEFGHIJKLMNOPQRSTUVWX'[col]}{row + 1}": sign for row, col, *sign in panel} for panel in source)
+    cells = {name for name in one if one[name] != other[name]}
+    if any(sum(a != b for a, b in zip(one[name], other[name])) != 1 for name in cells):
+        raise ValueError("more than one difference in a cell")
+    return {"cells": cells, "turned": {name for name in cells if one[name][3] != other[name][3]},
+            "dots": sum(sign[4] for sign in one.values())}
+
+
+def draft(prompt, _):
+    """Backwards from the full table, one number of taken items after the other."""
+    needs = {int(item): sum(1 << int(n) for n in before.split(","))
+             for item, before in re.findall(r"[Ii]tem (\d+) requires ([\d,]+)", prompt)}
+    fields = {}
+    for n, line in re.findall(r"^W(\d) = \[(.+)\]$", prompt, re.M):
+        weights = dict(enumerate(_numbers(line), 1))
+        layers = [{0}]
+        for _ in weights:
+            layers.append({taken | 1 << i for taken in layers[-1] for i in weights
+                           if not taken >> i & 1 and not needs.get(i, 0) & ~taken})
+        # What the first player still collects.
+        rest = dict.fromkeys(layers[-1], 0)
+        for size in range(len(weights) - 1, -1, -1):
+            for taken in layers[size]:
+                rest[taken] = (min if size % 2 else max)(
+                    rest[taken | 1 << i] + (0 if size % 2 else weights[i]) for i in weights
+                    if not taken >> i & 1 and taken | 1 << i in layers[size + 1])
+        fields[f"v{n}"] = 2 * rest[0] - sum(weights.values())
+        fields[f"moves{n}"] = {i for i in weights if 1 << i in rest and rest[1 << i] + weights[i] == rest[0]}
+    return fields
+
+
+def twenty(prompt, _):
+    """Position by position, N first. Every rule is tested as soon as its last position is set."""
+    at = {int(n): _numbers(rule) for n, rule in re.findall(r"^R(\d+)\. (.+)$", prompt, re.M)}
+    # Without the numbers in "is either 1 or 2" and "is not 2".
+    at[4], at[11] = at[4][:4], at[11][:4]
+    rules = {1: lambda *y: sum(y) > 2, 2: lambda *y: sum(y) < 2, 3: lambda a, b: a + b < 2, 4: lambda *y: 0 < sum(y) < 3,
+             5: lambda a, *y: not a or sum(y) == 1, 6: lambda *y: sum(y) < 2, 7: lambda a, b, c: a <= b + c,
+             8: lambda *y: sum(y) == 2, 9: lambda a, b, c, d: a != b or c == d, 10: lambda *y: any(y),
+             11: lambda *y: sum(y) != 2, 12: lambda *y: any(y)}
+
+    def records(skip):
+        found = [()]
+        for i in range(1, 21):
+            due = [n for n in rules if max(at[n]) == i and n != skip]
+            found = [y for old in found for y in (old + (0,), old + (1,)) if sum(y) <= 10 <= sum(y) + 20 - i
+                     and all(rules[n](*(y[p - 1] for p in at[n])) for n in due)]
+        return found
+
+    valid = records(None)
+    return {"count": len(valid), "count_no7": len(records(7)), "lex": "".join("NY"[y] for y in valid[0])}
+
+
+def swaps(prompt, _):
+    """Neighbouring values change places. Joined groups give the parts, growing sets the distances."""
+    start = tuple(_numbers(re.search(r"S = \[(.+?)\]", prompt)[1]))
+
+    def around(p):
+        where = {v: i for i, v in enumerate(p)}
+        return {tuple({v: v + 1, v + 1: v}.get(x, x) for x in p) for v in range(1, len(p))
+                if abs(where[v] - where[v + 1]) == 1}
+
+    group = {p: p for p in permutations(sorted(start))}
+
+    def root(p):
+        while group[p] != p:
+            group[p] = p = group[group[p]]
+        return p
+
+    for p in group:
+        for q in around(p):
+            group[root(p)] = root(q)
+    known, layer, far = {start}, {start}, 0
+    while further := {q for p in layer for q in around(p)} - known:
+        known, layer, far = known | further, further, far + 1
+    roots = [root(p) for p in group]
+    return {"reach": roots.count(root(start)), "parts": len(set(roots)), "far": far, "far_min": list(min(layer))}
+
+
+def vigil(prompt, _):
+    """The clauses as sums that are read from the text."""
+    clauses = []
+    for block in re.findall(r"set\n(.+?)\.$", prompt, re.M):
+        clauses.append({int(target): [(int(times or 1), int(c or 0), int(plain or 0))
+                                      for times, c, plain in re.findall(r"(?:(\d+)\*)?c(\d)|(\d+)", terms)]
+                        for target, terms in re.findall(r"c(\d) = \((.+?)\) mod 37", block)})
+    tests = [lambda c: c[1] % 2 == 0, lambda c: c[3] >= c[6], lambda c: (c[2] + c[5] + c[8]) % 3 == 1,
+             lambda c: (c[1] + c[6] + c[9]) % 2 == 1, lambda c: True]
+    # Position 0 holds nothing, so that a counter has its own number.
+    days, used = [(0, *_numbers(re.search(r"at \[(.+?)\]", prompt)[1]))], []
+    for _ in range(360):
+        old = days[-1]
+        used.append(next(i for i, test in enumerate(tests) if test(old)))
+        days.append(tuple(
+            sum(times * old[c] + plain for times, c, plain in clauses[used[-1]][i]) % 37 if i in clauses[used[-1]] else old[i]
+            for i in range(10)))
+    return {"final": list(days[360][1:]), "bell4": used.count(1), "c1_200": days[200][1]}
+
+
+def strands(_, source):
+    """The lines were drawn from these places, one per stretch border."""
+    borders = list(zip(*source))
+    if any(sorted(places) != list(range(len(source))) for places in borders):
+        raise ValueError("two lines in one place")
+    return {"ends": ["ABCDEFGHIJKLMNOPQRSTUVWXYZ"[borders[-1][borders[0].index(i)]] for i in range(len(source))]}
+
+
+def guests(prompt, _):
+    """People who still hang together by quarrels are looked at group by group."""
+    near = {who: frozenset(_numbers(rest)) for who, rest in
+            ((int(a), b) for a, b in re.findall(r"^  (\d+): ([\d, ]+)$", prompt, re.M))}
+    known: dict = {frozenset(): [frozenset()]}
+
+    def largest(free):
+        if free not in known:
+            part, todo = set(), {min(free)}
+            while todo:
+                part |= todo
+                todo = {b for a in todo for b in near[a] & free} - part
+            if part != free:
+                known[free] = [a | b for a in largest(frozenset(part)) for b in largest(free - part)]
+            else:
+                who = max(free, key=lambda a: (len(near[a] & free), a))
+                sets = [a | {who} for a in largest(free - near[who] - {who})] + largest(free - {who})
+                top = max(map(len, sets))
+                known[free] = list({a for a in sets if len(a) == top})
+        return known[free]
+
+    found = largest(frozenset(near))
+    return {"size": len(found[0]), "people": found}
+
+
+def flowshop(prompt, _):
+    """Orders grow job by job. What can no longer be as fast as the best one is dropped."""
+    minutes = {name: _numbers(row) for name, row in re.findall(r"^  ([A-J]): ([\d, ]+)$", prompt, re.M)}
+    machines = range(len(minutes["A"]))
+    after = {job: [sum(row[m + 1:]) for m in machines] for job, row in minutes.items()}
+
+    def add(done, job):
+        now, clock = [], 0
+        for m in machines:
+            clock = max(clock, done[m]) + minutes[job][m]
+            now.append(clock)
+        return now
+
+    def least(done, left):
+        return max(done[m] + sum(minutes[j][m] for j in left) + min(after[j][m] for j in left) for m in machines)
+
+    best, found = 10 ** 6, []
+
+    def grow(order, done, left):
+        nonlocal best, found
+        if not left:
+            if done[-1] < best:
+                best, found = done[-1], []
+            found.append(order)
+            return
+        following = [(add(done, job), job) for job in left]
+        for now, job in sorted(following, key=lambda x: least(x[0], left - {x[1]}) if len(left) > 1 else x[0][-1]):
+            rest = left - {job}
+            if (least(now, rest) if rest else now[-1]) <= best:
+                grow(order + job, now, rest)
+
+    grow("", [0] * len(machines), frozenset(minutes))
+    return {"time": best, "order": found}
+
+
+def unlock(prompt, _):
+    """Backwards from the end, over everything that can be taken after a number of turns."""
+    needs = {int(i): _numbers(rest) for i, rest in re.findall(r"^  (\d+): (\d+(?: and \d+)?)$", prompt, re.M)}
+    worth = _numbers(re.search(r"in this order: (.+)\.$", prompt, re.M)[1])
+    items = range(1, len(worth) + 1)
+    turns = [{frozenset()}]
+    for _ in items:
+        turns.append({taken | {i} for taken in turns[-1] for i in items if i not in taken and taken.issuperset(needs.get(i, ()))})
+    # The lead of P1 from here to the end.
+    ahead = {frozenset(items): 0}
+    for turn in range(len(worth) - 1, -1, -1):
+        sign, pick = (1, max) if turn % 2 == 0 else (-1, min)
+        ahead |= {taken: pick(sign * worth[i - 1] + ahead[taken | {i}] for i in items
+                              if i not in taken and taken | {i} in turns[turn + 1]) for taken in turns[turn]}
+    (first,) = [i for i in (1, 2, 3) if worth[i - 1] + ahead[frozenset({i})] == ahead[frozenset()]]
+    return {"lead": ahead[frozenset()], "first": first}
+
+
+def network(prompt, _):
+    """Every place holds the values of all arrays at once, one bit for each array."""
+    places = int(re.search(r"An array has (\d+) places", prompt)[1])
+    ones = {"four": 4, "six": 6}[re.search(r"exactly (\w+) ones", prompt)[1]]
+    count = 1 << places
+    wires = [sum(1 << a for a in range(count) if a >> (places - 1 - i) & 1) for i in range(places)]
+    for a, b in re.findall(r"\((\d+),(\d+)\)", prompt):
+        i, j = int(a) - 1, int(b) - 1
+        wires[i], wires[j] = wires[i] & wires[j], wires[i] | wires[j]
+    bad = 0
+    for one, following in zip(wires, wires[1:]):
+        bad |= one & ~following
+    failing = [a for a in range(count) if bad >> a & 1]
+    return {"failing": len(failing), "smallest": f"{failing[0]:0{places}b}", "ones": sum(a.bit_count() == ones for a in failing)}
+
+
+def scribe(prompt, _):
+    """The steps by their words, on a list of letters."""
+    text = list(re.search(r"^  ([a-z]+)$", prompt, re.M)[1])
+    for step in re.findall(r"^\d+\. (.+)$", prompt.split("\n\n")[2], re.M):
+        n, size = _numbers(step), len(text)
+        if step.startswith("Take out every letter whose"):
+            taken = [text.pop(i) for i in range(size - size % n[0] - 1, -1, -n[0])]
+            text = taken + text
+        elif step.startswith("Reverse"):
+            for i in range((n[1] - n[0] + 1) // 2):
+                a, b = n[0] - 1 + i, n[1] - 1 - i
+                text[a], text[b] = text[b], text[a]
+        elif step.startswith("Replace every vowel"):
+            text = [{"a": "e", "e": "i", "i": "o", "o": "u", "u": "a"}.get(c, c) for c in text]
+        elif step.startswith("Move the last"):
+            for _ in range(n[0]):
+                text.insert(0, text.pop())
+        elif step.startswith("Exchange the letters"):
+            for i in range(1, size, 2):
+                text[i - 1], text[i] = text[i], text[i - 1]
+        elif step.startswith("Delete"):
+            text = [c for i, c in enumerate(text) if not (i + 1 < size and text[i + 1] in "aeiou")]
+        elif step.startswith("Cut"):
+            for _ in range(size // 2):
+                text.append(text.pop(0))
+        elif step.startswith("After every letter"):
+            # From behind, so that the places in front do not move.
+            for i in range(size - size % n[0], 0, -n[0]):
+                text.insert(i, text[i - 4])
+        elif step.startswith("Replace every letter at an even"):
+            for i in range(1, size, 2):
+                text[i] = "a" if text[i] == "z" else chr(ord(text[i]) + 1)
+        elif step.startswith("Take out all letters from a to l"):
+            text.sort(key=lambda c: c <= "l")
+        elif step.startswith("Deal"):
+            text = [c for row in (2, 0, 1) for i, c in enumerate(text) if i % 3 == row]
+        else:
+            raise ValueError(step)
+    return {"final": "".join(text), "length": len(text)}
+
+
 def _agrees(field, found) -> bool:
     accept = field["accept"]
     if field["shape"] == "set":
@@ -532,15 +1276,18 @@ def _agrees(field, found) -> bool:
 def main() -> int:
     bank = QuestionBank()
     solvers = {f.__name__: f for f in (
-        exprvalue, machine, conflict, journal, wiring, folding, views, revisions, repair, evidence)}
-    checked = 0
+        exprvalue, machine, conflict, journal, wiring, folding, views, revisions, repair, evidence,
+        threads, mutants, alias, policy, records,
+        rotor, ricochet, towers, matches, steps, cipher, typeset, circuit, maze, gears, differ,
+        draft, twenty, swaps, vigil, strands, guests, flowshop, unlock, network, scribe)}
+    checked = set()
     for suite_id in ORBIT_PINS:
         for question in bank.suite(suite_id):
-            if question.output_type != "json_fields":
+            if question.output_type != "json_fields" or question.instance_digest in checked:
                 continue
             material = bank.grading(question)
             spec = json.loads(material.reference)["fields"]
-            if question.family == "circuit":
+            if question.family == "circuit" and not material.parameters:
                 # The picture was drawn from the very problem that the table spells out.
                 table = bank.question(suite_id, f"wiring-{question.seed}")
                 found = wiring(bank.inputs(table).prompt, None)
@@ -552,8 +1299,8 @@ def main() -> int:
                 raise ValueError(f"{question.question_id}: {wrong or found.keys() ^ spec.keys()}")
             if not grade(material, model_answer(material.reference)).passed:
                 raise ValueError(f"{question.question_id}: the reference is not accepted")
-            checked += 1
-    return checked
+            checked.add(question.instance_digest)
+    return len(checked)
 
 
 if __name__ == "__main__":

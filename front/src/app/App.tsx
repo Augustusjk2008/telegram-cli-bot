@@ -1293,7 +1293,7 @@ function AppContent() {
   ) : null;
   const benchmark = showBenchmark ? (
     <Suspense fallback={<div className="fixed inset-0 z-[60] bg-[var(--bg)]">{lazyFallback}</div>}>
-      <BenchmarkScreen client={client} bots={bots} botAlias={currentBot} onClose={() => setShowBenchmark(false)} />
+      <BenchmarkScreen client={client} onClose={() => setShowBenchmark(false)} />
     </Suspense>
   ) : null;
   if (effectiveLayoutMode === "desktop") {

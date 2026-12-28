@@ -22,8 +22,8 @@ from tests.benchmark_support import OWNER, SUITE
 from tests.test_agent_providers import host  # noqa: F401
 
 BODY = {"suite_id": SUITE, "question_ids": ["registers-0", "dials-0"], "targets": [{"cli_type": "codex"}]}
-RUNS = "/api/bots/main/benchmarks/runs"
-PREFLIGHT = "/api/bots/main/benchmarks/preflight"
+RUNS = "/api/benchmarks/runs"
+PREFLIGHT = "/api/benchmarks/preflight"
 
 
 @pytest_asyncio.fixture
@@ -60,10 +60,15 @@ async def test_a_run_from_its_check_to_its_deletion(bench, api):  # noqa: F811
     status, catalog = await api.call("GET", "/api/benchmarks/catalog")
     assert status == 200
     # The page offers the first one.
-    assert [item["id"] for item in catalog["suites"]][:2] == ["core@1.0", "challenge@1.0"]
-    families = {item["id"]: item for suite in catalog["suites"] if suite["id"] == SUITE for item in suite["families"]}
-    assert (families["dials"]["unavailable"], families["dials"]["image"], len(families["dials"]["question_ids"])) == (None, True, 3)
-    assert families["exprlang"]["unavailable"] and families["solid_drawing"]["unavailable"]
+    assert [item["id"] for item in catalog["suites"]] == ["quick@1.1", "full@1.1"]
+    families = {item["id"]: item for item in catalog["suites"][1]["families"]}
+    assert (families["dials"]["unavailable"], families["dials"]["image"], len(families["dials"]["question_ids"])) == (None, True, 1)
+
+    status, offered = await api.call("GET", "/api/benchmarks/clis")
+    assert status == 200 and {kind: item["availability"] for kind, item in offered.items()} == {
+        "codex": "available", "claude": "available", "deepseek": "missing"}
+    assert set(offered["codex"]["params"]) == {"model", "reasoning_effort"}
+    assert str(bench.host.home.parent) not in json.dumps(offered)
 
     status, checked = await api.call("POST", PREFLIGHT, BODY)
     assert status == 200 and checked["ready"] and checked["targets"][0]["resolved"]["model"] == "gpt-6.3-astra"
@@ -129,11 +134,10 @@ async def test_requests_take_names_only_and_errors_are_stable(bench, api):  # no
         assert await api.call("POST", RUNS, body) == (400, "benchmark_invalid_selection")
     assert await api.call("POST", RUNS, {"revision": "x"}) == (409, "benchmark_preflight_expired")
     assert await api.call("GET", "/api/benchmarks/runs?limit=-1") == (400, "benchmark_invalid_selection")
-    bench.manager.main_profile.remote_workspace = {"host": "example.invalid"}
-    assert await api.call("POST", PREFLIGHT, BODY) == (409, "benchmark_local_only")
     api.auth = api.auth.with_capabilities({CAP_CHAT_SEND})
     for path in (PREFLIGHT, RUNS):
         assert (await api.call("POST", path, BODY))[0] == 403
+    assert (await api.call("GET", "/api/benchmarks/clis"))[0] == 403
     api.auth = AuthContext(user_id=3, token_used=True, account_id="guest", role="guest")
     for path in ("/api/benchmarks/catalog", "/api/benchmarks/runs"):
         assert await api.call("GET", path) == (403, "benchmark_forbidden")

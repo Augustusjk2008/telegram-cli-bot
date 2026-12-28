@@ -1,7 +1,6 @@
 """In-process fixtures. No CLI, Web listener, real account or user storage."""
 
 from pathlib import Path
-from types import SimpleNamespace
 
 from bot.benchmarks.artifacts import Artifact
 from bot.benchmarks.bank import QuestionBank
@@ -9,9 +8,7 @@ from bot.benchmarks.graders import grade
 from bot.benchmarks.permissions import BenchmarkPermissions
 from bot.benchmarks.records import TargetSnapshot
 from bot.benchmarks.store import BenchmarkStore
-from bot.models import BotProfile
 from bot.web.auth_store import WebAuthStore
-from bot.web.permission_store import BotPermissionStore
 
 OWNER = "local-admin"
 SUITE = "legacy-24@1.0"
@@ -21,15 +18,11 @@ BANK = QuestionBank()
 
 
 def permissions(tmp: Path) -> BenchmarkPermissions:
-    accounts = WebAuthStore(tmp / "accounts", tmp / "codes.json", tmp / "auth.json")
-    bots = BotPermissionStore(tmp / "permissions")
-    profiles = {"main": BotProfile(alias="main", working_dir=str(tmp))}
-    manager = SimpleNamespace(get_profile=profiles.__getitem__, managed_profiles=profiles, main_profile=profiles["main"])
-    return BenchmarkPermissions(accounts, bots, manager)
+    return BenchmarkPermissions(WebAuthStore(tmp / "accounts", tmp / "codes.json", tmp / "auth.json"))
 
 
-def one(store: BenchmarkStore, *, owner=OWNER, key="one", alias="main", **kwargs):
-    run_id = store.create_run(owner, alias, SUITE, [TARGET], request_key=key, question_ids=["dials-0"], **kwargs)
+def one(store: BenchmarkStore, *, owner=OWNER, key="one", **kwargs):
+    run_id = store.create_run(owner, SUITE, [TARGET], request_key=key, question_ids=["dials-0"], **kwargs)
     instance = store.get_run(owner, run_id)["instances"][0]
     return run_id, instance["id"]
 

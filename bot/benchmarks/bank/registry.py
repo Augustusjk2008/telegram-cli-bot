@@ -23,7 +23,16 @@ ORBIT = _DATA / "orbit"
 ORBIT_PINS = {
     "core@1.0": "3b9c3ba8e86e805588b117c1c7484daa28740f954cd53f59330fe2b7d05af8bf",
     "challenge@1.0": "f544302c1111260b6166fea8f25922f7a84939027eadeaa6ec6129cd01e4f4ee",
+    "challenge@1.1": "f1a6b6c1af7837c87c52d0ead947b095644c8df0f62fc693686714ac90aa67f3",
+    "quick@1.0": "60696fb23d63e1db4ee4afde02abee7cb357b1aa800fb33535f965141aa8d665",
+    "full@1.0": "9ec57c8a909237a74f61e4ef536db8c0c09ca97bebbc56c5edeb4453908ab712",
+    "quick@1.1": "35ed2d2355e8d8634c99e8a2d4da4d85df83e1e65b1573c5ea6dbe6c15e41f26",
+    "full@1.1": "883c580ebc4085cc86a99387ecb290cdee31e29e1a833ed99e3dcb47bac3e45f",
 }
+# What a new run can choose from. The others stay for older runs and as the source of questions.
+OFFERED = ("quick@1.1", "full@1.1")
+# The one whose results can enter the ladder.
+LADDER = "full@1.1"
 PINS = {
     "legacy-24@1.0": "697c1287c708a711e3165d5e1b7df009eb1241bc63f3986436ce564d2ce67fae",
     "legacy-96@1.0": "2f55b82bee979aabdd5617a709edcdb32b11bdf8ca9661c86cd520c8180b289d",
@@ -55,6 +64,31 @@ _DIMENSIONS = {
     "evidence": ("reasoning", "evidence"),
     "exprvalue": ("coding", "parsing"),
     "views": ("spatial", "vision"),
+    "threads": ("coding", "concurrency"),
+    "mutants": ("coding", "testing"),
+    "alias": ("coding", "state"),
+    "policy": ("instructions", "rules"),
+    "records": ("instructions", "data"),
+    "rotor": ("reasoning", "algorithms"),
+    "ricochet": ("reasoning", "optimization"),
+    "towers": ("reasoning", "logic"),
+    "matches": ("coding", "parsing"),
+    "steps": ("coding", "algorithms"),
+    "cipher": ("coding", "state"),
+    "maze": ("vision", "tracing"),
+    "gears": ("vision", "tracing", "state"),
+    "differ": ("vision", "comparison"),
+    "typeset": ("instructions", "writing"),
+    "draft": ("reasoning", "optimization"),
+    "twenty": ("reasoning", "logic"),
+    "swaps": ("coding", "algorithms"),
+    "vigil": ("instructions", "state"),
+    "guests": ("reasoning", "optimization"),
+    "flowshop": ("reasoning", "optimization"),
+    "unlock": ("reasoning", "optimization"),
+    "network": ("coding", "algorithms"),
+    "strands": ("vision", "tracing"),
+    "scribe": ("instructions", "state"),
 }
 _OUTPUTS = {
     "solid": "out.obj", "exprlang": "python_block", "ledger": "solution.py",
@@ -110,6 +144,7 @@ def _definition(manifest: dict, row: dict, pin: str, source: Grader | None) -> Q
         requirements=tuple(requirements), grader=corrected_grader(kind), original_grader=source,
         reference_digest=digest([row["reference"]["sha256"], row.get("parameters", {}).get("sha256")]),
         document_sha256=row.get("document_sha256"), bins=tuple(row.get("bins", ())),
+        timeout_seconds=row.get("timeout_seconds", 900),
     )
 
 

@@ -2551,56 +2551,40 @@ def _depths_in_use(catalog: Mapping[str, Any]) -> list[str] | None:
     return depths if depths is not None else catalog.get("reasoning_efforts_by_provider", {}).get(service) or None
 
 
-@with_chat_target
-def get_cli_params_payload(
-    manager: MultiBotManager,
-    alias: str,
-    cli_type: Optional[str] = None,
-    *,
-    deepseek_catalog: dict[str, Any] | None = None,
-    target: ChatTarget | None = None,
-) -> dict[str, Any]:
-    profile = get_profile_or_raise(manager, alias)
-    resolved_cli_type = _settings_cli_type(profile, cli_type, target)
-    if not resolved_cli_type:
-        _raise(400, "missing_cli_type", "缺少 CLI 类型")
-
+def cli_params_payload(profile: BotProfile, *, deepseek_catalog: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The parameters of ``profile`` for its CLI, and what that CLI offers instead."""
+    cli_type = profile.cli_type
     try:
-        target_profile = copy.copy(target.profile if target else profile)
-        target_profile.cli_type = resolved_cli_type
-        if target is None:
-            target_profile.cli_path = _cluster_cli_path(profile, resolved_cli_type)
-        target_profile.cli_params = CliParamsConfig.from_dict(profile.cli_params.to_dict())
-        params = target_profile.cli_params.get_params(resolved_cli_type)
-        schema, deepseek_catalog = _cli_selection_schema(target_profile, params, deepseek_catalog)
-        defaults = get_default_params(resolved_cli_type)
+        params = profile.cli_params.get_params(cli_type)
+        schema, deepseek_catalog = _cli_selection_schema(profile, params, deepseek_catalog)
+        defaults = get_default_params(cli_type)
     except ValueError as exc:
         _raise(400, "invalid_cli_type", str(exc))
 
     payload = {
-        "cli_type": resolved_cli_type,
-        "cli_path": str(target_profile.cli_path or ""),
+        "cli_type": cli_type,
+        "cli_path": str(profile.cli_path or ""),
         "params": visible_params(params),
         "schema": schema,
         "defaults": defaults,
-        "availability": "available" if resolve_cli_executable(target_profile.cli_path, target_profile.working_dir) else "missing",
+        "availability": "available" if resolve_cli_executable(profile.cli_path, profile.working_dir) else "missing",
     }
-    if resolved_cli_type in MANAGED_CLI_TYPES:
+    if cli_type in MANAGED_CLI_TYPES:
         if deepseek_catalog:
             # What a launch really uses: a Bot on another default keeps its old model name.
             payload["params"].update({
                 "model": deepseek_catalog["selected_model"],
-                ("effort" if resolved_cli_type == "claude" else "reasoning_effort"): deepseek_catalog["selected_effort"],
+                ("effort" if cli_type == "claude" else "reasoning_effort"): deepseek_catalog["selected_effort"],
             })
         else:
             payload["params"].pop("provider", None)
             payload["defaults"].pop("provider", None)
     else:
-        payload["params"].update(default_by_name(resolved_cli_type, params, target_profile.working_dir))
+        payload["params"].update(default_by_name(cli_type, params, profile.working_dir))
     if (depths := _depths_in_use(deepseek_catalog)) is not None:
         # The gateways offer these names as they are.
         schema["effort" if "effort" in schema else "reasoning_effort"]["enum"] = list(dict.fromkeys(["none", *depths]))
-    if resolved_cli_type in {"deepseek", "opencode"} or deepseek_catalog:
+    if cli_type in {"deepseek", "opencode"} or deepseek_catalog:
         exported_models = (
             deepseek_catalog.get("_rich_model_options_by_provider")
             or deepseek_catalog.get("model_options_by_provider", {})
@@ -2618,13 +2602,43 @@ def get_cli_params_payload(
                 "catalog_diagnostic": deepseek_catalog.get("catalog_diagnostic"),
             }
         )
-    if target:
-        del payload["cli_path"]
-        for key in ("params", "defaults", "schema"):
-            payload[key] = {name: value for name, value in payload[key].items() if name in _CHAT_CLI_PARAMS}
-        if payload.get("catalog_diagnostic"):
-            payload["catalog_diagnostic"] = _DEEPSEEK_CATALOG_FALLBACK_MESSAGE if payload["catalog_status"] != _DEEPSEEK_CATALOG_AVAILABLE else None
     return payload
+
+
+def selectable_cli_params(payload: dict[str, Any]) -> dict[str, Any]:
+    """Only what somebody who cannot set up the host may see and choose."""
+    del payload["cli_path"]
+    for key in ("params", "defaults", "schema"):
+        payload[key] = {name: value for name, value in payload[key].items() if name in _CHAT_CLI_PARAMS}
+    if payload.get("catalog_diagnostic"):
+        payload["catalog_diagnostic"] = _DEEPSEEK_CATALOG_FALLBACK_MESSAGE if payload["catalog_status"] != _DEEPSEEK_CATALOG_AVAILABLE else None
+    return payload
+
+
+@with_chat_target
+def get_cli_params_payload(
+    manager: MultiBotManager,
+    alias: str,
+    cli_type: Optional[str] = None,
+    *,
+    deepseek_catalog: dict[str, Any] | None = None,
+    target: ChatTarget | None = None,
+) -> dict[str, Any]:
+    profile = get_profile_or_raise(manager, alias)
+    resolved_cli_type = _settings_cli_type(profile, cli_type, target)
+    if not resolved_cli_type:
+        _raise(400, "missing_cli_type", "缺少 CLI 类型")
+
+    target_profile = copy.copy(target.profile if target else profile)
+    target_profile.cli_type = resolved_cli_type
+    try:
+        if target is None:
+            target_profile.cli_path = _cluster_cli_path(profile, resolved_cli_type)
+        target_profile.cli_params = CliParamsConfig.from_dict(profile.cli_params.to_dict())
+    except ValueError as exc:
+        _raise(400, "invalid_cli_type", str(exc))
+    payload = cli_params_payload(target_profile, deepseek_catalog=deepseek_catalog)
+    return selectable_cli_params(payload) if target else payload
 
 
 @with_chat_target

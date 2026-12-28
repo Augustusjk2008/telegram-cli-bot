@@ -5,12 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import deque
-from contextlib import ExitStack
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
-
-from bot.web.api_common import WebApiError
-from bot.web.api_service import reserve_bot_chat_slot
 
 from . import accounting
 from .adapters.commands import build_command
@@ -23,16 +18,10 @@ from .graders import grade
 from .records import AttemptMetrics
 from .store import BenchmarkStore
 from .targets import Target, revalidate
-from .workspace import workspace
-
-if TYPE_CHECKING:
-    from bot.manager import MultiBotManager
-    from bot.models import BotProfile
+from .workspace import clear_leftovers, workspace
 
 logger = logging.getLogger(__name__)
 
-_SLOT_BUSY = {"bot_chat_capacity", "chat_catalog_busy"}
-_SLOT_RETRY_SECONDS = 2.0
 # Every further question to this target would fail the same way.
 _TARGET_FAILURES = {"cli_usage_limit", "cli_balance", "cli_auth", "cli_model"}
 
@@ -43,7 +32,6 @@ class _Run:
     run_id: str
     targets: dict[str, Target]
     task: asyncio.Task | None = None
-    alias: str = ""
     suite_id: str = ""
     timeout: int | None = None
     user: str = ""
@@ -59,9 +47,8 @@ class _Run:
 class RunCoordinator:
     """One per host. ``max_concurrency`` bounds the calls of all runs together."""
 
-    def __init__(self, store: BenchmarkStore, manager: MultiBotManager, *, max_concurrency: int = 4):
+    def __init__(self, store: BenchmarkStore, *, max_concurrency: int = 4):
         self.store = store
-        self.manager = manager
         self._admission = asyncio.Semaphore(max_concurrency)
         self._runs: dict[str, _Run] = {}
 
@@ -119,7 +106,7 @@ class RunCoordinator:
                         continue
                     break
                 settings = state["settings"]
-                run.alias, run.suite_id, run.timeout = state["anchor_bot_alias"], state["suite_id"], settings["timeout_seconds"]
+                run.suite_id, run.timeout = state["suite_id"], settings["timeout_seconds"]
                 run.user = await asyncio.to_thread(self.store.permissions.accounts.username_of, run.owner)
                 if timer is None and settings["run_timeout_seconds"]:
                     timer = asyncio.get_running_loop().call_later(
@@ -146,6 +133,7 @@ class RunCoordinator:
                 logger.exception("无法记录模型评测的停止原因 %s", run.run_id)
             finally:
                 self._runs.pop(run.run_id, None)
+            await asyncio.to_thread(clear_leftovers)
 
     async def _work(self, run: _Run) -> None:
         """Take questions in their stored order, which alternates between the targets."""
@@ -156,37 +144,15 @@ class RunCoordinator:
             try:
                 await self._question(run, item)
             except BenchmarkError as exc:
-                # The run may not continue: rights revoked, Bot changed or storage closing.
+                # The run may not continue: rights revoked or storage closing.
                 self._halt(run, "interrupted", exc.code)
             except Exception:
                 logger.exception("模型评测题目处理失败 %s", item["id"])
                 self._halt(run, "interrupted", "coordinator_failed")
 
-    def _bot(self, run: _Run) -> BotProfile:
-        try:
-            return self.manager.get_profile(run.alias)
-        except KeyError:
-            raise BenchmarkError("benchmark_bot_unavailable", "评测 Bot 已不可用") from None
-
     async def _question(self, run: _Run, item: dict) -> None:
-        """Wait for a place on the host and on the Bot. Nothing is claimed while the Bot is busy."""
-        while not run.stopped.is_set():
-            async with self._admission:
-                with ExitStack() as held:
-                    try:
-                        held.enter_context(reserve_bot_chat_slot(self.manager, self._bot(run), f"benchmark:{run.run_id}"))
-                    except WebApiError as exc:
-                        if exc.code not in _SLOT_BUSY:
-                            raise BenchmarkError(exc.code, exc.message) from exc
-                    else:
-                        quota = await self._call(run, item)
-                        break
-            try:
-                await asyncio.wait_for(run.stopped.wait(), _SLOT_RETRY_SECONDS)
-            except asyncio.TimeoutError:
-                pass
-        else:
-            return
+        async with self._admission:
+            quota = await self._call(run, item)
         if quota is not None and run.halt is None:
             await accounting.record_quota(*quota)
 
@@ -194,12 +160,11 @@ class RunCoordinator:
         """Claim one question and see it through to its result. Only its own answer can be wrong."""
         if run.stopped.is_set() or item["target_id"] in run.dropped:
             return None
-        bot = self._bot(run)
         target = run.targets.get(item["target_id"])
         try:
             if target is None:
                 raise BenchmarkError("benchmark_target_changed", "评测工具未解析")
-            target = await asyncio.to_thread(revalidate, bot, target)
+            target = await asyncio.to_thread(revalidate, target)
         except BenchmarkError as exc:
             await self._drop(run, item["target_id"], "interrupted", exc.code)
             return None
@@ -212,10 +177,10 @@ class RunCoordinator:
             if attempt is None:
                 return None
             question = await asyncio.to_thread(self.store.bank.question, run.suite_id, item["question_id"])
-            invocation, capture = await self._invoke(bot, target, adapter, question, run.timeout or question.timeout_seconds)
+            invocation, capture = await self._invoke(target, adapter, question, run.timeout or question.timeout_seconds)
         finally:
             del run.calls[item["id"]]
-        await accounting.record_cost(target, invocation, attempt_id=attempt, run_id=run.run_id, alias=run.alias, user=run.user)
+        await accounting.record_cost(target, invocation, attempt_id=attempt, run_id=run.run_id, user=run.user)
         result, artifacts = await asyncio.to_thread(self._grade, question, invocation)
         await asyncio.to_thread(self.store.finish_attempt, run.owner, attempt, result,
                                 metrics=invocation.metrics, artifacts=artifacts)
@@ -223,11 +188,10 @@ class RunCoordinator:
             await self._drop(run, item["target_id"], "provider_error", invocation.metrics.error_code)
         return target, capture, invocation
 
-    async def _invoke(self, bot: BotProfile, target: Target, adapter: CliAdapter, question: Question,
-                      timeout: float) -> tuple[Invocation, object]:
+    async def _invoke(self, target: Target, adapter: CliAdapter, question: Question, timeout: float) -> tuple[Invocation, object]:
         invocation = capture = None
         try:
-            with workspace(bot.working_dir) as root:
+            with workspace() as root:
                 inputs = await asyncio.to_thread(self.store.bank.inputs, question)
                 command = await asyncio.to_thread(build_command, target, inputs, root)
                 capture = await accounting.start_quota(target, command)

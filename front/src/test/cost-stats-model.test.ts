@@ -56,6 +56,13 @@ test("pivots one provider and currency, keeps rank colors and folds the tail int
   expect(costCurrencies(data, "claude")).toEqual(["CNY", "USD"]);
 });
 
+test("model evaluations are an entry of their own beside the Bots", () => {
+  const data = stats([row(0, 0, 6), [0, 0, 1, 0, 0, 0, 0, 2, 1, 0]]);
+  data.dimensions.bot = ["main", "@benchmark"];
+  const view = buildCostView(data, { provider: "claude", currency: "USD", dimension: "bot" });
+  expect(view.ranking.map((item) => [item.label, item.total])).toEqual([["main", 6], ["模型评测", 2]]);
+});
+
 test("rounds the axis to readable steps and formats small amounts without hiding them", () => {
   expect(costAxisScale(7.3)).toEqual({ max: 8, ticks: [0, 2, 4, 6, 8] });
   expect(costAxisScale(9).ticks).toEqual([0, 2.5, 5, 7.5, 10]);

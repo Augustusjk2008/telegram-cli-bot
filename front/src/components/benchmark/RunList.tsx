@@ -1,4 +1,4 @@
-import { Pin } from "lucide-react";
+import { ChartBarDecreasing, Pin, Trash2 } from "lucide-react";
 import { MAX_BENCHMARK_TARGETS, type BenchmarkRunSummary } from "../../services/benchmarks";
 import { Bubble } from "./AnswerSheet";
 import { BarcodeThumb } from "./Barcode";
@@ -13,13 +13,14 @@ type Props = {
   openRunId: string;
   picks: Pick[];
   onOpen: (runId: string) => void;
+  onRemove: (runId: string) => void;
   onPick: (picks: Pick[]) => void;
   onCompare: () => void;
   onMore: () => void;
 };
 
 /** Every run with its scores. Ticked targets, of any runs, can be put side by side. */
-export function RunList({ runs, more, openRunId, picks, onOpen, onPick, onCompare, onMore }: Props) {
+export function RunList({ runs, more, openRunId, picks, onOpen, onRemove, onPick, onCompare, onMore }: Props) {
   const picked = new Set(picks.map((pick) => pick.targetId));
   return (
     <>
@@ -29,16 +30,27 @@ export function RunList({ runs, more, openRunId, picks, onOpen, onPick, onCompar
             const totals = run.targets.map((target) => countTotals(target.counts));
             const open = totals.reduce((sum, item) => sum + item.open, 0);
             const all = totals.reduce((sum, item) => sum + item.open + item.graded + item.failed, 0);
+            const onLadder = run.targets.some((target) => target.onLadder);
             return (
               <li key={run.id} data-open={run.id === openRunId || undefined}>
-                <button type="button" className="bench-list-run" aria-current={run.id === openRunId || undefined} onClick={() => onOpen(run.id)}>
-                  <b>{suiteName(run.suiteId)}</b>
-                  <time dateTime={new Date(run.createdAt).toISOString()}>{formatMoment(run.createdAt)}</time>
-                  {run.pinned ? <Pin className="h-3 w-3" role="img" aria-label="已固定" /> : null}
-                  {run.status === "completed" ? null : (
-                    <span data-status={run.status}>{isActive(run.status) ? `${all - open}/${all}` : RUN_NAMES[run.status]}</span>
+                <div className="bench-list-head">
+                  <button type="button" className="bench-list-run" aria-current={run.id === openRunId || undefined} onClick={() => onOpen(run.id)}>
+                    <b>{suiteName(run.suiteId)}</b>
+                    <time dateTime={new Date(run.createdAt).toISOString()}>{formatMoment(run.createdAt)}</time>
+                    {run.pinned ? <Pin className="h-3 w-3" role="img" aria-label="已固定" /> : null}
+                    {onLadder ? <ChartBarDecreasing className="h-3.5 w-3.5" role="img" aria-label="已在天梯" /> : null}
+                    {run.status === "completed" ? null : (
+                      <span data-status={run.status}>{isActive(run.status) ? `${all - open}/${all}` : RUN_NAMES[run.status]}</span>
+                    )}
+                  </button>
+                  {/* A run that is pinned, on the ladder or under way has to be released or stopped first. */}
+                  {run.pinned || onLadder || isActive(run.status) ? null : (
+                    <button type="button" className="bench-list-remove" title="删除" aria-label={`删除 ${suiteName(run.suiteId)}，${formatMoment(run.createdAt)}`}
+                      onClick={() => onRemove(run.id)}>
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
                   )}
-                </button>
+                </div>
                 {run.targets.map((target, index) => (
                   <label key={target.id} className="bench-list-target" title={targetName(target)}>
                     <input

@@ -1,7 +1,7 @@
 """Evaluation calls in Orbit's own usage and cost statistics, by the rules of a chat turn.
 
-The Cost page adds them to the Bot that runs the evaluation, under its owner's account. Both
-statistics keep their own switches, and neither can fail a question.
+The Cost page shows them as an entry of their own beside the Bots, under the account that started
+the run. Both statistics keep their own switches, and neither can fail a question.
 """
 
 from __future__ import annotations
@@ -19,7 +19,8 @@ from .adapters.commands import Command
 from .adapters.protocol import Invocation
 from .targets import Target
 
-AGENT_ID = "benchmark"
+# No Bot can have this name. The Cost page calls it 模型评测.
+COST_NAME = "@benchmark"
 
 
 async def start_quota(target: Target, command: Command) -> Any:
@@ -37,14 +38,13 @@ async def record_quota(target: Target, capture: Any, invocation: Invocation) -> 
         await record_codex_rate_limit_capture(capture, SimpleNamespace(session_id=None))
 
 
-async def record_cost(target: Target, invocation: Invocation, *, attempt_id: str, run_id: str, alias: str,
-                      user: str) -> None:
+async def record_cost(target: Target, invocation: Invocation, *, attempt_id: str, run_id: str, user: str) -> None:
     cost = invocation.cost
     if cost is None or target.kind not in ("codex", "claude"):
         return
     await record_turn_cost(
-        invocation_id=attempt_id, provider=target.kind, cli_type=target.kind, bot_alias=alias,
-        agent_id=AGENT_ID, user=user, model=str(cost.get("model") or ""), currency=cost["currency"],
+        invocation_id=attempt_id, provider=target.kind, cli_type=target.kind, bot_alias=COST_NAME,
+        agent_id="benchmark", user=user, model=str(cost.get("model") or ""), currency=cost["currency"],
         total=cost["total"], is_partial=bool(cost.get("is_partial")), source=cost.get("source"),
         conversation_id=run_id, turn_id=attempt_id,
     )

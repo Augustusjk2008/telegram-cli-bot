@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from itertools import combinations, permutations
 
-from .item import Item, chosen, ending, rng, value
+from .item import HARD, Item, chosen, ending, rng, value
 
 JOBS = "ABCDEFG"
 
 
-def holds(rule, slot) -> bool:
+def holds(rule, slot):
+    """For one order, or for all of them if the slots are arrays."""
     kind = rule[0]
     if kind == "before":
         return slot[rule[1]] < slot[rule[2]]
@@ -18,11 +20,11 @@ def holds(rule, slot) -> bool:
     if kind == "away":
         return abs(slot[rule[1]] - slot[rule[2]]) != 1
     if kind == "in":
-        return slot[rule[1]] in rule[2]
+        return (slot[rule[1]] == rule[2][0]) | (slot[rule[1]] == rule[2][1])
     if kind == "sum":
         return slot[rule[1]] + slot[rule[2]] == rule[3]
     if kind == "if":
-        return slot[rule[1]] > slot[rule[2]] or slot[rule[3]] % 2 == rule[4]
+        return (slot[rule[1]] > slot[rule[2]]) | (slot[rule[3]] % 2 == rule[4])
     raise ValueError(kind)
 
 
@@ -41,9 +43,9 @@ def text(rule) -> str:
     return f"If {rule[1]} runs earlier than {rule[2]}, then {rule[3]} runs in an {'odd' if rule[4] else 'even'} slot."
 
 
-def _rule(r):
+def _rule(r, jobs):
     kind = r.choice(["before", "before", "apart", "away", "in", "sum", "if", "if"])
-    x, y, z = r.sample(JOBS, 3)
+    x, y, z = r.sample(jobs, 3)
     if kind == "before":
         return kind, x, y
     if kind == "apart":
@@ -51,67 +53,82 @@ def _rule(r):
     if kind == "away":
         return kind, *sorted((x, y))
     if kind == "in":
-        return kind, x, tuple(sorted(r.sample(range(1, 8), 2)))
+        return kind, x, tuple(sorted(r.sample(range(1, len(jobs) + 1), 2)))
     if kind == "sum":
         return kind, *sorted((x, y)), r.randint(5, 11)
     return kind, x, y, z, r.randint(0, 1)
 
 
-def solve(rules, costs, weights):
-    """All minimal conflicts, the cheapest rules to drop, and the best orders afterwards."""
-    masks: dict[int, list] = {}
-    for order in permutations(JOBS):
-        slot = {job: i for i, job in enumerate(order, 1)}
-        mask = sum(1 << i for i, rule in enumerate(rules) if holds(rule, slot))
-        masks.setdefault(mask, []).append(order)
+@lru_cache
+def every(count: int):
+    """All orders, and for each of them the slot of every job."""
+    import numpy as np
+
+    orders = np.array(list(permutations(range(count))))
+    return orders, orders.argsort(axis=1).T + 1
+
+
+def solve(rules, costs, weights, jobs, wanted):
+    """All minimal conflicts, the cheapest rules to drop with their cost, and the best order afterwards with its delay.
+
+    None unless exactly the wanted number of rules has to go and one single order is best.
+    """
+    import numpy as np
+
+    orders, slots = every(len(jobs))
+    slot = dict(zip(jobs, slots))
+    mask = sum(np.asarray(holds(rule, slot), dtype=np.int64) << i for i, rule in enumerate(rules))
     everything = (1 << len(rules)) - 1
-    top = [m for m in masks if not any(m != n and m & n == m for n in masks)]
+    found = np.unique(mask)
+    top = [int(m) for m in found if np.count_nonzero(found & m == m) == 1]
 
     def feasible(subset):
         return any(subset & m == subset for m in top)
 
+    price = {m: sum(costs[i] for i in range(len(rules)) if not m >> i & 1) for m in top}
+    best = min(price.values())
+    kept = [m for m in top if price[m] == best]
+    if len(kept) != 1 or len(rules) - kept[0].bit_count() != wanted:
+        return None
+    delay = sum(weights[job] * slot[job] for job in jobs)
+    fine = mask & kept[0] == kept[0]
+    low = int(delay[fine].min())
+    best_orders = ["".join(jobs[j] for j in order) for order in orders[fine & (delay == low)]]
+    if len(best_orders) != 1:
+        return None
     conflicts: list[int] = []
     for size in range(1, len(rules) + 1):
         for picked in combinations(range(len(rules)), size):
             subset = sum(1 << i for i in picked)
             if not any(c & subset == c for c in conflicts) and not feasible(subset):
                 conflicts.append(subset)
-    price = {m: sum(costs[i] for i in range(len(rules)) if not m >> i & 1) for m in top}
-    best = min(price.values())
-    kept = [m for m in top if price[m] == best]
-    plans = []
-    for m in kept:
-        scored = [(sum(weights[job] * i for i, job in enumerate(order, 1)), order)
-                  for mask, orders in masks.items() if mask & m == m for order in orders]
-        low = min(scored)[0]
-        plans.append((everything & ~m, low, [order for score, order in scored if score == low]))
-    return conflicts, best, plans
+    return conflicts, everything & ~kept[0], best, best_orders[0], low
 
 
 def make(seed: int) -> Item:
     r = rng("conflict", seed)
-    count = (9, 10, 11)[seed % 3]
+    hard = seed == HARD["conflict"]
+    jobs, count = (JOBS + "H", 14) if hard else (JOBS, (9, 10, 11)[seed % 3])
     while True:
         rules = []
         while len(rules) < count:
-            rule = _rule(r)
+            rule = _rule(r, jobs)
             if not any(rule[0] == other[0] and set(rule[1:3]) == set(other[1:3]) for other in rules):
                 rules.append(rule)
         costs = [r.randint(2, 9) for _ in rules]
-        weights = dict(zip(JOBS, r.sample(range(1, 13), len(JOBS))))
-        conflicts, best, plans = solve(rules, costs, weights)
-        sizes = [c.bit_count() for c in conflicts]
-        if (conflicts and 2 <= len(conflicts) <= 5 and min(sizes) >= 3 and len(plans) == 1
-                and plans[0][0].bit_count() == 2 and len(plans[0][2]) == 1):
+        weights = dict(zip(jobs, r.sample(range(1, 13), len(jobs))))
+        if not (solved := solve(rules, costs, weights, jobs, 3 if hard else 2)):
+            continue
+        conflicts, dropped, best, order, delay = solved
+        if 2 <= len(conflicts) <= (12 if hard else 5) and min(c.bit_count() for c in conflicts) >= 3:
             break
-    dropped, objective, orders = plans[0]
     names = [f"R{i}" for i in range(1, count + 1)]
 
     def pick(mask):
         return [name for i, name in enumerate(names) if mask >> i & 1]
 
     listed = "\n".join(f"{n} (cost {c}): {text(rule)}" for n, c, rule in zip(names, costs, rules))
-    prompt = f"""Seven jobs A to G have to run one after another in slots 1 to 7, one job in each slot. The planner received these rules:
+    prompt = f"""{'Eight' if hard else 'Seven'} jobs A to {jobs[-1]} have to run one after another in slots 1 to {len(jobs)}, one job in each slot. The planner received these rules:
 
 {listed}
 
@@ -121,9 +138,9 @@ No order satisfies all of them. Answer three questions.
 
 2. Some rules have to be dropped so that all remaining rules can be satisfied together. Dropping a rule costs the amount given with it. Find the cheapest set of rules to drop, and its total cost. A dropped rule may be broken or may still happen to hold.
 
-3. After dropping exactly those rules, find the order that has the lowest delay and satisfies every remaining rule. The delay is the sum over all jobs of the job's weight times its slot number. The weights are {', '.join(f'{job}={weights[job]}' for job in JOBS)}. Give the order as one string of seven letters from slot 1 to slot 7, and its delay.""" + ending(
-        {"conflict": ["R1", "R2"], "drop": ["R1"], "cost": 0, "order": "ABCDEFG", "delay": 0})
+3. After dropping exactly those rules, find the order that has the lowest delay and satisfies every remaining rule. The delay is the sum over all jobs of the job's weight times its slot number. The weights are {', '.join(f'{job}={weights[job]}' for job in jobs)}. Give the order as one string of {'eight' if hard else 'seven'} letters from slot 1 to slot {len(jobs)}, and its delay.""" + ending(
+        {"conflict": ["R1", "R2"], "drop": ["R1"], "cost": 0, "order": jobs, "delay": 0})
     return Item(prompt, {
         "conflict": chosen(*(pick(c) for c in conflicts)), "drop": chosen(pick(dropped)), "cost": value(best),
-        "order": value(*("".join(order) for order in orders)), "delay": value(objective),
+        "order": value(order), "delay": value(delay),
     })

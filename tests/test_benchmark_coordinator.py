@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import threading
-from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -17,7 +16,6 @@ from bot.benchmarks.records import AttemptMetrics, RunSettings, TargetSnapshot
 from bot.benchmarks.store import BenchmarkStore
 from bot.benchmarks.targets import Target, TargetChoice
 from bot.cli_params import CliParamsConfig
-from bot.web.api_common import WebApiError
 from bot.web.benchmark_host import BenchmarkHost
 from tests.benchmark_fakes import write_fake_cli
 from tests.benchmark_support import OWNER, permissions
@@ -62,7 +60,7 @@ def bench(tmp_path, monkeypatch):
     host = SimpleNamespace(sent=[], timeouts=[], script={}, answer="ANSWER: 1", running=0, peak=0, costs=[], quotas=[],
                            access=access, blocked=False, store=None, coordinator=None)
     host.store = BenchmarkStore(access, path=tmp_path / "bench" / "benchmark.sqlite3", blocked=lambda: host.blocked)
-    host.coordinator = RunCoordinator(host.store, access.manager)
+    host.coordinator = RunCoordinator(host.store)
 
     async def cost(target, invocation, **fields):
         host.costs.append(fields)
@@ -73,15 +71,9 @@ def bench(tmp_path, monkeypatch):
     async def no_capture(target, command):
         return None
 
-    @contextmanager
-    def slot(_manager, _bot, _scope):
-        yield
-
     monkeypatch.setattr(module, "CliAdapter", lambda target, _emit: Adapter(host, target))
     monkeypatch.setattr(module, "build_command", lambda _target, inputs, _root: host.names[inputs.prompt, inputs.attachments])
-    monkeypatch.setattr(module, "revalidate", lambda _bot, target: target)
-    monkeypatch.setattr(module, "reserve_bot_chat_slot", slot)
-    monkeypatch.setattr(module, "_SLOT_RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(module, "revalidate", lambda target: target)
     monkeypatch.setattr(module.accounting, "record_cost", cost)
     monkeypatch.setattr(module.accounting, "record_quota", quota)
     monkeypatch.setattr(module.accounting, "start_quota", no_capture)
@@ -95,7 +87,7 @@ def bench(tmp_path, monkeypatch):
         targets = [Target(TargetChoice("codex"), TargetSnapshot(
             "codex", "a"*64, "b"*64, "official", effective_model=model, capabilities=("text", "native_image"),
         ), "standardized", "codex", CliParamsConfig(), True) for model in models]
-        run = host.store.create_run(OWNER, "main", "legacy-24@1.0", [t.snapshot for t in targets], request_key=key,
+        run = host.store.create_run(OWNER, "legacy-24@1.0", [t.snapshot for t in targets], request_key=key,
                                     question_ids=questions, settings=RunSettings(**settings))
         rows = host.store.get_run(OWNER, run)["targets"]
         return run, {row["id"]: target for row, target in zip(rows, targets)}
@@ -131,9 +123,9 @@ async def test_one_question_through_a_real_process_keeps_its_answer(tmp_path, mo
     target = Target(TargetChoice("codex"), snapshot, "standardized", str(cli), CliParamsConfig(), True)
     access = permissions(tmp_path)
     store = BenchmarkStore(access, path=tmp_path / "benchmark.sqlite3")
-    run = store.create_run(OWNER, "main", "legacy-24@1.0", [snapshot], request_key="coord", question_ids=["dials-0"])
-    monkeypatch.setattr(module, "revalidate", lambda _bot, candidate: candidate)
-    await asyncio.wait_for(RunCoordinator(store, access.manager).start(
+    run = store.create_run(OWNER, "legacy-24@1.0", [snapshot], request_key="coord", question_ids=["dials-0"])
+    monkeypatch.setattr(module, "revalidate", lambda candidate: candidate)
+    await asyncio.wait_for(RunCoordinator(store).start(
         OWNER, run, {store.get_run(OWNER, run)["targets"][0]["id"]: target}), 10)
     detail = store.get_run(OWNER, run)
     assert (detail["status"], statuses(detail)) == ("completed", ["passed"])
@@ -149,13 +141,12 @@ async def test_questions_alternate_between_targets(bench):
     assert state["status"] == "completed" and bench.peak == 1
     assert len({fields["attempt_id"] for fields in bench.costs}) == 18 == len(bench.quotas)
     # The account's name, as its chats record it.
-    assert {(fields["alias"], fields["user"], fields["run_id"]) for fields in bench.costs} == {
-        ("main", "127.0.0.1", state["id"])}
+    assert {(fields["user"], fields["run_id"]) for fields in bench.costs} == {("127.0.0.1", state["id"])}
 
 
 @pytest.mark.asyncio
 async def test_runs_share_the_ceiling_of_the_host(bench):
-    bench.coordinator = RunCoordinator(bench.store, bench.access.manager, max_concurrency=2)
+    bench.coordinator = RunCoordinator(bench.store, max_concurrency=2)
     bench.script["*"] = "hang"
     for key in ("one", "two"):
         bench.coordinator.start(OWNER, *bench.create(key=key, concurrency=3))
@@ -176,7 +167,7 @@ async def test_question_that_cannot_be_graded_or_asked_never_costs_a_call(bench)
 
 @pytest.mark.asyncio
 async def test_changed_target_stops_alone_without_a_call(bench, monkeypatch):
-    def revalidate(_bot, target):
+    def revalidate(target):
         if target.snapshot.effective_model == "a":
             raise BenchmarkError("benchmark_target_changed", "changed")
         return target
@@ -206,24 +197,6 @@ async def test_revoked_rights_end_the_run_without_another_call(bench, monkeypatc
     state = await bench.drain(run, targets)
     assert not bench.sent and statuses(state) == ["interrupted"] * 3
     assert (state["status"], state["stop_reason"]) == ("interrupted", "benchmark_forbidden")
-
-
-@pytest.mark.asyncio
-async def test_busy_bot_makes_questions_wait_unclaimed(bench, monkeypatch):
-    refusals = 5
-
-    @contextmanager
-    def slot(_manager, _bot, _scope):
-        nonlocal refusals
-        if refusals:
-            refusals -= 1
-            assert "running" not in statuses(bench.store.get_run(OWNER, run))
-            raise WebApiError(409, "bot_chat_capacity", "busy")
-        yield
-    monkeypatch.setattr(module, "reserve_bot_chat_slot", slot)
-    run, targets = bench.create()
-    state = await bench.drain(run, targets)
-    assert refusals == 0 and len(bench.sent) == 3 and state["status"] == "completed"
 
 
 @pytest.mark.asyncio
@@ -315,7 +288,7 @@ async def test_grader_failure_and_unstorable_answer_stay_with_their_question(ben
 async def test_shutdown_while_a_target_is_checked_starts_no_call(bench, monkeypatch):
     checking, release = threading.Event(), threading.Event()
 
-    def revalidate(_bot, target):
+    def revalidate(target):
         checking.set()
         release.wait(5)
         return target

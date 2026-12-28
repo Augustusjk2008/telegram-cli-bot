@@ -190,7 +190,7 @@ export function RegisterCodeGrantEditor({ labelPrefix, draft, onChange, bots, is
       </div>
       {draft.extraCapabilities.includes("run_benchmarks") ? (
         <p className="admin-tint px-3 py-2 text-xs" data-tone="warning">
-          模型评测会消耗模型额度或余额，需要同时授予聊天权限和本地 Bot 访问权限。
+          模型评测会消耗模型额度或余额，需要同时授予聊天权限。
         </p>
       ) : null}
       {draft.extraCapabilities.includes("run_unsafe_cli") ? (

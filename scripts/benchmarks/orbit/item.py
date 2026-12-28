@@ -17,6 +17,10 @@ class Item:
     source: Any = field(default=None, repr=False)
 
 
+# The hard version of an older family has the seed after its earlier questions.
+HARD = {"machine": 3, "conflict": 3, "threads": 3, "circuit": 3, "revisions": 3, "policy": 4, "records": 3}
+
+
 def value(*accept) -> dict:
     return {"shape": "value", "accept": list(accept)}
 

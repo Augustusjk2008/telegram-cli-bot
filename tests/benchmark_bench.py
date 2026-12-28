@@ -9,7 +9,6 @@ import pytest
 
 from bot.benchmarks import preflight, targets
 from bot.benchmarks.errors import BenchmarkError
-from bot.benchmarks.permissions import BenchmarkPermissions
 from bot.benchmarks.records import RunSettings
 from bot.web.benchmark_host import BenchmarkHost
 from tests.benchmark_fakes import write_checked_cli
@@ -38,7 +37,7 @@ def bench(host, tmp_path, monkeypatch):  # noqa: F811
     def install(kind, **options):
         clis[kind] = write_checked_cli(folder, kind, **options)
 
-    def locate(_bot, kind):
+    def locate(kind):
         if kind not in clis:
             raise BenchmarkError("benchmark_cli_missing", f"未安装 {kind}")
         return str(clis[kind])
@@ -48,20 +47,14 @@ def bench(host, tmp_path, monkeypatch):  # noqa: F811
         return [json.loads(line) for log in logs if log.exists() for line in log.read_text(encoding="utf-8").splitlines()]
 
     monkeypatch.setattr(targets, "_locate", locate)
+    monkeypatch.setitem(targets.config.CLI_COMMANDS, "deepseek", str(folder / "dsh"))
     install("codex", account=ACCOUNT, models=MODELS)
     install("claude", help_text=CLAUDE_HELP)
-    bot = host.manager.main_profile
-    # Only the configuration of the CLIs decides, whatever a new Bot starts with.
-    for kind, effort in (("codex", "reasoning_effort"), ("claude", "effort")):
-        bot.cli_params.set_param(kind, "model", None)
-        bot.cli_params.set_param(kind, effort, None)
-    # Its working folder must not contain the temporary folders of the check.
-    bot.working_dir = str(folder)
 
     async def check(*chosen, questions=None, **settings):
-        return await preflight.check(bot, BANK, SUITE, questions, chosen, RunSettings(**settings))
+        return await preflight.check(BANK, SUITE, questions, chosen, RunSettings(**settings))
 
     return SimpleNamespace(
         check=check, install=install, access=access, asked=asked, host=host, manager=host.manager,
-        benchmarks=BenchmarkHost(BenchmarkPermissions(access.accounts, access.bots, host.manager), blocked=lambda: False),
+        benchmarks=BenchmarkHost(access, blocked=lambda: False),
     )

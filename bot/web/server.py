@@ -1311,7 +1311,7 @@ class WebApiServer:
         self._update_readiness = None
         self._update_exit_pending = False
         self.benchmarks = BenchmarkHost(
-            BenchmarkPermissions(_WEB_AUTH_STORE, _BOT_PERMISSION_STORE, manager),
+            BenchmarkPermissions(_WEB_AUTH_STORE),
             blocked=lambda: (
                 self.storage_migration_api.maintenance or self._update_exit_pending or config.UPDATE_DRAINING
                 or config.UPDATE_REQUESTED or config.RESTART_REQUESTED
@@ -5826,13 +5826,12 @@ class WebApiServer:
         delete_workspace = str(request.query.get("delete_workspace", "")).strip().lower() in {"1", "true", "yes", "on"}
         if delete_workspace:
             _require_capability(auth, CAP_WRITE_FILES)
-        async with self.benchmarks.changing_bot(alias):
-            data = await remove_managed_bot_with_history(
-                self.manager,
-                alias,
-                delete_history=delete_history,
-                delete_workspace=delete_workspace,
-            )
+        data = await remove_managed_bot_with_history(
+            self.manager,
+            alias,
+            delete_history=delete_history,
+            delete_workspace=delete_workspace,
+        )
         _BOT_PERMISSION_STORE.remove_bot_owner(alias)
         _WEB_AUTH_STORE.remove_register_code_bot(alias)
         return _json({"ok": True, "data": data})
@@ -5852,8 +5851,7 @@ class WebApiServer:
     async def admin_archive_bot(self, request: web.Request) -> web.Response:
         auth = await self._with_capability(request, CAP_ADMIN_OPS)
         alias = self._manager_alias(request)
-        async with self.benchmarks.changing_bot(alias):
-            data = await archive_managed_bot(self.manager, alias)
+        data = await archive_managed_bot(self.manager, alias)
         _BOT_PERMISSION_STORE.revoke_bot_grants(alias)
         _WEB_AUTH_STORE.remove_register_code_bot(alias)
         return _json({"ok": True, "data": {**data, "bot": self._decorate_bot_for_auth(auth, data["bot"])}})
@@ -5898,8 +5896,7 @@ class WebApiServer:
         new_profile = self.manager.managed_profiles.get(new_alias)
         completed = alias not in self.manager.managed_profiles and getattr(new_profile, "last_renamed_from", "") == alias
         auth = self._bot_auth(auth, new_alias if completed else alias)
-        async with self.benchmarks.changing_bot(alias):
-            data = await rename_managed_bot(self.manager, alias, new_alias)
+        data = await rename_managed_bot(self.manager, alias, new_alias)
         return _json({"ok": True, "data": {**data, "bot": self._decorate_bot_for_auth(auth, data["bot"])}})
 
     async def admin_update_workdir(self, request: web.Request) -> web.Response:

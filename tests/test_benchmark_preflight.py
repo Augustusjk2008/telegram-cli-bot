@@ -40,7 +40,7 @@ async def test_plan_lists_the_questions_and_calls_of_the_run_without_sending_a_p
 
     store = await bench.benchmarks.store()
     assert not store.database.path.exists()
-    run = store.create_run(OWNER, "main", SUITE, [target.snapshot for target in plan.targets],
+    run = store.create_run(OWNER, SUITE, [target.snapshot for target in plan.targets],
                            request_key="one", settings=plan.settings)
     assert sum(item["status"] == "queued" for item in store.get_run(OWNER, run)["instances"]) == plan.calls
 
@@ -104,21 +104,20 @@ async def test_a_revision_starts_only_what_was_checked(bench, monkeypatch):  # n
     monkeypatch.setattr(benchmarks, "start", start)
 
     async def checked(*chosen):
-        return await benchmarks.preflight(OWNER, "main", SUITE, ["registers-0"], chosen, RunSettings())
+        return await benchmarks.preflight(OWNER, SUITE, ["registers-0"], chosen, RunSettings())
 
     assert (await checked(TargetChoice("deepseek")))["revision"] is None
     revision = (await checked(TargetChoice("codex"), TargetChoice("claude")))["revision"]
-    run = await benchmarks.start_checked(OWNER, "main", revision)
-    assert await benchmarks.start_checked(OWNER, "main", revision) == run
+    run = await benchmarks.start_checked(OWNER, revision)
+    assert await benchmarks.start_checked(OWNER, revision) == run
     assert started == [(OWNER, run, ["gpt-6.3-astra", "opus"])] * 2
 
-    async def refused(code, *, owner=OWNER, alias="main"):
+    async def refused(code, *, owner=OWNER):
         with pytest.raises(BenchmarkError) as exc:
-            await benchmarks.start_checked(owner, alias, revision)
+            await benchmarks.start_checked(owner, revision)
         assert exc.value.code == code
 
     await refused("benchmark_preflight_expired", owner="someone")
-    await refused("benchmark_preflight_expired", alias="other")
     # A changed configuration needs a new check, also after it has changed back.
     config = bench.host.home / ".codex" / "config.toml"
     config.write_text('model = "gpt-6.2-sol"\n', encoding="utf-8")

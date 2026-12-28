@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import math
 
-from .item import Item, chosen, each, ending, rng
+from .item import HARD, Item, chosen, each, ending, rng
 
 # Columns of switches, exits and tokens.
 SHAPES = (((1, 2, 3), 4, 7), ((1, 2, 4, 3), 5, 10), ((1, 2, 4, 4), 5, 12))
-WIDTH, HEIGHT, RADIUS = 1500, 900, 34
+LARGE = ((1, 2, 4, 5, 4), 6, 16)
+RADIUS = 34
 
 RULES = """Every switch has one solid and one dashed outgoing wire. A switch is either filled or hollow. When a token reaches a filled switch, it leaves through the solid wire. When it reaches a hollow switch, it leaves through the dashed wire. Right after a token has left, the switch changes: filled becomes hollow, and hollow becomes filled.
 
@@ -44,11 +45,11 @@ def _graph(r, layers, exits):
     return columns, wires
 
 
-def _layout(r, columns, wires):
+def _layout(r, columns, wires, width, height):
     place = {}
     for i, names in enumerate(columns):
-        x = 110 + i * (WIDTH - 220) / (len(columns) - 1)
-        gap = (HEIGHT - 120) / len(names)
+        x = 110 + i * (width - 220) / (len(columns) - 1)
+        gap = (height - 120) / len(names)
         for k, name in enumerate(names):
             place[name] = (x + (r.uniform(-22, 22) if 0 < i < len(columns) - 1 else 0),
                            60 + gap * (k + 0.5) + r.uniform(-0.12, 0.12) * gap)
@@ -90,10 +91,10 @@ def _readable(lines) -> bool:
     return True
 
 
-def _picture(place, lines, wires, filled) -> bytes:
+def _picture(place, lines, wires, filled, size) -> bytes:
     from .draw import DASHED, INK, SOLID, Sheet, dashes
 
-    sheet = Sheet(WIDTH, HEIGHT)
+    sheet = Sheet(*size)
     for (_, side), curve in lines.items():
         color = DASHED if side else SOLID
         body = curve[:-4]
@@ -113,11 +114,15 @@ def _picture(place, lines, wires, filled) -> bytes:
     return sheet.png()
 
 
+def _size(seed: int) -> tuple[int, int]:
+    return (1800, 1200) if seed == HARD["circuit"] else (1500, 900)
+
+
 def _problem(seed: int):
     """The picture and the table share one problem, so it has to be drawable for both."""
     from .draw import bezier
 
-    layers, exits, count = SHAPES[seed % 3]
+    layers, exits, count = LARGE if seed == HARD["circuit"] else SHAPES[seed % 3]
     r = rng("circuit", seed)
     while True:
         columns, wires = _graph(r, layers, exits)
@@ -127,7 +132,7 @@ def _problem(seed: int):
         if len(set(results)) != exits or not 2 <= len(after ^ filled) <= len(wires) - 2:
             continue
         for _ in range(12):
-            place, ends = _layout(r, columns, wires)
+            place, ends = _layout(r, columns, wires, *_size(seed))
             lines = {key: bezier(*pair) for key, pair in ends.items()}
             if _readable(lines):
                 return columns[0][0], wires, filled, count, results, after, place, lines
@@ -147,7 +152,9 @@ def make(seed: int) -> Item:
               "Wires that cross are not connected. A filled circle is black, a hollow circle is white.\n\n"
               + RULES.format(count=count, entry=entry) + QUESTION
               + ending({"exits": [1] * count, "filled": ["A", "B"]}))
-    return Item(prompt, _fields(results, after), _picture(place, lines, wires, filled))
+    # The smaller ones exist as tables too.
+    source = [[name, name in filled, *pair] for name, pair in wires.items()] if seed == HARD["circuit"] else None
+    return Item(prompt, _fields(results, after), _picture(place, lines, wires, filled, _size(seed)), source)
 
 
 def make_table(seed: int) -> Item:

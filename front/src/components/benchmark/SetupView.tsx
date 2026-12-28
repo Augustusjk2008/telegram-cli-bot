@@ -8,22 +8,21 @@ import {
   type BenchmarkSettings,
   type BenchmarkSuite,
   type BenchmarkTargetCheck,
+  type CliOptions,
 } from "../../services/benchmarks";
-import { WebApiClientError, type BotSummary } from "../../services/types";
+import { WebApiClientError } from "../../services/types";
 import type { WebBotClient } from "../../services/webBotClient";
-import { botDisplayName } from "../../utils/botDisplayName";
 import { effortNames, modelNames } from "../../utils/cliSelection";
 import { getErrorMessage } from "../../utils/errorMessage";
 import { CustomOptionSelect } from "../CustomOptionSelect";
 import { AnswerSheet, Bubble } from "./AnswerSheet";
 import { cliName, letterOf, suiteBlocks, suiteName } from "./bank";
-import { addTarget, botChoice, changeTarget, gradedQuestions, planOf, type CliOptions, type Draft, type DraftTarget } from "./draft";
+import { addTarget, changeTarget, gradedQuestions, planOf, usualChoice, type Draft, type DraftTarget } from "./draft";
 
 type Props = {
   client: WebBotClient;
   suites: BenchmarkSuite[];
-  bots: BotSummary[];
-  /** Undefined while the CLIs of this Bot are read. */
+  /** Undefined while the CLIs are read. */
   options: CliOptions | undefined;
   draft: Draft;
   onChange: (draft: Draft) => void;
@@ -34,7 +33,7 @@ const REPETITIONS = [1, 2, 3, 5, 10];
 const CONCURRENCY = [1, 2, 3, 4];
 
 /** The blank sheet: who is asked, what, and under which conditions. Nothing is sent before it has been checked. */
-export function SetupView({ client, suites, bots, options, draft, onChange, onStarted }: Props) {
+export function SetupView({ client, suites, options, draft, onChange, onStarted }: Props) {
   const [busy, setBusy] = useState<"check" | "start" | "">("");
   const [error, setError] = useState("");
   const [checked, setChecked] = useState<{ plan: string; result: BenchmarkCheck } | null>(null);
@@ -42,7 +41,7 @@ export function SetupView({ client, suites, bots, options, draft, onChange, onSt
   const blocks = suiteBlocks(suite);
   const selected = new Set(draft.questionIds);
   const plan = planOf(draft);
-  const planKey = JSON.stringify([draft.alias, plan]);
+  const planKey = JSON.stringify(plan);
   // An answer about another plan says nothing about this one.
   const check = checked?.plan === planKey ? checked.result : null;
   const { settings, targets } = draft;
@@ -76,10 +75,10 @@ export function SetupView({ client, suites, bots, options, draft, onChange, onSt
   }
 
   const checkPlan = () => run("check", async () => {
-    setChecked({ plan: planKey, result: await client.benchmarks.check(draft.alias, plan) });
+    setChecked({ plan: planKey, result: await client.benchmarks.check(plan) });
   }, "检查失败");
   const start = () => run("start", async () => {
-    onStarted(await client.benchmarks.start(draft.alias, check!.revision!));
+    onStarted(await client.benchmarks.start(check!.revision!));
   }, "启动评测失败");
 
   const lacking = targets.map((_, index) => new Map(
@@ -90,12 +89,6 @@ export function SetupView({ client, suites, bots, options, draft, onChange, onSt
       <fieldset className="bench-form" disabled={busy !== ""}>
         <legend className="sr-only">评测设置</legend>
         <div className="bench-conditions">
-          <label className="bench-field">
-            <span>智能体</span>
-            <select className="bench-control" value={draft.alias} onChange={(event) => change({ alias: event.target.value })}>
-              {bots.map((bot) => <option key={bot.alias} value={bot.alias}>{botDisplayName(bot)}</option>)}
-            </select>
-          </label>
           <Choice label="题集" value={suite.id} options={suites.map((item) => [item.id, suiteName(item.id)])}
             onChange={(id) => change({ suiteId: id, questionIds: gradedQuestions(suites.find((item) => item.id === id)!) })} />
           <Choice label="条件" value={settings.executionProfile} options={[["standardized", "统一条件"], ["existing", "沿用我的配置"]]}
@@ -120,7 +113,7 @@ export function SetupView({ client, suites, bots, options, draft, onChange, onSt
         </ol>
         {targets.length < MAX_BENCHMARK_TARGETS ? (
           <button type="button" className="bench-add" disabled={!options}
-            onClick={() => change({ targets: addTarget(targets, botChoice(targets.at(-1)!.cliType, options![targets.at(-1)!.cliType])) })}>
+            onClick={() => change({ targets: addTarget(targets, usualChoice(targets.at(-1)!.cliType, options![targets.at(-1)!.cliType])) })}>
             <Plus className="h-4 w-4" aria-hidden="true" />添加对象
           </button>
         ) : null}

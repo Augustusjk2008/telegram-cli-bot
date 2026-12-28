@@ -1,0 +1,129 @@
+{
+ "suite_id": "quick@1.1",
+ "generator_version": "1.0.0",
+ "questions": [
+  {
+   "from": "full@1.0",
+   "question_id": "journal-0"
+  },
+  {
+   "from": "full@1.0",
+   "question_id": "conflict-3"
+  },
+  {
+   "question_id": "ricochet-2",
+   "family": "ricochet",
+   "level": null,
+   "seed": 2,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 1384,
+    "sha256": "c70e15177884c584668f8078134924294b5b380580d9d78568ca050d6a5d11cd"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 662,
+    "sha256": "300fbedb662b56fe3791b702ffbf317e71afec4d0f8edd234d547fb87b5a7756"
+   },
+   "grader": "fields",
+   "timeout_seconds": 1800
+  },
+  {
+   "from": "full@1.0",
+   "question_id": "mutants-1"
+  },
+  {
+   "from": "full@1.0",
+   "question_id": "threads-3"
+  },
+  {
+   "question_id": "network-0",
+   "family": "network",
+   "level": null,
+   "seed": 0,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 1055,
+    "sha256": "e213d344f62dcfce8ce2212e5ac1d0ed4eb1b2e8c576a71c8d4f39b0dd3ec8b0"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 145,
+    "sha256": "e39ed02bfa6e39bf79c6aecc88cf1578d22115927067edf812cbed2e05493bff"
+   },
+   "grader": "fields",
+   "timeout_seconds": 1800
+  },
+  {
+   "from": "full@1.0",
+   "question_id": "dials-0"
+  },
+  {
+   "from": "full@1.0",
+   "question_id": "maze-1"
+  },
+  {
+   "question_id": "differ-2",
+   "family": "differ",
+   "level": null,
+   "seed": 2,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 907,
+    "sha256": "956ae3e5cb415730083acd567cd0c5cdebe1871350341132c856cd79c0ff13c1"
+   },
+   "attachments": [
+    {
+     "name": "image.png",
+     "size": 175436,
+     "sha256": "4f5cd91b8edc198f2de5c9e06d77aad10ee340b2096664431d9e0aa2a61c6fd2"
+    }
+   ],
+   "reference": {
+    "name": "answer.json",
+    "size": 204,
+    "sha256": "9079fa844c61d55a15e2894f22f97de3c44ce6e4ff026021593f560972752b39"
+   },
+   "grader": "fields",
+   "timeout_seconds": 1800,
+   "parameters": {
+    "name": "source.json",
+    "size": 31866,
+    "sha256": "8d542013be8af7a7ca3bb0c54b9265d638c187acf481ae526dc430ebdfbd8d39"
+   }
+  },
+  {
+   "from": "full@1.0",
+   "question_id": "policy-3"
+  },
+  {
+   "from": "full@1.0",
+   "question_id": "revisions-3"
+  },
+  {
+   "question_id": "scribe-0",
+   "family": "scribe",
+   "level": null,
+   "seed": 0,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 2671,
+    "sha256": "706cd7404065366556ce1181c4cf2a525562288ba87b7acaacffac24d92aebf6"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 194,
+    "sha256": "4edf90e5953581ab7a440333f5ddc6527c9d62ab28fb88a2cec6768b6013d204"
+   },
+   "grader": "fields",
+   "timeout_seconds": 1800
+  }
+ ]
+}

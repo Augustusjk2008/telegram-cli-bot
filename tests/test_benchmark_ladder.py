@@ -1,0 +1,123 @@
+"""What enters the ladder, what it counts, and what it protects."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from bot.benchmarks import ladder, reports
+from bot.benchmarks.bank.registry import LADDER
+from bot.benchmarks.errors import BenchmarkError
+from bot.benchmarks.records import RunSettings
+from bot.benchmarks.store import BenchmarkStore
+from bot.web.auth_store import CAP_CHAT_SEND
+from tests.benchmark_support import OWNER, SUITE, TARGET, permissions
+from tests.test_agent_providers import host  # noqa: F401
+from tests.test_benchmark_routes import api, bench  # noqa: F401
+
+MODEL = replace(TARGET, effective_model="demo", effective_effort="high")
+
+
+def finished(store: BenchmarkStore, *targets, key="one", suite=LADDER, status="passed", ended=1, **changes) -> list[str]:
+    """A run that ended with this status for every question that was sent."""
+    run = store.create_run(OWNER, suite, targets, request_key=key, settings=RunSettings(**changes))
+    with store.database.transaction(write=True) as db:
+        db.execute("UPDATE benchmark_instances SET status=? WHERE run_id=? AND skip_reason IS NULL", (status, run))
+        db.execute("UPDATE benchmark_runs SET status='completed',finished_at=? WHERE id=?", (ended, run))
+        return [row[0] for row in db.execute("SELECT id FROM benchmark_targets WHERE run_id=? ORDER BY ordinal", (run,))]
+
+
+def change(store: BenchmarkStore, target: str, question: str, status: str, repetition: int = 1) -> None:
+    with store.database.transaction(write=True) as db:
+        assert db.execute("UPDATE benchmark_instances SET status=? WHERE target_id=? AND question_id=? AND repetition=?",
+                          (status, target, question, repetition)).rowcount == 1
+
+
+def refused(code: str, call, *args, **options) -> None:
+    with pytest.raises(BenchmarkError) as caught:
+        call(*args, **options)
+    assert caught.value.code == code
+
+
+def test_a_question_counts_when_solved_and_repetitions_share_it(tmp_path):
+    store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
+    assert ladder.read(store, OWNER)["results"] == [] and store.database.is_empty()
+    target, = finished(store, MODEL, repetitions=2)
+    for question, status, repetition in (("registers-0", "partial", 1), ("machine-0", "model_timeout", 1),
+                                         ("machine-0", "format_error", 2), ("dials-0", "incorrect", 1)):
+        change(store, target, question, status, repetition)
+    ladder.enter(store, OWNER, target)
+    ladder.enter(store, OWNER, target)
+    state = ladder.read(store, OWNER)
+    assert [(item["id"], item["questions"], item["weight"]) for item in state["abilities"]] == [
+        ("reasoning", 18, 40), ("coding", 14, 25), ("seeing", 14, 20), ("instructions", 14, 15)]
+    result, = state["results"]
+    assert result["solved"] == {"reasoning": 16.5, "coding": 14, "seeing": 13.5, "instructions": 14}
+    assert (result["model"], result["effort"], result["unanswered"]) == ("demo", "high", 0)
+
+
+def test_what_says_nothing_about_the_model_has_to_be_accepted(tmp_path):
+    store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
+    blind = replace(MODEL, capabilities=("text",))
+    vendor, harness, other = finished(store, blind, replace(blind, cli_type="deepseek", provider_identity="x"), replace(MODEL, effective_effort="low"))
+    # Codex knows that its own model reads no pictures. The Harness may be wrong about it.
+    ladder.enter(store, OWNER, vendor)
+    refused("benchmark_ladder_unanswered", ladder.enter, store, OWNER, harness)
+    ladder.enter(store, OWNER, harness, accept_unanswered=True)
+    change(store, other, "registers-0", "provider_error")
+    refused("benchmark_ladder_unanswered", ladder.enter, store, OWNER, other)
+    assert {(item["cli_type"], item["solved"]["seeing"], item["unanswered"]) for item in ladder.read(store, OWNER)["results"]} == {
+        ("codex", 0, 0), ("deepseek", 0, 14)}
+
+    # An answer of another model is none of this one.
+    change(store, other, "registers-0", "passed")
+    with store.database.transaction(write=True) as db:
+        db.execute("""INSERT INTO benchmark_attempts (id,run_id,instance_id,stage_id,attempt_number,attempt_kind,status,started_at,identity_mismatch)
+                      SELECT 'a',run_id,id,'main',1,'initial','completed',1,1 FROM benchmark_instances WHERE target_id=? LIMIT 1""", (other,))
+    refused("benchmark_ladder_unanswered", ladder.enter, store, OWNER, other)
+
+
+def test_only_finished_full_runs_of_a_known_model_enter_and_stay_protected(tmp_path):
+    store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
+    running, = finished(store, MODEL, key="running", ended=None)
+    older, = finished(store, MODEL, key="older", suite=SUITE)
+    unnamed, = finished(store, TARGET, key="unnamed")
+    for code, target in (("benchmark_run_busy", running), ("benchmark_ladder_suite", older),
+                         ("benchmark_ladder_model", unnamed), ("benchmark_not_found", "target_x")):
+        refused(code, ladder.enter, store, OWNER, target, accept_unanswered=True)
+
+    target, = finished(store, MODEL, retention_days=0)
+    ladder.enter(store, OWNER, target)
+    run = next(item for item in reports.list_runs(store, OWNER)["runs"] if item["targets"][0]["on_ladder"])
+    refused("benchmark_run_protected", store.delete_run, OWNER, run["id"])
+    ladder.leave(store, OWNER, target)
+    assert ladder.read(store, OWNER)["results"] == []
+    store.delete_run(OWNER, run["id"])
+
+
+@pytest.mark.asyncio
+async def test_each_account_has_its_own_ladder_and_weights(bench, api):  # noqa: F811
+    store = await bench.benchmarks.store()
+    target, = finished(store, MODEL)
+    path, weights = f"/api/benchmarks/ladder/targets/{target}", {"reasoning": 10, "coding": 70, "seeing": 0, "instructions": 20}
+    for body in ({}, {"accept_unanswered": 1}, {"accept_unanswered": True, "score": 100}):
+        assert await api.call("PUT", path, body) == (400, "benchmark_invalid_selection")
+    # The right to start evaluations is not needed for one's own results.
+    api.auth = api.auth.with_capabilities({CAP_CHAT_SEND})
+    assert (await api.call("PUT", path, {"accept_unanswered": False}))[0] == 200
+    for body in ({**weights, "coding": 71}, {**weights, "coding": 70.0}, {**weights, "seeing": -10, "coding": 80}, {"reasoning": 100}):
+        assert await api.call("PUT", "/api/benchmarks/ladder/weights", body) == (400, "benchmark_invalid_selection")
+    status, state = await api.call("PUT", "/api/benchmarks/ladder/weights", weights)
+    assert status == 200 and {item["id"]: item["weight"] for item in state["abilities"]} == weights
+    assert state["suite_id"] == LADDER and [item["id"] for item in state["results"]] == [target]
+
+    mine = api.auth
+    other = bench.access.accounts.create_admin("admin", "demo-pw").account.account_id
+    api.auth = type(mine)(user_id=2, token_used=True, account_id=other, is_local_admin=True, capabilities=mine.capabilities)
+    state = (await api.call("GET", "/api/benchmarks/ladder"))[1]
+    assert state["results"] == [] and [item["weight"] for item in state["abilities"]] == [40, 25, 20, 15]
+    assert await api.call("PUT", path, {"accept_unanswered": True}) == (404, "benchmark_not_found")
+    assert await api.call("DELETE", path) == (404, "benchmark_not_found")
+    api.auth = mine
+    assert (await api.call("DELETE", path))[0] == 200

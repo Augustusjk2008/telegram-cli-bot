@@ -7,7 +7,6 @@ import pytest
 
 from bot.benchmarks.errors import BenchmarkError
 from bot.benchmarks.store import BenchmarkStore
-from bot.models import BotProfile
 from bot.web.api_common import AuthContext, WebApiError
 from bot.web.auth_store import (
     CAP_ADMIN_OPS, CAP_CHAT_SEND, CAP_MANAGE_REGISTER_CODES, CAP_RUN_BENCHMARKS, GUEST_CAPABILITIES,
@@ -20,12 +19,9 @@ from tests.benchmark_support import OWNER, completed, one, permissions, result
 def _member(access):
     invite = access.accounts.create_register_code(
         created_by=OWNER,
-        grant={"capabilities": [CAP_RUN_BENCHMARKS, CAP_CHAT_SEND], "allowed_bots": ["main"]},
+        grant={"capabilities": [CAP_RUN_BENCHMARKS, CAP_CHAT_SEND], "allowed_bots": []},
     )
-    session = access.accounts.register_member(
-        "member", "demo-pw", invite["code"], grant_bots=access.bots.set_allowed_bots,
-    )
-    return session.account.account_id
+    return access.accounts.register_member("member", "demo-pw", invite["code"]).account.account_id
 
 
 def test_benchmark_grant_is_opt_in_and_cannot_be_delegated_by_someone_without_it(tmp_path):
@@ -34,9 +30,9 @@ def test_benchmark_grant_is_opt_in_and_cannot_be_delegated_by_someone_without_it
     assert CAP_RUN_BENCHMARKS not in MEMBER_CAPABILITIES | GUEST_CAPABILITIES
     member = _member(access)
     assert access.accounts.username_of(member) == "member"
-    assert access.require_run(member, "main")
+    access.require_run(member)
     with pytest.raises(BenchmarkError):
-        access.require_run("guest", "main")
+        access.require_run("guest")
     delegate = AuthContext(user_id=1, token_used=True, capabilities={CAP_MANAGE_REGISTER_CODES, CAP_CHAT_SEND})
     server = object.__new__(WebApiServer)
     with pytest.raises(WebApiError) as exc:
@@ -46,7 +42,7 @@ def test_benchmark_grant_is_opt_in_and_cannot_be_delegated_by_someone_without_it
     server._assert_delegate_can_issue_grant(delegate, {"capabilities": [CAP_RUN_BENCHMARKS], "allowed_bots": []})
 
 
-def test_private_results_do_not_follow_bot_sharing_or_admin_authority(tmp_path):
+def test_private_results_do_not_follow_admin_authority(tmp_path):
     access = permissions(tmp_path)
     member = _member(access)
     admin = access.accounts.create_admin("admin", "demo-pw").account.account_id
@@ -55,7 +51,7 @@ def test_private_results_do_not_follow_bot_sharing_or_admin_authority(tmp_path):
     attempt = store.get_instance(OWNER, instance)["attempts"][0]["id"]
     pending, item = one(store, key="pending")
     for other in (member, admin):
-        assert access.require_run(other, "main")
+        access.require_run(other)
         assert store.list_runs(other) == []
         for read_or_change in (
             lambda: store.get_run(other, run), lambda: store.get_instance(other, instance),
@@ -77,7 +73,7 @@ def test_private_results_do_not_follow_bot_sharing_or_admin_authority(tmp_path):
             access.require_curator(actor, curator)
 
 
-def test_claim_rechecks_disabled_account_capabilities_and_bot_grants(tmp_path):
+def test_claim_rechecks_the_account_and_its_capabilities(tmp_path):
     access = permissions(tmp_path)
     member = _member(access)
     store = BenchmarkStore(access)
@@ -91,35 +87,9 @@ def test_claim_rechecks_disabled_account_capabilities_and_bot_grants(tmp_path):
         with pytest.raises(BenchmarkError):
             store.claim_attempt(member, run, instance)
         assert store.get_instance(member, instance)["attempts"] == []
-    access.accounts.update_member(member, capabilities=[CAP_CHAT_SEND, CAP_RUN_BENCHMARKS])
-    access.bots.set_allowed_bots(member, [])
-    with pytest.raises(BenchmarkError, match="Bot"):
-        store.claim_attempt(member, run, instance)
     # Revocation blocks new execution without taking the owner's results or cancellation away.
     store.request_cancel(member, run)
     assert store.get_run(member, run)["status"] == "cancelled"
-
-
-def test_alias_reuse_remote_or_inactive_bot_cannot_take_over_claim(tmp_path):
-    access = permissions(tmp_path)
-    store = BenchmarkStore(access)
-    run, instance = one(store)
-    profile = access.manager.main_profile
-    assert "runtime_identity" not in profile.to_dict()
-    for attr, value in (("remote_workspace", {"host": "example.invalid"}), ("archived", True),
-                        ("enabled", False), ("pending_rename_to", "next")):
-        old = getattr(profile, attr)
-        setattr(profile, attr, value)
-        with pytest.raises(BenchmarkError):
-            store.claim_attempt(OWNER, run, instance)
-        setattr(profile, attr, old)
-    access.manager.managed_profiles.clear()
-    with pytest.raises(BenchmarkError):
-        store.claim_attempt(OWNER, run, instance)
-    access.manager.managed_profiles["main"] = BotProfile(alias="main", working_dir=profile.working_dir)
-    with pytest.raises(BenchmarkError):
-        store.claim_attempt(OWNER, run, instance)
-    assert store.get_instance(OWNER, instance)["attempts"] == []
 
 
 @pytest.mark.asyncio

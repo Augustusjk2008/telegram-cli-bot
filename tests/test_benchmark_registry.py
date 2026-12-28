@@ -10,7 +10,7 @@ from zipfile import ZipFile
 import pytest
 
 from bot.benchmarks.bank import BankError, QuestionBank
-from bot.benchmarks.bank.registry import LEGACY, ORBIT, ORBIT_PINS, PINS
+from bot.benchmarks.bank.registry import LEGACY, OFFERED, ORBIT, ORBIT_PINS, PINS
 from bot.benchmarks.contracts import QuestionInput
 
 
@@ -51,6 +51,9 @@ def test_quick_suite_shares_its_anchors_with_older_runs():
         older = bank.question("legacy-96@1.0", q.question_id)
         assert q.instance_digest == older.instance_digest and q.suite_digest != older.suite_digest
         assert bank.grading(q) == replace(bank.grading(older), question=q)
+    # A quick run is a part of the full one.
+    quick, full = ({q.question_id: q.instance_digest for q in bank.suite(name)} for name in OFFERED)
+    assert quick.items() <= full.items() and len(full) == 60
     # Every question of the new suites can be graded without a sandbox.
     for suite_id in ORBIT_PINS:
         assert not {r for q in bank.suite(suite_id) for r in q.requirements} - {"native_image"}

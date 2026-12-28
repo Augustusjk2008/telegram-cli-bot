@@ -17,7 +17,7 @@ def test_lazy_schema_migration_reopen_and_forward_guard(tmp_path):
     db = Database(path)
     assert not path.exists()
     with db.transaction() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     with Database(path).transaction(write=True) as conn:
@@ -33,12 +33,12 @@ def test_matrix_is_idempotent_ordered_and_preserves_snapshots(tmp_path):
     params = dict(request_key="request1", title="离线对比", question_ids=["dials-0", "lines-1"],
                   settings=RunSettings(repetitions=2, max_invocations=8, execution_profile="existing"))
     targets = [TARGET, replace(TARGET, requested_effort="low", provider_identity="other")]
-    run_id = store.create_run(OWNER, "main", SUITE, targets, **params)
-    assert store.create_run(OWNER, "main", SUITE, targets, **params) == run_id
+    run_id = store.create_run(OWNER, SUITE, targets, **params)
+    assert store.create_run(OWNER, SUITE, targets, **params) == run_id
     with pytest.raises(BenchmarkError, match="请求"):
-        store.create_run(OWNER, "main", SUITE, targets[::-1], **params)
+        store.create_run(OWNER, SUITE, targets[::-1], **params)
     with pytest.raises(ValueError, match="budget"):
-        store.create_run(OWNER, "main", SUITE, targets, request_key="other", settings=RunSettings(max_invocations=1))
+        store.create_run(OWNER, SUITE, targets, request_key="other", settings=RunSettings(max_invocations=1))
     snapshot = BenchmarkStore(access).get_run(OWNER, run_id)
     assert snapshot["execution_profile"] == "existing"
     assert len(snapshot["instances"]) == 8
@@ -100,7 +100,7 @@ def test_regrading_preserves_historical_outcomes(tmp_path):
 
 def test_cancellation_and_interruption_never_replay_completed_or_busy_attempts(tmp_path):
     store = BenchmarkStore(permissions(tmp_path))
-    run = store.create_run(OWNER, "main", SUITE, [TARGET], request_key="one", question_ids=["dials-0", "lines-1"])
+    run = store.create_run(OWNER, SUITE, [TARGET], request_key="one", question_ids=["dials-0", "lines-1"])
     first, second = [item["id"] for item in store.get_run(OWNER, run)["instances"]]
     store.finish_attempt(OWNER, store.claim_attempt(OWNER, run, first), result())
     assert store.claim_attempt(OWNER, run, second)

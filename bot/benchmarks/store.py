@@ -41,7 +41,7 @@ def _json(value: object) -> str:
 def _payload(row: sqlite3.Row) -> dict:
     data = {}
     for key, value in dict(row).items():
-        if key in {"owner_account_id", "anchor_identity", "storage_key", "request_key", "request_digest"}:
+        if key in {"owner_account_id", "anchor_bot_alias", "anchor_identity", "storage_key", "request_key", "request_digest"}:
             continue
         if key.endswith("_json"):
             data[key[:-5]] = json.loads(value)
@@ -70,9 +70,9 @@ class BenchmarkStore:
         self.bank = QuestionBank()
 
     def create_run(
-        self, owner: str, alias: str, suite_id: str, targets: Sequence[TargetSnapshot], *,
+        self, owner: str, suite_id: str, targets: Sequence[TargetSnapshot], *,
         request_key: str, title: str = "", question_ids: Sequence[str] | None = None,
-        settings: RunSettings = RunSettings(), expected_identity: str | None = None,
+        settings: RunSettings = RunSettings(),
     ) -> str:
         """Materialize exactly one durable run for an account's idempotency key."""
         if (not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", request_key)
@@ -94,9 +94,9 @@ class BenchmarkStore:
                 or (settings.max_invocations is not None and count > settings.max_invocations)):
             raise ValueError("invocation budget exceeded")
         seed_manifest = [q.payload() for q in questions]
-        fingerprint = digest([alias, title, suite_id, seed_manifest, [asdict(t) for t in targets], asdict(settings)])
+        fingerprint = digest([title, suite_id, seed_manifest, [asdict(t) for t in targets], asdict(settings)])
         with self.database.transaction(write=True) as db:
-            identity = self.permissions.require_run(owner, alias, expected_identity=expected_identity)
+            self.permissions.require_run(owner)
             existing = db.execute(
                 "SELECT id,request_digest FROM benchmark_runs WHERE owner_account_id=? AND request_key=?",
                 (owner, request_key),
@@ -111,8 +111,8 @@ class BenchmarkStore:
                    (id,owner_account_id,anchor_bot_alias,anchor_identity,title,suite_id,suite_version,suite_digest,
                     execution_profile,seed_manifest_json,settings_json,request_key,request_digest,status,
                     created_at,retention_days)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?)""",
-                (run_id, owner, alias, identity, title, suite_id, questions[0].suite_version, questions[0].suite_digest,
+                   VALUES (?,?,'','',?,?,?,?,?,?,?,?,?,'queued',?,?)""",
+                (run_id, owner, title, suite_id, questions[0].suite_version, questions[0].suite_digest,
                  settings.execution_profile, _json(seed_manifest), _json(asdict(settings)), request_key, fingerprint,
                  self._clock(), settings.retention_days),
             )
@@ -152,7 +152,7 @@ class BenchmarkStore:
             raise ValueError("invalid history page")
         with self.database.transaction() as db:
             return [_payload(row) for row in db.execute(
-                """SELECT id,title,anchor_bot_alias,suite_id,suite_version,suite_digest,execution_profile,
+                """SELECT id,title,suite_id,suite_version,suite_digest,execution_profile,
                           status,created_at,started_at,finished_at,revision,pinned,cancel_requested
                    FROM benchmark_runs WHERE owner_account_id=? ORDER BY created_at DESC,id LIMIT ? OFFSET ?""",
                 (owner, limit, offset),
@@ -206,7 +206,7 @@ class BenchmarkStore:
             run = _owned(db, owner, run_id)
             if run["status"] not in ("queued", "running") or run["cancel_requested"]:
                 return None
-            self.permissions.require_run(owner, run["anchor_bot_alias"], expected_identity=run["anchor_identity"])
+            self.permissions.require_run(owner)
             claimed = db.execute(
                 """UPDATE benchmark_instances SET status='running'
                    WHERE run_id=? AND id=? AND status='queued'""", (run_id, instance_id),
@@ -352,7 +352,7 @@ class BenchmarkStore:
             if run["status"] not in (("running", "queued") if paused else ("paused",)):
                 raise BenchmarkError("benchmark_state", "当前评测状态不允许此操作")
             if not paused:
-                self.permissions.require_run(owner, run["anchor_bot_alias"], expected_identity=run["anchor_identity"])
+                self.permissions.require_run(owner)
             db.execute("UPDATE benchmark_runs SET status=?, revision=revision+1 WHERE id=?",
                        ("paused" if paused else "running", run_id))
 
@@ -420,7 +420,7 @@ class BenchmarkStore:
             if run["status"] in _ACTIVE:
                 raise BenchmarkError("benchmark_run_busy", "请先停止评测")
             if run["pinned"] or _referenced(db, run_id):
-                raise BenchmarkError("benchmark_run_protected", "请先解除固定、评审、基线或发布引用")
+                raise BenchmarkError("benchmark_run_protected", "请先解除固定，或移出天梯")
             db.execute("DELETE FROM benchmark_runs WHERE id=?", (run_id,))
         self.database.retry_unlinks()
 
@@ -442,7 +442,7 @@ class BenchmarkStore:
 
 def _referenced(db: sqlite3.Connection, run_id: str) -> bool:
     return any(db.execute(f"SELECT 1 FROM {table} WHERE run_id=? LIMIT 1", (run_id,)).fetchone()
-               for table in ("benchmark_reviews", "benchmark_baseline_runs", "benchmark_publication_runs"))
+               for table in ("benchmark_ladder", "benchmark_reviews", "benchmark_baseline_runs", "benchmark_publication_runs"))
 
 
 def _status(statuses: set[str], cancelling: bool) -> str:

@@ -28,20 +28,15 @@ class Database:
         self._lock = threading.Lock()
         self._closed = False
         self._ready = False
-        self._pending: frozenset[str] = frozenset()
+        self._unfinished = False
 
     def is_busy(self) -> bool:
         """No SQLite I/O in the host's update idle check."""
-        return not self._closed and (self._lock.locked() or bool(self._pending))
+        return not self._closed and (self._lock.locked() or self._unfinished)
 
     def is_empty(self) -> bool:
         """Whether no run has ever been stored. Asking creates no database."""
         return not self._ready and not self.path.exists()
-
-    def bot_busy(self, alias: str) -> bool:
-        # Wait for any admission already past its permissions check to commit.
-        with self._lock:
-            return alias in self._pending
 
     def close(self) -> None:
         """Drain transactions, including artifact I/O, before storage moves."""
@@ -68,14 +63,14 @@ class Database:
                 if not self._ready:
                     migrate(db)
                 yield db
-                pending = self._pending
+                unfinished = self._unfinished
                 if write or not self._ready:
-                    pending = frozenset(row[0] for row in db.execute(
-                        """SELECT DISTINCT anchor_bot_alias FROM benchmark_runs
-                           WHERE status IN ('queued','running','paused','cancelling')"""
-                    ))
+                    unfinished = db.execute(
+                        """SELECT 1 FROM benchmark_runs
+                           WHERE status IN ('queued','running','paused','cancelling') LIMIT 1"""
+                    ).fetchone() is not None
                 db.commit()
-                self._pending = pending
+                self._unfinished = unfinished
                 self._ready = True
             finally:
                 db.close()  # rolls back on any error

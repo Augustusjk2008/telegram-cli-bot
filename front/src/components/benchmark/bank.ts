@@ -11,15 +11,23 @@ const FAMILY_NAMES: Record<string, string> = {
   ledger: "账本程序", solid_text: "文字建模", longlog: "长日志",
   machine: "未知指令", conflict: "规则冲突", journal: "残缺流水", folding: "翻滚立方", circuit: "看图走线", wiring: "照表走线",
   revisions: "多次改口", repair: "最少修复", evidence: "时钟证词", exprvalue: "陌生运算", views: "三面投影",
+  threads: "线程交错", mutants: "变异测试", alias: "共享对象", policy: "权限裁决", records: "标签排单",
+  rotor: "回流开关", ricochet: "滑行机器人", towers: "楼群视线", matches: "正则计数", steps: "循环求值", cipher: "逆推密钥",
+  maze: "分隔迷宫", gears: "齿轮传动", differ: "双图找异", typeset: "窄栏排版",
+  draft: "先决轮选", twenty: "二十格记录", swaps: "邻值互换", vigil: "九铃守夜",
+  strands: "缠绕曲线", guests: "最大宾客", flowshop: "五机排程", unlock: "解锁轮取", network: "残缺排序网", scribe: "逐字改稿",
 };
 
 const SUITE_NAMES: Record<string, string> = {
-  core: "快速 12 题", challenge: "挑战 27 题", "legacy-24": "旧版 24 题", "legacy-96": "旧版 96 题", "legacy-long": "长日志",
+  quick: "快速 12 题", full: "完整 60 题",
+  // Only older runs have these.
+  "quick@1.0": "旧版快速 12 题", "full@1.0": "旧版完整 57 题",
+  core: "旧版 12 题", challenge: "挑战 41 题", "challenge@1.0": "挑战 27 题", "legacy-24": "旧版 24 题", "legacy-96": "旧版 96 题", "legacy-long": "长日志",
 };
 
 const CLI_NAMES: Record<BenchmarkCli, string> = { codex: "Codex", claude: "Claude Code", deepseek: "DeepSeek Harness" };
 
-export const suiteName = (suiteId: string) => SUITE_NAMES[suiteId.split("@")[0]] || suiteId;
+export const suiteName = (suiteId: string) => SUITE_NAMES[suiteId] || SUITE_NAMES[suiteId.split("@")[0]] || suiteId;
 export const cliName = (cliType: BenchmarkCli) => CLI_NAMES[cliType] || cliType;
 
 /** A target goes by its letter everywhere on the page, like the choices of an answer sheet. */
@@ -57,6 +65,15 @@ const CHECK_NAMES: Record<string, string> = {
   edits: "修改", fails: "反例", returns: "返回值", still: "仍出错的输入", answers: "判断", gap: "间隔", badge: "门禁钟偏差",
   false: "不实证词", unproven: "未证实的证词", values: "算式", max: "最多", min: "最少", certain: "必有的位置",
   top1: "第一次朝上", top2: "第二次朝上", top3: "最后朝上", run1: "程序 1", run2: "程序 2", run3: "程序 3",
+  finals: "可能的终值", locked: "加锁后的终值", pairs: "可能的组合", alive: "漏网的变异", equal: "等效的变异", smallest: "最小的一组", input: "输入",
+  same: "同一对象", decisions: "裁决", rules: "依据的规则", changed: "受影响的请求", labels: "标签", out: "不印的包裹", total: "总额",
+  visits: "经过次数", moves: "最少步数", solution: "走法", rows: "行", p: "匹配 P", q: "匹配 Q", both: "同时匹配", shortest: "最短的例外",
+  f: "f 的返回值", g: "g 的返回值", h: "h 的返回值", key: "缺失的密钥", reach: "可到达", way: "途经的字母", cells: "格子",
+  turns: "圈数", clockwise: "顺时针的齿轮", turned: "只转了方向的格子", dots: "圆点数", lines: "各段行数", divided: "断开的词",
+  pages: "各页行数", tops: "页首词",
+  v1: "W1 的分差", moves1: "W1 的首选", v2: "W2 的分差", moves2: "W2 的首选", count: "有效记录", count_no7: "去掉 R7 的记录", lex: "最小的记录",
+  parts: "连通块", far: "最远距离", far_min: "最远的最小排列", final: "最终结果", bell4: "4 号铃的天数", c1_200: "第 200 天的 c1",
+  ends: "终点", size: "人数", people: "宾客", time: "最早完成", lead: "先手分差", first: "首选", failing: "排不好的数组", ones: "指定个数的 1", length: "长度",
 };
 
 /** What was graded on its own: a position of the answer, a line, or one rule. */

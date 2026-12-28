@@ -123,11 +123,6 @@ def _creation_cli_path(profile: BotProfile, cli_type: str) -> str:
     return config.default_cli_path(cli_type)
 
 
-# Benchmark target resolution may reuse the same trusted mapping without
-# changing the chat-session contract.
-trusted_cli_path = _creation_cli_path
-
-
 def require_chat_cli_executable(command: str, cli_type: str, working_dir: str) -> str:
     resolved = resolve_cli_executable(command, working_dir)
     if not resolved:

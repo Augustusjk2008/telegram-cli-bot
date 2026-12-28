@@ -48,9 +48,10 @@ class Sheet:
         at = (round(x * SCALE - stamp.width / 2), round(y * SCALE - stamp.height / 2))
         self.image.paste(Image.new("RGB", stamp.size, color), at, stamp)
 
-    def png(self) -> bytes:
+    def png(self, colors: int = 64) -> bytes:
+        """A small coloured spot in a large picture needs more colours, or it turns grey."""
         out = io.BytesIO()
-        self.image.resize(self.size, Image.LANCZOS).quantize(64).save(out, "PNG", optimize=True)
+        self.image.resize(self.size, Image.LANCZOS).quantize(colors).save(out, "PNG", optimize=True)
         return out.getvalue()
 
 

@@ -1,4 +1,4 @@
-"""Routes of Orbit Benchmark. A run follows the rights on its Bot, its results belong to the account alone."""
+"""Routes of Orbit Benchmark. Runs and their results belong to the account that started them."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any
 
 from aiohttp import web
 
-from bot.benchmarks import reports
+from bot.benchmarks import ladder, reports
 from bot.benchmarks.records import RunSettings
 from bot.benchmarks.targets import TargetChoice
 from bot.web.api_common import WebApiError
@@ -50,9 +50,8 @@ def register(app: web.Application, server) -> None:
         await asyncio.to_thread(server.benchmarks.permissions.account, account)
         return account
 
-    async def bot_owner(request: web.Request) -> tuple[str, str]:
-        auth = await server._with_capability(request, CAP_RUN_BENCHMARKS)
-        return auth.account_id, request.match_info["alias"].strip().lower()
+    async def runner(request: web.Request) -> str:
+        return (await server._with_capability(request, CAP_RUN_BENCHMARKS)).account_id
 
     async def report(read, *args: Any, **options: Any) -> web.Response:
         return _ok(await asyncio.to_thread(read, await server.benchmarks.store(), *args, **options))
@@ -62,20 +61,23 @@ def register(app: web.Application, server) -> None:
         store = await server.benchmarks.store()
         return _ok(reports.catalog(store.bank))
 
+    async def cli_options(request: web.Request) -> web.Response:
+        return _ok(await server.benchmarks.cli_options(await runner(request)))
+
     async def preflight(request: web.Request) -> web.Response:
-        account, alias = await bot_owner(request)
+        account = await runner(request)
         try:
             plan = _plan(**await server._parse_json(request))
         except (TypeError, ValueError) as exc:
             raise _invalid() from exc
-        return _ok(await server.benchmarks.preflight(account, alias, *plan))
+        return _ok(await server.benchmarks.preflight(account, *plan))
 
     async def start_run(request: web.Request) -> web.Response:
-        account, alias = await bot_owner(request)
+        account = await runner(request)
         body = await server._parse_json(request)
         if set(body) != {"revision"} or not isinstance(body["revision"], str):
             raise _invalid()
-        return _ok({"id": await server.benchmarks.start_checked(account, alias, body["revision"])})
+        return _ok({"id": await server.benchmarks.start_checked(account, body["revision"])})
 
     async def list_runs(request: web.Request) -> web.Response:
         limit, offset = _number(request, "limit", 50, 200), _number(request, "offset", 0, 10**6)
@@ -108,10 +110,40 @@ def register(app: web.Application, server) -> None:
         await asyncio.to_thread(store.delete_run, account, run_id)
         return _ok({"id": run_id})
 
+    async def get_ladder(request: web.Request) -> web.Response:
+        return await report(ladder.read, await owner(request))
+
+    async def change_ladder(request: web.Request) -> web.Response:
+        account, target_id = await owner(request), request.match_info["target_id"]
+        store = await server.benchmarks.store()
+        if request.method == "DELETE":
+            await asyncio.to_thread(ladder.leave, store, account, target_id)
+        else:
+            body = await server._parse_json(request)
+            if set(body) != {"accept_unanswered"} or not isinstance(body["accept_unanswered"], bool):
+                raise _invalid()
+            await asyncio.to_thread(ladder.enter, store, account, target_id, **body)
+        return _ok({"id": target_id})
+
+    async def set_ladder_weights(request: web.Request) -> web.Response:
+        account = await owner(request)
+        body = await server._parse_json(request)
+        store = await server.benchmarks.store()
+        try:
+            await asyncio.to_thread(ladder.set_weights, store, account, body)
+        except ValueError as exc:
+            raise _invalid("权重必须是整数，合计 100") from exc
+        return await report(ladder.read, account)
+
     app.router.add_get("/api/benchmarks/catalog", catalog)
-    app.router.add_post("/api/bots/{alias}/benchmarks/preflight", preflight)
-    app.router.add_post("/api/bots/{alias}/benchmarks/runs", start_run)
+    app.router.add_get("/api/benchmarks/ladder", get_ladder)
+    app.router.add_put("/api/benchmarks/ladder/weights", set_ladder_weights)
+    app.router.add_put("/api/benchmarks/ladder/targets/{target_id}", change_ladder)
+    app.router.add_delete("/api/benchmarks/ladder/targets/{target_id}", change_ladder)
+    app.router.add_get("/api/benchmarks/clis", cli_options)
+    app.router.add_post("/api/benchmarks/preflight", preflight)
     app.router.add_get("/api/benchmarks/runs", list_runs)
+    app.router.add_post("/api/benchmarks/runs", start_run)
     app.router.add_get("/api/benchmarks/runs/{run_id}", get_run)
     app.router.add_post("/api/benchmarks/runs/{run_id}/cancel", cancel_run)
     app.router.add_patch("/api/benchmarks/runs/{run_id}", update_run)

@@ -1,4 +1,4 @@
-"""Bind a temporary benchmark choice to the Bot's trusted executable and provider."""
+"""Bind a temporary benchmark choice to an installed CLI and its service."""
 
 from __future__ import annotations
 
@@ -7,23 +7,23 @@ import hashlib
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
-from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 
+from bot import config
 from bot.agent_providers import choices, launch
 from bot.agent_providers.agents import dsh_home
-from bot.agent_providers.catalog import OFFICIAL
+from bot.agent_providers.catalog import AGENT_BY_CLI_TYPE, OFFICIAL
 from bot.agent_providers.store import ProviderError, get_provider_store
 from bot.agent_providers.turns import find_turn_service
-from bot.cli import resolve_cli_executable
 from bot.cli_params import CliParamsConfig, coerce_param_value, normalize_deepseek_value
 from bot.codex_usage.claude_rate_limits import claude_config_dir
 from bot.deepseek_cli import discover_deepseek_catalog
 from bot.models import BotProfile
 from bot.platform.executables import build_executable_invocation
-from bot.web.chat_targets import trusted_cli_path
+from bot.web.api_common import WebApiError
+from bot.web.api_service import cli_params_payload, selectable_cli_params
 
 from .adapters.process import inspect_cli
 from .contracts import digest
@@ -109,83 +109,63 @@ def _config_revision(kind: str) -> list[str | None]:
     return [hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None for path in paths]
 
 
-def _locate(bot: BotProfile, kind: str) -> str:
-    path = resolve_cli_executable(trusted_cli_path(bot, kind), bot.working_dir)
-    if not path:
-        raise BenchmarkError("benchmark_cli_missing", f"未安装 {kind} 或无法找到可执行文件")
-    return path
+def _locate(kind: str) -> str:
+    try:
+        return launch.agent_executable(AGENT_BY_CLI_TYPE[kind])
+    except ProviderError:
+        raise BenchmarkError("benchmark_cli_missing", f"未安装 {kind} 或无法找到可执行文件") from None
 
 
-def _params(bot: BotProfile, choice: TargetChoice, catalog: dict) -> tuple[dict, str, str | None, str | None]:
+def _params(choice: TargetChoice, catalog: dict) -> tuple[dict, str, str | None, str | None]:
+    """What was left open follows the CLI's own configuration."""
     kind = choice.cli_type
-    original = bot.cli_params.get_params(kind)
     key = launch.effort_key(kind)
-    params = deepcopy({k: original[k] for k in (
-        "provider", "model", key, choices.PROVIDER_CHOSEN_FOR_KEY, choices.PROVIDER_MEMORY_KEY,
-    ) if k in original})
-    state = get_provider_store().snapshot()
-    provider = original.get("provider") if choice.provider is None else choice.provider
     model = normalize_deepseek_value(choice.model)
     effort = normalize_deepseek_value(choice.effort)
     if kind == "deepseek":
-        provider = normalize_deepseek_value(provider)
-        current = normalize_deepseek_value(original.get("provider")) or catalog.get("selectedProvider")
-        route = provider or catalog.get("selectedProvider")
+        provider = normalize_deepseek_value(choice.provider)
+        selected = catalog.get("selectedProvider")
+        route = provider or selected
         providers = {p["id"]: p for p in catalog.get("providers", [])}
         if route and route not in providers:
             raise BenchmarkError("benchmark_provider_unavailable", "Harness 供应商已不可用")
-        if model is None and choice.model is None and current == route:
-            model = normalize_deepseek_value(params.get("model"))
         if not model and route:
-            default = catalog.get("selectedModel") if route == catalog.get("selectedProvider") else None
-            model = default or providers[route].get("defaultModel")
+            model = (catalog.get("selectedModel") if route == selected else None) or providers[route].get("defaultModel")
         if provider and not model:
             raise BenchmarkError("benchmark_model_required", "请为该 Harness 供应商指定模型")
-        if choice.effort is None and current == route and choice.model is None:
-            effort = normalize_deepseek_value(params.get(key))
-        params.update(provider=route, model=model, reasoning_effort=effort)
-        return params, route or launch.FOLLOW, model, effort
+        return {"provider": route, "model": model, key: effort}, route or launch.FOLLOW, model, effort
 
-    if choice.provider is not None or choice.model is not None or choice.effort is not None:
-        # Settle a new service on its own remembered pair before applying any overrides.
-        choices.set_cli_param(kind, params, "provider", provider)
-        if choice.model is not None:
-            choices.set_cli_param(kind, params, "model", model)
-        if choice.effort is not None:
-            choices.set_cli_param(kind, params, key, coerce_param_value(kind, key, effort))
-    selected = launch.select(kind, params)
-    if selected:
-        route = selected.service
-        model = selected.model.id or None
-        effort = selected.effort
-    else:
-        default = launch.read_default(kind, state)
-        route = default.provider_id or launch.FOLLOW
-        model = normalize_deepseek_value(params.get("model")) or default.model or None
-        effort = normalize_deepseek_value(params.get(key))
-    if model:
-        params["model"] = model
-    params[key] = coerce_param_value(kind, key, effort)
-    return params, route, model, effort
+    params = {"provider": None, "model": None, key: None}
+    for name, value in (("provider", choice.provider), ("model", model), (key, coerce_param_value(kind, key, effort))):
+        if value is not None:
+            choices.set_cli_param(kind, params, name, value)
+    default = launch.read_default(kind, get_provider_store().snapshot())
+    usual = route = default.provider_id or launch.FOLLOW
+    if selected := launch.select(kind, params):
+        route, model, effort = selected.service, selected.model.id, selected.effort
+    if not model and route == usual:
+        model = default.model
+    model = model or None
+    return {**params, "model": model, key: coerce_param_value(kind, key, effort)}, route, model, effort
 
 
-def _bind(bot: BotProfile, choice: TargetChoice, profile: str, version: str, catalog: dict,
+def _bind(choice: TargetChoice, profile: str, version: str, catalog: dict,
           disabled: tuple[str, ...], capabilities: tuple[str, ...]) -> Target:
     kind = choice.cli_type
-    executable = _locate(bot, kind)
+    executable = _locate(kind)
     services = get_provider_store().snapshot()
-    params, provider, model, effort = _params(bot, choice, catalog)
+    params, provider, model, effort = _params(choice, catalog)
     if kind == "deepseek":
         official = priced = provider == choices.DSH_OFFICIAL_ROUTE
         uses_account = False
         route = (provider, model) if model and provider != launch.FOLLOW else None
     else:
-        turn = find_turn_service(kind, params, bot.working_dir)
+        turn = find_turn_service(kind, params)
         official, priced, uses_account, route = provider == OFFICIAL, not turn.third_party, turn.uses_account, None
     config = CliParamsConfig.from_dict({kind: params})
     config.set_param(kind, "yolo", False)
     config.set_param(kind, "extra_args", [])
-    # Only what this launch reads counts, so another service or Bot can change during a run.
+    # Only what this launch reads counts, so another service can change during a run.
     service = services.providers.get(provider)
     isolated = kind != "deepseek" and official and profile == "standardized"
     configuration = digest([
@@ -204,10 +184,10 @@ def _bind(bot: BotProfile, choice: TargetChoice, profile: str, version: str, cat
     return Target(choice, snapshot, profile, executable, config, official, priced, uses_account, route, disabled, catalog)
 
 
-def revalidate(bot: BotProfile, target: Target) -> Target:
+def revalidate(target: Target) -> Target:
     """Reuse catalog metadata only while the executable, provider and profile revisions match."""
     try:
-        current = _bind(bot, target.choice, target.profile, target.snapshot.cli_version,
+        current = _bind(target.choice, target.profile, target.snapshot.cli_version,
                         target.catalog, target.disabled_rows, target.snapshot.capabilities)
     except (ValueError, OSError, BenchmarkError):
         current = None
@@ -268,10 +248,10 @@ def _reading_configuration(kind: str) -> Iterator[None]:
         raise BenchmarkError("benchmark_invalid_target", f"请检查 {kind} 配置、供应商和模型") from exc
 
 
-async def probe_cli(bot: BotProfile, kind: str, profile: str) -> CliProbe:
+async def probe_cli(kind: str, profile: str) -> CliProbe:
     """Read-only. No prompts, user arguments, extra patches or shell commands."""
-    with _reading_configuration(kind), workspace(bot.working_dir) as root:
-        path = await asyncio.to_thread(_locate, bot, kind)
+    with _reading_configuration(kind), workspace() as root:
+        path = await asyncio.to_thread(_locate, kind)
         command = build_executable_invocation(path)
         raw = await inspect_cli([*command, "--version"], kind, root)
         match = re.search(r"\b\d+\.\d+(?:\.\d+)?(?:-[a-zA-Z0-9.-]+)?", raw)
@@ -288,23 +268,36 @@ async def probe_cli(bot: BotProfile, kind: str, profile: str) -> CliProbe:
         return CliProbe(match[0], tuple(sorted(disabled)), catalog if catalog.get("status") == "ready" else {})
 
 
+def cli_options(kind: str) -> dict | None:
+    """What an installed CLI lets one choose, with the usual choice. None when it cannot tell."""
+    try:
+        path = _locate(kind)
+    except BenchmarkError:
+        path = config.CLI_COMMANDS[kind]
+    try:
+        # A Bot that nobody has changed, and that exists only for this question.
+        return selectable_cli_params(cli_params_payload(BotProfile(alias="", cli_type=kind, cli_path=path)))
+    except (WebApiError, ValueError, OSError):
+        return None
+
+
 def without_images(target: Target) -> Target:
     capabilities = tuple(name for name in target.snapshot.capabilities if name != "native_image")
     return replace(target, snapshot=replace(target.snapshot, capabilities=capabilities))
 
 
-async def resolve_target(bot: BotProfile, choice: TargetChoice, profile: str, probe: CliProbe | None = None) -> Target:
+async def resolve_target(choice: TargetChoice, profile: str, probe: CliProbe | None = None) -> Target:
     kind = choice.cli_type
-    probe = probe or await probe_cli(bot, kind, profile)
+    probe = probe or await probe_cli(kind, profile)
     with _reading_configuration(kind):
         target = await asyncio.to_thread(
-            _bind, bot, choice, profile, probe.version, probe.catalog, probe.disabled_rows, CAPABILITIES,
+            _bind, choice, profile, probe.version, probe.catalog, probe.disabled_rows, CAPABILITIES,
         )
         if kind == "deepseek":
             from .adapters.deepseek_acp import supports_images
 
             # The Harness knows which of its models read images.
-            with workspace(bot.working_dir) as root:
+            with workspace() as root:
                 if not await supports_images(target, root):
                     target = without_images(target)
         return target

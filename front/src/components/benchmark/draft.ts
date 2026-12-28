@@ -6,8 +6,11 @@ import {
   type BenchmarkCli,
   type BenchmarkPlan,
   type BenchmarkReport,
+  type BenchmarkRunSummary,
   type BenchmarkSettings,
   type BenchmarkSuite,
+  type BenchmarkTarget,
+  type CliOptions,
 } from "../../services/benchmarks";
 import type { CliParamsPayload } from "../../services/types";
 import { effortNames, usedProvider } from "../../utils/cliSelection";
@@ -15,15 +18,12 @@ import { normalizeCustomValue } from "../CustomOptionSelect";
 
 export type DraftTarget = BenchmarkChoice & { key: number };
 export type Draft = {
-  alias: string;
   suiteId: string;
   /** In the order of the suite. */
   questionIds: string[];
   targets: DraftTarget[];
   settings: BenchmarkSettings;
 };
-/** What the installed CLIs offer to a Bot. Null when that could not be read. */
-export type CliOptions = Record<BenchmarkCli, CliParamsPayload | null>;
 
 let lastKey = 0;
 const withKey = (choice: BenchmarkChoice): DraftTarget => ({ ...choice, key: ++lastKey });
@@ -33,8 +33,8 @@ export const gradedQuestions = (suite: BenchmarkSuite) =>
 
 const isMissing = (params: CliParamsPayload | null) => params?.availability === "missing" || params?.availability === "unsupported";
 
-/** What the Bot would use for a chat with this CLI. */
-export function botChoice(cliType: BenchmarkCli, params: CliParamsPayload | null): BenchmarkChoice {
+/** What this CLI uses as long as nobody has chosen anything else. */
+export function usualChoice(cliType: BenchmarkCli, params: CliParamsPayload | null): BenchmarkChoice {
   return {
     cliType,
     provider: params ? usedProvider(params) : "",
@@ -43,26 +43,34 @@ export function botChoice(cliType: BenchmarkCli, params: CliParamsPayload | null
   };
 }
 
-/** Starts with every CLI that is installed, each as the Bot uses it. */
-export function newDraft(alias: string, suite: BenchmarkSuite, options: CliOptions): Draft {
+const asBefore = ({ cliType, provider, model, effort }: BenchmarkTarget) =>
+  withKey({ cliType, provider, model: model || "", effort: effort || "" });
+
+/** Starts with the models of the last run, or else with every CLI that is installed. */
+export function newDraft(suite: BenchmarkSuite, options: CliOptions, last?: BenchmarkRunSummary): Draft {
+  const before = last?.targets.filter(({ cliType }) => !isMissing(options[cliType])) || [];
   const installed = BENCHMARK_CLIS.filter((cliType) => !isMissing(options[cliType]));
   return {
-    alias,
     suiteId: suite.id,
     questionIds: gradedQuestions(suite),
-    targets: (installed.length ? installed : BENCHMARK_CLIS.slice(0, 1)).map((cliType) => withKey(botChoice(cliType, options[cliType]))),
+    targets: before.length ? before.map(asBefore)
+      : (installed.length ? installed : BENCHMARK_CLIS.slice(0, 1)).map((cliType) => withKey(usualChoice(cliType, options[cliType]))),
     settings: { executionProfile: "standardized", repetitions: 1, concurrency: 1 },
   };
 }
 
 /** The same evaluation once more, with what this program can still ask. */
 export function draftOf(run: BenchmarkReport, suites: BenchmarkSuite[], fallback: Draft): Draft {
-  const suite = suites.find((item) => item.id === run.suiteId);
   const asked = new Set(run.instances.map((result) => result.questionId));
+  const left = (item: BenchmarkSuite) => gradedQuestions(item).filter((id) => asked.has(id));
+  // The suites that are offered now still have many questions of the older ones.
+  const suite = suites.find((item) => item.id === run.suiteId)
+    || [...suites].sort((one, other) => left(other).length - left(one).length)[0];
+  const questionIds = suite ? left(suite) : [];
   return {
     ...fallback,
-    ...(suite ? { suiteId: suite.id, questionIds: gradedQuestions(suite).filter((id) => asked.has(id)) } : {}),
-    targets: run.targets.map(({ cliType, provider, model, effort }) => withKey({ cliType, provider, model: model || "", effort: effort || "" })),
+    ...(questionIds.length ? { suiteId: suite.id, questionIds } : {}),
+    targets: run.targets.map(asBefore),
     settings: run.settings,
   };
 }
@@ -77,7 +85,7 @@ export function planOf({ suiteId, questionIds, targets, settings }: Draft): Benc
 /** Another service brings its own model, and another Harness model drops an effort that it does not have. */
 export function changeTarget(target: DraftTarget, change: Partial<BenchmarkChoice>, options: CliOptions): DraftTarget {
   if (change.cliType && change.cliType !== target.cliType) {
-    return { ...botChoice(change.cliType, options[change.cliType]), key: target.key };
+    return { ...usualChoice(change.cliType, options[change.cliType]), key: target.key };
   }
   const next = { ...target, ...change };
   const params = options[next.cliType];

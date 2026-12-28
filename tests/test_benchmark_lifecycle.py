@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import threading
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -11,7 +10,7 @@ from bot import config, runtime_paths
 from bot.benchmarks.errors import BenchmarkError
 from bot.benchmarks.store import BenchmarkStore
 from bot.storage_migration import StorageMigrationService
-from bot.web.api_common import AuthContext, WebApiError
+from bot.web.api_common import WebApiError
 from bot.web.benchmark_host import BenchmarkHost
 from bot.web.server import WebApiServer
 from tests.benchmark_support import OWNER, completed, one, permissions
@@ -88,30 +87,15 @@ async def test_lazy_host_drains_inflight_writes_and_reopens_without_replaying(tm
 
 
 @pytest.mark.asyncio
-async def test_web_bot_changes_update_and_migration_observe_benchmark_activity(tmp_path, monkeypatch):
+async def test_update_and_migration_observe_benchmark_activity(tmp_path, monkeypatch):
     access = permissions(tmp_path)
     monkeypatch.setattr("bot.web.server._WEB_AUTH_STORE", access.accounts)
-    monkeypatch.setattr("bot.web.server._BOT_PERMISSION_STORE", access.bots)
-    server = WebApiServer(access.manager)
-    auth = AuthContext(1, True, account_id=OWNER, is_local_admin=True, capabilities={"manage_bots", "admin_ops"})
-    server._with_archive_management_access = AsyncMock(return_value=auth)
-    server._with_capability = AsyncMock(return_value=auth)
-    server._with_auth = AsyncMock(return_value=auth)
-    server._manager_alias = lambda _: "main"
-    server._parse_json = AsyncMock(return_value={"new_alias": "renamed"})
-    req = SimpleNamespace(query={})
+    server = WebApiServer(SimpleNamespace())
     for flag in ("UPDATE_DRAINING", "UPDATE_REQUESTED", "RESTART_REQUESTED"):
         monkeypatch.setattr(config, flag, False)
     store = await server.benchmarks.store()
-    async with server.benchmarks.changing_bot("main"):
-        with pytest.raises(BenchmarkError, match="变更"):
-            one(store)
     run, instance = one(store)
     assert "模型评测" in server._update_idle_reason()
-    for action in (server.admin_archive_bot, server.admin_remove_bot, server.admin_rename_bot):
-        with pytest.raises(WebApiError) as exc:
-            await action(req)
-        assert exc.value.code == "benchmark_run_busy"
     server.storage_migration_api._maintenance = True
     with pytest.raises(BenchmarkError, match="存储"):
         store.claim_attempt(OWNER, run, instance)
@@ -121,9 +105,6 @@ async def test_web_bot_changes_update_and_migration_observe_benchmark_activity(t
         store.claim_attempt(OWNER, run, instance)
     monkeypatch.setattr(config, "UPDATE_DRAINING", False)
     assert store.claim_attempt(OWNER, run, instance)
-    with pytest.raises(WebApiError) as exc:
-        await server.admin_remove_bot(req)
-    assert exc.value.code == "benchmark_run_busy"
     store.interrupt_unfinished()
     assert server._update_idle_reason() == ""
     await server.benchmarks.close()

@@ -18,7 +18,6 @@ from bot.agent_providers.launch import FOLLOW, effort_key, official_models
 from bot.agent_providers.turns import find_turn_service
 from bot.cli_params import get_params_schema
 from bot.codex_server.client import CodexServerClient, CodexServerError
-from bot.models import BotProfile
 from bot.platform.executables import build_executable_invocation
 from bot.runtime_paths import get_benchmark_root
 
@@ -122,7 +121,7 @@ class _Account:
     models: dict[str, tuple[bool, tuple[str, ...]]] = field(default_factory=dict)
 
 
-async def check(bot: BotProfile, bank: QuestionBank, suite_id: str, question_ids: Sequence[str] | None,
+async def check(bank: QuestionBank, suite_id: str, question_ids: Sequence[str] | None,
                 chosen: Sequence[TargetChoice], settings: RunSettings) -> Plan:
     """One report for each choice, in order. A choice that cannot run blocks the plan and is never left out."""
     chosen = tuple(chosen)
@@ -138,7 +137,7 @@ async def check(bot: BotProfile, bank: QuestionBank, suite_id: str, question_ids
         by_cli.setdefault(report.choice.cli_type, []).append(report)
     problems, *_ = await asyncio.gather(
         asyncio.to_thread(_host_problems, bank),
-        *(_check_cli(bot, kind, group, settings.execution_profile) for kind, group in by_cli.items()),
+        *(_check_cli(kind, group, settings.execution_profile) for kind, group in by_cli.items()),
     )
     known: set[str] = set()
     for report in reports:
@@ -195,10 +194,10 @@ def _images_unknown(target: Target) -> bool:
     return target.kind != "deepseek" and not target.official and not (model and is_own_model(target.kind, model))
 
 
-async def _check_cli(bot: BotProfile, kind: str, reports: list[TargetReport], profile: str) -> None:
+async def _check_cli(kind: str, reports: list[TargetReport], profile: str) -> None:
     """Start each program once for all of its targets, and never two of the same at a time."""
     try:
-        probe = await probe_cli(bot, kind, profile)
+        probe = await probe_cli(kind, profile)
     except BenchmarkError as exc:
         for report in reports:
             report.problems.append(Issue(exc.code, exc.message))
@@ -206,22 +205,22 @@ async def _check_cli(bot: BotProfile, kind: str, reports: list[TargetReport], pr
     account = options = None
     for report in reports:
         try:
-            report.target = await resolve_target(bot, report.choice, profile, probe)
-            options = await _check_options(bot, report, options)
+            report.target = await resolve_target(report.choice, profile, probe)
+            options = await _check_options(report, options)
             if report.target.official and kind != "deepseek":
-                account = account or await _read_account(bot, report.target)
+                account = account or await _read_account(report.target)
                 _check_account(report, account)
-            await asyncio.to_thread(_check_service, bot, report, account, probe)
+            await asyncio.to_thread(_check_service, report, account, probe)
         except BenchmarkError as exc:
             report.problems.append(Issue(exc.code, exc.message))
 
 
-async def _check_options(bot: BotProfile, report: TargetReport, listed: str | None) -> str | None:
+async def _check_options(report: TargetReport, listed: str | None) -> str | None:
     """Whether this version takes the options that restrict it. Asks for its help, so nothing runs."""
     target, name = report.target, _NAMES[report.target.kind]
     if target.kind == "deepseek":
         return None  # Its two profiles have already shown the tools that a launch disables.
-    with workspace(bot.working_dir) as root:
+    with workspace() as root:
         argv = build_command(target, QuestionInput("", ()), root).argv
         if target.kind == "codex":
             try:
@@ -237,12 +236,12 @@ async def _check_options(bot: BotProfile, report: TargetReport, listed: str | No
     return listed
 
 
-async def _read_account(bot: BotProfile, target: Target) -> _Account:
+async def _read_account(target: Target) -> _Account:
     if target.kind == "claude":
         return _Account((await accounts.read_account("claude")).state)
     argv = [*build_executable_invocation(target.executable), "app-server", "--stdio", "-c", 'model_provider="openai"']
     try:
-        with workspace(bot.working_dir) as root:
+        with workspace() as root:
             env = environment(root)
             client = await CodexServerClient.start(
                 argv, cwd=str(root / "work"), env=env, timeout=_ACCOUNT_SECONDS,
@@ -275,7 +274,7 @@ def _check_account(report: TargetReport, account: _Account) -> None:
         report.target = without_images(report.target)
 
 
-def _check_service(bot: BotProfile, report: TargetReport, account: _Account | None, probe: CliProbe) -> None:
+def _check_service(report: TargetReport, account: _Account | None, probe: CliProbe) -> None:
     """Names that a service does not list are allowed, as in a chat, but may not work."""
     target, snapshot = report.target, report.target.snapshot
     model, effort = snapshot.effective_model, snapshot.effective_effort
@@ -288,7 +287,7 @@ def _check_service(bot: BotProfile, report: TargetReport, account: _Account | No
         elif effort and offered.get(model) and effort not in offered[model]:
             report.warnings.append(Issue("effort_unlisted", f"{model} 没有列出推理强度 {effort}，可能无法使用"))
     try:
-        service = find_turn_service(target.kind, target.params.get_params(target.kind), bot.working_dir)
+        service = find_turn_service(target.kind, target.params.get_params(target.kind))
     except ValueError:
         return
     last = get_provider_health().get(service.agent_id, service.provider_id) or {}

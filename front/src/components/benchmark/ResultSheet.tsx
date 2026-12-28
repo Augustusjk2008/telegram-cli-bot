@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import type { BenchmarkTarget } from "../../services/benchmarks";
 import type { WebBotClient } from "../../services/webBotClient";
 import { formatCostAmount } from "../admin/costStatsModel";
 import { AnswerPanel } from "./AnswerPanel";
@@ -20,6 +21,7 @@ type Props = {
   shared?: Sheet;
   /** Says of each target when it was asked. */
   dated?: boolean;
+  action?: (target: BenchmarkTarget) => ReactNode;
 };
 
 const LEGEND: [MarkKind, string][] = [
@@ -44,7 +46,7 @@ function lightRow(page: HTMLElement, target: EventTarget | null) {
 }
 
 /** The reader with one lane for each target, and below it the sheet itself. */
-export function ResultSheet({ client, sheet: whole, shared, dated }: Props) {
+export function ResultSheet({ client, sheet: whole, shared, dated, action }: Props) {
   const [sharedOnly, setSharedOnly] = useState(false);
   const [splitOnly, setSplitOnly] = useState(false);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -88,7 +90,7 @@ export function ResultSheet({ client, sheet: whole, shared, dated }: Props) {
         onPointerLeave={(event) => lightRow(event.currentTarget, null)}
       >
         <i ref={lightRef} className="bench-light" aria-hidden="true" />
-        <Reader sheet={sheet} totals={totals} dated={dated} markAt={markAt} onOpen={(row, column) => setOpen({ row, column })} />
+        <Reader sheet={sheet} totals={totals} dated={dated} action={action} markAt={markAt} onOpen={(row, column) => setOpen({ row, column })} />
         <div className="bench-sheet-head">
           <ul className="bench-legend" aria-label="图例">
             {LEGEND.filter(([kind]) => kinds.has(kind)).map(([kind, name]) => (
@@ -143,16 +145,18 @@ function soleWins(columns: Column[], split: Set<string>) {
 }
 
 /** The machine that reads the sheet: every target with its whole paper as a barcode, and its numbers. */
-function Reader({ sheet, totals, dated, markAt, onOpen }: {
+function Reader({ sheet, totals, dated, action, markAt, onOpen }: {
   sheet: Sheet;
   totals: Totals[];
   dated?: boolean;
+  action?: Props["action"];
   markAt: (row: string, column: number) => SheetMark | undefined;
   onOpen: (row: string, column: number) => void;
 }) {
   const { blocks, columns } = sheet;
   const names = new Map(blocks.flatMap((block) => block.rows.map((row) => [row.key, `${block.label} ${row.number}`])));
   const { starts, total: width } = barPlaces(blocks.map((block) => block.rows.length));
+  const step = Math.min(...starts.slice(1).map((start, index) => start - starts[index]));
   return (
     <div className="bench-reader">
       <table data-many={columns.length > 3 || undefined}>
@@ -186,6 +190,7 @@ function Reader({ sheet, totals, dated, markAt, onOpen }: {
                         {dated ? <span>{run.settings.executionProfile === "existing" ? "沿用我的配置" : "统一条件"}</span> : null}
                       </div>
                       <Writing column={column} names={names} />
+                      {action?.(target)}
                     </div>
                   </div>
                 </th>
@@ -217,10 +222,12 @@ function Reader({ sheet, totals, dated, markAt, onOpen }: {
           <tr>
             <td />
             <td>
-              <div className="bench-lane-names">
-                {blocks.map((block, index) => (
-                  <span key={block.key} style={{ left: `${(starts[index] / width) * 100}%` }}>{block.label}</span>
-                ))}
+              <div className="bench-lane-foot">
+                <div className="bench-lane-names" style={{ "--steps": width / step } as CSSProperties}>
+                  {blocks.map((block, index) => (
+                    <span key={block.key} style={{ left: `${(starts[index] / width) * 100}%` }}>{block.label}</span>
+                  ))}
+                </div>
               </div>
             </td>
           </tr>

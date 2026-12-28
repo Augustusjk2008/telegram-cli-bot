@@ -9082,7 +9082,7 @@ export class RealWebBotClient implements WebBotClient {
     return mapCliParamsPayload(data);
   }
 
-  readonly benchmarks = createBenchmarkClient((path, method, body) => this.requestOfNewHost(path, method, body));
+  readonly benchmarks = createBenchmarkClient((path, method, body) => this.requestOfNewHost(path, method, body), mapCliParamsPayload);
 
   private agentProviderRequest(path = "", method = "GET", body?: object): Promise<unknown> {
     return this.requestOfNewHost(`/api/admin/agent-providers${path}`, method, body);

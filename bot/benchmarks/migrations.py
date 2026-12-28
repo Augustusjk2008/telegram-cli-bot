@@ -6,6 +6,7 @@ import sqlite3
 
 # Composite foreign keys keep a target, question, attempt and artifact in one run
 # even when their IDs are supplied independently. Timestamps are UTC milliseconds.
+# The first runs belonged to a Bot. Its two anchor columns are empty in newer ones.
 _INITIAL = (
     """CREATE TABLE benchmark_runs (
         id TEXT PRIMARY KEY, owner_account_id TEXT NOT NULL, anchor_bot_alias TEXT NOT NULL,
@@ -141,7 +142,16 @@ _REASONS = (
     "ALTER TABLE benchmark_targets ADD COLUMN stop_reason TEXT",
     "ALTER TABLE benchmark_instances ADD COLUMN skip_reason TEXT",
 )
-_MIGRATIONS = (_INITIAL, _EXECUTION, _REASONS)
+_LADDER = (
+    # An entered result is protected with its run. Leaving the ladder releases it.
+    """CREATE TABLE benchmark_ladder (
+        target_id TEXT PRIMARY KEY, run_id TEXT NOT NULL,
+        FOREIGN KEY (target_id, run_id) REFERENCES benchmark_targets(id, run_id) ON DELETE RESTRICT
+    )""",
+    "CREATE INDEX benchmark_ladder_run ON benchmark_ladder(run_id)",
+    "CREATE TABLE benchmark_ladder_weights (owner_account_id TEXT PRIMARY KEY, weights_json TEXT NOT NULL)",
+)
+_MIGRATIONS = (_INITIAL, _EXECUTION, _REASONS, _LADDER)
 
 
 def migrate(db: sqlite3.Connection) -> None:

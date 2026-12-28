@@ -1,13 +1,16 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { draftOf, newDraft, type Draft } from "../components/benchmark/draft";
+import { climb, moveEdge, scoreOf, shortfall, shownScore, weightsOf } from "../components/benchmark/ladder";
 import { buildSheet, columnResults, isSplit, totalsOf } from "../components/benchmark/results";
 import { BenchmarkScreen } from "../screens/BenchmarkScreen";
 import {
-  createBenchmarkClient, type BenchmarkReport, type BenchmarkResult, type BenchmarkResultStatus,
+  createBenchmarkClient, type BenchmarkLadder, type BenchmarkReport, type BenchmarkResult, type BenchmarkResultStatus, type BenchmarkRunSummary,
+  type LadderResult,
 } from "../services/benchmarks";
 import { MockWebBotClient } from "../services/mockWebBotClient";
-import { WebApiClientError } from "../services/types";
+import { WebApiClientError, type CliParamsPayload } from "../services/types";
 
 afterEach(() => {
   cleanup();
@@ -18,7 +21,7 @@ afterEach(() => {
 /** `results` lists for each target how its questions ended, one status for each repetition. */
 function report(id: string, results: Record<string, BenchmarkResultStatus[]>[], change: Partial<BenchmarkResult> = {}): BenchmarkReport {
   return {
-    id, title: "", botAlias: "main", suiteId: "legacy-24@1.0", status: "completed", stopReason: null, createdAt: 1, startedAt: 1,
+    id, title: "", suiteId: "legacy-24@1.0", status: "completed", stopReason: null, createdAt: 1, startedAt: 1,
     finishedAt: 2, revision: 1, pinned: false, settings: { executionProfile: "standardized", repetitions: 1, concurrency: 1 },
     targets: results.map((_, index) => ({
       id: `${id}-${index}`, cliType: "codex", cliVersion: "1", provider: "official", model: `model-${index}`, effort: null,
@@ -44,6 +47,27 @@ test("a comparison uses only questions with the same grading that every target w
   expect(totalsOf(columnResults(sheet, sheet.columns[0]))).toMatchObject({ passed: 1, graded: 2, costs: [{ currency: "USD", amount: 0.2 }] });
 });
 
+test("a run of an older suite is asked again with the questions that are left of it", () => {
+  const run = report("a", [{ "machine-0": ["passed"], "machine-1": ["incorrect"], "machine-9": ["passed"] }]);
+  run.suiteId = "challenge@1.0";
+  const family = { id: "machine", image: false, unavailable: null, questionIds: ["machine-0", "machine-1", "machine-2"] };
+  const suites = [{ id: "quick@1.0", families: [{ ...family, questionIds: ["machine-0"] }] }, { id: "full@1.0", families: [family] }];
+
+  expect(draftOf(run, suites, {} as Draft)).toMatchObject({ suiteId: "full@1.0", questionIds: ["machine-0", "machine-1"] });
+});
+
+test("a new evaluation starts with the models of the last run, or else with every installed CLI", () => {
+  const cli = (model: string, availability = "available") => ({ params: { model }, availability }) as unknown as CliParamsPayload;
+  const options = { codex: cli("gpt"), claude: cli("opus"), deepseek: cli("", "missing") };
+  const suite = { id: "quick@1.0", families: [] };
+  const last = { ...report("a", [{}, {}]), targets: [
+    { cliType: "claude", provider: "official", model: "sonnet", effort: "low" }, { cliType: "deepseek", provider: "x", model: "flash", effort: null },
+  ] } as unknown as BenchmarkRunSummary;
+
+  expect(newDraft(suite, options, last).targets).toMatchObject([{ cliType: "claude", model: "sonnet", effort: "low" }]);
+  expect(newDraft(suite, options).targets.map((target) => target.model)).toEqual(["gpt", "opus"]);
+});
+
 test("errors have no grade, and most repetitions decide whether a question was solved", () => {
   const run = report("a", [
     { "registers-0": ["passed", "passed", "incorrect"], "registers-1": ["passed", "cli_error", "model_timeout"] },
@@ -64,13 +88,13 @@ test("the client speaks the host's names and keeps the keys of data", async () =
     if (path.includes("/runs?")) return { more: false, runs: [{ id: "r", suite_id: "s", targets: [{ cli_type: "codex", counts: { format_error: 2 } }] }] };
     return { calls: 1, ready: true, revision: "x" };
   });
-  const client = createBenchmarkClient(request);
+  const client = createBenchmarkClient(request, (raw) => raw as CliParamsPayload);
 
-  await client.check("my bot", {
+  await client.check({
     suiteId: "s", questionIds: ["q"], targets: [{ cliType: "claude", provider: "", model: "m", effort: "" }],
     settings: { executionProfile: "existing", repetitions: 2, concurrency: 1 },
   });
-  expect(request).toHaveBeenLastCalledWith("/api/bots/my%20bot/benchmarks/preflight", "POST", {
+  expect(request).toHaveBeenLastCalledWith("/api/benchmarks/preflight", "POST", {
     suite_id: "s", question_ids: ["q"], targets: [{ cli_type: "claude", provider: null, model: "m", effort: null }],
     settings: { execution_profile: "existing", repetitions: 2, concurrency: 1 },
   });
@@ -80,8 +104,7 @@ test("the client speaks the host's names and keeps the keys of data", async () =
 
 async function openPage(client = new MockWebBotClient()) {
   await client.login({ username: "127.0.0.1", password: "x" });
-  const bots = await client.listBots();
-  render(<BenchmarkScreen client={client} bots={bots} botAlias="main" onClose={() => undefined} />);
+  render(<BenchmarkScreen client={client} onClose={() => undefined} />);
   await screen.findByRole("list", { name: "评测对象" });
   return { client, user: userEvent.setup() };
 }
@@ -93,16 +116,16 @@ test("only a plan that was checked as it stands can be started", async () => {
   await user.click(screen.getByRole("button", { name: "检查" }));
   expect(await screen.findByRole("button", { name: "开始评测" })).toBeEnabled();
   expect(screen.getByText("部分题目")).toBeInTheDocument();
-  await user.click(screen.getByRole("checkbox", { name: /限定写作/ }));
+  await user.click(screen.getByRole("checkbox", { name: /权限裁决/ }));
   expect(screen.queryByRole("button", { name: "开始评测" })).not.toBeInTheDocument();
 
   const check = vi.spyOn(client.benchmarks, "check");
   await user.click(screen.getByRole("button", { name: "检查" }));
   const { revision } = await check.mock.results[0].value;
-  expect(check.mock.calls[0][1].questionIds).not.toContain("lines-0");
+  expect(check.mock.calls[0][0].questionIds).not.toContain("policy-3");
   await user.dblClick(await screen.findByRole("button", { name: "开始评测" }));
   expect(await screen.findByRole("article", { name: "评测结果" })).toHaveTextContent("评测中");
-  expect(start.mock.calls).toEqual([["main", revision]]);
+  expect(start.mock.calls).toEqual([[revision]]);
 });
 
 test("a start that the host refuses needs a new check", async () => {
@@ -117,9 +140,9 @@ test("a start that the host refuses needs a new check", async () => {
 
 test("a run fills in while it is under way, can be stopped and asked again", async () => {
   const client = new MockWebBotClient();
-  const running = report("live", [{ "registers-0": ["passed"], "registers-1": ["running"], "gridpaths-0": ["queued"] }]);
+  const running = report("live", [{ "registers-0": ["passed"], "machine-0": ["running"], "gridpaths-0": ["queued"] }]);
   Object.assign(running, { status: "running", finishedAt: null });
-  const done = report("live", [{ "registers-0": ["passed"], "registers-1": ["incorrect"], "gridpaths-0": ["cancelled"] }]);
+  const done = report("live", [{ "registers-0": ["passed"], "machine-0": ["incorrect"], "gridpaths-0": ["cancelled"] }]);
   Object.assign(done, { status: "cancelled", revision: 2 });
   const { instances: _, ...summary } = running;
   vi.spyOn(client.benchmarks, "runs").mockResolvedValue({
@@ -128,7 +151,7 @@ test("a run fills in while it is under way, can be stopped and asked again", asy
   vi.spyOn(client.benchmarks, "run").mockImplementation(async (_id, known) => (known === 1 ? null : running));
   const cancel = vi.spyOn(client.benchmarks, "cancel").mockResolvedValue(done);
   await client.login({ username: "127.0.0.1", password: "x" });
-  render(<BenchmarkScreen client={client} bots={await client.listBots()} botAlias="main" onClose={() => undefined} />);
+  render(<BenchmarkScreen client={client} onClose={() => undefined} />);
   const user = userEvent.setup();
 
   // The run under way is what the page opens with.
@@ -136,7 +159,7 @@ test("a run fills in while it is under way, can be stopped and asked again", asy
   await user.click(screen.getByRole("button", { name: "停止" }));
   await user.click(within(screen.getByRole("dialog", { name: "停止评测" })).getByRole("button", { name: "停止" }));
   expect(cancel).toHaveBeenCalledWith("live");
-  expect(await screen.findByRole("button", { name: "A · 寄存器推演 2 · 未通过" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "A · 未知指令 1 · 未通过" })).toBeInTheDocument();
   expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "再测一次" }));
@@ -146,11 +169,26 @@ test("a run fills in while it is under way, can be stopped and asked again", asy
   expect(screen.getByText("至多", { exact: false })).toHaveTextContent("至多 3 次调用");
 });
 
+test("a run can be deleted from the list, and what shows it goes with it", async () => {
+  const { user } = await openPage();
+  const history = within(screen.getByRole("navigation", { name: "评测记录" }));
+  const older = (await history.findAllByRole("button", { name: /^删除 旧版 24 题/ }))[1];
+  await user.click(history.getAllByRole("checkbox", { name: /claude-sonnet-5-6/ })[0]);
+  await user.click(history.getAllByRole("button", { name: /^旧版 24 题/ })[1]);
+  await screen.findByRole("article", { name: "评测结果" });
+
+  await user.click(older);
+  await user.click(within(screen.getByRole("dialog", { name: "删除评测" })).getByRole("button", { name: "删除" }));
+  await waitFor(() => expect(history.getAllByRole("button", { name: /^旧版 24 题/ })).toHaveLength(1));
+  expect(screen.queryByRole("article", { name: "评测结果" })).not.toBeInTheDocument();
+  expect(history.queryByRole("button", { name: /^对比/ })).not.toBeInTheDocument();
+});
+
 test("ticked targets of different runs are laid side by side, down to one question", async () => {
   const { user } = await openPage();
   const history = within(screen.getByRole("navigation", { name: "评测记录" }));
-  await user.click(await history.findByRole("checkbox", { name: /claude-opus-5-6/ }));
-  await user.click(history.getByRole("checkbox", { name: /claude-sonnet-5-6/ }));
+  await user.click((await history.findAllByRole("checkbox", { name: /claude-opus-5-6/ }))[0]);
+  await user.click(history.getAllByRole("checkbox", { name: /claude-sonnet-5-6/ })[0]);
   await user.click(history.getByRole("button", { name: "对比 2 项" }));
 
   const comparison = within(await screen.findByRole("article", { name: "对比" }));
@@ -177,8 +215,151 @@ test("targets of one run can be reduced to the questions that all of them were a
 test("an older host is reported instead of an empty page", async () => {
   const client = new MockWebBotClient();
   vi.spyOn(client.benchmarks, "suites").mockRejectedValue(new Error("后端还是旧版本，重启后端后即可使用"));
-  render(<BenchmarkScreen client={client} bots={[]} botAlias="main" onClose={() => undefined} />);
+  render(<BenchmarkScreen client={client} onClose={() => undefined} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("后端还是旧版本");
   await waitFor(() => expect(screen.getByRole("button", { name: "重试" })).toBeEnabled());
   await act(async () => undefined);
+});
+
+/** `solved` lists the abilities in the order of the weights. */
+function ladderOf(...results: [model: string, effort: string, ...solved: number[]][]): BenchmarkLadder {
+  const ids = ["reasoning", "coding", "seeing", "instructions"] as const;
+  return {
+    suiteId: "full@1.1",
+    abilities: ids.map((id, index) => ({ id, questions: [20, 10, 10, 10][index], weight: [40, 25, 20, 15][index] })),
+    results: results.map(([model, effort, ...solved], index) => ({
+      id: `t${index}`, runId: `r${index}`, cliType: "claude", cliVersion: "1", provider: "official", model, effort, status: "completed",
+      stopReason: null, createdAt: index, unanswered: 0, solved: Object.fromEntries(ids.map((id, item) => [id, solved[item]])) as LadderResult["solved"],
+    })),
+  };
+}
+
+test("a model stands on the ladder with its best whole result, and each thinking depth is a model", () => {
+  const ladder = ladderOf(["opus", "high", 10, 10, 5, 10], ["opus", "high", 20, 5, 10, 10], ["opus", "low", 20, 10, 10, 9], ["gpt", "high", 19, 10, 10, 10]);
+  const weights = weightsOf(ladder);
+  const rungs = climb(ladder, weights);
+
+  // One question is worth up to 2.5 here, so 98.5 and 98 share a rank.
+  expect(rungs.map(({ rank, results: [{ result, score }] }) => [rank, result.model, result.effort, score])).toEqual([
+    [1, "opus", "low", 98.5], [1, "gpt", "high", 98], [3, "opus", "high", 87.5],
+  ]);
+  // The best answers of two results are not put together.
+  expect(rungs[2].results.map(({ result }) => result.id)).toEqual(["t1", "t0"]);
+  const coding = { reasoning: 5, coding: 80, seeing: 5, instructions: 10 };
+  expect(climb(ladder, coding).at(-1)!.results.map(({ result }) => result.id)).toEqual(["t0", "t1"]);
+  expect([scoreOf(ladder, weights, { reasoning: 20, coding: 10, seeing: 10, instructions: 10 }), 99.8].map(shownScore)).toEqual([100, 99]);
+});
+
+test("an edge between two weights moves only these two", () => {
+  const ladder = ladderOf();
+  const ids = ladder.abilities.map(({ id }) => id);
+  const move = (edge: number, to: number) => Object.values(moveEdge(ids, weightsOf(ladder), edge, to));
+
+  expect(move(1, 70.4)).toEqual([40, 30, 15, 15]);
+  expect([move(0, -20), move(2, 300)]).toEqual([[5, 60, 20, 15], [40, 25, 30, 5]]);
+});
+
+test("a result is behind the ladder only when chance hardly explains it", () => {
+  const run = (id: string, statuses: BenchmarkResultStatus[]) =>
+    ({ run: report(id, [Object.fromEntries(statuses.map((status, index) => [`machine-${index}`, [status]]))]), targetId: `${id}-0` });
+  const list = (passed: number, missed: number, errors = 0) => [
+    ...Array<BenchmarkResultStatus>(missed).fill("incorrect"), ...Array<BenchmarkResultStatus>(errors).fill("cli_error"), ...Array<BenchmarkResultStatus>(passed).fill("passed"),
+  ];
+  const standard = run("before", list(12, 0));
+
+  expect(shortfall(run("now", list(7, 5)), standard)).toEqual({ shared: 12, now: 7, before: 12 });
+  expect(shortfall(run("now", list(8, 4)), standard)).toBeNull();
+  expect(shortfall(run("now", list(7, 1, 4)), standard)).toBeNull();
+  expect(shortfall(run("now", list(7, 5)), run("before", [...list(9, 0), ...list(0, 3)]))).toBeNull();
+});
+
+test("the ladder follows its weights, and a result enters and leaves by hand", async () => {
+  const { client, user } = await openPage();
+  const names = () => within(screen.getByRole("list", { name: "排名" })).getAllByRole("button", { expanded: false }).map((row) => row.textContent);
+  await user.click(screen.getByRole("button", { name: "天梯" }));
+  await screen.findByRole("list", { name: "排名" });
+  expect(names().map((name) => name!.match(/deepseek|gpt/)?.[0]).filter(Boolean)).toEqual(["gpt", "deepseek"]);
+
+  // DeepSeek was not asked about pictures. Without their weight it passes GPT.
+  const save = vi.spyOn(client.benchmarks, "setLadderWeights");
+  screen.getByRole("slider", { name: "编程和视觉的权重" }).focus();
+  await user.keyboard(`{ArrowRight>15}`);
+  expect(save).not.toHaveBeenCalled();
+  await user.keyboard("{/ArrowRight}");
+  expect(save.mock.calls).toEqual([[{ reasoning: 40, coding: 40, seeing: 5, instructions: 15 }]]);
+  expect(names().map((name) => name!.match(/deepseek|gpt/)?.[0]).filter(Boolean)).toEqual(["deepseek", "gpt"]);
+
+  await user.click(screen.getByRole("button", { name: /deepseek-v4-pro/, expanded: false }));
+  await user.click(screen.getByRole("button", { name: "移出天梯" }));
+  await waitFor(() => expect(names().join()).not.toContain("deepseek"));
+
+  // Its run is still there, and the questions without a result have to be accepted.
+  await user.click(within(screen.getByRole("navigation")).getAllByRole("button", { name: /^完整 60 题/ }).at(-1)!);
+  await user.click(await screen.findByRole("button", { name: "加入天梯" }));
+  expect(await screen.findByRole("dialog", { name: "加入天梯" })).toHaveTextContent(/deepseek-v4-pro.*：有 14 题没有该模型的有效结果/);
+  await user.click(screen.getByRole("button", { name: "加入" }));
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "移出天梯" })).toHaveLength(3));
+  expect((await client.benchmarks.ladder()).results).toHaveLength(6);
+});
+
+test("a run that falls behind the ladder says so", async () => {
+  const client = new MockWebBotClient();
+  await client.login({ username: "127.0.0.1", password: "x" });
+  const [entered] = (await client.benchmarks.runs()).runs.filter((run) => run.targets.some((target) => target.onLadder && target.model === "gpt-6.3-astra"));
+  const before = (await client.benchmarks.run(entered.id))!;
+  const now = structuredClone(before);
+  Object.assign(now, { id: "now", targets: now.targets.map((target) => ({ ...target, id: `${target.id}-now`, onLadder: false })) });
+  now.instances.forEach((result, index) => Object.assign(result, { targetId: `${result.targetId}-now` }, result.targetId.endsWith("_1") && index < 60 ? { status: "incorrect", score: 0 } : {}));
+  const runs = (await client.benchmarks.runs()).runs;
+  vi.spyOn(client.benchmarks, "runs").mockResolvedValue({ more: false, runs: [{ ...runs[0], ...now, targets: now.targets.map((target) => ({ ...target, counts: {} })) }, ...runs] });
+  const read = client.benchmarks.run.bind(client.benchmarks);
+  vi.spyOn(client.benchmarks, "run").mockImplementation(async (id, known) => (id === "now" ? now : read(id, known)));
+  render(<BenchmarkScreen client={client} onClose={() => undefined} />);
+  const user = userEvent.setup();
+  await user.click((await within(screen.getByRole("navigation")).findAllByRole("button", { name: /^完整 60 题/ }))[0]);
+
+  const note = (await screen.findByText(/明显低于天梯/)).closest("p")!;
+  expect(note).toHaveTextContent(/^gpt-6.3-astra high 明显低于天梯：60 道共同题目/);
+  expect(screen.getAllByText(/明显低于天梯/)).toHaveLength(1);
+  await user.click(within(note).getByRole("button", { name: "对比" }));
+  expect(await screen.findByText("60 道共同题目")).toBeInTheDocument();
+});
+
+test("the weights that a drag ends with are the ones that are saved", async () => {
+  const { client, user } = await openPage();
+  await user.click(screen.getByRole("button", { name: "天梯" }));
+  const edge = await screen.findByRole("slider", { name: "推理和编程的权重" });
+  edge.hasPointerCapture = () => true;
+  vi.spyOn(edge.parentElement!, "getBoundingClientRect").mockReturnValue({ left: 0, width: 200 } as DOMRect);
+  const save = vi.spyOn(client.benchmarks, "setLadderWeights");
+
+  // The browser can report the last step and the end before the page is drawn again.
+  act(() => {
+    fireEvent(edge, new MouseEvent("pointermove", { bubbles: true, clientX: 60 }));
+    fireEvent(edge, new MouseEvent("pointermove", { bubbles: true, clientX: 46 }));
+    fireEvent(edge, new MouseEvent("lostpointercapture", { bubbles: true }));
+  });
+  expect(save.mock.calls).toEqual([[{ reasoning: 23, coding: 42, seeing: 20, instructions: 15 }]]);
+  expect(edge).toHaveAttribute("aria-valuenow", "23");
+});
+
+test("some results of a finished run are chosen for an empty ladder", async () => {
+  const { client, user } = await openPage();
+  for (const { id } of (await client.benchmarks.ladder()).results) await client.benchmarks.leaveLadder(id);
+  await user.click(screen.getByRole("button", { name: "天梯" }));
+
+  const picker = within(await screen.findByRole("region", { name: "选择成绩" }));
+  const add = picker.getByRole("button", { name: "加入天梯" });
+  expect(add).toBeDisabled();
+  const boxes = picker.getAllByRole("checkbox");
+  await user.click(boxes[0]);
+  await user.click(boxes[2]);
+  const enter = vi.spyOn(client.benchmarks, "enterLadder");
+  await user.click(picker.getByRole("button", { name: "加入天梯 2 项" }));
+
+  expect(within(await screen.findByRole("list", { name: "排名" })).getAllByRole("listitem")).toHaveLength(2);
+  expect((await client.benchmarks.ladder()).results.map(({ id }) => id).sort()).toEqual(enter.mock.calls.map(([id]) => id).sort());
+  // The others stay available.
+  await user.click(screen.getByRole("button", { name: "加入成绩" }));
+  expect(await screen.findAllByRole("checkbox", { name: boxes[1].getAttribute("aria-label")! })).toHaveLength(1);
 });

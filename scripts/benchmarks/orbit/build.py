@@ -15,16 +15,108 @@ import json
 from concurrent.futures import ProcessPoolExecutor
 from importlib import import_module
 from pathlib import Path
+from random import Random
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 GENERATOR = "1.0.0"
 CHALLENGE = ("machine", "conflict", "journal", "folding", "circuit", "wiring", "revisions", "repair", "evidence")
-# Anchors of the older 96 questions, chosen from the earlier runs: two that every model solved, the
-# others at least once missed. Their results stay comparable with those runs.
-ANCHORS = ("registers-1", "gridpaths-1", "lines-1", "lines-4", "shapes-2", "dials-0", "dials-1", "tangle-0", "tangle-2")
+# How many questions 1.1 adds to coding and to following instructions.
+ADDED = {"threads": 3, "mutants": 2, "alias": 2, "policy": 4, "records": 3}
+# The full suite by ability: families with their seeds. The first question of every older family stays for
+# weaker models. Which model solved a question before must not decide about it: core@1.0 took questions that
+# GPT had missed, which was unfair to GPT.
+FULL = {
+    "reasoning": {"registers": (0,), "gridpaths": (0,), "machine": (0, 3), "conflict": (0, 3), "journal": (0,),
+                  "wiring": (0,), "evidence": (0,), "rotor": (0, 1), "ricochet": (0, 1), "towers": (0, 1)},
+    "coding": {"exprvalue": (0,), "repair": (0,), "threads": (0, 3), "mutants": (0, 1), "alias": (0, 2),
+               "matches": (0, 1), "steps": (0, 1), "cipher": (0,)},
+    "seeing": {"shapes": (0,), "dials": (0,), "tangle": (0,), "views": (0,), "folding": (0,), "circuit": (0, 3),
+               "maze": (0, 1), "gears": (0, 1), "differ": (0, 1)},
+    "instructions": {"lines": (0, 1), "revisions": (0, 2, 3), "policy": (0, 3, 4), "records": (0, 3),
+                     "typeset": (0, 1)},
+}
+# Questions that another model wrote, see guest.py. They are only in the full suite.
+GUESTS = {"reasoning": ("draft", "twenty"), "coding": ("swaps",), "seeing": (), "instructions": ("vigil",)}
+
+# 1.1 goes deeper, because one model had solved all but one of the harder questions. How large the new ones are
+# was tried out with other seeds. Families with two harder questions keep only the larger one.
+DEEPER = {
+    "reasoning": (("ricochet", 2), ("guests", 0), ("flowshop", 0), ("unlock", 0)),
+    "coding": (("network", 0), ("network", 1)),
+    "seeing": (("maze", 2), ("differ", 2), ("strands", 0), ("strands", 1)),
+    "instructions": (("scribe", 0), ("scribe", 1)),
+}
+DROPPED = {(family, 0) for family in ("rotor", "ricochet", "towers", "matches", "steps", "maze", "gears", "differ", "typeset")}
+
+
+def taken(suite: str, *names: str) -> list[dict]:
+    """Questions of an older suite. They stay the same questions, so results stay comparable."""
+    return [{"from": suite, "question_id": name} for name in names]
+
+
+def older(family: str, seed: int) -> str | None:
+    """The older suite that has this question already."""
+    if family in ("registers", "gridpaths", "lines", "shapes", "dials", "tangle"):
+        return "legacy-96@1.0"
+    if family in ("exprvalue", "views"):
+        return "core@1.0"
+    return "challenge@1.1" if seed < (3 if family in CHALLENGE else ADDED.get(family, 0)) else None
+
+
+def entry(family: str, seed: int):
+    suite = older(family, seed)
+    return taken(suite, f"{family}-{seed}")[0] if suite else (family, seed)
+
+
+def quick() -> list:
+    """Three families of each ability, drawn by lot: one question that weaker models can solve, and two new ones."""
+    lot = Random("orbit/quick/1.0")
+    rows = []
+    for families in FULL.values():
+        new = lot.sample([f for f, seeds in families.items() if not older(f, seeds[-1])], 2)
+        old = lot.choice([f for f, seeds in families.items() if older(f, seeds[0]) and f not in new])
+        rows += [entry(f, lot.choice([seed for seed in seeds if (f == old) == bool(older(f, seed))]))
+                 for f, seeds in families.items() if f == old or f in new]
+    return rows
+
+
+def kept(ability: str) -> list:
+    """What 1.1 takes over from 1.0."""
+    return [pair for pair in (*((family, seed) for family, seeds in FULL[ability].items() for seed in seeds),
+                              *((name, 0) for name in GUESTS[ability])) if pair not in DROPPED]
+
+
+def deeper_full() -> list:
+    return [e for ability in FULL for e in (
+        *taken("full@1.0", *(f"{family}-{seed}" for family, seed in kept(ability))), *DEEPER[ability])]
+
+
+def deeper_quick() -> list:
+    """By lot for each ability: an older question, a harder one and a deeper one."""
+    lot = Random("orbit/quick/1.1")
+    rows: list = []
+    for ability in FULL:
+        old = lot.choice([(family, seed) for family, seed in kept(ability) if older(family, seed)])
+        hard = lot.choice([(family, seed) for family, seed in kept(ability) if not older(family, seed) and family != old[0]])
+        rows += [*taken("full@1.0", *(f"{family}-{seed}" for family, seed in (old, hard))),
+                 lot.choice([pair for pair in DEEPER[ability] if pair[0] != hard[0]])]
+    return rows
+
+
 SUITES = {
-    "core@1.0": [*ANCHORS, ("exprvalue", 0), ("exprvalue", 1), ("views", 0)],
+    "core@1.0": [
+        *taken("legacy-96@1.0", "registers-1", "gridpaths-1", "lines-1", "lines-4", "shapes-2", "dials-0", "dials-1",
+               "tangle-0", "tangle-2"),
+        ("exprvalue", 0), ("exprvalue", 1), ("views", 0)],
     "challenge@1.0": [(family, seed) for family in CHALLENGE for seed in range(3)],
+    "challenge@1.1": [*taken("challenge@1.0", *(f"{family}-{seed}" for family in CHALLENGE for seed in range(3))),
+                      *((family, seed) for family, count in ADDED.items() for seed in range(count))],
+    "quick@1.0": quick(),
+    "full@1.0": [e for ability, families in FULL.items() for e in (
+        *(entry(name, seed) for name, seeds in families.items() for seed in seeds),
+        *((name, 0) for name in GUESTS[ability]))],
+    "quick@1.1": deeper_quick(),
+    "full@1.1": deeper_full(),
 }
 
 
@@ -40,6 +132,8 @@ def question(entry):
     family, seed = entry
     if family == "wiring":
         item = import_module("scripts.benchmarks.orbit.circuit").make_table(seed)
+    elif any(family in names for names in GUESTS.values()):
+        item = import_module("scripts.benchmarks.orbit.guest").make(family)
     else:
         item = import_module(f"scripts.benchmarks.orbit.{family}").make(seed)
     public = {"question.txt": item.prompt.encode()}
@@ -55,7 +149,8 @@ def question(entry):
 def build() -> dict[str, bytes]:
     payloads: dict[str, dict[str, bytes]] = {"public": {}, "grading": {}}
     rows = {}
-    entries = [e for suite in SUITES.values() for e in suite if not isinstance(e, str)]
+    entries = dict.fromkeys(e for suite in SUITES.values() for e in suite if isinstance(e, tuple))
+    before = {e for name in ("core@1.0", "challenge@1.0", "challenge@1.1") for e in SUITES[name] if isinstance(e, tuple)}
     with ProcessPoolExecutor(6) as pool:
         for family, seed, public, grading in pool.map(question, entries):
             name = f"{family}-{seed}"
@@ -70,6 +165,8 @@ def build() -> dict[str, bytes]:
                 "prompt": store("public", public, "question.txt"),
                 "attachments": [store("public", public, key) for key in public if key != "question.txt"],
                 "reference": store("grading", grading, "answer.json"), "grader": "fields",
+                # The harder questions need more time. The limit is not part of a question's identity.
+                **({} if (family, seed) in before else {"timeout_seconds": 1800}),
                 **({"parameters": store("grading", grading, "source.json")} if "source.json" in grading else {}),
             }
     files = {}
@@ -83,7 +180,7 @@ def build() -> dict[str, bytes]:
         files[f"{group}.zip"] = out.getvalue()
     for suite_id, picked in SUITES.items():
         manifest = {"suite_id": suite_id, "generator_version": GENERATOR, "questions": [
-            {"from": "legacy-96@1.0", "question_id": e} if isinstance(e, str) else rows[e] for e in picked]}
+            rows[e] if isinstance(e, tuple) else e for e in picked]}
         files[f"{suite_id}.json"] = (json.dumps(manifest, indent=1) + "\n").encode()
     return files
 

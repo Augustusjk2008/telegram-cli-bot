@@ -51,7 +51,11 @@ export type CostView = {
   previous: { amount: number; turns: number } | null;
 };
 
+/** Model evaluations belong to no Bot. No Bot can have this name. */
+const EVALUATIONS = "@benchmark";
+
 export function costDimensionLabel(dimension: CostGroupDimension, value: string) {
+  if (dimension === "bot" && value === EVALUATIONS) return "模型评测";
   if (value) return value;
   return dimension === "user" ? "未署名" : "未知";
 }
