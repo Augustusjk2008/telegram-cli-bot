@@ -14,8 +14,9 @@ have tried them to say how hard they are, so `difficulty` stays null.
 | --- | ---: | ---: | --- |
 | quick@1.1 | 12 | 3 | For each ability an older question, a harder one and one of the deepest, drawn by lot |
 | full@1.1 | 60 | 14 | 26 older questions, which weaker models can solve too, 22 harder ones and 12 that go deepest. Contains quick@1.1 |
+| space-facts@1.0 | 40 | 10 | The first advanced suite: 20 questions about space and 20 sheets of facts from memory. No model has tried it yet. It does not count on the ladder |
 
-A new run can choose only these two. The suites below, like the Legacy ones, stay
+A new run can choose only these. The suites below, like the Legacy ones, stay
 for older runs and as the source of the questions, which are the same ones and
 therefore stay comparable.
 
@@ -66,6 +67,16 @@ Which model solved a question before must not decide whether a suite contains it
 | network | Tell which arrays a sorting network with missing steps leaves unsorted |
 | strands | Follow lines of one colour through hundreds of crossings |
 | scribe | Edit a long text without meaning letter by letter in many steps |
+| part | Read a workshop drawing with views, sections and dimensions, and describe the part as a list of simple solids |
+| rebuild | Name the position of every cube of a body that is shown from two opposite sides |
+| turn | Find the three angles by which a pictured body was turned |
+| twins | Tell which of up to twelve pictured bodies are the same after a turn, and not mirrored |
+| assembly | Fill a body with four to seven given pieces |
+| snake | Fold a chain of 18 or 27 cubes into a block |
+| shadow | Build a connected body from a number of cubes and its three outlines |
+| links | Say how often closed loops of wire in space are linked, for every pair |
+| slices | Count the shapes, pieces and holes in a slanted cut through a block with tunnels |
+| facts | Ten short questions from ten subjects, answered from memory |
 
 The 12 deepest questions are those of the last six families and the largest question of `ricochet`,
 `maze` and `differ`. Their size was tried out on two models with other seeds, so no question was chosen
@@ -75,10 +86,23 @@ DeepSeek V4.1 Flash wrote `draft`, `twenty`, `swaps` and `vigil`, without giving
 answers. [guest.py](../../scripts/benchmarks/orbit/guest.py) holds its texts word for word and
 computes the answers. Results of that model on these four may be flattered.
 
-[Generators](../../scripts/benchmarks/orbit/) with fixed seeds produce them and list every
-accepted answer. [solve.py](../../scripts/benchmarks/orbit/solve.py) then solves each question
+In `part`, `rebuild`, `turn`, `assembly`, `snake` and `shadow` the model builds the answer, and every
+solution that keeps the rules counts, not only the stored one.
+
+The 200 facts of `facts` are in [facts.json](../../scripts/benchmarks/orbit/facts.json), each with its accepted
+answers and its sources. They were drawn by lot from public databases such as Wikidata, GeoNames, PubChem, GBIF,
+PubMed and MusicBrainz, at four levels of how well known the subject is, and two sources had to agree.
+Nobody's own knowledge decided what is asked. Ten sheets are Chinese and ten are English. A right answer
+gains a point, a wrong one costs a point and an open one counts nothing, so guessing does not pay.
+
+The archives of released suites stay as they are. A host that has not restarted since an update refuses an
+archive with files it does not know. New questions come in a folder of their own, see `ARCHIVES` in the registry.
+
+[Generators](../../scripts/benchmarks/orbit/) with fixed seeds produce them and list the
+accepted answers. [solve.py](../../scripts/benchmarks/orbit/solve.py) then solves each question
 a second time from its text alone, by other means and without importing a
-generator. It must find exactly the stored answers. A changed question needs a
+generator. It must find exactly the stored answers, or one of its own that the grader accepts. Facts cannot be
+worked out, so there it checks the sources and what follows from rules. A changed question needs a
 new suite version and new pins.
 
 ```bash

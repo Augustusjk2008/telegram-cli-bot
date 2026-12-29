@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from .definitions import TEXT_LIMIT
+
+_MARKER = re.compile(r"\bANSWER:", re.IGNORECASE | re.ASCII)
 
 
 class InvalidAnswer(ValueError):
@@ -67,3 +70,22 @@ def strict_json(text: str) -> Any:
         return json.loads(text, object_pairs_hook=unique, parse_constant=invalid, parse_float=invalid, parse_int=integer)
     except (json.JSONDecodeError, RecursionError) as exc:
         raise InvalidAnswer("invalid_json") from exc
+
+
+def final_object(text: str) -> dict[str, Any]:
+    """The JSON object of the last ANSWER."""
+    marker = None
+    for marker in _MARKER.finditer(text):
+        pass
+    if marker is None:
+        raise InvalidAnswer("expected_final_answer")
+    # Bold type and code fences around the line change nothing about the answer.
+    answer = strict_json(text[marker.end():].strip(" \t\n*`").removeprefix("json"))
+    if not isinstance(answer, dict):
+        raise InvalidAnswer("expected_answer_object")
+    return answer
+
+
+def shown_answer(answer: dict[str, Any]) -> str:
+    """How the page and the checks write an answer of the key."""
+    return "ANSWER: " + json.dumps(answer, ensure_ascii=False)

@@ -1,0 +1,3171 @@
+[
+ {
+  "language": "zh",
+  "facts": [
+   {
+    "subject": "asteroids",
+    "tier": 2,
+    "question": "小行星 86 Semele（1866 年发现）的发现者是谁？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Tietjen",
+    "accept": [
+     "Friedrich Tietjen",
+     "Tietjen",
+     "弗里德里希·蒂特延"
+    ],
+    "sources": [
+     "wikidata:Q157477",
+     "ssd.jpl.nasa.gov/sbdb:86"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 3,
+    "question": "1976 年的电影《无辜者》（L'innocente）由谁执导？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Visconti",
+    "accept": [
+     "Luchino Visconti",
+     "卢奇诺·维斯孔蒂",
+     "盧契諾・維斯康堤",
+     "Luchino Visconti, conte di Modorone",
+     "Don Luchino Visconti di Modrone, Conte di Lonate Pozzolo",
+     "盧奇諾·維斯孔蒂·迪莫德罗内",
+     "Luchino Visconti di Modrone"
+    ],
+    "sources": [
+     "wikidata:Q1217069",
+     "en.wikipedia:The Innocent (1976 film)"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 2,
+    "question": "吉泽章（Akira Yoshizawa，日本折纸艺术家）逝世于哪一年？",
+    "kind": "number",
+    "accept": [
+     2005
+    ],
+    "sources": [
+     "wikidata:Q209200",
+     "id.loc.gov/authorities/names/no2016135395"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 3,
+    "question": "论文“Mechanisms underlying induction of homosynaptic long-term depression in area CA1 of the hippocampus”（Neuron，1992）的第一作者是谁？写姓氏。",
+    "kind": "person",
+    "family": "Mulkey",
+    "accept": [
+     "Mulkey"
+    ],
+    "sources": [
+     "doi:10.1016/0896-6273(92)90248-c",
+     "pubmed:1419003"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 3,
+    "question": "Lou Reed 的专辑《Mistrial》首次发行于哪一年？",
+    "kind": "number",
+    "accept": [
+     1986
+    ],
+    "sources": [
+     "wikidata:Q1637254",
+     "musicbrainz:b8c43339-0001-3889-875c-aa9b314f6687"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 1,
+    "question": "印度尼西亚城市南唐格朗（South Tangerang）属于哪个省？",
+    "kind": "text",
+    "accept": [
+     "Banten",
+     "万丹省",
+     "万丹",
+     "萬丹省",
+     "萬丹",
+     "Banten Province"
+    ],
+    "sources": [
+     "wikidata:Q10128",
+     "geonames:8581443"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 2,
+    "question": "磺胺嘧啶（sulfadiazine）的分子式是什么？按不含盐和水的中性分子写。",
+    "kind": "formula",
+    "accept": [
+     "C10H10N4O2S"
+    ],
+    "sources": [
+     "wikidata:Q2555060",
+     "pubchem:5215"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 4,
+    "question": "名称为 CONICAL TAPER 的字符，Unicode 码位是多少？写成 U+XXXX。",
+    "kind": "text",
+    "accept": [
+     "U+2332",
+     "2332",
+     "0x2332"
+    ],
+    "sources": [
+     "unicode.org:UnicodeData",
+     "python:unicodedata"
+    ]
+   },
+   {
+    "subject": "biology",
+    "tier": 2,
+    "question": "Cyanistes 属（鸟类）归入哪个科？写科的拉丁学名。",
+    "kind": "text",
+    "accept": [
+     "Paridae",
+     "山雀科"
+    ],
+    "sources": [
+     "wikidata:Q133565",
+     "gbif:2487875"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 4,
+    "question": "诗句“步步出尘氛，溪山别是春”的作者是谁？",
+    "kind": "text",
+    "accept": [
+     "项斯",
+     "項斯"
+    ],
+    "sources": [
+     "chinese-poetry:遊爛柯山",
+     "zh.wikisource:全唐詩/卷554",
+     "zh.wikisource:御定全唐詩錄 (四庫全書本)/卷082"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "en",
+  "facts": [
+   {
+    "subject": "places",
+    "tier": 1,
+    "question": "In which state of Nigeria is Aba?",
+    "kind": "text",
+    "accept": [
+     "Abia State",
+     "Abia",
+     "阿比亚州",
+     "阿比亚",
+     "阿比亞州",
+     "阿比亞"
+    ],
+    "sources": [
+     "wikidata:Q202162",
+     "geonames:2353151"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 2,
+    "question": "Who directed the 1981 film “Scanners”? Give the family name.",
+    "kind": "person",
+    "family": "Cronenberg",
+    "accept": [
+     "David Cronenberg",
+     "大衛·柯能堡",
+     "大卫·柯南伯格",
+     "David Paul Cronenberg",
+     "David P. Cronenberg",
+     "David Cronenburg",
+     "大衛·柯羅能堡",
+     "大卫·克龙堡",
+     "大卫·哥连堡",
+     "戴维·克罗嫩贝格"
+    ],
+    "sources": [
+     "wikidata:Q551823",
+     "en.wikipedia:Scanners"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 3,
+    "question": "What is the molecular formula of idebenone? Give it for the neutral molecule without salt or water.",
+    "kind": "formula",
+    "accept": [
+     "C19H30O5"
+    ],
+    "sources": [
+     "wikidata:Q4197874",
+     "pubchem:3686"
+    ]
+   },
+   {
+    "subject": "biology",
+    "tier": 2,
+    "question": "To which family does the genus Eryngium (plants) belong? Give the scientific name of the family.",
+    "kind": "text",
+    "accept": [
+     "Apiaceae",
+     "伞形科",
+     "傘形科",
+     "繖形花科",
+     "繖形科",
+     "Umbelliferae"
+    ],
+    "sources": [
+     "wikidata:Q729143",
+     "gbif:3034387"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 2,
+    "question": "In which year was Madame du Barry, the last mistress of Louis XV, born?",
+    "kind": "number",
+    "accept": [
+     1743
+    ],
+    "sources": [
+     "wikidata:Q230677",
+     "id.loc.gov/authorities/names/n80040159"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 3,
+    "question": "In which year was the album “Hesitation Marks” by Nine Inch Nails first released?",
+    "kind": "number",
+    "accept": [
+     2013
+    ],
+    "sources": [
+     "wikidata:Q13420235",
+     "musicbrainz:5abc64d9-2699-4f26-82cb-87ed127f42eb"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 1,
+    "question": "In which year did the Yongle Emperor (明成祖), the third emperor of the Ming dynasty, die?",
+    "kind": "number",
+    "accept": [
+     1424
+    ],
+    "sources": [
+     "wikidata:Q9965",
+     "cbdb:0030151"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 4,
+    "question": "What is the Unicode code point of the character named LEFT DOUBLE PARENTHESIS? Write it as U+XXXX.",
+    "kind": "text",
+    "accept": [
+     "U+2E28",
+     "2E28",
+     "0x2E28"
+    ],
+    "sources": [
+     "unicode.org:UnicodeData",
+     "python:unicodedata"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 4,
+    "question": "Who discovered the asteroid 9728 Videen in 1981? Give the family name.",
+    "kind": "person",
+    "family": "Bus",
+    "accept": [
+     "Schelte J. Bus",
+     "Bus",
+     "謝爾特·巴斯",
+     "舍爾特·巴斯",
+     "舒爾特·巴斯",
+     "謝爾特·約翰·巴斯",
+     "謝爾特·J·巴斯"
+    ],
+    "sources": [
+     "wikidata:Q709796",
+     "ssd.jpl.nasa.gov/sbdb:9728"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 2,
+    "question": "Who is the first author of the paper “Protein secondary structure prediction based on position-specific scoring matrices” (Journal of molecular biology, 1999)? Give the family name.",
+    "kind": "person",
+    "family": "Jones",
+    "accept": [
+     "Jones"
+    ],
+    "sources": [
+     "doi:10.1006/jmbi.1999.3091",
+     "pubmed:10493868"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "zh",
+  "facts": [
+   {
+    "subject": "biology",
+    "tier": 1,
+    "question": "Syringa 属（丁香属植物）归入哪个科？写科的拉丁学名。",
+    "kind": "text",
+    "accept": [
+     "Oleaceae",
+     "木樨科",
+     "木犀科"
+    ],
+    "sources": [
+     "wikidata:Q157449",
+     "gbif:3172235"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 4,
+    "question": "小行星 4339 Almamater（1985 年发现）的发现者是谁？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Mrkos",
+    "accept": [
+     "Antonín Mrkos",
+     "Mrkos",
+     "安東寧·姆爾科斯",
+     "安东宁·姆尔科斯",
+     "Antonin Mrkos"
+    ],
+    "sources": [
+     "wikidata:Q153659",
+     "ssd.jpl.nasa.gov/sbdb:4339"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 1,
+    "question": "名称为 LATIN CAPITAL LETTER N WITH TILDE 的字符，Unicode 码位是多少？写成 U+XXXX。",
+    "kind": "text",
+    "accept": [
+     "U+00D1",
+     "00D1",
+     "D1",
+     "0x00D1"
+    ],
+    "sources": [
+     "unicode.org:UnicodeData",
+     "python:unicodedata"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 3,
+    "question": "阿达帕林（adapalene）的分子式是什么？按不含盐和水的中性分子写。",
+    "kind": "formula",
+    "accept": [
+     "C28H28O3"
+    ],
+    "sources": [
+     "wikidata:Q352348",
+     "pubchem:60164"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 3,
+    "question": "Type O Negative 的专辑《Life Is Killing Me》首次发行于哪一年？",
+    "kind": "number",
+    "accept": [
+     2003
+    ],
+    "sources": [
+     "wikidata:Q1753766",
+     "musicbrainz:7f393d4b-bdbc-3b98-96cc-d52addd866d9"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 4,
+    "question": "论文“Molecular characterization of the schwann cell myelin protein, SMP: Structural similarities within the immunoglobulin superfamily”（Neuron，1992）的第一作者是谁？写姓氏。",
+    "kind": "person",
+    "family": "Dulac",
+    "accept": [
+     "Dulac"
+    ],
+    "sources": [
+     "doi:10.1016/0896-6273(92)90298-r",
+     "pubmed:1739462"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 3,
+    "question": "1980 年的电影《漫长的耶稣受难日》（The Long Good Friday）由谁执导？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Mackenzie",
+    "accept": [
+     "John Mackenzie",
+     "约翰·麦肯锡"
+    ],
+    "sources": [
+     "wikidata:Q1055796",
+     "en.wikipedia:The Long Good Friday"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 2,
+    "question": "土耳其城市伊斯肯德伦（İskenderun）属于哪个省？",
+    "kind": "text",
+    "accept": [
+     "Hatay",
+     "哈塔伊省",
+     "哈塔伊",
+     "Hatay Province",
+     "Hatay ili"
+    ],
+    "sources": [
+     "wikidata:Q174341",
+     "geonames:311111"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 1,
+    "question": "西格丽德·温塞特（Sigrid Undset，挪威作家）逝世于哪一年？",
+    "kind": "number",
+    "accept": [
+     1949
+    ],
+    "sources": [
+     "wikidata:Q80889",
+     "id.loc.gov/authorities/names/n79043449"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 3,
+    "question": "诗句“贤王驷马退朝初，小苑三春带雨余”的作者是谁？",
+    "kind": "text",
+    "accept": [
+     "钱起",
+     "錢起"
+    ],
+    "sources": [
+     "chinese-poetry:宴曹王宅",
+     "zh.wikisource:唐詩品彚 (四庫全書本)/卷85",
+     "zh.wikisource:宴曹王宅"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "en",
+  "facts": [
+   {
+    "subject": "computing",
+    "tier": 4,
+    "question": "What is the Unicode code point of the character named LEFT WHITE LENTICULAR BRACKET? Write it as U+XXXX.",
+    "kind": "text",
+    "accept": [
+     "U+3016",
+     "3016",
+     "0x3016"
+    ],
+    "sources": [
+     "unicode.org:UnicodeData",
+     "python:unicodedata"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 1,
+    "question": "Who discovered the asteroid 14 Irene in 1851? Give the family name.",
+    "kind": "person",
+    "family": "Hind",
+    "accept": [
+     "John Russell Hind",
+     "Hind",
+     "约翰·罗素·欣德",
+     "約翰·羅素·欣德",
+     "J. R.辛德",
+     "J. R. 辛德",
+     "约翰·罗素·辛德",
+     "John Hind"
+    ],
+    "sources": [
+     "wikidata:Q107534",
+     "ssd.jpl.nasa.gov/sbdb:14"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 1,
+    "question": "What is the molecular formula of nitroglycerin? Give it for the neutral molecule without salt or water.",
+    "kind": "formula",
+    "accept": [
+     "C3H5N3O9"
+    ],
+    "sources": [
+     "wikidata:Q162867",
+     "pubchem:4510"
+    ]
+   },
+   {
+    "subject": "biology",
+    "tier": 1,
+    "question": "To which family does the genus Cucumis (plants) belong? Give the scientific name of the family.",
+    "kind": "text",
+    "accept": [
+     "Cucurbitaceae",
+     "葫芦科",
+     "葫蘆科",
+     "瓜科"
+    ],
+    "sources": [
+     "wikidata:Q148758",
+     "gbif:2874568"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 4,
+    "question": "In which state of the United States is Neosho?",
+    "kind": "text",
+    "accept": [
+     "Missouri",
+     "密蘇里州",
+     "密蘇里",
+     "密苏里州",
+     "密苏里",
+     "State of Missouri",
+     "US-MO"
+    ],
+    "sources": [
+     "wikidata:Q1000065",
+     "geonames:4400183"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 4,
+    "question": "In which year did Yang Guangxian (杨光先), the Qing dynasty scholar who opposed the Jesuit astronomers, die?",
+    "kind": "number",
+    "accept": [
+     1669
+    ],
+    "sources": [
+     "wikidata:Q4587779",
+     "cbdb:0065958"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 3,
+    "question": "In which year did Mary Webb, the English novelist, author of Precious Bane, die?",
+    "kind": "number",
+    "accept": [
+     1927
+    ],
+    "sources": [
+     "wikidata:Q2306224",
+     "id.loc.gov/authorities/names/n80146177"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 4,
+    "question": "In which year was the album “Live at Blues Alley” by Eva Cassidy first released?",
+    "kind": "number",
+    "accept": [
+     1996
+    ],
+    "sources": [
+     "wikidata:Q1085312",
+     "musicbrainz:0fb1d5ff-bfdd-3098-ae3d-3235634d9557"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 2,
+    "question": "Who is the first author of the paper “The Reorienting System of the Human Brain: From Environment to Theory of Mind” (Neuron, 2008)? Give the family name.",
+    "kind": "person",
+    "family": "Corbetta",
+    "accept": [
+     "Corbetta"
+    ],
+    "sources": [
+     "doi:10.1016/j.neuron.2008.04.017",
+     "pubmed:18466742"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 2,
+    "question": "Who directed the 1968 film “Destroy All Monsters”? Give the family name.",
+    "kind": "person",
+    "family": "Honda",
+    "accept": [
+     "Ishirō Honda",
+     "本多猪四郎",
+     "本多豬四郎",
+     "多猪四郎",
+     "Ishiro Honda",
+     "Inoshiro Honda"
+    ],
+    "sources": [
+     "wikidata:Q1444720",
+     "en.wikipedia:Destroy All Monsters"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "zh",
+  "facts": [
+   {
+    "subject": "people",
+    "tier": 4,
+    "question": "多布罗斯拉夫·赫罗巴克（Dobroslav Chrobák，斯洛伐克作家）逝世于哪一年？",
+    "kind": "number",
+    "accept": [
+     1951
+    ],
+    "sources": [
+     "wikidata:Q980556",
+     "id.loc.gov/authorities/names/n84140507"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 3,
+    "question": "1975 年的电影 Le Gitan 由谁执导？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Giovanni",
+    "accept": [
+     "José Giovanni",
+     "若泽·乔瓦尼",
+     "Jose Giovanni",
+     "Joseph Damiani"
+    ],
+    "sources": [
+     "wikidata:Q5627325",
+     "en.wikipedia:The Gypsy (film)"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 1,
+    "question": "韩国城市高阳市（Goyang-si）属于哪个道？",
+    "kind": "text",
+    "accept": [
+     "Gyeonggi-do",
+     "Gyeonggi",
+     "Gyeonggi Province",
+     "京畿道",
+     "京畿"
+    ],
+    "sources": [
+     "wikidata:Q42061",
+     "geonames:1842485"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 1,
+    "question": "论文“Atherosclerosis — An Inflammatory Disease”（The New England journal of medicine，1999）的第一作者是谁？写姓氏。",
+    "kind": "person",
+    "family": "Ross",
+    "accept": [
+     "Ross"
+    ],
+    "sources": [
+     "doi:10.1056/nejm199901143400207",
+     "pubmed:9887164"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 2,
+    "question": "诗句“江汉曾为客，相逢每醉还”的作者是谁？",
+    "kind": "text",
+    "accept": [
+     "韦应物",
+     "韋應物"
+    ],
+    "sources": [
+     "chinese-poetry:淮上喜會梁州故人",
+     "zh.wikisource:淮上喜會梁川故人"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 3,
+    "question": "小行星 768 Struveana（1913 年发现）的发现者是谁？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Neujmin",
+    "accept": [
+     "Grigory Neujmin",
+     "Neujmin",
+     "格里高利·諾伊明",
+     "格里高利·诺伊明",
+     "格里·尼明",
+     "格里高利·尼明",
+     "格里戈里·涅乌伊明",
+     "Grigory Neuymin",
+     "Grigory Nikolayevich Neujmin",
+     "Neuymin",
+     "Grigorij Neujmin"
+    ],
+    "sources": [
+     "wikidata:Q157005",
+     "ssd.jpl.nasa.gov/sbdb:768"
+    ]
+   },
+   {
+    "subject": "biology",
+    "tier": 4,
+    "question": "Ligumia 属（淡水蚌类）归入哪个科？写科的拉丁学名。",
+    "kind": "text",
+    "accept": [
+     "Unionidae",
+     "蚌科",
+     "珠蚌科"
+    ],
+    "sources": [
+     "wikidata:Q3013461",
+     "gbif:2288352"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 3,
+    "question": "2001 年发布的“DHCP Relay Agent Information Option”是 RFC 多少号？",
+    "kind": "number",
+    "accept": [
+     3046
+    ],
+    "sources": [
+     "wikidata:Q47466911",
+     "rfc-editor.org/info/rfc3046"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 3,
+    "question": "阿司咪唑（astemizole）的分子式是什么？按不含盐和水的中性分子写。",
+    "kind": "formula",
+    "accept": [
+     "C28H31FN4O"
+    ],
+    "sources": [
+     "wikidata:Q423437",
+     "pubchem:2247"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 1,
+    "question": "Pink Floyd 的专辑《Obscured by Clouds》首次发行于哪一年？",
+    "kind": "number",
+    "accept": [
+     1972
+    ],
+    "sources": [
+     "wikidata:Q210140",
+     "musicbrainz:a6f0826e-9b27-3d75-b30c-e5d33235777a"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "en",
+  "facts": [
+   {
+    "subject": "works",
+    "tier": 1,
+    "question": "Who directed the 2015 film “Furious 7”? Give the family name.",
+    "kind": "person",
+    "family": "Wan",
+    "accept": [
+     "James Wan",
+     "温子仁",
+     "溫子仁",
+     "占士·溫",
+     "詹姆士·溫",
+     "詹姆斯.溫",
+     "詹姆斯·溫",
+     "詹姆士·温",
+     "詹姆斯·温",
+     "Wan Tsz-yan",
+     "Wan Tsz Yan",
+     "James Wan Tsz Yan",
+     "James Wan Tsz-yan",
+     "James Wan Tsz-Yan",
+     "Wen Ziren"
+    ],
+    "sources": [
+     "wikidata:Q14650496",
+     "en.wikipedia:Furious 7"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 2,
+    "question": "What is the number of the RFC “A One-Way Delay Metric for IP Performance Metrics (IPPM)” from 2016?",
+    "kind": "number",
+    "accept": [
+     7679
+    ],
+    "sources": [
+     "wikidata:Q47295545",
+     "rfc-editor.org/info/rfc7679"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 3,
+    "question": "In which year was the album “III” by Take That first released?",
+    "kind": "number",
+    "accept": [
+     2014
+    ],
+    "sources": [
+     "wikidata:Q18207987",
+     "musicbrainz:51e9fd7e-cf17-483e-a83a-de5dc06e0e50"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 3,
+    "question": "In which county of Romania is Roman?",
+    "kind": "text",
+    "accept": [
+     "Neamț County",
+     "Neamț",
+     "Neamt County",
+     "Neamt",
+     "尼亚姆茨县",
+     "尼亚姆茨",
+     "尼亞姆茨縣",
+     "尼亞姆茨",
+     "Județul Neamț",
+     "Neamţ County",
+     "Neamţ"
+    ],
+    "sources": [
+     "wikidata:Q16898442",
+     "geonames:668732"
+    ]
+   },
+   {
+    "subject": "biology",
+    "tier": 4,
+    "question": "To which family does the genus Nodocarpaea (plants) belong? Give the scientific name of the family.",
+    "kind": "text",
+    "accept": [
+     "Rubiaceae",
+     "茜草科"
+    ],
+    "sources": [
+     "wikidata:Q10337193",
+     "gbif:2912486"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 1,
+    "question": "What is the molecular formula of quetiapine? Give it for the neutral molecule without salt or water.",
+    "kind": "formula",
+    "accept": [
+     "C21H25N3O2S"
+    ],
+    "sources": [
+     "wikidata:Q408535",
+     "pubchem:5002"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 3,
+    "question": "Who is the first author of the paper “Massive Genomic Rearrangement Acquired in a Single Catastrophic Event during Cancer Development” (Cell, 2011)? Give the family name.",
+    "kind": "person",
+    "family": "Stephens",
+    "accept": [
+     "Stephens"
+    ],
+    "sources": [
+     "doi:10.1016/j.cell.2010.11.055",
+     "pubmed:21215367"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 3,
+    "question": "In which year was William Grant Still, the American composer, born?",
+    "kind": "number",
+    "accept": [
+     1895
+    ],
+    "sources": [
+     "wikidata:Q1397729",
+     "id.loc.gov/authorities/names/n83017389"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 2,
+    "question": "In which year did the Longqing Emperor (明穆宗) of the Ming dynasty die?",
+    "kind": "number",
+    "accept": [
+     1572
+    ],
+    "sources": [
+     "wikidata:Q10059",
+     "cbdb:0030161"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 2,
+    "question": "Who discovered the asteroid 141 Lumen in 1875? Give the family name.",
+    "kind": "person",
+    "family": "Henry",
+    "accept": [
+     "Paul-Pierre Henry",
+     "Henry",
+     "Paul Henry"
+    ],
+    "sources": [
+     "wikidata:Q138880",
+     "ssd.jpl.nasa.gov/sbdb:141"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "zh",
+  "facts": [
+   {
+    "subject": "papers",
+    "tier": 3,
+    "question": "论文“Enantioselective Michael Reaction of Malonates to Nitroolefins Catalyzed by Bifunctional Organocatalysts”（Journal of the American Chemical Society，2003）的第一作者是谁？写姓氏。",
+    "kind": "person",
+    "family": "Okino",
+    "accept": [
+     "Okino"
+    ],
+    "sources": [
+     "doi:10.1021/ja036972z",
+     "pubmed:14558791"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 4,
+    "question": "欧德理（Ernst Johann Eitel，曾在香港活动的德国传教士、汉学家）逝世于哪一年？",
+    "kind": "number",
+    "accept": [
+     1908
+    ],
+    "sources": [
+     "wikidata:Q5395056",
+     "id.loc.gov/authorities/names/n81098275"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 4,
+    "question": "头孢美唑（cefmetazole）的分子式是什么？按不含盐和水的中性分子写。",
+    "kind": "formula",
+    "accept": [
+     "C15H17N7O5S3"
+    ],
+    "sources": [
+     "wikidata:Q5057238",
+     "pubchem:42008"
+    ]
+   },
+   {
+    "subject": "biology",
+    "tier": 4,
+    "question": "Glaucina 属（蛾类）归入哪个科？写科的拉丁学名。",
+    "kind": "text",
+    "accept": [
+     "Geometridae",
+     "尺蛾科",
+     "尺蠖蛾科"
+    ],
+    "sources": [
+     "wikidata:Q5567274",
+     "gbif:1973243"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 1,
+    "question": "Rammstein 的专辑《Reise, Reise》首次发行于哪一年？",
+    "kind": "number",
+    "accept": [
+     2004
+    ],
+    "sources": [
+     "wikidata:Q208642",
+     "musicbrainz:ea9bf147-abbd-39df-b927-46fc945a5140"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 4,
+    "question": "诗句“白玉堆边蒋迳横，空涵二十四滩声”的作者是谁？",
+    "kind": "text",
+    "accept": [
+     "谭用之",
+     "譚用之"
+    ],
+    "sources": [
+     "chinese-poetry:貽南康陳處士陶",
+     "zh.wikisource:全唐詩/卷764"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 1,
+    "question": "1995 年的电影《非常嫌疑犯》（The Usual Suspects）由谁执导？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Singer",
+    "accept": [
+     "Bryan Singer",
+     "布賴恩·辛格",
+     "布赖恩·辛格",
+     "布萊恩·辛格",
+     "Bryan Jay Singer"
+    ],
+    "sources": [
+     "wikidata:Q132351",
+     "en.wikipedia:The Usual Suspects"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 1,
+    "question": "小行星 16 Psyche（1852 年发现）的发现者是谁？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Gasparis",
+    "accept": [
+     "Annibale de Gasparis",
+     "De Gasparis",
+     "安尼巴莱·德·加斯帕里斯",
+     "安尼巴萊·德·加斯帕里斯",
+     "A. 德·加斯帕里斯",
+     "安尼巴莱·德加斯帕里斯",
+     "Annibal de Gasparis",
+     "De Gasparis, Annibale"
+    ],
+    "sources": [
+     "wikidata:Q107517",
+     "ssd.jpl.nasa.gov/sbdb:16"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 2,
+    "question": "1984 年发布的“A Reverse Address Resolution Protocol”是 RFC 多少号？",
+    "kind": "number",
+    "accept": [
+     903
+    ],
+    "sources": [
+     "wikidata:Q47253471",
+     "rfc-editor.org/info/rfc903"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 2,
+    "question": "日本城市宝冢市（Takarazuka）属于哪个都道府县？",
+    "kind": "text",
+    "accept": [
+     "Hyōgo",
+     "Hyogo",
+     "兵库县",
+     "兵库",
+     "兵庫縣",
+     "兵庫",
+     "Hyōgo Prefecture",
+     "Hyōgo-ken",
+     "Hyogo-ken",
+     "Hyogo Prefecture",
+     "Hyougo-ken",
+     "Hyougo"
+    ],
+    "sources": [
+     "wikidata:Q823967",
+     "geonames:1851012"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "en",
+  "facts": [
+   {
+    "subject": "asteroids",
+    "tier": 4,
+    "question": "Who discovered the asteroid 5001 EMP in 1987? Give the family name.",
+    "kind": "person",
+    "family": "Bowell",
+    "accept": [
+     "Edward L. G. Bowell",
+     "Bowell",
+     "爱德华·鲍威尔",
+     "愛德華·包威爾"
+    ],
+    "sources": [
+     "wikidata:Q1067594",
+     "ssd.jpl.nasa.gov/sbdb:5001"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 2,
+    "question": "Who is the first author of the paper “Composite Medium with Simultaneously Negative Permeability and Permittivity” (Physical review letters, 2000)? Give the family name.",
+    "kind": "person",
+    "family": "Smith",
+    "accept": [
+     "Smith"
+    ],
+    "sources": [
+     "doi:10.1103/physrevlett.84.4184",
+     "pubmed:10990641"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 3,
+    "question": "What is the molecular formula of salsalate? Give it for the neutral molecule without salt or water.",
+    "kind": "formula",
+    "accept": [
+     "C14H10O5"
+    ],
+    "sources": [
+     "wikidata:Q1320691",
+     "pubchem:5161"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 1,
+    "question": "In which year was the Chongzhen Emperor (明思宗), the last emperor of the Ming dynasty, born?",
+    "kind": "number",
+    "accept": [
+     1611
+    ],
+    "sources": [
+     "wikidata:Q10069",
+     "cbdb:0030165"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 4,
+    "question": "Who directed the 1937 film “Love from a Stranger”? Give the family name.",
+    "kind": "person",
+    "family": "Lee",
+    "accept": [
+     "Rowland V. Lee",
+     "羅蘭德·V·李",
+     "Rowland Vance Lee",
+     "Rowland Lee"
+    ],
+    "sources": [
+     "wikidata:Q3422993",
+     "en.wikipedia:Love from a Stranger (1937 film)"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 1,
+    "question": "In which year did Émile Zola, the French novelist, die?",
+    "kind": "number",
+    "accept": [
+     1902
+    ],
+    "sources": [
+     "wikidata:Q504",
+     "id.loc.gov/authorities/names/n79026785"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 3,
+    "question": "What is the number of the RFC “ISO Transport Service on top of TCP (ITOT)” from 1997?",
+    "kind": "number",
+    "accept": [
+     2126
+    ],
+    "sources": [
+     "wikidata:Q47477576",
+     "rfc-editor.org/info/rfc2126"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 3,
+    "question": "In which province (wilaya) of Algeria is Kolea?",
+    "kind": "text",
+    "accept": [
+     "Tipaza",
+     "提帕萨省",
+     "提帕萨",
+     "提帕薩省",
+     "提帕薩",
+     "Tipasa Province",
+     "Tipasa",
+     "蒂巴扎省",
+     "蒂巴扎",
+     "Tipaza Province"
+    ],
+    "sources": [
+     "wikidata:Q3198497",
+     "geonames:2491578"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 1,
+    "question": "In which year was the album “St. Anger” by Metallica first released?",
+    "kind": "number",
+    "accept": [
+     2003
+    ],
+    "sources": [
+     "wikidata:Q154111",
+     "musicbrainz:8f1cc89b-7e80-3e1c-b571-8cf2b98db347"
+    ]
+   },
+   {
+    "subject": "biology",
+    "tier": 2,
+    "question": "To which family does the genus Asperula (plants) belong? Give the scientific name of the family.",
+    "kind": "text",
+    "accept": [
+     "Rubiaceae",
+     "茜草科"
+    ],
+    "sources": [
+     "wikidata:Q157934",
+     "gbif:2916597"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "zh",
+  "facts": [
+   {
+    "subject": "biology",
+    "tier": 2,
+    "question": "Perdix 属（鸟类）归入哪个科？写科的拉丁学名。",
+    "kind": "text",
+    "accept": [
+     "Phasianidae",
+     "雉科",
+     "雉"
+    ],
+    "sources": [
+     "wikidata:Q732487",
+     "gbif:2473953"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 4,
+    "question": "氯尼达明（lonidamine）的分子式是什么？按不含盐和水的中性分子写。",
+    "kind": "formula",
+    "accept": [
+     "C15H10Cl2N2O2"
+    ],
+    "sources": [
+     "wikidata:Q3836670",
+     "pubchem:39562"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 3,
+    "question": "小行星 243 Ida（1884 年发现）的发现者是谁？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Palisa",
+    "accept": [
+     "Johann Palisa",
+     "Palisa",
+     "約翰·帕利扎",
+     "約翰·帕里沙",
+     "约翰·帕里沙",
+     "約翰·帕利薩"
+    ],
+    "sources": [
+     "wikidata:Q149012",
+     "ssd.jpl.nasa.gov/sbdb:243"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 1,
+    "question": "Pink Floyd 的专辑《Ummagumma》首次发行于哪一年？",
+    "kind": "number",
+    "accept": [
+     1969
+    ],
+    "sources": [
+     "wikidata:Q206271",
+     "musicbrainz:b7aa61ae-3572-32c0-8b93-6af78ea83760"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 1,
+    "question": "诗句“新妆宜面下朱楼，深锁春光一院愁”的作者是谁？",
+    "kind": "text",
+    "accept": [
+     "刘禹锡",
+     "劉禹錫"
+    ],
+    "sources": [
+     "chinese-poetry:春詞",
+     "zh.wikisource:唐人萬首絶句選 (四庫全書本)/卷4",
+     "zh.wikisource:春詞 (劉禹錫)"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 3,
+    "question": "俄罗斯城市博罗维奇（Borovichi）属于哪个联邦主体？",
+    "kind": "text",
+    "accept": [
+     "Novgorod Oblast",
+     "Novgorod",
+     "諾夫哥羅德州",
+     "諾夫哥羅德",
+     "诺夫哥罗德州",
+     "诺夫哥罗德"
+    ],
+    "sources": [
+     "wikidata:Q132714",
+     "geonames:572154"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 1,
+    "question": "弗兰斯·埃米尔·西兰帕（Frans Eemil Sillanpää，芬兰作家）出生于哪一年？",
+    "kind": "number",
+    "accept": [
+     1888
+    ],
+    "sources": [
+     "wikidata:Q132723",
+     "id.loc.gov/authorities/names/n50025908"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 3,
+    "question": "名称为 ANCHOR 的字符，Unicode 码位是多少？写成 U+XXXX。",
+    "kind": "text",
+    "accept": [
+     "U+2693",
+     "2693",
+     "0x2693"
+    ],
+    "sources": [
+     "unicode.org:UnicodeData",
+     "python:unicodedata"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 2,
+    "question": "论文“Are the Dorsal and Ventral Hippocampus Functionally Distinct Structures?”（Neuron，2010）的第一作者是谁？写姓氏。",
+    "kind": "person",
+    "family": "Fanselow",
+    "accept": [
+     "Fanselow"
+    ],
+    "sources": [
+     "doi:10.1016/j.neuron.2009.11.031",
+     "pubmed:20152109"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 4,
+    "question": "1937 年的电影 Viento norte 由谁执导？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Soffici",
+    "accept": [
+     "Mario Soffici",
+     "馬利歐・索菲奇",
+     "马里奥·索菲奇",
+     "馬里奧·索菲奇"
+    ],
+    "sources": [
+     "wikidata:Q1848735",
+     "en.wikipedia:North Wind (film)"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "en",
+  "facts": [
+   {
+    "subject": "china",
+    "tier": 4,
+    "question": "In which year did Zhang Peilun (张佩纶), the late Qing official and naval commander, die?",
+    "kind": "number",
+    "accept": [
+     1903
+    ],
+    "sources": [
+     "wikidata:Q699627",
+     "cbdb:0064110"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 3,
+    "question": "Who directed the 1997 film “Ma vie en rose”? Give the family name.",
+    "kind": "person",
+    "family": "Berliner",
+    "accept": [
+     "Alain Berliner",
+     "亞藍・貝利內",
+     "亚兰·贝利内"
+    ],
+    "sources": [
+     "wikidata:Q969469",
+     "en.wikipedia:Ma vie en rose"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 2,
+    "question": "What is the number of the RFC “Broadcasting Internet Datagrams” from 1984?",
+    "kind": "number",
+    "accept": [
+     919
+    ],
+    "sources": [
+     "wikidata:Q47208596",
+     "rfc-editor.org/info/rfc919"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 4,
+    "question": "Who is the first author of the paper “The Ethylene Response Mediator ETR1 from Arabidopsis Forms a Disulfide-linked Dimer” (The Journal of biological chemistry, 1995)? Give the family name.",
+    "kind": "person",
+    "family": "Schaller",
+    "accept": [
+     "Schaller"
+    ],
+    "sources": [
+     "doi:10.1074/jbc.270.21.12526",
+     "pubmed:7759498"
+    ]
+   },
+   {
+    "subject": "biology",
+    "tier": 3,
+    "question": "To which family does the genus Delomys (rodents) belong? Give the scientific name of the family.",
+    "kind": "text",
+    "accept": [
+     "Cricetidae",
+     "仓鼠科",
+     "倉鼠科"
+    ],
+    "sources": [
+     "wikidata:Q756851",
+     "gbif:2438530"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 3,
+    "question": "Who discovered the asteroid 918 Itha in 1919? Give the family name.",
+    "kind": "person",
+    "family": "Reinmuth",
+    "accept": [
+     "Karl Wilhelm Reinmuth",
+     "Reinmuth",
+     "卡尔·威廉·赖因穆特",
+     "卡爾·雷睦斯"
+    ],
+    "sources": [
+     "wikidata:Q157998",
+     "ssd.jpl.nasa.gov/sbdb:918"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 2,
+    "question": "What is the molecular formula of lamotrigine? Give it for the neutral molecule without salt or water.",
+    "kind": "formula",
+    "accept": [
+     "C9H7Cl2N5"
+    ],
+    "sources": [
+     "wikidata:Q410346",
+     "pubchem:3878"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 2,
+    "question": "In which year did Philip Larkin, the English poet, die?",
+    "kind": "number",
+    "accept": [
+     1985
+    ],
+    "sources": [
+     "wikidata:Q313758",
+     "id.loc.gov/authorities/names/n50036026"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 1,
+    "question": "In which province of Canada is Mississauga?",
+    "kind": "text",
+    "accept": [
+     "Ontario",
+     "安大略省",
+     "安大略",
+     "Province of Ontario",
+     "Ont.",
+     "CA-ON",
+     "安省",
+     "美丽的湖省",
+     "美丽的湖"
+    ],
+    "sources": [
+     "wikidata:Q50816",
+     "geonames:6075357"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 2,
+    "question": "In which year was the album “Yes” by Yes first released?",
+    "kind": "number",
+    "accept": [
+     1969
+    ],
+    "sources": [
+     "wikidata:Q540955",
+     "musicbrainz:d85fd220-b4a7-3d98-baf1-7a53a5e5e255"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "zh",
+  "facts": [
+   {
+    "subject": "chemistry",
+    "tier": 2,
+    "question": "克拉维酸（clavulanic acid）的分子式是什么？按不含盐和水的中性分子写。",
+    "kind": "formula",
+    "accept": [
+     "C8H9NO5"
+    ],
+    "sources": [
+     "wikidata:Q415709",
+     "pubchem:5280980"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 2,
+    "question": "小行星 66 Maja（1861 年发现）的发现者是谁？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Tuttle",
+    "accept": [
+     "Horace Parnell Tuttle",
+     "Tuttle",
+     "賀拉斯·帕內爾·塔特爾",
+     "贺拉斯·帕内尔·塔特尔"
+    ],
+    "sources": [
+     "wikidata:Q107735",
+     "ssd.jpl.nasa.gov/sbdb:66"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 3,
+    "question": "诗句“槁叶惊秋树幄稀，嘶蝉犹尚警寒枝”的作者是谁？",
+    "kind": "text",
+    "accept": [
+     "胡宿"
+    ],
+    "sources": [
+     "chinese-poetry:寒蟬",
+     "zh.wikisource:文恭集 (四庫全書本)/卷04"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 4,
+    "question": "2004 年发布的“The Differentiated Services Configuration MIB”是 RFC 多少号？",
+    "kind": "number",
+    "accept": [
+     3747
+    ],
+    "sources": [
+     "wikidata:Q47483618",
+     "rfc-editor.org/info/rfc3747"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 3,
+    "question": "彼得罗·帕拉齐尼（Pietro Palazzini，意大利籍枢机主教）逝世于哪一年？",
+    "kind": "number",
+    "accept": [
+     2000
+    ],
+    "sources": [
+     "wikidata:Q703750",
+     "id.loc.gov/authorities/names/n81033949"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 4,
+    "question": "论文“A single motif responsible for ubiquitin recognition and monoubiquitination in endocytic proteins”（Nature，2002）的第一作者是谁？写姓氏。",
+    "kind": "person",
+    "family": "Polo",
+    "accept": [
+     "Polo"
+    ],
+    "sources": [
+     "doi:10.1038/416451a",
+     "pubmed:11919637"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 2,
+    "question": "委内瑞拉城市卡维马斯（Cabimas）属于哪个州？",
+    "kind": "text",
+    "accept": [
+     "Zulia",
+     "苏利亚州",
+     "苏利亚",
+     "蘇利亞",
+     "Zulia state"
+    ],
+    "sources": [
+     "wikidata:Q723588",
+     "geonames:3647651"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 2,
+    "question": "Stratovarius 的专辑《Visions》首次发行于哪一年？",
+    "kind": "number",
+    "accept": [
+     1997
+    ],
+    "sources": [
+     "wikidata:Q900956",
+     "musicbrainz:ce100933-bf0d-386f-b358-8be5d90559d1"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 2,
+    "question": "1997 年的电影《花火》（HANA-BI）由谁执导？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Kitano",
+    "accept": [
+     "Takeshi Kitano",
+     "北野武",
+     "拍子武",
+     "Beat Takeshi",
+     "Kitano Takeshi"
+    ],
+    "sources": [
+     "wikidata:Q1125897",
+     "en.wikipedia:Hana-bi"
+    ]
+   },
+   {
+    "subject": "biology",
+    "tier": 2,
+    "question": "Eriophorum 属（植物）归入哪个科？写科的拉丁学名。",
+    "kind": "text",
+    "accept": [
+     "Cyperaceae",
+     "莎草科"
+    ],
+    "sources": [
+     "wikidata:Q161739",
+     "gbif:2730118"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "en",
+  "facts": [
+   {
+    "subject": "china",
+    "tier": 2,
+    "question": "In which year did Li Yuanhong (黎元洪), twice president of the Republic of China, die?",
+    "kind": "number",
+    "accept": [
+     1928
+    ],
+    "sources": [
+     "wikidata:Q716136",
+     "cbdb:0091349"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 2,
+    "question": "In which year was the album “Hail to the King” by Avenged Sevenfold first released?",
+    "kind": "number",
+    "accept": [
+     2013
+    ],
+    "sources": [
+     "wikidata:Q13560490",
+     "musicbrainz:46303229-3ef4-480d-b648-a78e1c64c911"
+    ]
+   },
+   {
+    "subject": "biology",
+    "tier": 1,
+    "question": "To which family does the genus Nicotiana (plants) belong? Give the scientific name of the family.",
+    "kind": "text",
+    "accept": [
+     "Solanaceae",
+     "茄科"
+    ],
+    "sources": [
+     "wikidata:Q851829",
+     "gbif:2928756"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 2,
+    "question": "Who discovered the asteroid 106 Dione in 1868? Give the family name.",
+    "kind": "person",
+    "family": "Watson",
+    "accept": [
+     "James Craig Watson",
+     "Watson",
+     "詹姆斯·克雷格·沃森"
+    ],
+    "sources": [
+     "wikidata:Q132884",
+     "ssd.jpl.nasa.gov/sbdb:106"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 1,
+    "question": "What is the Unicode code point of the character named VULGAR FRACTION ONE QUARTER? Write it as U+XXXX.",
+    "kind": "text",
+    "accept": [
+     "U+00BC",
+     "00BC",
+     "BC",
+     "0x00BC"
+    ],
+    "sources": [
+     "unicode.org:UnicodeData",
+     "python:unicodedata"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 3,
+    "question": "In which state of Venezuela is Barinitas?",
+    "kind": "text",
+    "accept": [
+     "Barinas",
+     "巴里纳斯州",
+     "巴里纳斯",
+     "Barinas (state)",
+     "Barinas state"
+    ],
+    "sources": [
+     "wikidata:Q2884528",
+     "geonames:3648540"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 1,
+    "question": "What is the molecular formula of methylphenidate? Give it for the neutral molecule without salt or water.",
+    "kind": "formula",
+    "accept": [
+     "C14H19NO2"
+    ],
+    "sources": [
+     "wikidata:Q422112",
+     "pubchem:4158"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 4,
+    "question": "Who directed the 1951 film “The Tall Target”? Give the family name.",
+    "kind": "person",
+    "family": "Mann",
+    "accept": [
+     "Anthony Mann",
+     "安東尼·曼",
+     "Anton Bundsmann"
+    ],
+    "sources": [
+     "wikidata:Q3223175",
+     "en.wikipedia:The Tall Target"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 3,
+    "question": "Who is the first author of the paper “Publication bias in clinical research” (Lancet, 1991)? Give the family name.",
+    "kind": "person",
+    "family": "Easterbrook",
+    "accept": [
+     "Easterbrook"
+    ],
+    "sources": [
+     "doi:10.1016/0140-6736(91)90201-y",
+     "pubmed:1672966"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 4,
+    "question": "In which year did Donald McGavran, the American missionary who founded the church growth movement, die?",
+    "kind": "number",
+    "accept": [
+     1990
+    ],
+    "sources": [
+     "wikidata:Q5294837",
+     "id.loc.gov/authorities/names/n79056818"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "zh",
+  "facts": [
+   {
+    "subject": "biology",
+    "tier": 3,
+    "question": "Benthophilus 属（鱼类）归入哪个科？写科的拉丁学名。",
+    "kind": "text",
+    "accept": [
+     "Gobiidae",
+     "鰕虎鱼科",
+     "虾虎鱼科",
+     "鰕虎科",
+     "鰕虎魚",
+     "蝦虎魚科",
+     "蝦虎",
+     "蝦虎魚",
+     "虾虎鱼"
+    ],
+    "sources": [
+     "wikidata:Q220975",
+     "gbif:2378858"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 4,
+    "question": "Animals as Leaders 的专辑《Parrhesia》首次发行于哪一年？",
+    "kind": "number",
+    "accept": [
+     2022
+    ],
+    "sources": [
+     "wikidata:Q111520025",
+     "musicbrainz:eb7c1504-7f86-4f12-90e1-0aa0a827ba0e"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 1,
+    "question": "小行星 5 Astraea（1845 年发现）的发现者是谁？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Hencke",
+    "accept": [
+     "Karl Ludwig Hencke",
+     "Hencke",
+     "卡尔·路德维希·亨克"
+    ],
+    "sources": [
+     "wikidata:Q105328",
+     "ssd.jpl.nasa.gov/sbdb:5"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 2,
+    "question": "名称为 DAGGER 的字符，Unicode 码位是多少？写成 U+XXXX。",
+    "kind": "text",
+    "accept": [
+     "U+2020",
+     "2020",
+     "0x2020"
+    ],
+    "sources": [
+     "unicode.org:UnicodeData",
+     "python:unicodedata"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 2,
+    "question": "诗句“长风连日作大浪，不能废人运酒舫”的作者是谁？",
+    "kind": "text",
+    "accept": [
+     "元结",
+     "元結"
+    ],
+    "sources": [
+     "chinese-poetry:石魚湖上醉歌",
+     "zh.wikisource:御定全唐詩 (四庫全書本)/卷241",
+     "zh.wikisource:次山集 (四庫全書本)/卷04"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 2,
+    "question": "哈罗·沙普利（Harlow Shapley，美国天文学家）逝世于哪一年？",
+    "kind": "number",
+    "accept": [
+     1972
+    ],
+    "sources": [
+     "wikidata:Q281170",
+     "id.loc.gov/authorities/names/n50022197"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 4,
+    "question": "论文“Frequency-locked turnstile device for single electrons”（Physical review letters，1990）的第一作者是谁？写姓氏。",
+    "kind": "person",
+    "family": "Geerligs",
+    "accept": [
+     "Geerligs"
+    ],
+    "sources": [
+     "doi:10.1103/physrevlett.64.2691",
+     "pubmed:10041785"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 4,
+    "question": "阿根廷城市帕索德洛斯利布雷斯（Paso de los Libres）属于哪个省？",
+    "kind": "text",
+    "accept": [
+     "Corrientes",
+     "Corrientes Province",
+     "科連特斯省",
+     "科連特斯",
+     "Provincia de Corrientes",
+     "科连特斯省",
+     "科连特斯"
+    ],
+    "sources": [
+     "wikidata:Q1953119",
+     "geonames:3430104"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 1,
+    "question": "核黄素（riboflavin）的分子式是什么？按不含盐和水的中性分子写。",
+    "kind": "formula",
+    "accept": [
+     "C17H20N4O6"
+    ],
+    "sources": [
+     "wikidata:Q130365",
+     "pubchem:493570"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 2,
+    "question": "漫画《茉莉人生》（Persepolis）的作者是谁？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Satrapi",
+    "accept": [
+     "Marjane Satrapi",
+     "玛嘉·莎塔碧",
+     "瑪嘉·莎塔碧",
+     "Marjane Ebrahimi"
+    ],
+    "sources": [
+     "wikidata:Q756604",
+     "openlibrary:OL5735175W"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "en",
+  "facts": [
+   {
+    "subject": "asteroids",
+    "tier": 2,
+    "question": "Who discovered the asteroid 90 Antiope in 1866? Give the family name.",
+    "kind": "person",
+    "family": "Luther",
+    "accept": [
+     "Robert Luther",
+     "Luther",
+     "卡尔·特奥多尔·罗伯特·路德",
+     "Karl Theodor Robert Luther"
+    ],
+    "sources": [
+     "wikidata:Q157735",
+     "ssd.jpl.nasa.gov/sbdb:90"
+    ]
+   },
+   {
+    "subject": "biology",
+    "tier": 3,
+    "question": "To which family does the genus Acanthorhynchus (birds) belong? Give the scientific name of the family.",
+    "kind": "text",
+    "accept": [
+     "Meliphagidae",
+     "吸蜜鸟科",
+     "吸蜜鳥科"
+    ],
+    "sources": [
+     "wikidata:Q481686",
+     "gbif:2486990"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 3,
+    "question": "Who is the first author of the paper “Endothelial cell-derived basic fibroblast growth factor: synthesis and deposition into subendothelial extracellular matrix” (PNAS, 1987)? Give the family name.",
+    "kind": "person",
+    "family": "Vlodavsky",
+    "accept": [
+     "Vlodavsky"
+    ],
+    "sources": [
+     "doi:10.1073/pnas.84.8.2292",
+     "pubmed:3470794"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 1,
+    "question": "In which year did Gotthold Ephraim Lessing, the German writer and philosopher, die?",
+    "kind": "number",
+    "accept": [
+     1781
+    ],
+    "sources": [
+     "wikidata:Q34628",
+     "id.loc.gov/authorities/names/n79144996"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 1,
+    "question": "Who directed the 1996 film “Scream”? Give the family name.",
+    "kind": "person",
+    "family": "Craven",
+    "accept": [
+     "Wes Craven",
+     "韦斯·克拉文",
+     "衛斯·克拉文",
+     "韋斯·奇里雲",
+     "威斯克瑞文",
+     "Wesley Earl Craven",
+     "Wesley Craven"
+    ],
+    "sources": [
+     "wikidata:Q27411",
+     "en.wikipedia:Scream (1996 film)"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 3,
+    "question": "In which year did Jia Sidao (贾似道), the late Song chancellor, die?",
+    "kind": "number",
+    "accept": [
+     1275
+    ],
+    "sources": [
+     "wikidata:Q706879",
+     "cbdb:0010374"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 1,
+    "question": "In which year was the album “The Dark Side of the Moon” by Pink Floyd first released?",
+    "kind": "number",
+    "accept": [
+     1973
+    ],
+    "sources": [
+     "wikidata:Q150901",
+     "musicbrainz:f5093c06-23e3-404f-aeaa-40f72885ee3a"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 4,
+    "question": "In which province of Thailand is San Kamphaeng?",
+    "kind": "text",
+    "accept": [
+     "Chiang Mai",
+     "清迈府",
+     "清迈",
+     "清邁府",
+     "清邁",
+     "清邁省"
+    ],
+    "sources": [
+     "wikidata:Q13025277",
+     "geonames:1150732"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 4,
+    "question": "What is the molecular formula of suxibuzone? Give it for the neutral molecule without salt or water.",
+    "kind": "formula",
+    "accept": [
+     "C24H26N2O6"
+    ],
+    "sources": [
+     "wikidata:Q7650623",
+     "pubchem:5362"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 2,
+    "question": "What is the Unicode code point of the character named KIP SIGN? Write it as U+XXXX.",
+    "kind": "text",
+    "accept": [
+     "U+20AD",
+     "20AD",
+     "0x20AD"
+    ],
+    "sources": [
+     "unicode.org:UnicodeData",
+     "python:unicodedata"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "zh",
+  "facts": [
+   {
+    "subject": "chemistry",
+    "tier": 2,
+    "question": "克拉霉素（clarithromycin）的分子式是什么？按不含盐和水的中性分子写。",
+    "kind": "formula",
+    "accept": [
+     "C38H69NO13"
+    ],
+    "sources": [
+     "wikidata:Q118551",
+     "pubchem:84029"
+    ]
+   },
+   {
+    "subject": "biology",
+    "tier": 1,
+    "question": "Capra 属（山羊属动物）归入哪个科？写科的拉丁学名。",
+    "kind": "text",
+    "accept": [
+     "Bovidae",
+     "牛科",
+     "洞角科"
+    ],
+    "sources": [
+     "wikidata:Q172923",
+     "gbif:2441047"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 4,
+    "question": "小行星 6747 Ozegahara（1995 年发现）的发现者是谁？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Kobayashi",
+    "accept": [
+     "Takao Kobayashi",
+     "Kobayashi",
+     "小林隆男",
+     "Kobayashi Takao"
+    ],
+    "sources": [
+     "wikidata:Q390797",
+     "ssd.jpl.nasa.gov/sbdb:6747"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 2,
+    "question": "《波斯人信札》（Lettres persanes）的作者是谁？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Montesquieu",
+    "accept": [
+     "Montesquieu",
+     "孟德斯鸠",
+     "De Montesquieu",
+     "Baron de Montesquieu",
+     "Charles-Louis de Secondat, baron de La Brède et de Montesquieu",
+     "Charles Louis de Secondat de Montesquieu",
+     "Charles-Louis de Secondat",
+     "孟德斯鳩",
+     "Charles Louis de Montesquieu"
+    ],
+    "sources": [
+     "wikidata:Q1050479",
+     "openlibrary:OL31582045W"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 1,
+    "question": "诗句“三日入厨下，洗手作羹汤”的作者是谁？",
+    "kind": "text",
+    "accept": [
+     "王建"
+    ],
+    "sources": [
+     "chinese-poetry:新嫁娘詞",
+     "zh.wikisource:全唐詩/卷301",
+     "zh.wikisource:後村詩話/前集/1"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 4,
+    "question": "2016 年发布的“Interoperability between the Virtual Router Redundancy Protocol and PIM”是 RFC 多少号？",
+    "kind": "number",
+    "accept": [
+     7910
+    ],
+    "sources": [
+     "wikidata:Q47169296",
+     "rfc-editor.org/info/rfc7910"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 4,
+    "question": "Sandy Denny 的专辑《Rendezvous》首次发行于哪一年？",
+    "kind": "number",
+    "accept": [
+     1977
+    ],
+    "sources": [
+     "wikidata:Q1401418",
+     "musicbrainz:824f179d-b69e-4d82-9d88-07e0e8eed277"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 3,
+    "question": "扬·帕兰多夫斯基（Jan Parandowski，波兰作家）出生于哪一年？",
+    "kind": "number",
+    "accept": [
+     1895
+    ],
+    "sources": [
+     "wikidata:Q616735",
+     "id.loc.gov/authorities/names/n80060720"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 1,
+    "question": "论文“A default mode of brain function”（PNAS，2001）的第一作者是谁？写姓氏。",
+    "kind": "person",
+    "family": "Raichle",
+    "accept": [
+     "Raichle"
+    ],
+    "sources": [
+     "doi:10.1073/pnas.98.2.676",
+     "pubmed:11209064"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 4,
+    "question": "意大利城市帕拉比塔（Parabita）属于哪个大区？",
+    "kind": "text",
+    "accept": [
+     "Apulia",
+     "普利亚",
+     "普利亞",
+     "Puglia",
+     "Puglia region",
+     "Apulia region",
+     "阿普里亚",
+     "阿普利亚",
+     "普利亚大区"
+    ],
+    "sources": [
+     "wikidata:Q30028605",
+     "geonames:3171483"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "en",
+  "facts": [
+   {
+    "subject": "biology",
+    "tier": 1,
+    "question": "To which family does the genus Dianthus (plants) belong? Give the scientific name of the family.",
+    "kind": "text",
+    "accept": [
+     "Caryophyllaceae",
+     "石竹科"
+    ],
+    "sources": [
+     "wikidata:Q156099",
+     "gbif:3085411"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 1,
+    "question": "In which year was Warren G. Harding, president of the United States, born?",
+    "kind": "number",
+    "accept": [
+     1865
+    ],
+    "sources": [
+     "wikidata:Q35286",
+     "id.loc.gov/authorities/names/n50023001"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 3,
+    "question": "Who directed the 1971 film “See No Evil”? Give the family name.",
+    "kind": "person",
+    "family": "Fleischer",
+    "accept": [
+     "Richard Fleischer",
+     "理查德·弗莱舍",
+     "理查德·弗莱彻",
+     "理查德·弗萊徹",
+     "理查德·弗萊彻",
+     "理查·弗萊舍",
+     "Richard O. Fleischer",
+     "Richard Owen Fleischer",
+     "理查·弗萊捨"
+    ],
+    "sources": [
+     "wikidata:Q2465329",
+     "en.wikipedia:See No Evil (1971 film)"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 3,
+    "question": "In which year did Sheng Xuanhuai (盛宣怀), the late Qing official and industrialist, die?",
+    "kind": "number",
+    "accept": [
+     1916
+    ],
+    "sources": [
+     "wikidata:Q1135660",
+     "cbdb:0055084"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 3,
+    "question": "What is the number of the RFC “Advanced Encryption Standard (AES) Key Wrap with Padding Algorithm” from 2009?",
+    "kind": "number",
+    "accept": [
+     5649
+    ],
+    "sources": [
+     "wikidata:Q47318682",
+     "rfc-editor.org/info/rfc5649"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 3,
+    "question": "Who discovered the asteroid 756 Lilliana in 1908? Give the family name.",
+    "kind": "person",
+    "family": "Metcalf",
+    "accept": [
+     "Joel Hastings Metcalf",
+     "Metcalf",
+     "乔尔·梅特卡夫",
+     "喬爾·梅特卡夫"
+    ],
+    "sources": [
+     "wikidata:Q156939",
+     "ssd.jpl.nasa.gov/sbdb:756"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 3,
+    "question": "What is the molecular formula of pentostatin? Give it for the neutral molecule without salt or water.",
+    "kind": "formula",
+    "accept": [
+     "C11H16N4O4"
+    ],
+    "sources": [
+     "wikidata:Q425470",
+     "pubchem:439693"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 2,
+    "question": "In which province of Pakistan is Dera Ghazi Khan?",
+    "kind": "text",
+    "accept": [
+     "Punjab",
+     "旁遮普省",
+     "旁遮普",
+     "Panjab",
+     "Punjab Province",
+     "Punjab (Pakistan)"
+    ],
+    "sources": [
+     "wikidata:Q999076",
+     "geonames:1180289"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 1,
+    "question": "Who is the first author of the paper “Antiinflammatory Therapy with Canakinumab for Atherosclerotic Disease” (The New England journal of medicine, 2017)? Give the family name.",
+    "kind": "person",
+    "family": "Ridker",
+    "accept": [
+     "Ridker"
+    ],
+    "sources": [
+     "doi:10.1056/nejmoa1707914",
+     "pubmed:28845751"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 4,
+    "question": "In which year was the album “The New Danger” by Mos Def first released?",
+    "kind": "number",
+    "accept": [
+     2004
+    ],
+    "sources": [
+     "wikidata:Q1088092",
+     "musicbrainz:4d0fd091-18c3-3c0d-8161-017296db71e9"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "zh",
+  "facts": [
+   {
+    "subject": "music",
+    "tier": 4,
+    "question": "The Horrors 的专辑《Strange House》首次发行于哪一年？",
+    "kind": "number",
+    "accept": [
+     2007
+    ],
+    "sources": [
+     "wikidata:Q1154832",
+     "musicbrainz:67bfa1c8-eabc-314e-ae69-4fd49e32e5ac"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 2,
+    "question": "诗句“木落雁南度，北风江上寒”的作者是谁？",
+    "kind": "text",
+    "accept": [
+     "孟浩然"
+    ],
+    "sources": [
+     "chinese-poetry:早寒有懷",
+     "zh.wikisource:池北偶談/卷十二",
+     "zh.wikisource:池北偶談 (四庫全書本)/卷12"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 2,
+    "question": "小行星 122 Gerda（1872 年发现）的发现者是谁？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Peters",
+    "accept": [
+     "Christian Heinrich Friedrich Peters",
+     "Peters",
+     "克里斯蒂安·亨利·弗里德里希·彼得斯",
+     "克里斯蒂安·海因里希·弗里德里希·彼得斯",
+     "Christian Peters",
+     "C. H. F. Peters",
+     "C.H.F. Peters",
+     "C H F Peters",
+     "Christian H. F. Peters",
+     "Christian H.F. Peters",
+     "Christian H F Peters"
+    ],
+    "sources": [
+     "wikidata:Q137099",
+     "ssd.jpl.nasa.gov/sbdb:122"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 2,
+    "question": "论文“Solvent content of protein crystals”（Journal of molecular biology，1968）的第一作者是谁？写姓氏。",
+    "kind": "person",
+    "family": "Matthews",
+    "accept": [
+     "Matthews"
+    ],
+    "sources": [
+     "doi:10.1016/0022-2836(68)90205-2",
+     "pubmed:5700707"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 1,
+    "question": "1954 年的电影《后窗》（Rear Window）由谁执导？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Hitchcock",
+    "accept": [
+     "Alfred Hitchcock",
+     "亞弗列·希治閣",
+     "阿尔弗雷德·希区柯克",
+     "亞佛烈德·希區考克",
+     "希区柯克",
+     "希區考克",
+     "希治閣",
+     "Alfred Joseph Hitchcock",
+     "Hitchcock",
+     "Sir Alfred Joseph Hitchcock",
+     "Alfred J. Hitchcock",
+     "Sir Alfred Hitchcock",
+     "Sir Alfred J. Hitchcock"
+    ],
+    "sources": [
+     "wikidata:Q34414",
+     "en.wikipedia:Rear Window"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 2,
+    "question": "让-弗朗索瓦·利奥塔（Jean-François Lyotard，法国哲学家）出生于哪一年？",
+    "kind": "number",
+    "accept": [
+     1924
+    ],
+    "sources": [
+     "wikidata:Q193257",
+     "id.loc.gov/authorities/names/n50037407"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 1,
+    "question": "名称为 DOWNWARDS ARROW 的字符，Unicode 码位是多少？写成 U+XXXX。",
+    "kind": "text",
+    "accept": [
+     "U+2193",
+     "2193",
+     "0x2193"
+    ],
+    "sources": [
+     "unicode.org:UnicodeData",
+     "python:unicodedata"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 4,
+    "question": "药物 indoprofen 的分子式是什么？按不含盐和水的中性分子写。",
+    "kind": "formula",
+    "accept": [
+     "C17H15NO3"
+    ],
+    "sources": [
+     "wikidata:Q3798358",
+     "pubchem:3718"
+    ]
+   },
+   {
+    "subject": "biology",
+    "tier": 4,
+    "question": "Kourisodon 属（已灭绝的海生爬行动物）归入哪个科？写科的拉丁学名。",
+    "kind": "text",
+    "accept": [
+     "Mosasauridae",
+     "沧龙科",
+     "滄龍科",
+     "滄龍類",
+     "沧龙类",
+     "沧龙"
+    ],
+    "sources": [
+     "wikidata:Q3816676",
+     "gbif:4821379"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 4,
+    "question": "俄罗斯城市苏苏曼（Susuman）属于哪个联邦主体？",
+    "kind": "text",
+    "accept": [
+     "Magadan Oblast",
+     "Magadan",
+     "马加丹州",
+     "马加丹",
+     "馬加丹州",
+     "馬加丹",
+     "Magadanskaya oblast",
+     "Magadanskaya"
+    ],
+    "sources": [
+     "wikidata:Q196525",
+     "geonames:2120864"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "en",
+  "facts": [
+   {
+    "subject": "works",
+    "tier": 3,
+    "question": "Who directed the 1978 film “King of the Gypsies”? Give the family name.",
+    "kind": "person",
+    "family": "Pierson",
+    "accept": [
+     "Frank Pierson",
+     "弗兰克·皮尔森",
+     "Frank R. Pierson",
+     "Frank Romer Pierson"
+    ],
+    "sources": [
+     "wikidata:Q1243640",
+     "en.wikipedia:King of the Gypsies (film)"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 3,
+    "question": "Who discovered the asteroid 329 Svea in 1892? Give the family name.",
+    "kind": "person",
+    "family": "Wolf",
+    "accept": [
+     "Max Wolf",
+     "Wolf",
+     "馬克斯·沃爾夫",
+     "马克斯·沃尔夫",
+     "Maximilian Franz Joseph Cornelius Wolf",
+     "馬克斯·沃夫"
+    ],
+    "sources": [
+     "wikidata:Q151235",
+     "ssd.jpl.nasa.gov/sbdb:329"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 3,
+    "question": "In which year did Elizabeth MacNicol, the Scottish painter, die?",
+    "kind": "number",
+    "accept": [
+     1904
+    ],
+    "sources": [
+     "wikidata:Q1331255",
+     "id.loc.gov/authorities/names/n98881235"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 1,
+    "question": "What is the Unicode code point of the character named LATIN CAPITAL LETTER E WITH GRAVE? Write it as U+XXXX.",
+    "kind": "text",
+    "accept": [
+     "U+00C8",
+     "00C8",
+     "C8",
+     "0x00C8"
+    ],
+    "sources": [
+     "unicode.org:UnicodeData",
+     "python:unicodedata"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 2,
+    "question": "In which province of Turkey is Muratpaşa?",
+    "kind": "text",
+    "accept": [
+     "Antalya",
+     "安塔利亚省",
+     "安塔利亚",
+     "Antalya Province",
+     "Antalya ili",
+     "安塔利亞省",
+     "安塔利亞",
+     "Province of Antalya"
+    ],
+    "sources": [
+     "wikidata:Q49277921",
+     "geonames:8074174"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 1,
+    "question": "In which year was Empress Dowager Cixi (慈禧太后) born?",
+    "kind": "number",
+    "accept": [
+     1835
+    ],
+    "sources": [
+     "wikidata:Q47842",
+     "cbdb:0058968"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 2,
+    "question": "What is the molecular formula of sirolimus? Give it for the neutral molecule without salt or water.",
+    "kind": "formula",
+    "accept": [
+     "C51H79NO13"
+    ],
+    "sources": [
+     "wikidata:Q32089",
+     "pubchem:5284616"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 3,
+    "question": "In which year was the album “What Separates Me From You” by A Day to Remember first released?",
+    "kind": "number",
+    "accept": [
+     2010
+    ],
+    "sources": [
+     "wikidata:Q1584259",
+     "musicbrainz:2fb9a22e-9795-4285-81d8-9d5292a34952"
+    ]
+   },
+   {
+    "subject": "biology",
+    "tier": 3,
+    "question": "To which family does the genus Agelaius (birds) belong? Give the scientific name of the family.",
+    "kind": "text",
+    "accept": [
+     "Icteridae",
+     "拟黄鹂科"
+    ],
+    "sources": [
+     "wikidata:Q2003332",
+     "gbif:2484444"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 4,
+    "question": "Who is the first author of the paper “Half or more of the somatic mutations in cancers of self-renewing tissues originate prior to tumor initiation” (PNAS, 2013)? Give the family name.",
+    "kind": "person",
+    "family": "Tomasetti",
+    "accept": [
+     "Tomasetti"
+    ],
+    "sources": [
+     "doi:10.1073/pnas.1221068110",
+     "pubmed:23345422"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "zh",
+  "facts": [
+   {
+    "subject": "biology",
+    "tier": 3,
+    "question": "Secodontosaurus 属（已灭绝的合弓纲动物）归入哪个科？写科的拉丁学名。",
+    "kind": "text",
+    "accept": [
+     "Sphenacodontidae",
+     "楔齿龙科",
+     "楔齒龍科"
+    ],
+    "sources": [
+     "wikidata:Q2397856",
+     "gbif:4819451"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 1,
+    "question": "1989 年发布的“Requirements for Internet Hosts - Application and Support”是 RFC 多少号？",
+    "kind": "number",
+    "accept": [
+     1123
+    ],
+    "sources": [
+     "wikidata:Q47211659",
+     "rfc-editor.org/info/rfc1123"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 1,
+    "question": "氨氯地平（amlodipine）的分子式是什么？按不含盐和水的中性分子写。",
+    "kind": "formula",
+    "accept": [
+     "C20H25ClN2O5"
+    ],
+    "sources": [
+     "wikidata:Q411347",
+     "pubchem:2162"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 4,
+    "question": "小行星 3398 Stattmayer（1978 年发现）的发现者是谁？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Schuster",
+    "accept": [
+     "Hans-Emil Schuster",
+     "Schuster",
+     "漢斯-埃米爾·舒斯特"
+    ],
+    "sources": [
+     "wikidata:Q151479",
+     "ssd.jpl.nasa.gov/sbdb:3398"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 3,
+    "question": "中国城市牙克石市属于哪个省级行政区？",
+    "kind": "text",
+    "accept": [
+     "Inner Mongolia",
+     "内蒙古自治区",
+     "内蒙古",
+     "內蒙古自治區",
+     "內蒙古",
+     "内蒙",
+     "內蒙",
+     "Nei Mongol Autonomous Region",
+     "Nei Mongol Autonomous",
+     "Inner Mongolia Autonomous Region",
+     "Inner Mongolia Autonomous"
+    ],
+    "sources": [
+     "wikidata:Q1010264",
+     "geonames:2033536"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 1,
+    "question": "论文“Electrophoretic transfer of proteins from polyacrylamide gels to nitrocellulose sheets: procedure and some applications”（PNAS，1979）的第一作者是谁？写姓氏。",
+    "kind": "person",
+    "family": "Towbin",
+    "accept": [
+     "Towbin"
+    ],
+    "sources": [
+     "doi:10.1073/pnas.76.9.4350",
+     "pubmed:388439"
+    ]
+   },
+   {
+    "subject": "china",
+    "tier": 3,
+    "question": "诗句“湘娥不葬九疑云，楚水连天坐忆君”的作者是谁？",
+    "kind": "text",
+    "accept": [
+     "赵嘏",
+     "趙嘏"
+    ],
+    "sources": [
+     "chinese-poetry:代人聽琴二首 二",
+     "zh.wikisource:代人聽琴二首",
+     "zh.wikisource:萬首唐人絶句 (四庫全書本)/七言卷37"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 4,
+    "question": "亚森特·克洛泽（Hyacinthe Klosé，法国单簧管演奏家、教育家）逝世于哪一年？",
+    "kind": "number",
+    "accept": [
+     1880
+    ],
+    "sources": [
+     "wikidata:Q1354755",
+     "id.loc.gov/authorities/names/nr92021636"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 4,
+    "question": "1937 年的电影 Fermo con le mani! 由谁执导？用拉丁字母写姓氏。",
+    "kind": "person",
+    "family": "Zambuto",
+    "accept": [
+     "Gero Zambuto",
+     "Calogero Zambuto",
+     "Gerardo Calogero Lucrezio Zambuto",
+     "Gerardo Zambuto"
+    ],
+    "sources": [
+     "wikidata:Q3742831",
+     "en.wikipedia:Hands Off Me!"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 2,
+    "question": "Motörhead 的专辑《Overnight Sensation》首次发行于哪一年？",
+    "kind": "number",
+    "accept": [
+     1996
+    ],
+    "sources": [
+     "wikidata:Q248660",
+     "musicbrainz:3ef9a6b9-5f12-3651-b0bd-409a476ff54e"
+    ]
+   }
+  ]
+ },
+ {
+  "language": "en",
+  "facts": [
+   {
+    "subject": "china",
+    "tier": 4,
+    "question": "In which year did Miao Xiyong (缪希雍), the Ming dynasty physician, die?",
+    "kind": "number",
+    "accept": [
+     1627
+    ],
+    "sources": [
+     "wikidata:Q17033544",
+     "cbdb:0133365"
+    ]
+   },
+   {
+    "subject": "papers",
+    "tier": 1,
+    "question": "Who is the first author of the paper “Hallmarks of Cancer: The Next Generation” (Cell, 2011)? Give the family name.",
+    "kind": "person",
+    "family": "Hanahan",
+    "accept": [
+     "Hanahan"
+    ],
+    "sources": [
+     "doi:10.1016/j.cell.2011.02.013",
+     "pubmed:21376230"
+    ]
+   },
+   {
+    "subject": "chemistry",
+    "tier": 4,
+    "question": "What is the molecular formula of amoscanate? Give it for the neutral molecule without salt or water.",
+    "kind": "formula",
+    "accept": [
+     "C13H9N3O2S"
+    ],
+    "sources": [
+     "wikidata:Q4747973",
+     "pubchem:33488"
+    ]
+   },
+   {
+    "subject": "asteroids",
+    "tier": 1,
+    "question": "Who discovered the asteroid 11 Parthenope in 1850? Give the family name.",
+    "kind": "person",
+    "family": "Gasparis",
+    "accept": [
+     "Annibale de Gasparis",
+     "De Gasparis",
+     "安尼巴莱·德·加斯帕里斯",
+     "安尼巴萊·德·加斯帕里斯",
+     "A. 德·加斯帕里斯",
+     "安尼巴莱·德加斯帕里斯",
+     "Annibal de Gasparis",
+     "De Gasparis, Annibale"
+    ],
+    "sources": [
+     "wikidata:Q107563",
+     "ssd.jpl.nasa.gov/sbdb:11"
+    ]
+   },
+   {
+    "subject": "music",
+    "tier": 2,
+    "question": "In which year was the album “Aquarium” by Aqua first released?",
+    "kind": "number",
+    "accept": [
+     1997
+    ],
+    "sources": [
+     "wikidata:Q774528",
+     "musicbrainz:67d4ee24-800d-3d6b-8116-3315f3be10e2"
+    ]
+   },
+   {
+    "subject": "places",
+    "tier": 1,
+    "question": "In which state of India is Guwahati?",
+    "kind": "text",
+    "accept": [
+     "Assam",
+     "阿萨姆邦",
+     "阿萨姆",
+     "阿薩姆邦",
+     "阿薩姆",
+     "Axom",
+     "Asom",
+     "IN-AS"
+    ],
+    "sources": [
+     "wikidata:Q199605",
+     "geonames:1271476"
+    ]
+   },
+   {
+    "subject": "computing",
+    "tier": 3,
+    "question": "What is the Unicode code point of the character named CIRCLED MINUS? Write it as U+XXXX.",
+    "kind": "text",
+    "accept": [
+     "U+2296",
+     "2296",
+     "0x2296"
+    ],
+    "sources": [
+     "unicode.org:UnicodeData",
+     "python:unicodedata"
+    ]
+   },
+   {
+    "subject": "people",
+    "tier": 4,
+    "question": "In which year did George Woodbridge, the English actor, die?",
+    "kind": "number",
+    "accept": [
+     1973
+    ],
+    "sources": [
+     "wikidata:Q5546494",
+     "id.loc.gov/authorities/names/no2010070263"
+    ]
+   },
+   {
+    "subject": "biology",
+    "tier": 4,
+    "question": "To which family does the genus Molops (beetles) belong? Give the scientific name of the family.",
+    "kind": "text",
+    "accept": [
+     "Carabidae",
+     "步甲科"
+    ],
+    "sources": [
+     "wikidata:Q1310169",
+     "gbif:5430930"
+    ]
+   },
+   {
+    "subject": "works",
+    "tier": 1,
+    "question": "Who directed the 1988 film “Die Hard”? Give the family name.",
+    "kind": "person",
+    "family": "McTiernan",
+    "accept": [
+     "John McTiernan",
+     "約翰‧麥提南",
+     "尊·麥地雅倫",
+     "約翰·麥克提南",
+     "約翰·麥提南",
+     "约翰·麦克蒂尔南",
+     "John Campbell McTiernan, Jr.",
+     "John Campbell McTiernan Jr."
+    ],
+    "sources": [
+     "wikidata:Q105598",
+     "en.wikipedia:Die Hard"
+    ]
+   }
+  ]
+ }
+]

@@ -18,6 +18,8 @@ from pathlib import Path
 from random import Random
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from bot.benchmarks.bank.registry import ARCHIVES, ORBIT
+
 GENERATOR = "1.0.0"
 CHALLENGE = ("machine", "conflict", "journal", "folding", "circuit", "wiring", "revisions", "repair", "evidence")
 # How many questions 1.1 adds to coding and to following instructions.
@@ -47,6 +49,11 @@ DEEPER = {
     "instructions": (("scribe", 0), ("scribe", 1)),
 }
 DROPPED = {(family, 0) for family in ("rotor", "ricochet", "towers", "matches", "steps", "maze", "gears", "differ", "typeset")}
+
+# The first advanced suite, from easy to hard inside every family: building and reading space, half of it without
+# a picture, and facts from memory.
+SPACE = {"part": 3, "rebuild": 2, "turn": 3, "twins": 2, "assembly": 3, "snake": 2, "shadow": 2, "links": 2, "slices": 1}
+FACT_SHEETS = 20
 
 
 def taken(suite: str, *names: str) -> list[dict]:
@@ -117,6 +124,9 @@ SUITES = {
         *((name, 0) for name in GUESTS[ability]))],
     "quick@1.1": deeper_quick(),
     "full@1.1": deeper_full(),
+    "space-facts@1.0": [*((family, seed) for family, count in SPACE.items() for seed in range(count)),
+                        # Every other sheet is Chinese, the rest are English.
+                        *(("facts", seed) for first in (0, 1) for seed in range(first, FACT_SHEETS, 2))],
 }
 
 
@@ -128,6 +138,10 @@ def packed(value) -> bytes:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
 
 
+def named(family: str, seed: int) -> str:
+    return f"facts-{('zh', 'en')[seed % 2]}-{seed // 2}" if family == "facts" else f"{family}-{seed}"
+
+
 def question(entry):
     family, seed = entry
     if family == "wiring":
@@ -137,47 +151,49 @@ def question(entry):
     else:
         item = import_module(f"scripts.benchmarks.orbit.{family}").make(seed)
     public = {"question.txt": item.prompt.encode()}
-    grading = {"answer.json": packed({"fields": item.fields})}
+    grading = {"answer.json": packed(item.reference or {"fields": item.fields})}
     if item.image:
         public["image.png"] = item.image
     if item.source is not None:
         # What the picture shows, so that a check needs no eyes.
         grading["source.json"] = packed(item.source)
-    return family, seed, public, grading
+    return family, seed, item.grader, public, grading
 
 
 def build() -> dict[str, bytes]:
-    payloads: dict[str, dict[str, bytes]] = {"public": {}, "grading": {}}
+    # By path of the archive.
+    payloads: dict[str, dict[str, bytes]] = {}
     rows = {}
     entries = dict.fromkeys(e for suite in SUITES.values() for e in suite if isinstance(e, tuple))
+    folders = {e: f"{ARCHIVES[suite]}/" for suite in ARCHIVES for e in SUITES[suite]}
     before = {e for name in ("core@1.0", "challenge@1.0", "challenge@1.1") for e in SUITES[name] if isinstance(e, tuple)}
     with ProcessPoolExecutor(6) as pool:
-        for family, seed, public, grading in pool.map(question, entries):
-            name = f"{family}-{seed}"
+        for family, seed, grader, public, grading in pool.map(question, entries):
+            name = named(family, seed)
 
             def store(group, files, key):
                 data = files[key]
-                payloads[group][f"{name}/{key}"] = data
+                payloads.setdefault(f"{folders.get((family, seed), '')}{group}.zip", {})[f"{name}/{key}"] = data
                 return {"name": key, "size": len(data), "sha256": sha(data)}
 
             rows[family, seed] = {
                 "question_id": name, "family": family, "level": None, "seed": seed, "tool_policy": "no_tools",
                 "prompt": store("public", public, "question.txt"),
                 "attachments": [store("public", public, key) for key in public if key != "question.txt"],
-                "reference": store("grading", grading, "answer.json"), "grader": "fields",
+                "reference": store("grading", grading, "answer.json"), "grader": grader,
                 # The harder questions need more time. The limit is not part of a question's identity.
-                **({} if (family, seed) in before else {"timeout_seconds": 1800}),
+                **({} if (family, seed) in before or family == "facts" else {"timeout_seconds": 1800}),
                 **({"parameters": store("grading", grading, "source.json")} if "source.json" in grading else {}),
             }
     files = {}
-    for group, members in payloads.items():
+    for path, members in payloads.items():
         out = io.BytesIO()
         with ZipFile(out, "w", ZIP_DEFLATED, compresslevel=9) as bundle:
             for key in sorted(members):
                 info = ZipInfo(key, (1980, 1, 1, 0, 0, 0))
                 info.compress_type, info.external_attr = ZIP_DEFLATED, 0o100644 << 16
                 bundle.writestr(info, members[key])
-        files[f"{group}.zip"] = out.getvalue()
+        files[path] = out.getvalue()
     for suite_id, picked in SUITES.items():
         manifest = {"suite_id": suite_id, "generator_version": GENERATOR, "questions": [
             rows[e] if isinstance(e, tuple) else e for e in picked]}
@@ -197,10 +213,9 @@ def main() -> None:
     if options.output:
         options.output.mkdir(parents=True)
         for name, data in files.items():
+            (options.output / name).parent.mkdir(exist_ok=True)
             (options.output / name).write_bytes(data)
         return
-    from bot.benchmarks.bank.registry import ORBIT
-
     # The compressed bytes depend on zlib, the manifests on every single question.
     changed = [name for name in SUITES if (ORBIT / f"{name}.json").read_bytes() != files[f"{name}.json"]]
     if changed:

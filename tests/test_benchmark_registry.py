@@ -10,7 +10,7 @@ from zipfile import ZipFile
 import pytest
 
 from bot.benchmarks.bank import BankError, QuestionBank
-from bot.benchmarks.bank.registry import LEGACY, OFFERED, ORBIT, ORBIT_PINS, PINS
+from bot.benchmarks.bank.registry import ARCHIVES, LEGACY, OFFERED, ORBIT, ORBIT_PINS, PINS
 from bot.benchmarks.contracts import QuestionInput
 
 
@@ -52,11 +52,20 @@ def test_quick_suite_shares_its_anchors_with_older_runs():
         assert q.instance_digest == older.instance_digest and q.suite_digest != older.suite_digest
         assert bank.grading(q) == replace(bank.grading(older), question=q)
     # A quick run is a part of the full one.
-    quick, full = ({q.question_id: q.instance_digest for q in bank.suite(name)} for name in OFFERED)
+    quick, full, space = ({q.question_id: q.instance_digest for q in bank.suite(name)} for name in OFFERED)
     assert quick.items() <= full.items() and len(full) == 60
+    # The advanced set asks nothing that the ladder already counts.
+    assert len(space) == 40 and not space.keys() & full.keys()
     # Every question of the new suites can be graded without a sandbox.
     for suite_id in ORBIT_PINS:
         assert not {r for q in bank.suite(suite_id) for r in q.requirements} - {"native_image"}
+
+
+def test_new_questions_leave_the_archives_of_older_ones_alone():
+    """A host that has not restarted since an update would refuse an archive with files it does not know."""
+    assert [len(ZipFile(ORBIT / f"{group}.zip").namelist()) for group in ("public", "grading")] == [105, 102]
+    for folder in ARCHIVES.values():
+        assert (ORBIT / folder / "public.zip").is_file() and (ORBIT / folder / "grading.zip").is_file()
 
 
 def test_rejects_changed_orbit_data(tmp_path):

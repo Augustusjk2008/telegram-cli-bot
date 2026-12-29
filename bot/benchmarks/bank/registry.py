@@ -28,9 +28,13 @@ ORBIT_PINS = {
     "full@1.0": "9ec57c8a909237a74f61e4ef536db8c0c09ca97bebbc56c5edeb4453908ab712",
     "quick@1.1": "35ed2d2355e8d8634c99e8a2d4da4d85df83e1e65b1573c5ea6dbe6c15e41f26",
     "full@1.1": "883c580ebc4085cc86a99387ecb290cdee31e29e1a833ed99e3dcb47bac3e45f",
+    "space-facts@1.0": "0a4cb0198353799ac0d6c4b62e757144599ffac1407075011a0d08adea8d4937",
 }
+# A running host knows every file of an archive and refuses a changed one. New questions therefore come in archives of
+# their own, in a folder below ORBIT, so that an update on disk disturbs no evaluation before the restart.
+ARCHIVES = {"space-facts@1.0": "space-facts"}
 # What a new run can choose from. The others stay for older runs and as the source of questions.
-OFFERED = ("quick@1.1", "full@1.1")
+OFFERED = ("quick@1.1", "full@1.1", "space-facts@1.0")
 # The one whose results can enter the ladder.
 LADDER = "full@1.1"
 PINS = {
@@ -89,10 +93,21 @@ _DIMENSIONS = {
     "network": ("coding", "algorithms"),
     "strands": ("vision", "tracing"),
     "scribe": ("instructions", "state"),
+    "part": ("spatial", "modeling", "vision"),
+    "rebuild": ("spatial", "modeling", "vision"),
+    "turn": ("spatial", "rotation", "vision"),
+    "twins": ("spatial", "rotation", "vision"),
+    "assembly": ("spatial", "construction"),
+    "snake": ("spatial", "construction"),
+    "shadow": ("spatial", "construction"),
+    "links": ("spatial", "topology"),
+    "slices": ("spatial", "topology"),
+    "facts": ("knowledge", "recall"),
 }
 _OUTPUTS = {
     "solid": "out.obj", "exprlang": "python_block", "ledger": "solution.py",
     "lines": "text", "relevance": "json", "fields": "json_fields",
+    **dict.fromkeys(("part", "cubes", "turn", "pieces", "chain", "outlines", "facts"), "json_answer"),
 }
 
 
@@ -152,7 +167,7 @@ class QuestionBank:
     """Load small metadata first. Check payload hashes when reading, or all at preflight."""
 
     def __init__(self, root: Path = LEGACY, orbit: Path = ORBIT):
-        self._roots = {"legacy": root, "orbit": orbit}
+        self._roots = {"legacy": root, "orbit": orbit, **{name: orbit / name for name in ARCHIVES.values()}}
         # Shown in this order, although the Legacy questions are read first.
         self._suites: dict[str, dict[str, _Entry]] = {name: {} for name in (*ORBIT_PINS, *PINS)}
         self._members: dict[tuple[str, str], dict[str, Asset]] = {
@@ -181,7 +196,7 @@ class QuestionBank:
                     self._suites[suite_id][row["question_id"]] = replace(
                         entry, definition=replace(entry.definition, suite_id=suite_id, suite_digest=pin))
                 else:
-                    self._add("orbit", suite_id, _definition(manifest, row, pin, None), row)
+                    self._add(ARCHIVES.get(suite_id, "orbit"), suite_id, _definition(manifest, row, pin, None), row)
 
     def _load_legacy(self, root: Path) -> None:
         graders = _read_metadata(root / "graders.json")

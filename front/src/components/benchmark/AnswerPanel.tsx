@@ -1,4 +1,4 @@
-import { Check, LoaderCircle, X } from "lucide-react";
+import { Check, LoaderCircle, Minus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { BenchmarkAnswer } from "../../services/benchmarks";
 import type { WebBotClient } from "../../services/webBotClient";
@@ -127,12 +127,11 @@ function AnswerBody({ answer }: { answer: BenchmarkAnswer }) {
       {reason ? <p className="bench-note" data-tone={isGraded(answer) ? "warning" : "danger"}>{reasonName(reason)}</p> : null}
       {checks && Object.keys(checks).length > 1 ? (
         <ul className="bench-checks" aria-label="判分项">
-          {Object.entries(checks).map(([name, passed]) => (
-            <li key={name} data-passed={passed}>
-              {passed ? <Check aria-hidden="true" /> : <X aria-hidden="true" />}
-              {checkName(name)}<span className="sr-only">{passed ? "正确" : "错误"}</span>
-            </li>
-          ))}
+          {Object.entries(checks).map(([name, passed]) => {
+            // Null is a fact that the model did not answer.
+            const [Icon, verdict] = passed === null ? [Minus, "未作答"] as const : passed ? [Check, "正确"] as const : [X, "错误"] as const;
+            return <li key={name} data-passed={String(passed)}><Icon aria-hidden="true" />{checkName(name)}<span className="sr-only">{verdict}</span></li>;
+          })}
         </ul>
       ) : null}
       {finished ? (

@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 
 from ..contracts import GradingMaterial
-from .common import InvalidAnswer, InvalidReference, Result, strict_json
-
-_MARKER = re.compile(r"\bANSWER:", re.IGNORECASE | re.ASCII)
+from .common import InvalidAnswer, InvalidReference, Result, final_object, shown_answer
 
 
 def _norm(value: Any) -> Any:
@@ -35,14 +32,8 @@ def fields(material: GradingMaterial, text: str) -> Result:
         shapes = {name: (field["shape"], field["accept"]) for name, field in spec.items()}
     except (ValueError, KeyError, TypeError) as exc:
         raise InvalidReference("invalid_fields") from exc
-    marker = None
-    for marker in _MARKER.finditer(text):
-        pass
-    if marker is None:
-        raise InvalidAnswer("expected_final_answer")
-    # Bold type and code fences around the line change nothing about the answer.
-    answer = strict_json(text[marker.end():].strip(" \t\n*`").removeprefix("json"))
-    if not isinstance(answer, dict) or not shapes.keys() & answer.keys():
+    answer = final_object(text)
+    if not shapes.keys() & answer.keys():
         raise InvalidAnswer("expected_answer_object")
     checks = {}
     for name, (shape, accept) in shapes.items():
@@ -58,5 +49,6 @@ def fields(material: GradingMaterial, text: str) -> Result:
 
 def model_answer(reference: bytes) -> str:
     """One accepted answer, to show and to test with."""
-    spec = json.loads(reference)["fields"]
-    return "ANSWER: " + json.dumps({name: field["accept"][0] for name, field in spec.items()}, ensure_ascii=False)
+    spec = json.loads(reference)
+    # A question that any correct construction solves has one of them in its key.
+    return shown_answer(spec["answer"] if "answer" in spec else {name: field["accept"][0] for name, field in spec["fields"].items()})

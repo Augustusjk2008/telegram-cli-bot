@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { draftOf, newDraft, type Draft } from "../components/benchmark/draft";
 import { bestOf, climb, moveEdge, runsBefore, scoreOf, shortfall, shownScore, weightsOf } from "../components/benchmark/ladder";
-import { buildSheet, columnResults, isSplit, totalsOf } from "../components/benchmark/results";
+import { buildSheet, columnResults, halvesOf, isSplit, totalsOf } from "../components/benchmark/results";
 import { BenchmarkScreen } from "../screens/BenchmarkScreen";
 import {
   createBenchmarkClient, type BenchmarkLadder, type BenchmarkReport, type BenchmarkResult, type BenchmarkResultStatus, type BenchmarkRunSummary,
@@ -45,6 +45,31 @@ test("a comparison uses only questions with the same grading that every target w
   expect(sheet.blocks.map((block) => [block.key, block.rows.map((row) => row.number)])).toEqual([["registers", [1, 2]]]);
   expect(sheet.blocks[0].rows.map((row) => isSplit(sheet.columns, row.key))).toEqual([true, false]);
   expect(totalsOf(columnResults(sheet, sheet.columns[0]))).toMatchObject({ passed: 1, graded: 2, costs: [{ currency: "USD", amount: 0.2 }] });
+});
+
+test("space and knowledge are also counted apart, and a fact can stay open", async () => {
+  const run = report("a", [{ "turn-0": ["passed"], "links-0": ["incorrect"], "facts-zh-0": ["partial"], "facts-en-0": ["passed"] }]);
+  const halves = () => {
+    const sheet = buildSheet([{ run, targetId: "a-0" }]);
+    return halvesOf(sheet, sheet.columns[0]).map(({ name, totals }) => [name, totals.passed, totals.graded, totals.credit]);
+  };
+  expect(halves()).toEqual([]);
+  run.suiteId = "space-facts@1.0";
+  expect(halves()).toEqual([["空间", 1, 2, 0.5], ["知识", 1, 2, 0.75]]);
+
+  const client = new MockWebBotClient();
+  const { instances, ...summary } = run;
+  vi.spyOn(client.benchmarks, "runs").mockResolvedValue({ more: false, runs: [{ ...summary, targets: [{ ...run.targets[0], counts: { passed: 2 } }] }] });
+  vi.spyOn(client.benchmarks, "run").mockResolvedValue(run);
+  vi.spyOn(client.benchmarks, "answer").mockResolvedValue({
+    ...instances[2], inputTokens: 1, reasoningTokens: null, identityMismatch: false, question: null, answer: "ANSWER: {}",
+    checks: { "1": true, "2": false, "3": null }, reason: null, attempt: null,
+  });
+  const { user } = await openPage(client);
+  await user.click(await screen.findByRole("button", { name: /^进阶 · 空间与知识 40 题.*1970/ }));
+  await user.click(await screen.findByRole("button", { name: "A · 中文知识 1 · 部分得分" }));
+  const checks = await screen.findByRole("list", { name: "判分项" });
+  expect(within(checks).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["第 1 项正确", "第 2 项错误", "第 3 项未作答"]);
 });
 
 test("a run of an older suite is asked again with the questions that are left of it", () => {

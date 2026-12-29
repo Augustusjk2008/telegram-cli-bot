@@ -18,7 +18,7 @@ def questions(suite):
 def test_frozen_suites_and_public_boundary():
     assert verify() == {
         "core@1.0": 12, "challenge@1.0": 27, "challenge@1.1": 41, "quick@1.0": 12, "full@1.0": 57,
-        "quick@1.1": 12, "full@1.1": 60,
+        "quick@1.1": 12, "full@1.1": 60, "space-facts@1.0": 40,
         "legacy-24@1.0": 24, "legacy-96@1.0": 96, "legacy-long@1.0": 16,
     }
     short = {q["question_id"]: q for q in questions(96)}

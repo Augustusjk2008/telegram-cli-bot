@@ -61,7 +61,8 @@ async def test_a_run_from_its_check_to_its_deletion(bench, api):  # noqa: F811
     status, catalog = await api.call("GET", "/api/benchmarks/catalog")
     assert status == 200
     # The page offers the first one.
-    assert [item["id"] for item in catalog["suites"]] == ["quick@1.1", "full@1.1"]
+    assert [item["id"] for item in catalog["suites"]] == ["quick@1.1", "full@1.1", "space-facts@1.0"]
+    assert [item["ladder"] for item in catalog["suites"]] == [False, True, False]
     families = {item["id"]: item for item in catalog["suites"][1]["families"]}
     assert (families["dials"]["unavailable"], families["dials"]["image"], len(families["dials"]["question_ids"])) == (None, True, 1)
 

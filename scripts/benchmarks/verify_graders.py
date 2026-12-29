@@ -37,6 +37,20 @@ def _examples(material: GradingMaterial):
         answer[next(iter(answer))] = "wrong"
         return grade, good, "ANSWER: " + json.dumps(answer)
 
+    if kind in ("part", "cubes", "outlines", "pieces", "chain", "turn", "facts"):
+        good = model_answer(material.reference)
+        answer = json.loads(good.removeprefix("ANSWER: "))
+        if kind == "chain":
+            # Back onto the cube before.
+            answer["steps"] = answer["steps"][:-1] + dict(zip("RLBFUD", "LRFBDU"))[answer["steps"][-2]]
+        elif kind == "turn":
+            answer["z"] += 90
+        elif kind == "facts":
+            answer |= {name: None for name in list(answer)[:5]}
+        else:
+            next(iter(answer.values())).pop()
+        return grade, good, "ANSWER: " + json.dumps(answer)
+
     good = material.reference.decode()
     if kind == "lines":
         bad = good.replace(",", "", 1)

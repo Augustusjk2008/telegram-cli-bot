@@ -38,7 +38,7 @@ function families(kinds: typeof FAMILIES, count: number): BenchmarkFamily[] {
   }));
 }
 
-const PICTURES = ["shapes", "dials", "tangle", "views", "folding", "circuit", "maze", "gears", "differ", "strands"];
+const PICTURES = ["shapes", "dials", "tangle", "views", "folding", "circuit", "maze", "gears", "differ", "strands", "part", "rebuild", "turn", "twins"];
 const suiteOf = (id: string, questionIds: string[]): BenchmarkSuite => ({
   id,
   families: [...new Set(questionIds.map((question) => question.split("-")[0]))].map((family) => ({
@@ -58,6 +58,9 @@ const SUITES: BenchmarkSuite[] = [
     "strands-1", "lines-0", "lines-1", "revisions-0", "revisions-2", "revisions-3", "policy-0", "policy-3", "policy-4", "records-0", "records-3",
     "typeset-1", "vigil-0", "scribe-0", "scribe-1",
   ]),
+  suiteOf("space-facts@1.0", Object.entries({
+    part: 3, rebuild: 2, turn: 3, twins: 2, assembly: 3, snake: 2, shadow: 2, links: 2, slices: 1, "facts-zh": 10, "facts-en": 10,
+  }).flatMap(([family, count]) => Array.from({ length: count }, (_, index) => `${family}-${index}`))),
 ];
 SUITES[1].ladder = true;
 /** Whatever is not listed is reasoning. */
@@ -363,7 +366,8 @@ export class MockBenchmarks implements BenchmarkClient {
         images: [],
       },
       answer: result.score === null ? null : `ANSWER: ${["51", "10", "86", "33"].map((value, index) => (index < right ? value : "7")).join(",")}`,
-      checks: result.score === null ? null : Object.fromEntries([1, 2, 3, 4].map((item) => [String(item), item <= right])),
+      checks: result.score === null ? null
+        : Object.fromEntries([1, 2, 3, 4].map((item) => [String(item), item <= right || (result.family === "facts" && item === 4 ? null : false)])),
       reason: null,
       attempt: result.durationMs === null ? null : { startedAt: report.createdAt, reportedModel: target.model, toolCount: 0, outputTruncated: false },
     };

@@ -171,6 +171,16 @@ export function columnResults(sheet: Sheet, column: Column) {
   return sheet.blocks.flatMap((block) => block.rows.flatMap((row) => column.marks.get(row.key)?.results || []));
 }
 
+/** The two halves of the set about space and knowledge. One number for both would hide what a model is good at. */
+export function halvesOf(sheet: Sheet, column: Column) {
+  if (!sheet.columns.every(({ run }) => run.suiteId.startsWith("space-facts@"))) return [];
+  const facts = (block: SheetBlock) => block.key.startsWith("facts");
+  const halves = [["空间", sheet.blocks.filter((block) => !facts(block))], ["知识", sheet.blocks.filter(facts)]] as const;
+  if (halves.some(([, blocks]) => !blocks.length)) return [];
+  return halves.map(([name, blocks]) => ({ name, totals: totalsOf(columnResults({ ...sheet, blocks }, column)) }))
+    .filter(({ totals }) => totals.graded);
+}
+
 /** The questions of a target in the order of the sheet, for the barcode in the list of runs. */
 export function markKinds(target: BenchmarkRunSummary["targets"][number]) {
   return (target.results || []).flatMap(([status, count]) => Array.from({ length: count }, () => KIND_OF[status]));

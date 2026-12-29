@@ -23,14 +23,14 @@ def material():
 def test_references_and_mutants_across_all_suites():
     assert verify_graders() == {
         "core@1.0": 12, "challenge@1.0": 27, "challenge@1.1": 41, "quick@1.0": 12, "full@1.0": 57,
-        "quick@1.1": 12, "full@1.1": 60,
+        "quick@1.1": 12, "full@1.1": 60, "space-facts@1.0": 40,
         "legacy-24@1.0": 24, "legacy-96@1.0": 96, "legacy-long@1.0": 16,
     }
 
 
 def test_new_questions_have_exactly_the_stored_answers():
     """Solved again from the text alone, by other means than the generators."""
-    assert solve.main() == 87
+    assert solve.main() == 127
 
 
 def test_named_answers(material):
@@ -64,6 +64,98 @@ def test_named_answers(material):
     for text in ("", good, "ANSWER: [1]", "ANSWER: {}", f"ANSWER: {good} Done.", 'ANSWER: {"order": 1.5}',
                  'ANSWER: {"order": "CAB", "order": "CAB"}'):
         assert grade(m, text).status == "format_error", text
+
+
+def _graded(old, kind, reference, answer):
+    question = replace(old.question, grader=corrected_grader(kind))
+    m = replace(old, question=question, reference=json.dumps(reference).encode())
+    return grade(m, "ANSWER: " + json.dumps(answer))
+
+
+def test_every_construction_that_keeps_the_rules_counts(material):
+    old = material["registers"]
+    left = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [1, 1, 1]]
+    turned = [[-y, x, z] for x, y, z in left]
+    mirrored = [[-x, y, z] for x, y, z in left]
+    for body, passed in ((left, True), (turned, True), (mirrored, False)):
+        assert _graded(old, "pieces", {"body": body, "pieces": {"A": left}}, {"A": body}).passed is passed
+    # The second of two equal pieces cannot be where the first one is, and a cube named twice fills one place.
+    pair = {"body": [[0, 0, 0], [1, 0, 0], [5, 0, 0], [6, 0, 0]], "pieces": {"A": [[0, 0, 0], [1, 0, 0]], "B": [[0, 0, 0], [0, 1, 0]]}}
+    assert _graded(old, "pieces", pair, {"A": [[6, 0, 0], [5, 0, 0]], "B": [[0, 0, 0], [1, 0, 0]]}).passed
+    assert _graded(old, "pieces", pair, {"A": [[0, 0, 0], [1, 0, 0]], "B": [[0, 0, 0], [1, 0, 0]]}).score == 50
+    assert _graded(old, "pieces", pair, {"A": [[0, 0, 0], [0, 0, 0]], "B": [[5, 0, 0], [6, 0, 0]]}).score == 50
+
+    square = {"box": [2, 2, 1], "links": "CC"}
+    for start, steps, passed in (([0, 0, 0], "RBL", True), ([1, 1, 0], "l f r", True), ([0, 0, 0], "RBF", False),
+                                 ([0, 0, 0], "RB", False), ([0, 0, 0], "RBLF", False), ([2, 0, 0], "LBR", False)):
+        assert _graded(old, "chain", square, {"start": start, "steps": steps}).passed is passed, steps
+    assert _graded(old, "chain", {"box": [4, 1, 1], "links": "SC"}, {"start": [0, 0, 0], "steps": "RRR"}).score == 25
+
+    full = [[a, b] for a in (0, 1) for b in (0, 1)]
+    shadows = {"size": 2, "count": 6, "outlines": {"along_x": full, "along_y": full, "along_z": full}}
+    six = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [1, 0, 1], [1, 1, 1], [0, 1, 1]]
+    assert _graded(old, "outlines", shadows, {"cubes": six}).passed
+    # The right outlines from too many cubes, or from cubes that do not hang together.
+    assert not _graded(old, "outlines", shadows, {"cubes": [*six, [0, 0, 1]]}).passed
+    apart = {**shadows, "count": 4}
+    assert not _graded(old, "outlines", apart, {"cubes": [[0, 0, 0], [1, 1, 0], [1, 0, 1], [0, 1, 1]]}).passed
+
+    assert _graded(old, "cubes", {"cubes": six}, {"cubes": six[::-1]}).passed
+    assert _graded(old, "cubes", {"cubes": six}, {"cubes": six[1:]}).score == pytest.approx(100 * 5 / 6)
+    assert not _graded(old, "cubes", {"cubes": six}, {"cubes": [*six, six[0]]}).passed
+
+    turn = {"turn": {"x": 0, "y": 0, "z": 30}}
+    assert _graded(old, "turn", turn, {"x": 180, "y": 180, "z": 210}).passed
+    assert _graded(old, "turn", turn, {"x": 0, "y": 0, "z": 45}).score == pytest.approx(100 * 2 / 3)
+    assert _graded(old, "turn", turn, {"x": 0, "y": 0, "z": -30}).score == 0
+    assert _graded(old, "turn", turn, {"x": 0, "y": 0.5, "z": 30}).status == "format_error"
+
+
+def test_a_part_is_compared_by_its_finished_shape(material):
+    def box(op, a, b):
+        return {"op": op, "shape": "box", "from": a, "to": b}
+
+    def hole(diameter, x=20):
+        return {"op": "cut", "shape": "cylinder", "axis": "z", "center": [x, 15], "diameter": diameter, "from": 0, "to": 10}
+
+    def answer(*solids):
+        return _graded(material["registers"], "part", {"features": {
+            "base": [box("add", [0, 0, 0], [60, 30, 10])], "bore": [hole(8)]}}, {"solids": list(solids)})
+
+    slab = box("add", [0, 0, 0], [60, 30, 10])
+    ramp = {"op": "add", "shape": "prism", "axis": "x", "outline": [[0, 0], [30, 0], [30, 10], [0, 10]], "from": 30, "to": 60}
+    assert answer(slab, hole(8)).passed
+    # Built from halves, or cut from a larger block: the same part.
+    assert answer(box("add", [30, 30, 10], [0, 0, 0]), ramp, hole(8)).passed
+    assert answer(box("add", [0, 0, 0], [70, 30, 10]), box("cut", [60, -5, -5], [70, 40, 20]), {**hole(8), "from": -5, "to": 15}).passed
+    for solids, wrong in (((slab, hole(9)), "bore"), ((slab, hole(8, 21)), "bore"), ((slab,), "bore"),
+                          ((hole(8), slab), "bore"), ((box("add", [0, 0, 0], [60, 30, 11]), hole(8)), "base"),
+                          ((slab, hole(8), hole(4, 40)), "nothing_else")):
+        result = answer(*solids)
+        assert result.status == "partial" and result.details["checks"][wrong] is False, solids
+    for solids in ((), ({**slab, "shape": "cone"},), ({**slab, "to": [60, 30, 0]},), ({**slab, "to": [60, 30, 10.5]},), (slab,) * 41):
+        assert answer(*solids).status == "format_error", solids
+
+
+def test_a_wrong_fact_costs_what_a_right_one_earns(material):
+    facts = {"1": {"kind": "text", "accept": ["Île-de-France", "法兰西岛"]},
+             "2": {"kind": "person", "accept": ["Barry Marshall"], "family": "Marshall"},
+             "3": {"kind": "number", "accept": [1890]}, "4": {"kind": "formula", "accept": ["C6H12O6"]}}
+
+    def answer(**change):
+        value = {"1": "ile de france", "2": "Barry J. Marshall", "3": 1890, "4": "C6O6H12", **{k[1:]: v for k, v in change.items()}}
+        return _graded(material["registers"], "facts", {"facts": facts}, value)
+
+    assert answer().passed and answer(_1="法兰西岛", _2="marshall", _3="1890").score == 100
+    for nothing in (None, "", "不知道", "Unknown"):
+        open_one = answer(_1=nothing)
+        assert (open_one.score, open_one.passed, open_one.details["checks"]["1"]) == (75, True, None)
+    wrong = answer(_1="Bretagne")
+    assert (wrong.score, wrong.passed, wrong.details["checks"]["1"]) == (50, False, False)
+    for change in ({"_2": "Barry"}, {"_2": "Marshall Islands"}, {"_3": 1891}, {"_3": True}, {"_4": "C6H12O5"}, {"_4": 6}):
+        assert answer(**change).score == 50, change
+    # More wrong than right is not worse than nothing.
+    assert answer(_1="x", _2="x", _3=1).score == 0
 
 
 @pytest.mark.parametrize("family", ["registers", "shapes", "schedule", "gridpaths", "tangle", "dials", "lines", "relevance"])

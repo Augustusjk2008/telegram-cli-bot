@@ -142,7 +142,8 @@ export type BenchmarkAnswer = BenchmarkResult & {
   question: { prompt: string; expected: string | null; images: string[] } | null;
   /** Null without an answer, and once it has expired. */
   answer: string | null;
-  checks: Record<string, boolean> | null;
+  /** Null in place of an answer that the model left open. */
+  checks: Record<string, boolean | null> | null;
   reason: string | null;
   attempt: { startedAt: number; reportedModel: string | null; toolCount: number | null; outputTruncated: boolean | null } | null;
 };

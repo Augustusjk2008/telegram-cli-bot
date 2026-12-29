@@ -15,6 +15,9 @@ class Item:
     image: bytes | None = None
     # The logical content, for a second question about the same problem.
     source: Any = field(default=None, repr=False)
+    # A question that asks to build something is checked by rules instead of by named answers.
+    grader: str = "fields"
+    reference: dict | None = field(default=None, repr=False)
 
 
 # The hard version of an older family has the seed after its earlier questions.

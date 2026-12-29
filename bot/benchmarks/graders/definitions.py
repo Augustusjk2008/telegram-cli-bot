@@ -14,6 +14,16 @@ SAMPLES = 3000
 FEATURE_SAMPLES = 300
 BOUNDARY_OFFSET_MM = 0.25
 MIN_SEGMENTS = 64
+MAX_CELLS = 256
+TURN_LIMIT = 8.0
+TURN_ZERO = 45.0
+MAX_SOLIDS = 40
+MAX_SIZE_MM = 1000
+PART_SAMPLES = 4000
+PART_FACE_SAMPLES = 40
+PART_FACE_SHARE = 0.9
+PART_IOU = 0.98
+FACTS_PASS = 0.6
 
 # A change in semantics also requires a version bump, including for code-only fixes.
 _RULES = {
@@ -23,6 +33,17 @@ _RULES = {
     "lines": {"words": "NFC, space separated", "credit": "per mechanical rule"},
     "relevance": {"syntax": "single line, ordered ids and integer net", "credit": "per field"},
     "fields": {"syntax": "last answer, one JSON object", "credit": "per field, or per position of an each field"},
+    "pieces": {"valid": "turned, inside, disjoint", "credit": "per piece"},
+    "chain": {"valid": "links, box, no cube twice", "credit": "cubes before the first mistake"},
+    "outlines": {"valid": "count, connected, three outlines", "credit": "per outline until solved"},
+    "cubes": {"credit": "intersection over union", "passed": "equal"},
+    "turn": {"order": "x, y, z about fixed axes", "limit_degrees": TURN_LIMIT, "zero_degrees": TURN_ZERO},
+    "part": {
+        "solids": ["box", "cylinder", "prism"], "limit": MAX_SOLIDS, "size_mm": MAX_SIZE_MM, "samples": PART_SAMPLES,
+        "face_samples": PART_FACE_SAMPLES, "face_share": PART_FACE_SHARE, "min_iou": PART_IOU,
+        "boundary_offset_mm": BOUNDARY_OFFSET_MM, "credit": "features times intersection over union",
+    },
+    "facts": {"right": 1, "wrong": -1, "unanswered": 0, "passed": FACTS_PASS, "match": "letters and digits of any listed form"},
     "exprlang": {"worker": "evaluate", "type": "int or null", "limit": WORKER_LIMIT},
     "ledger": {"worker": "process", "type": "bool array and integer balances", "limit": WORKER_LIMIT},
     "solid": {

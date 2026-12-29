@@ -16,10 +16,12 @@ const FAMILY_NAMES: Record<string, string> = {
   maze: "分隔迷宫", gears: "齿轮传动", differ: "双图找异", typeset: "窄栏排版",
   draft: "先决轮选", twenty: "二十格记录", swaps: "邻值互换", vigil: "九铃守夜",
   strands: "缠绕曲线", guests: "最大宾客", flowshop: "五机排程", unlock: "解锁轮取", network: "残缺排序网", scribe: "逐字改稿",
+  part: "工程图建模", rebuild: "双视还原", turn: "空间旋转", twins: "旋转配对", assembly: "积木拼装", snake: "折叠链条",
+  shadow: "影子造型", links: "闭环相扣", slices: "斜切截面", "facts-zh": "中文知识", "facts-en": "英文知识",
 };
 
 const SUITE_NAMES: Record<string, string> = {
-  quick: "快速 12 题", full: "完整 60 题",
+  quick: "快速 12 题", full: "完整 60 题", "space-facts": "进阶 · 空间与知识 40 题",
   // Only older runs have these.
   "quick@1.0": "旧版快速 12 题", "full@1.0": "旧版完整 57 题",
   core: "旧版 12 题", challenge: "挑战 41 题", "challenge@1.0": "挑战 27 题", "legacy-24": "旧版 24 题", "legacy-96": "旧版 96 题", "legacy-long": "长日志",
@@ -33,14 +35,14 @@ export const cliName = (cliType: BenchmarkCli) => CLI_NAMES[cliType] || cliType;
 /** A target goes by its letter everywhere on the page, like the choices of an answer sheet. */
 export const letterOf = (index: number) => String.fromCharCode(65 + index);
 
-/** `registers-2` is the third question of its family, `longlog-1500-2` the third one about 1500 lines. */
+/** `registers-2` is the third question of its family, `longlog-1500-2` the third one about 1500 lines, `facts-zh-2` the third sheet in Chinese. */
 export function questionPlace(questionId: string, family: string) {
   const end = questionId.lastIndexOf("-");
   const block = questionId.slice(0, end);
   const lines = block.slice(family.length + 1);
   return {
     block,
-    label: `${FAMILY_NAMES[family] || family}${lines ? ` ${lines} 行` : ""}`,
+    label: FAMILY_NAMES[block] || `${FAMILY_NAMES[family] || family}${lines ? ` ${lines} 行` : ""}`,
     number: Number(questionId.slice(end + 1)) + 1,
   };
 }
@@ -74,6 +76,10 @@ const CHECK_NAMES: Record<string, string> = {
   v1: "W1 的分差", moves1: "W1 的首选", v2: "W2 的分差", moves2: "W2 的首选", count: "有效记录", count_no7: "去掉 R7 的记录", lex: "最小的记录",
   parts: "连通块", far: "最远距离", far_min: "最远的最小排列", final: "最终结果", bell4: "4 号铃的天数", c1_200: "第 200 天的 c1",
   ends: "终点", size: "人数", people: "宾客", time: "最早完成", lead: "先手分差", first: "首选", failing: "排不好的数组", ones: "指定个数的 1", length: "长度",
+  base: "底板", wall: "立板", bore: "主孔", holes: "孔", notch: "缺角", boss: "凸台", rib: "斜筋", counterbore: "沉孔", slot: "槽", pocket: "凹槽",
+  block: "主体", flange: "法兰", step: "台阶", slope: "斜面", left_bore: "左端孔", right_bore: "右端孔", top_bore: "顶孔", nothing_else: "没有多余部分",
+  cube_count: "方块数", connected: "连成一体", along_x: "侧面影子", along_y: "正面影子", along_z: "顶面影子",
+  triangles: "三角形", hexagons: "六边形", pieces: "块数",
 };
 
 /** What was graded on its own: a position of the answer, a line, or one rule. */
@@ -93,6 +99,8 @@ const REASONS: Record<string, string> = {
   invalid_endpoint: "答案超出范围", expected_single_line: "答案不是单行", invalid_relevance_object: "答案不是要求的 JSON",
   expected_final_answer: "没有 ANSWER 行", expected_answer_object: "答案不是要求的 JSON", invalid_json: "答案不是有效的 JSON",
   duplicate_key: "答案有重复的字段", non_integer_number: "答案含有非整数",
+  expected_cubes: "答案不是方块坐标", expected_steps: "答案不是要求的步骤", expected_angles: "答案不是整数角度", expected_solids: "答案不是要求的实体列表",
+  invalid_solid: "含有无效的实体", flat_solid: "含有没有厚度的实体", expected_whole_millimetres: "尺寸不是整数毫米",
   benchmark_cli_missing: "未安装 CLI", account_signed_out: "未登录官方账号", cli_options_rejected: "CLI 不接受评测所需的选项",
   benchmark_probe_failed: "无法检查 CLI", benchmark_version_unknown: "无法确认 CLI 版本", benchmark_policy_unavailable: "无法关闭 CLI 的工具",
   benchmark_provider_unavailable: "服务已不可用", provider_unavailable: "服务已不可用", benchmark_invalid_target: "CLI 配置有误",

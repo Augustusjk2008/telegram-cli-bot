@@ -161,7 +161,7 @@ def _question(bank: QuestionBank, suite_id: str, stored: dict) -> dict | None:
 
 def _expected(bank: QuestionBank, question: Question) -> str | None:
     reference = bank.grading(question).reference
-    if question.output_type == "json_fields":
+    if question.output_type in ("json_fields", "json_answer"):
         return model_answer(reference)
     if len(reference) > _MAX_EXPECTED or question.output_type not in ("structured_text", "text", "json"):
         return None

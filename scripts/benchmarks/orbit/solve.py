@@ -11,7 +11,9 @@ from __future__ import annotations
 import json
 import math
 import re
+import unicodedata
 from itertools import combinations, permutations, product
+from pathlib import Path
 
 from bot.benchmarks.bank import QuestionBank
 from bot.benchmarks.bank.registry import ORBIT_PINS
@@ -1263,6 +1265,322 @@ def scribe(prompt, _):
     return {"final": "".join(text), "length": len(text)}
 
 
+def twins(prompt, source):
+    """Two bodies are the same if some turn maps one onto the other. A turn has determinant 1."""
+    turns = []
+    for rows in permutations(((1, 0, 0), (0, 1, 0), (0, 0, 1))):
+        for signs in product((1, -1), repeat=3):
+            m = [[s * v for v in row] for s, row in zip(signs, rows)]
+            det = sum(m[0][i] * (m[1][(i + 1) % 3] * m[2][(i + 2) % 3] - m[1][(i + 2) % 3] * m[2][(i + 1) % 3]) for i in range(3))
+            if det == 1:
+                turns.append(m)
+    assert len(turns) == 24
+    count = int(re.search(r"exactly (\d+) equal cubes", prompt)[1])
+
+    def around_middle(cells):
+        middle = [sum(axis) for axis in zip(*cells)]
+        return [tuple(len(cells) * v - m for v, m in zip(cell, middle)) for cell in cells]
+
+    bodies = {name: around_middle(cells) for name, cells in zip("ABCDEFGHIJKL", source)}
+    assert all(len(set(b)) == count for b in bodies.values())
+
+    def same(a, b):
+        return any({tuple(sum(x * y for x, y in zip(row, cell)) for row in m) for cell in a} == set(b) for m in turns)
+
+    return {name: "".join(o for o, other in bodies.items() if o != name and same(body, other)) for name, body in bodies.items()}
+
+
+def links(prompt, _):
+    """Gauss: the solid angles that all pairs of wires see each other under add up to 4 pi for every link."""
+    loops = {name: [tuple(map(int, p)) for p in re.findall(r"\((\d+),(\d+),(\d+)\)", line)]
+             for name, line in re.findall(r"^  ([A-E]): (.+)$", prompt, re.M)}
+
+    def cross(a, b):
+        return a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]
+
+    def dot(a, b):
+        return sum(x * y for x, y in zip(a, b))
+
+    def unit(v):
+        size = math.sqrt(dot(v, v))
+        return tuple(x / size for x in v) if size > 1e-12 else None
+
+    def angle(a, b, c, d):
+        r = {(p, q): tuple(y - x for x, y in zip(p, q)) for p in (a, b) for q in (c, d)}
+        normals = [unit(cross(r[p], r[q])) for p, q in (((a, c), (a, d)), ((a, d), (b, d)), ((b, d), (b, c)), ((b, c), (a, c)))]
+        if None in normals:
+            return 0.0
+        total = sum(math.asin(max(-1.0, min(1.0, dot(n, m)))) for n, m in zip(normals, normals[1:] + normals[:1]))
+        way = dot(cross(tuple(y - x for x, y in zip(c, d)), tuple(y - x for x, y in zip(a, b))), r[a, c])
+        return math.copysign(total, way) if abs(way) > 1e-12 else 0.0
+
+    found = {}
+    for (n, p), (m, q) in combinations(loops.items(), 2):
+        total = sum(angle(a, b, c, d) for a, b in zip(p, p[1:] + p[:1]) for c, d in zip(q, q[1:] + q[:1])) / (4 * math.pi)
+        assert abs(total - round(total)) < 1e-6, total
+        found[n + m] = abs(round(total))
+    return found
+
+
+def slices(prompt, _):
+    """Euler: corners - sides + faces = pieces - holes."""
+    side = int(re.search(r"solid block of (\d+)", prompt)[1])
+    level = float(re.search(r"x \+ y \+ z = ([\d.]+)", prompt)[1])
+    gone = set()
+    for axis, rows in re.findall(r"^  parallel to ([xyz]): (.+)$", prompt, re.M):
+        for row in rows.split(";"):
+            fixed = dict(re.findall(r"([xyz]) = (\d)", row))
+            assert axis not in fixed and len(fixed) == 2
+            gone |= {c for c in product(range(side), repeat=3) if all(c["xyz".index(k)] == int(v) for k, v in fixed.items())}
+    tiles = {}
+    for cell in product(range(side), repeat=3):
+        if cell in gone:
+            continue
+        corners = [tuple(v + d for v, d in zip(cell, corner)) for corner in product((0, 1), repeat=3)]
+        points = set()
+        for a, b in combinations(corners, 2):
+            if sum(x != y for x, y in zip(a, b)) == 1 and (sum(a) - level) * (sum(b) - level) < 0:
+                share = (level - sum(a)) / (sum(b) - sum(a))
+                points.add(tuple(x + share * (y - x) for x, y in zip(a, b)))
+        if points:
+            tiles[cell] = points
+    lines = set()
+    for points in tiles.values():
+        # Two corners of a tile form a side of it if they lie in one face of the cube.
+        low = [math.floor(min(p[k] for p in points)) for k in range(3)]
+        for a, b in combinations(sorted(points), 2):
+            if any(a[k] == b[k] and a[k] in (low[k], low[k] + 1) for k in range(3)):
+                lines.add((a, b))
+    left, pieces = set(tiles), 0
+    while left:
+        queue, pieces = [left.pop()], pieces + 1
+        while queue:
+            points = tiles[queue.pop()]
+            near = {c for c in left if points & tiles[c]}
+            left -= near
+            queue += near
+    corners = set().union(*tiles.values())
+    sizes = [len(points) for points in tiles.values()]
+    assert set(sizes) <= {3, 6}
+    return {"triangles": sizes.count(3), "hexagons": sizes.count(6), "pieces": pieces,
+            "holes": pieces - (len(corners) - len(lines) + len(tiles))}
+
+
+# From here on, each function returns an answer that it built itself. The grader must accept it.
+
+def assembly(prompt, _):
+    """Piece by piece, the most awkward one first."""
+    body = {(x, int(y), int(z)) for z, line in re.findall(r"^  z = (\d): (.+)$", prompt, re.M)
+            for y, row in re.findall(r"y=(\d) ([#.]+)", line) for x, mark in enumerate(row) if mark == "#"}
+    pieces = {name: [tuple(map(int, p)) for p in re.findall(r"\((\d),(\d),(\d)\)", line)]
+              for name, line in re.findall(r"^  ([A-J]): (\(.+)$", prompt, re.M)}
+    assert sum(map(len, pieces.values())) == len(body)
+
+    def spun(cells):
+        """All positions after quarter turns about the three axes."""
+        found, queue = set(), [tuple(sorted(cells))]
+        while queue:
+            cells = queue.pop()
+            low = [min(axis) for axis in zip(*cells)]
+            cells = tuple(sorted(tuple(v - w for v, w in zip(c, low)) for c in cells))
+            if cells not in found:
+                found.add(cells)
+                queue += [[(x, -z, y) for x, y, z in cells], [(z, y, -x) for x, y, z in cells], [(-y, x, z) for x, y, z in cells]]
+        return found
+
+    moves = list(product(*(range(max(axis) + 1) for axis in zip(*body))))
+    spots = {name: {frozenset(tuple(v + d for v, d in zip(c, move)) for c in pose) for pose in spun(cells) for move in moves}
+             for name, cells in pieces.items()}
+    spots = {name: [s for s in found if s <= body] for name, found in spots.items()}
+
+    def search(free, left):
+        if not left:
+            return {}
+        options = {name: [s for s in left[name] if s <= free] for name in left}
+        # The piece or the place with the fewest choices decides what comes next.
+        name = min(options, key=lambda n: len(options[n]))
+        place = min(free, key=lambda c: sum(c in s for found in options.values() for s in found))
+        around = [(n, s) for n, found in options.items() for s in found if place in s]
+        for n, s in min(([(name, s) for s in options[name]], around), key=len):
+            rest = search(free - s, {k: v for k, v in options.items() if k != n})
+            if rest is not None:
+                return {n: [list(c) for c in s], **rest}
+        return None
+
+    return search(frozenset(body), spots)
+
+
+def snake(prompt, _):
+    """Straight pieces of the chain one after the other."""
+    box = tuple(map(int, re.search(r"block of (\d) x (\d) x (\d)", prompt).groups()))
+    kinds = "".join(re.search(r"^  ([SC ]+)$", prompt, re.M)[1].split())
+    runs, total = [len(run) + 1 for run in kinds.split("C")], math.prod(box)
+    assert sum(runs) == total - 1 == len(kinds) + 1
+    steps = {"R": (1, 0, 0), "L": (-1, 0, 0), "B": (0, 1, 0), "F": (0, -1, 0), "U": (0, 0, 1), "D": (0, 0, -1)}
+
+    def search(cell, used, number, before):
+        if number == len(runs):
+            return ""
+        for name, step in steps.items():
+            if before and any(a and b for a, b in zip(step, steps[before])):
+                continue
+            new = [tuple(v + n * s for v, s in zip(cell, step)) for n in range(1, runs[number] + 1)]
+            if all(all(0 <= v < n for v, n in zip(c, box)) and c not in used for c in new):
+                rest = search(new[-1], used | set(new), number + 1, name)
+                if rest is not None:
+                    return name * runs[number] + rest
+        return None
+
+    for start in product(*map(range, box)):
+        way = search(start, {start}, 0, "")
+        if way is not None:
+            return {"start": list(start), "steps": way}
+    raise ValueError("no folding")
+
+
+def shadow(prompt, _, reference):
+    """The outlines are read again from the text. Then the body from the key is moved around cube by cube."""
+    count = int(re.search(r"exactly (\d+) unit cubes", prompt)[1])
+    blocks = [block.split("\n") for block in re.findall(r"((?:^  [#.]+\n?)+)", prompt, re.M)]
+    top, front, side = ([row.strip() for row in block if row.strip()] for block in blocks)
+    n = len(top)
+    goal = ({(x, y) for y, row in enumerate(top) for x, m in enumerate(row) if m == "#"},
+            {(x, n - 1 - i) for i, row in enumerate(front) for x, m in enumerate(row) if m == "#"},
+            {(y, n - 1 - i) for i, row in enumerate(side) for y, m in enumerate(row) if m == "#"})
+    body = {tuple(c) for c in reference["answer"]["cubes"]}
+    room = {(x, y, z) for x, y in goal[0] for z in range(n) if (x, z) in goal[1] and (y, z) in goal[2]}
+
+    def good(cells):
+        reached, queue = set(), [min(cells)]
+        while queue:
+            x, y, z = queue.pop()
+            if (x, y, z) in cells and (x, y, z) not in reached:
+                reached.add((x, y, z))
+                queue += [(x + 1, y, z), (x - 1, y, z), (x, y + 1, z), (x, y - 1, z), (x, y, z + 1), (x, y, z - 1)]
+        return reached == cells and goal == ({c[:2] for c in cells}, {c[::2] for c in cells}, {c[1:] for c in cells})
+
+    assert len(body) == count and good(body)
+    other = next(({*body, new} - {old} for old in sorted(body) for new in sorted(room - body) if good({*body, new} - {old})), body)
+    return {"cubes": [list(c) for c in sorted(other, reverse=True)]}
+
+
+def rebuild(prompt, source, reference):
+    """The prompt promises that every cube is seen. Rays from its faces to both viewers check that."""
+    cubes = {tuple(c) for c in reference["cubes"]}
+    assert len(cubes) == int(re.search(r"exactly (\d+) equal cubes", prompt)[1])
+    around, above = math.radians(source["around"]), math.radians(source["above"])
+    seen = set()
+    for turn in (0, math.pi):
+        way = (math.cos(above) * math.cos(around + turn), math.cos(above) * math.sin(around + turn), math.sin(above))
+        for cube in cubes:
+            spots = [tuple(v + 0.5 + o for v, o in zip(cube, off)) for k in range(3)
+                     for off in ([(0.501 * (1 if way[k] > 0 else -1) if i == k else (p, q)[(i - k) % 3 - 1]) for i in range(3)]
+                                 for p in (-0.45, -0.15, 0.15, 0.45) for q in (-0.45, -0.15, 0.15, 0.45))]
+            free = sum(not any(tuple(math.floor(v + 0.02 * n * w) for v, w in zip(spot, way)) in cubes for n in range(1, 420)) for spot in spots)
+            if free >= 3:
+                seen.add(cube)
+    assert seen == cubes
+    return {"cubes": [list(c) for c in sorted(cubes, reverse=True)]}
+
+
+def turn(prompt, source):
+    """Try all angles, and turn the centres of the cubes one axis at a time."""
+    step = int(re.search(r"multiples of (\d+) degrees", prompt)[1])
+
+    def about(point, axis, angle):
+        c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        x, y, z = point
+        return {"x": (x, c * y - s * z, s * y + c * z), "y": (c * x + s * z, y, c * z - s * x), "z": (c * x - s * y, s * x + c * y, z)}[axis]
+
+    found = []
+    for angles in product(range(0, 360, step), repeat=3):
+        for before, after in zip(source["before"], source["after"]):
+            for axis, angle in zip("xyz", angles):
+                before = about(before, axis, angle)
+            if math.dist(before, after) > 1e-4:
+                break
+        else:
+            found.append(dict(zip("xyz", angles)))
+    # The same turn can always be written in a second way.
+    assert len(found) >= 2
+    return found[-1]
+
+
+def part(_, source):
+    """The part once more from the numbers in the drawing, put together in another way than in the key."""
+    n = source["numbers"]
+    solids = []
+
+    def box(op, *spans):
+        solids.append({"op": op, "shape": "box", "from": [a for a, _ in spans], "to": [b for _, b in spans]})
+
+    def round_(op, axis, center, diameter, a, b):
+        solids.append({"op": op, "shape": "cylinder", "axis": axis, "center": center, "diameter": diameter, "from": a, "to": b})
+
+    def ramp(op, axis, outline, a, b):
+        solids.append({"op": op, "shape": "prism", "axis": axis, "outline": outline, "from": a, "to": b})
+
+    if source["part"] == "bracket":
+        ramp("add", "z", [[0, 0], [n["w"] - n["nw"], 0], [n["w"] - n["nw"], n["nd"]], [n["w"], n["nd"]], [n["w"], n["d"]], [0, n["d"]]], 0, n["t"])
+        box("add", (n["a"], n["b"]), (n["d"] - n["tw"], n["d"]), (0, n["h"]))
+        round_("cut", "y", [n["cx"], n["cz"]], n["big"], -5, n["d"] + 5)
+        for x in (n["x1"], n["x2"]):
+            round_("cut", "z", [x, n["y1"]], n["small"], -5, n["t"] + 5)
+    elif source["part"] == "bearing":
+        round_("add", "z", [n["cx"], n["cy"]], n["boss"], 0, n["h"])
+        half = n["rib"] // 2
+        ramp("add", "x", [[n["cy"] - half, 0], [n["cy"] + half, 0], [n["cy"] + half, n["rz"]], [n["cy"] - half, n["rz"]]], n["rx"], n["cx"])
+        ramp("cut", "y", [[n["rx"], n["t"]], [n["cx"] - n["boss"] // 2, n["rz"]], [n["rx"], n["rz"]]], n["cy"] - half, n["cy"] + half)
+        box("add", (0, n["w"]), (0, n["d"]), (0, n["t"]))
+        round_("cut", "z", [n["cx"], n["cy"]], n["wide"], n["h"] - n["deep"], n["h"] + 9)
+        round_("cut", "z", [n["cx"], n["cy"]], n["bore"], -9, n["h"])
+        for x, y in product((n["ix"], n["w"] - n["ix"]), (n["iy"], n["d"] - n["iy"])):
+            round_("cut", "z", [x, y], n["hole"], -9, n["t"] + 9)
+        for x in (n["s1"], n["s2"]):
+            round_("cut", "z", [x, n["cy"]], n["slot"], -9, n["t"] + 9)
+        box("cut", (n["s1"], n["s2"]), (n["cy"] - n["slot"] // 2, n["cy"] + n["slot"] // 2), (-9, n["t"] + 9))
+        box("cut", (n["p1"], n["p2"]), (n["cy"] - n["pw"] // 2, n["cy"] + n["pw"] // 2), (-9, n["ph"]))
+    else:
+        assert source["part"] == "housing"
+        end = n["f"] + n["w"]
+        ramp("add", "x", [[0, 0], [n["d"], 0], [n["d"], n["h"]], [n["e1"], n["h"]], [0, n["h"] - n["e2"]]], n["f"], end)
+        box("cut", (n["q1"], end + 9), (-9, n["d"] + 9), (n["q2"], n["h"] + 9))
+        round_("add", "x", [n["cy"], n["cz"]], n["flange"], 0, n["f"])
+        for y, z in product((-1, 1), repeat=2):
+            round_("cut", "x", [n["cy"] + y * n["pitch"] // 2, n["cz"] + z * n["pitch"] // 2], n["hole"], -9, n["dig"])
+        round_("cut", "x", [n["cy"], n["cz"]], n["d2"], -9, end + 9)
+        round_("cut", "x", [n["cy"], n["cz"]], n["d1"], -9, n["a"])
+        round_("cut", "x", [n["cy"], n["cz"]], n["d3"], n["b"], end + 9)
+        round_("cut", "z", [n["vx"], n["cy"]], n["dc"], n["h"] - n["vd"], n["h"] + 9)
+        round_("cut", "z", [n["vx"], n["cy"]], n["dv"], n["cz"], n["h"])
+        m, high = n["m"], n["k1"] + n["k2"]
+        box("cut", (m - n["n1"] // 2, m + n["n1"] // 2), (-9, n["d"] + 9), (-9, n["k1"]))
+        box("cut", (m - n["n2"] // 2, m + n["n2"] // 2), (-9, n["d"] + 9), (n["k1"], high))
+        box("cut", (n["u1"], n["u2"]), (-9, n["depth"]), (n["v1"], n["v2"]))
+    return {"solids": solids}
+
+
+def facts(prompt, _, reference):
+    """Memory cannot be computed. Two sources must agree on every fact, and a few of them follow from rules."""
+    rows = {name: text for name, text in re.findall(r"^(\d+)\. (.+)$", prompt, re.M)}
+    sheet = next(s["facts"] for s in json.loads((Path(__file__).with_name("facts.json")).read_text("utf-8"))
+                 if [f["question"] for f in s["facts"]] == list(rows.values()))
+    assert len(sheet) == len({f["subject"] for f in sheet}) == 10
+    for fact, key in zip(sheet, reference["facts"].values(), strict=True):
+        assert len({source.split(":")[0].split("/")[0] for source in fact["sources"]}) >= 2, fact["question"]
+        assert key["accept"] == fact["accept"] and key.get("family") == fact.get("family")
+        if fact["kind"] == "formula":
+            atoms = {name: int(count or 1) for name, count in re.findall(r"([A-Z][a-z]?)(\d*)", fact["accept"][0])}
+            # In a neutral molecule the atoms with an odd number of bonds come in an even number.
+            assert sum(atoms.get(name, 0) for name in ("H", "N", "F", "Cl", "Br", "I", "P")) % 2 == 0, fact["question"]
+        if "Unicode" in fact["question"]:
+            name = re.search(r"([A-Z][A-Z -]{4,})(?= 的|\?)", fact["question"])[1].strip()
+            assert ord(unicodedata.lookup(name)) == int(fact["accept"][0][2:], 16)
+    # Capitals, accents and full names may differ.
+    return {name: value.upper() if isinstance(value, str) and key["kind"] == "text" else value
+            for (name, value), key in zip(reference["answer"].items(), reference["facts"].values())}
+
+
 def _agrees(field, found) -> bool:
     accept = field["accept"]
     if field["shape"] == "set":
@@ -1279,13 +1597,25 @@ def main() -> int:
         exprvalue, machine, conflict, journal, wiring, folding, views, revisions, repair, evidence,
         threads, mutants, alias, policy, records,
         rotor, ricochet, towers, matches, steps, cipher, typeset, circuit, maze, gears, differ,
-        draft, twenty, swaps, vigil, strands, guests, flowshop, unlock, network, scribe)}
+        draft, twenty, swaps, vigil, strands, guests, flowshop, unlock, network, scribe,
+        twins, links, slices, assembly, snake, turn, part)}
+    # Two of these need the key to look for a second answer, and facts cannot be worked out.
+    with_key = {f.__name__: f for f in (shadow, rebuild, facts)}
     checked = set()
     for suite_id in ORBIT_PINS:
         for question in bank.suite(suite_id):
-            if question.output_type != "json_fields" or question.instance_digest in checked:
+            if question.output_type not in ("json_fields", "json_answer") or question.instance_digest in checked:
                 continue
             material = bank.grading(question)
+            if question.output_type == "json_answer":
+                source = json.loads(material.parameters) if material.parameters else None
+                name, reference = question.family, json.loads(material.reference)
+                found = with_key[name](material.prompt, source, reference) if name in with_key else solvers[name](material.prompt, source)
+                for text in ("ANSWER: " + json.dumps(found), model_answer(material.reference)):
+                    if not grade(material, text).passed:
+                        raise ValueError(f"{question.question_id}: {grade(material, text).details}")
+                checked.add(question.instance_digest)
+                continue
             spec = json.loads(material.reference)["fields"]
             if question.family == "circuit" and not material.parameters:
                 # The picture was drawn from the very problem that the table spells out.

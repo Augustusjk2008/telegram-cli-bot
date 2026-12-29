@@ -9,7 +9,7 @@ import { cliName, letterOf, type SheetBlock } from "./bank";
 import { Elapsed } from "./Elapsed";
 import { formatDuration, formatMoment, formatTokens, targetDetails } from "./format";
 import {
-  columnResults, isActive, isSolved, isSplit, passRate, RESULT_NAMES, rowCount, totalsOf,
+  columnResults, halvesOf, isActive, isSolved, isSplit, passRate, RESULT_NAMES, rowCount, totalsOf,
   type Column, type Mark, type MarkKind, type Sheet, type Totals,
 } from "./results";
 import { useReadingLight } from "./useReadingLight";
@@ -206,6 +206,11 @@ function Reader({ sheet, totals, dated, action, markAt, onOpen }: {
                 </td>
                 <td className="bench-total">
                   <span className="bench-score"><b data-score={total.passed} style={{ minWidth: `${String(total.passed).length}ch` }}>{total.passed}</b>/{total.graded}</span>
+                  {halvesOf(sheet, column).map((half) => (
+                    <span key={half.name} className="bench-half">
+                      {half.name} {half.totals.passed}/{half.totals.graded} · 均分 {Math.round(half.totals.credit! * 100)}
+                    </span>
+                  ))}
                   {total.failures.map(([status, count]) => (
                     <span key={status} className="bench-trouble" data-status={status}>{RESULT_NAMES[status]} {count}</span>
                   ))}

@@ -5,14 +5,18 @@ from __future__ import annotations
 from ..contracts import Grade, GradingMaterial
 from .common import InvalidAnswer, InvalidReference, Result, read_text
 from .definitions import OBJ_LIMIT, TEXT_LIMIT, WORKER_LIMIT, corrected_grader
+from .facts import facts
 from .fields import fields
 from .geometry import solid
+from .part import part
 from .programming import check_outputs
+from .spatial import chain, cubes, outlines, pieces, turn
 from .text import dials, lines, numbers, relevance
 
 _DIRECT = {
     "exact": numbers, "tangle": numbers, "dials": dials,
     "lines": lines, "relevance": relevance, "solid": solid, "fields": fields,
+    "pieces": pieces, "chain": chain, "outlines": outlines, "cubes": cubes, "turn": turn, "part": part, "facts": facts,
 }
 _PROGRAMS = {"exprlang", "ledger"}
 

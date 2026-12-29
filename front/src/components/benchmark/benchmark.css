@@ -555,6 +555,14 @@ button.bench-number:hover { background: var(--fill-hover); color: var(--text); }
 
 [data-many] .bench-score b { font-size: 34px; }
 
+.bench-half {
+  display: block;
+  color: var(--pencil);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .bench-trouble {
   display: block;
   color: var(--pencil);
@@ -1173,10 +1181,11 @@ button.bench-rung:hover > .bench-fill { --shade: color-mix(in srgb, var(--ink) 2
 .bench-list-run {
   display: flex;
   flex: 1;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 0 8px;
   min-width: 0;
-  height: 28px;
+  min-height: 28px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -1185,6 +1194,7 @@ button.bench-rung:hover > .bench-fill { --shade: color-mix(in srgb, var(--ink) 2
   text-align: left;
 }
 
+.bench-list-run > * { white-space: nowrap; }
 .bench-list-run b { color: var(--text); font-size: 14px; font-weight: 650; }
 .bench-list-run:hover b { color: var(--accent); }
 .bench-list-run [data-status] { margin-left: auto; font-variant-numeric: tabular-nums; }
@@ -1306,6 +1316,8 @@ button.bench-rung:hover > .bench-fill { --shade: color-mix(in srgb, var(--ink) 2
 .bench-checks li { display: flex; align-items: center; gap: 4px; }
 .bench-checks svg { width: 14px; height: 14px; color: var(--status-success); }
 .bench-checks [data-passed="false"] svg { color: var(--status-danger); }
+.bench-checks [data-passed="null"] { color: var(--muted); }
+.bench-checks [data-passed="null"] svg { color: inherit; }
 
 /* ---------------------------------------------------------------- narrow */
 
@@ -1323,7 +1335,8 @@ button.bench-rung:hover > .bench-fill { --shade: color-mix(in srgb, var(--ink) 2
   .bench-bar h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bench-panel { --panel-width: 100%; border-left: 0; }
   .bench-list-target { min-height: 34px; padding-block: 6px; }
-  .bench-list-run, .bench-list-act { height: 36px; }
+  .bench-list-run { min-height: 36px; }
+  .bench-list-act { height: 36px; }
   .bench-list-act { width: 36px; }
 
   .bench-reader { padding: 16px 14px 14px; }
