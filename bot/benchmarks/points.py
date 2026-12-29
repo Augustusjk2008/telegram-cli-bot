@@ -24,6 +24,14 @@ def is_answered(target: dict, result: dict) -> bool:
     return result["status"] in _ANSWERED and not result["identity_mismatch"]
 
 
+def solved(result: dict) -> float:
+    """1 once the answer is right, less if it came late. Partial credit is not a solution."""
+    if result["status"] == "passed":
+        return 1.0
+    late = result["status"] == "partial" and result["diagnostic_score"] == result["max_score"]
+    return result["score"] / result["max_score"] if late else 0.0
+
+
 def by_question(results: Iterable[dict]) -> dict[tuple[str, str], list[dict]]:
     found: dict[tuple[str, str], list[dict]] = {}
     for result in results:
@@ -42,7 +50,7 @@ def advanced(bank: QuestionBank, suite_id: str, target: dict, results: Iterable[
         valid = [item for item in asked if is_answered(target, item)]
         unanswered += not asked or len(valid) < len(asked)
         spatial = question.dimensions[0] == "spatial"
-        shares = (item["status"] == "passed" if spatial else (item["score"] or 0) / item["max_score"] for item in valid)
+        shares = (solved(item) if spatial else (item["score"] or 0) / item["max_score"] for item in valid)
         worth = _WORTH.get(question.family) or POINTS[suite_id] / len(questions)
         name = question.family if question.family in _WORTH else question.dimensions[0]
         part = parts.setdefault(name, {"id": name, "points": 0.0, "of": 0.0, "waiting": False})

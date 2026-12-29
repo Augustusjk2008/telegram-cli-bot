@@ -165,7 +165,7 @@ export function SetupView({ client, suites, options, draft, onChange, onStarted 
                 <span>{block.label}</span>
                 {block.image ? <Image className="h-3.5 w-3.5" role="img" aria-label="图片题" /> : null}
                 {block.unavailable ? <small>{block.unavailable}</small> : null}
-                {block.seconds && block.toolPolicy?.match(/^(project|file)_tools$/) ? <small>最长 {Math.round(block.seconds / 60)} 分钟</small> : null}
+                {block.seconds && block.toolPolicy?.match(/^(project|file)_tools$/) ? <small>限时 {Math.round(block.seconds / 60)} 分钟</small> : null}
               </label>
             );
           }}

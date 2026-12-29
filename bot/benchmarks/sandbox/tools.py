@@ -64,10 +64,13 @@ class ToolError(Exception):
 
 
 class Tools:
-    def __init__(self, root: Path, *, deadline: float, commands: bool = False, user: int | None = None):
+    def __init__(self, root: Path, *, deadline: float, end: float | None = None, commands: bool = False,
+                 user: int | None = None):
         self.root = root.resolve()
         # By the monotonic clock, which every process of a computer shares.
         self.deadline = deadline
+        # When the call ends. Work after the deadline costs points.
+        self.end = deadline if end is None else end
         self.commands = commands
         self.user = user
         self.definitions = ((_COMMAND_TOOL,) if commands else ()) + _FILE_TOOLS
@@ -180,7 +183,7 @@ class Tools:
 
     def run_command(self, command: str, timeout_seconds: int = 120) -> str:
         started = time.monotonic()
-        seconds = max(1.0, min(timeout_seconds, self.deadline - started))
+        seconds = max(1.0, min(timeout_seconds, self.end - started))
         person = {} if self.user is None else {"user": self.user, "group": self.user, "extra_groups": []}
         try:
             process = subprocess.Popen(
@@ -207,7 +210,10 @@ class Tools:
             process.wait()
             reader.join(2)
         now = time.monotonic()
-        notes = [end, f"{now - started:.1f} s", f"{max(0.0, self.deadline - now) / 60:.0f} min left for the project"]
+        left = (self.deadline - now) / 60
+        time_left = (f"{max(0.0, left):.0f} min left for the project" if left >= 0 or self.end == self.deadline
+                     else f"{-left:.0f} min over time, which costs points")
+        notes = [end, f"{now - started:.1f} s", time_left]
         text = output.text()
         return f"{text}{'' if text.endswith(chr(10)) or not text else chr(10)}[{', '.join(notes)}]"
 
@@ -284,6 +290,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
     parser.add_argument("--seconds", type=float, required=True, help="time for the project")
+    parser.add_argument("--longest", type=float, help="when the call ends, if later than that")
     parser.add_argument("--ready", type=Path, required=True, help="written once a CLI has asked for the tools")
     parser.add_argument("--commands", action="store_true", help="offer run_command, inside a container only")
     parser.add_argument("--user", type=int, help="who runs the commands and owns the files")
@@ -293,7 +300,8 @@ def main() -> None:
     # A CLI that starts the server again gets no more time.
     known = args.ready.read_text("ascii") if args.ready.is_file() else ""
     deadline = float(known) if known else time.monotonic() + args.seconds
-    tools = Tools(args.root, deadline=deadline, commands=args.commands, user=args.user)
+    end = deadline + max(0.0, (args.longest or 0.0) - args.seconds)
+    tools = Tools(args.root, deadline=deadline, end=end, commands=args.commands, user=args.user)
     for line in sys.stdin:
         if not line.strip():
             continue

@@ -42,7 +42,8 @@ and all grading material outside the agent's reach.
 for the host. Legacy difficulty is uncalibrated and remains null. The original
 level, seed, generator version, language-independent capability requirements
 and the timeout (900 seconds, 1800 for the harder Orbit questions, up to 9000 for
-a project) are available separately. The timeout is not part of the question's identity. A modeling task still
+a project) are available separately. The timeout is not part of the question's identity, and
+[overtime costs points](#overtime). A modeling task still
 requires an isolated workspace and Blender to produce the requested file.
 Static grading of an existing OBJ file needs only the Python standard library.
 
@@ -281,8 +282,8 @@ lists files. What else the server can do depends on the question's `tool_policy`
   in a new container that the model has never seen ([runner.py](sandbox/runner.py)), each in a process
   of its own. They use the original documents and report observations. The expected values never
   enter a container.
-- **Time:** every command says how much is left. When the time is over, or the model's own output limit
-  ends the turn, the project or page counts as it is. A call that never reached the tools is `cli_error` with
+- **Time:** every command says how much is left, and later that overtime [costs points](#overtime). When the
+  model's own output limit ends the turn, the project or page counts as it is. A call that never reached the tools is `cli_error` with
   `tools_unavailable`. If Docker fails, the question is `sandbox_error` after three tries of the checks.
 - **Launch:** Codex gets the server through `-c mcp_servers.project.*`, Claude through `--mcp-config`,
   the Harness through a row of its patch and Antigravity through its agent. Claude's `--safe-mode` would leave the server out, so
@@ -419,9 +420,10 @@ The account can resume a finished run of a suite in `OFFERED`. Older suites stay
 readable only.
 
 - **Asked again:** every question that ended without a final answer: stopped,
-  interrupted, failed or timed out (`RESUMED` in [store.py](store.py)). The new
+  interrupted or failed (`RESUMED` in [store.py](store.py)), and what an older
+  version recorded as `model_timeout`. The new
   attempt has the kind `resumed`, and the first one stays on record.
-- **Kept:** every answer, right or wrong, also one that could not be graded, a page
+- **Kept:** every answer, right, wrong or out of time, also one that could not be graded, a page
   with or without a score, and what the target cannot be asked at all.
 - **Targets:** those with open questions go through the same check as a new plan.
   Each has to have the service, model and effort of its first start. Other settings
@@ -443,6 +445,19 @@ measurements stay null. A reported model or service that differs from the
 target sets `identity_mismatch`. Aliases and dated versions of the same model
 do not.
 
+### Overtime
+
+A question that takes longer than its limit goes on and loses points in proportion:
+none at the limit, half at one and a half times the limit, everything at twice the limit.
+There the call ends as `incorrect` with 0 points and the reason `question_timeout`, a
+project or page as well. It is a result like every other wrong answer, also when the
+service was the slow one, and resuming does not ask it again.
+
+A late result has the share that is left in its details (`kept`). `diagnostic_score` is
+what the answer was worth without the deduction, and a late right answer is `partial`.
+Where the ladder counts only solved questions, a late right one counts for its share. The
+score that the account gives a page stays as it is, and the deduction applies to its points.
+
 ### Ladder
 
 Each account has [a ladder](ladder.py) for the results of the suites that are worth
@@ -459,7 +474,7 @@ The points of the suites add up to one score of at most 20,000. The weights do n
 [the advanced ones](points.py), and a suite that a model was not asked adds nothing.
 
 - **Full suite:** every solved question adds its share of the weight of its
-  ability (reasoning, coding, seeing, instructions). Partial credit adds
+  ability (reasoning, coding, seeing, instructions), a [late one](#overtime) less. Partial credit adds
   nothing, and each repetition counts for its share of a question. The host
   returns what was solved and the page adds it up, so other weights need no new run.
 - **Efficiency:** the fifth weight, 5 % unless the account changes it. It goes by the

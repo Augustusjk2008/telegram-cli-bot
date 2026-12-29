@@ -27,14 +27,22 @@ logger = logging.getLogger(__name__)
 
 # Every further question to this target would fail the same way.
 _TARGET_FAILURES = {"cli_usage_limit", "cli_balance", "cli_auth", "cli_model"}
+# A call may take this many times the limit of its question. From the limit on, its points fall evenly to nothing.
+_OVERTIME = 2
 # How a model ends its own work on a project early. What it has made by then counts.
-_OWN_ENDS = {"question_timeout", "model_token_limit"}
+_OWN_ENDS = {"model_token_limit"}
 # Each container may use two processors and two gigabytes.
 _MAX_CONTAINERS = 2
 # The work of an hour is worth another try when Docker does not answer.
 _CHECK_AGAIN_SECONDS = (5, 30)
 # Hidden checks can run for minutes after the last call. Whoever cancels does not have to wait for them.
 _CANCEL_SECONDS = 20
+
+
+def _kept(duration_ms: int | None, limit: float) -> float:
+    """The share of its points that a result keeps after this time."""
+    late = ((duration_ms or 0) / 1000 / limit - 1) / (_OVERTIME - 1)
+    return round(1 - min(1.0, max(0.0, late)), 4)
 
 
 def _failed(invocation: Invocation, status: str, reason: str) -> Invocation:
@@ -242,12 +250,12 @@ class RunCoordinator:
             if attempt is None:
                 return None
             question = await asyncio.to_thread(self.store.bank.question, run.suite_id, item["question_id"])
-            invocation, capture, work = await self._invoke(
-                target, adapter, question, run.timeout or question.timeout_seconds)
+            limit = run.timeout or question.timeout_seconds
+            invocation, capture, work = await self._invoke(target, adapter, question, limit)
         finally:
             del run.calls[item["id"]]
         await accounting.record_cost(target, invocation, attempt_id=attempt, run_id=run.run_id, user=run.user)
-        result, artifacts = await asyncio.to_thread(self._grade, question, invocation, work)
+        result, artifacts = await asyncio.to_thread(self._grade, question, invocation, work, limit)
         await asyncio.to_thread(self.store.finish_attempt, run.owner, attempt, result,
                                 metrics=invocation.metrics, artifacts=artifacts)
         if invocation.metrics.error_code in _TARGET_FAILURES:
@@ -255,22 +263,23 @@ class RunCoordinator:
         return target, capture, invocation
 
     async def _invoke(self, target: Target, adapter: CliAdapter, question: Question,
-                      timeout: float) -> tuple[Invocation, object, dict[str, bytes] | None]:
+                      limit: float) -> tuple[Invocation, object, dict[str, bytes] | None]:
         """The call, and the files that the model has made if the question gave it tools."""
         invocation = capture = files = work = None
         try:
             with workspace() as root:
                 inputs = await asyncio.to_thread(self.store.bank.inputs, question)
                 try:
-                    work = await asyncio.to_thread(open_work, question, inputs, root, timeout)
+                    work = await asyncio.to_thread(open_work, question, inputs, root, limit, limit * _OVERTIME)
                     command = await asyncio.to_thread(build_command, target, inputs, root, work and work.server)
                     capture = await accounting.start_quota(target, command)
-                    invocation = await adapter.run_turn(command, root, f"benchmark.{target.kind}", timeout)
-                    if work and (invocation.status == "completed" or invocation.metrics.error_code in _OWN_ENDS):
-                        if await asyncio.to_thread(work.was_opened):
-                            files = await asyncio.to_thread(work.collect)
-                        else:
+                    invocation = await adapter.run_turn(command, root, f"benchmark.{target.kind}", limit * _OVERTIME)
+                    timed_out = invocation.status == "model_timeout"
+                    if work and (invocation.status == "completed" or timed_out or invocation.metrics.error_code in _OWN_ENDS):
+                        if not await asyncio.to_thread(work.was_opened):
                             invocation = _failed(invocation, "cli_error", "tools_unavailable")
+                        elif not timed_out:  # Otherwise its work is worth nothing any more.
+                            files = await asyncio.to_thread(work.collect)
                 finally:
                     if work:
                         await asyncio.to_thread(work.close)
@@ -284,7 +293,7 @@ class RunCoordinator:
         return invocation, capture, files
 
     def _grade(self, question: Question, invocation: Invocation,
-               work: dict[str, bytes] | None) -> tuple[Grade, list[Artifact]]:
+               work: dict[str, bytes] | None, limit: float) -> tuple[Grade, list[Artifact]]:
         answer = invocation.answer.encode("utf-8", "replace")
         artifacts = []
 
@@ -296,19 +305,26 @@ class RunCoordinator:
                     logger.warning("模型评测回答未保存 %s: %s", question.question_id, exc.code)
 
         keep("response.txt", answer)
+        if invocation.status == "model_timeout":
+            return Grade.failed(question, invocation.metrics.error_code or "question_timeout"), artifacts
         if invocation.status != "completed" and not work:
             return Grade.unscored(question, invocation.status, invocation.metrics.error_code or invocation.status), artifacts
+        kept = _kept(invocation.metrics.duration_ms, limit)
+
+        def in_time(result: Grade) -> Grade:
+            return result if kept == 1 else result.late(kept)
+
         try:
             material = self.store.bank.grading(question)
             if question.tool_policy == PROJECT_TOOLS:
                 project = self.store.bank.inputs(question).project
                 keep("changes.diff", changes(project, work))
-                return grade_worker_results(material, _observed(material, project, work)), artifacts
+                return in_time(grade_worker_results(material, _observed(material, project, work))), artifacts
             if question.tool_policy == FILE_TOOLS:
                 page = work.get(PAGE, b"")
                 keep(PAGE, page)
-                return grade(material, page), artifacts
-            return grade(material, answer, rule_violation=bool(invocation.metrics.tool_count)), artifacts
+                return in_time(grade(material, page)), artifacts
+            return in_time(grade(material, answer, rule_violation=bool(invocation.metrics.tool_count))), artifacts
         except DockerError as exc:
             # The work is lost with its container, so the question has to be asked again.
             return Grade.unscored(question, "sandbox_error", exc.code), artifacts

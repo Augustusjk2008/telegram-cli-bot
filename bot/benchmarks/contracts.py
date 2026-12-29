@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -54,6 +54,7 @@ class Question:
     bins: tuple[str, ...] = ()
     grading_mode: str = "automatic"
     max_points: int = 100
+    # More time costs points, and at twice this time nothing is left.
     timeout_seconds: int = 900
     # The files that the model works on, as a ZIP.
     project: Asset | None = None
@@ -166,6 +167,24 @@ class Grade:
             question.question_id, question.instance_digest, question.grader.version, question.grader.digest,
             "submitted", question.max_points, None, None, None, {},
         )
+
+    @classmethod
+    def failed(cls, question: Question, reason: str) -> Grade:
+        """Not solved, like a wrong answer."""
+        return cls(
+            question.question_id, question.instance_digest, question.grader.version, question.grader.digest,
+            "incorrect", question.max_points, 0.0, 0.0, False, {"reason": reason, "kept": 0.0},
+        )
+
+    def late(self, kept: float) -> Grade:
+        """The same result when only this share of its points is left. ``diagnostic_score`` still says what it was worth.
+        The score that the account gives a page later is reduced where it is read."""
+        details = {**self.details, "kept": kept}
+        if self.score is None:
+            return replace(self, details=details) if self.status == "submitted" else self
+        score = round(self.score * kept, 6)
+        status = self.status if self.status not in ("passed", "partial") else "partial" if score else "incorrect"
+        return replace(self, status=status, score=score, passed=False, details=details)
 
     def payload(self) -> dict[str, Any]:
         return asdict(self)

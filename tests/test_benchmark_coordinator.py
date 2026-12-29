@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from bot.benchmarks import coordinator as module
+from bot.benchmarks import reports
 from bot.benchmarks.adapters.protocol import Invocation
 from bot.benchmarks.coordinator import RunCoordinator
 from bot.benchmarks.errors import BenchmarkError
@@ -53,14 +54,14 @@ class Adapter:
             self.host.running -= 1
         answer = self.host.answer if status == "completed" else ""
         cost = {"model": "demo", "currency": "USD", "total": 0.5, "is_partial": status != "completed"}
-        return Invocation(status, answer, AttemptMetrics(error_code=error), cost)
+        return Invocation(status, answer, AttemptMetrics(error_code=error, duration_ms=self.host.took), cost)
 
 
 @pytest.fixture
 def bench(tmp_path, monkeypatch):
     """A real store and coordinator over fake calls."""
     access = permissions(tmp_path)
-    host = SimpleNamespace(sent=[], timeouts=[], script={}, answer="ANSWER: 1", running=0, peak=0, costs=[], quotas=[],
+    host = SimpleNamespace(sent=[], timeouts=[], script={}, answer="ANSWER: 1", running=0, peak=0, costs=[], quotas=[], took=None,
                            access=access, blocked=False, store=None, coordinator=None)
     host.store = BenchmarkStore(access, path=tmp_path / "bench" / "benchmark.sqlite3", blocked=lambda: host.blocked)
     host.coordinator = RunCoordinator(host.store)
@@ -217,10 +218,34 @@ async def test_revoked_rights_end_the_run_without_another_call(bench, monkeypatc
 async def test_run_timeout_ends_the_run_and_its_call(bench):
     bench.script["*"] = "hang"
     state = await bench.drain(*bench.create(run_timeout_seconds=1, timeout_seconds=77))
-    assert bench.timeouts == [77]
+    assert bench.timeouts == [2 * 77]
     assert statuses(state) == ["interrupted"] * 3 and state["stop_reason"] == "run_timeout"
     attempt = bench.store.get_instance(OWNER, state["instances"][0]["id"])["attempts"][0]
     assert attempt["error_code"] == "run_timeout" and attempt["finished_at"]
+
+
+@pytest.mark.asyncio
+async def test_overtime_costs_points_until_nothing_is_left_at_twice_the_limit(bench):
+    async def ask(minutes, answer="ANSWER: 130.0, 22.4, 3.0, 124.9"):
+        bench.took, bench.answer = int(minutes * 60_000), answer
+        run, targets = bench.create(questions=["dials-0"], key=f"after-{len(bench.sent)}")
+        await bench.drain(run, targets)
+        result, = reports.run_report(bench.store, OWNER, run)["instances"]
+        return result["status"], result["score"], result["kept"]
+
+    assert await ask(15) == ("passed", 100, None)
+    assert await ask(18) == ("partial", 80, 0.8)
+    assert await ask(22.5) == ("partial", 50, 0.5)
+    assert await ask(30) == ("incorrect", 0, 0)
+    assert await ask(20, "none") == ("format_error", 0, 0.6667)
+    assert set(bench.timeouts) == {1800}
+    # The call that was stopped there has a result like any other wrong answer, and nobody asks again.
+    bench.script["*"] = ("model_timeout", "question_timeout")
+    run, targets = bench.create(key="stopped")
+    await bench.drain(run, targets)
+    report = reports.run_report(bench.store, OWNER, run)
+    assert (report["status"], report["resumable"]) == ("completed", 0)
+    assert {(item["status"], item["score"], item["error_code"]) for item in report["instances"]} == {("incorrect", 0, "question_timeout")}
 
 
 @pytest.mark.asyncio
@@ -258,7 +283,7 @@ async def test_resuming_during_the_last_call_of_a_paused_run_loses_no_question(b
     while len(bench.quotas) < 1 or bench.coordinator._runs[run].queue:
         await asyncio.sleep(0.005)
     await asyncio.sleep(0.05)
-    assert statuses(bench.store.get_run(OWNER, run)) == ["running", "model_timeout", "queued"]
+    assert statuses(bench.store.get_run(OWNER, run)) == ["running", "incorrect", "queued"]
 
     bench.store.set_paused(OWNER, run, False)
     assert bench.coordinator.start(OWNER, run, targets) is task

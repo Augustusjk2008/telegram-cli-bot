@@ -104,6 +104,9 @@ export function AnswerPanel({ client, title, columns, row, column, onColumn, onW
             <dt>结果</dt>
             <dd>{RESULT_NAMES[result.status]}{result.score !== null ? ` ${Math.round(result.score)}/${result.maxScore}` : ""}</dd>
           </div>
+          {typeof result.kept === "number" ? (
+            <div data-tone="warn"><dt>超时扣分</dt><dd>{Math.round((1 - result.kept) * 100)}%</dd></div>
+          ) : null}
           {shown?.broken ? <div><dt>修复</dt><dd>{shown.repaired}/{shown.broken}</dd></div> : null}
           {shown?.damaged?.length ? <div data-tone="warn"><dt>弄坏</dt><dd>{shown.damaged.length}</dd></div> : null}
           <div><dt>耗时</dt><dd>{formatDuration(result.durationMs)}</dd></div>

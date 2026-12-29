@@ -30,7 +30,7 @@ SERVER = "project"
 TOOL_SECONDS = 900
 # The one file of a work that is judged by eye.
 PAGE = "index.html"
-# The container outlives the time for the project, so that the result can still be read.
+# The container outlives the longest time for the project, so that the result can still be read.
 _MARGIN = 600
 _MAX_DIFF_FILE = 400_000
 _MAX_DIFF = 1_000_000
@@ -69,8 +69,8 @@ class PageWork:
 class ProjectWork:
     """A container with the project, and commands in it."""
 
-    def __init__(self, files: Mapping[str, bytes], seconds: float):
-        self._container = docker.Container(_ready_docker(), seconds + _MARGIN)
+    def __init__(self, files: Mapping[str, bytes], seconds: float, longest: float):
+        self._container = docker.Container(_ready_docker(), longest + _MARGIN)
         ready = f"{docker.TOOLS}/ready"
         self._ready = ready
         try:
@@ -78,7 +78,7 @@ class ProjectWork:
             self._container.put(files, docker.PROJECT)
             command, *arguments = self._container.command(
                 "python3", "-I", "-u", f"{docker.TOOLS}/tools.py", docker.PROJECT, "--commands",
-                "--user", str(docker.USER), "--seconds", str(int(seconds)), "--ready", ready,
+                "--user", str(docker.USER), "--seconds", str(int(seconds)), "--longest", str(int(longest)), "--ready", ready,
             )
         except BaseException:
             self.close()
@@ -100,9 +100,10 @@ class ProjectWork:
 Work = PageWork | ProjectWork
 
 
-def open_work(question: Question, inputs: QuestionInput, root: Path, seconds: float) -> Work | None:
+def open_work(question: Question, inputs: QuestionInput, root: Path, seconds: float, longest: float) -> Work | None:
+    """The model is told of ``seconds``. After that every minute costs points, until ``longest``."""
     if question.tool_policy == PROJECT_TOOLS:
-        return ProjectWork(project_files(inputs.project), seconds)
+        return ProjectWork(project_files(inputs.project), seconds, longest)
     return PageWork(root, seconds) if question.tool_policy == FILE_TOOLS else None
 
 

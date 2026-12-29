@@ -129,6 +129,8 @@ export type BenchmarkResult = {
   maxScore: number;
   /** Null without a grade. */
   score: number | null;
+  /** The share of the points that overtime has left. Null in time, missing from an older host. */
+  kept?: number | null;
   /** Null before the question was sent. */
   startedAt: number | null;
   durationMs: number | null;

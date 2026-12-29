@@ -13,7 +13,7 @@ from .bank import QuestionBank
 from .bank.registry import LADDER, POINTS
 from .contracts import Question
 from .errors import BenchmarkError, not_found
-from .points import advanced, by_question, is_answered
+from .points import advanced, by_question, is_answered, solved as solved_share
 from .reports import RESULT, TARGET, read_row
 from .store import BenchmarkStore
 
@@ -67,7 +67,7 @@ def _base(bank: QuestionBank, target: dict, rows: list[dict]) -> dict:
             valid = [item for item in own if is_answered(target, item)]
             unanswered += not own or len(valid) < len(own)
             # Every repetition counts for its share.
-            share = sum(item["status"] == "passed" for item in valid) / max(1, len(own))
+            share = sum(solved_share(item) for item in valid) / max(1, len(own))
             solved[ability] += share
             durations += [item["duration_ms"] for item in valid if item["duration_ms"] is not None]
             # The Harness reports no tokens for questions with pictures, so these count for no model.

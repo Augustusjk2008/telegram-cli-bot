@@ -253,7 +253,8 @@ class BenchmarkStore:
             if (type(grade.passed) is not bool or grade.passed != (grade.status == "passed")
                     or any(type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v <= grade.max_score
                            for v in (grade.score, grade.diagnostic_score))
-                    or grade.score != (0 if grade.status == "rule_violation" else grade.diagnostic_score)):
+                    or grade.score != (0 if grade.status == "rule_violation"
+                                       else round(grade.diagnostic_score * grade.details.get("kept", 1), 6))):
                 raise ValueError("invalid score")
         elif any(v is not None for v in (grade.score, grade.diagnostic_score, grade.passed)):
             raise ValueError("unscored attempt cannot have points")

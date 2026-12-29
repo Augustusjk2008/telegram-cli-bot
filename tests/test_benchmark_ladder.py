@@ -59,6 +59,22 @@ def test_a_question_counts_when_solved_and_repetitions_share_it(tmp_path):
     assert (result["model"], result["effort"], result["unanswered"]) == ("demo", "high", 0)
 
 
+def test_a_late_solution_counts_for_what_overtime_has_left(tmp_path):
+    store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
+    target, = finished(store, MODEL)
+    ladder.enter(store, OWNER, target)
+    # Both have 70 points: one was right and late, the other one is only partly right.
+    for question, worth in (("registers-0", 100), ("machine-0", 70)):
+        change(store, target, question, "partial")
+        with store.database.transaction(write=True) as db:
+            db.execute("""INSERT INTO benchmark_attempts (id,run_id,instance_id,stage_id,attempt_number,attempt_kind,status,started_at)
+                          SELECT 'a-'||id,run_id,id,'main',1,'initial',status,1 FROM benchmark_instances WHERE question_id=?""", (question,))
+            db.execute("""INSERT INTO benchmark_grades SELECT 'g-'||id,run_id,id,'a-'||id,grader_version,grader_digest,instance_digest,
+                          status,70,?,100,0,'{}',1 FROM benchmark_instances WHERE question_id=?""", (worth, question))
+    result, = ladder.read(store, OWNER)["results"]
+    assert result["solved"]["reasoning"] == 16.7
+
+
 def test_efficiency_is_the_solved_text_questions_at_the_price_of_their_tokens(tmp_path):
     store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
     target, = finished(store, MODEL)

@@ -113,6 +113,15 @@ def test_the_tools_edit_exactly_what_was_asked_for(folder):
     assert respond(folder, {"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="commands run in a Linux container")
+def test_commands_go_on_after_the_deadline_and_say_what_it_costs(tmp_path):
+    now = time.monotonic()
+    for deadline, end, note in ((90, 180, "min left for the project"), (-90, 90, "2 min over time, which costs points")):
+        tools = Tools(tmp_path, deadline=now + deadline, end=now + end, commands=True)
+        text = tools.call("run_command", {"command": "sleep 1.2; echo done"})
+        assert text.startswith("done\n[exit code 0") and note in text
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="the checks run in a Linux container")
 def test_a_check_only_reports_what_it_observed(tmp_path):
     project = tmp_path / "project"
@@ -160,7 +169,7 @@ def _tool(work, name, **arguments):
 
 def test_a_project_in_its_container(ready, tmp_path):
     inputs, material = BANK.inputs(question("window")), BANK.grading(question("window"))
-    work = open_work(question("window"), inputs, tmp_path, 600)
+    work = open_work(question("window"), inputs, tmp_path, 600, 1200)
     try:
         assert not work.was_opened()
         # Another user than the tools, nothing to write outside of the project, and no way out.
@@ -226,12 +235,13 @@ class Adapter:
             status, reason = await self.stop
             return Invocation(status, "", AttemptMetrics(error_code=reason))
         status, reason = self.bench.ends
-        return Invocation(status, "Done." if status == "completed" else "", AttemptMetrics(error_code=reason, tool_count=3))
+        return Invocation(status, "Done." if status == "completed" else "", AttemptMetrics(
+            error_code=reason, tool_count=3, duration_ms=self.bench.took))
 
 
 @pytest.fixture
 def bench(tmp_path, monkeypatch):
-    state = SimpleNamespace(sent=[], page=PAGE, opened=True, hang=False, ends=("completed", None), containers=0,
+    state = SimpleNamespace(sent=[], page=PAGE, opened=True, hang=False, ends=("completed", None), containers=0, took=None,
                             observed=lambda: observed("window", left=1))
     state.store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "bench" / "benchmark.sqlite3")
     state.coordinator = RunCoordinator(state.store)
@@ -316,6 +326,22 @@ async def test_a_page_waits_for_the_score_of_the_account(bench):
 
 
 @pytest.mark.asyncio
+async def test_a_late_page_keeps_its_score_and_loses_points(bench):
+    bench.took = 54 * 60_000  # Of 45 minutes.
+    run = await bench.ask("landing")
+    page, = run["instances"]
+    assert (page["status"], page["score"], page["kept"]) == ("submitted", None, 0.8)
+    for value, status, score in ((100, "partial", 80), (73, "partial", 58.4), (0, "incorrect", 0)):
+        bench.store.rate(OWNER, page["id"], value)
+        whole = reports.run_report(bench.store, OWNER, run["id"])
+        assert (whole["instances"][0]["status"], whole["instances"][0]["score"]) == (status, score)
+        assert whole["targets"][0]["points"] == round(7.5 * score, 2)
+        report, = reports.list_runs(bench.store, OWNER)["runs"]
+        assert report["targets"][0]["results"] == [[status, 1]]
+        assert reports.works(bench.store, OWNER)["works"][0]["score"] == value
+
+
+@pytest.mark.asyncio
 async def test_work_counts_as_far_as_it_got_and_only_if_the_tools_were_there(bench):
     async def ask(name, **changes):
         before = {key: getattr(bench, key) for key in changes}
@@ -329,14 +355,17 @@ async def test_work_counts_as_far_as_it_got_and_only_if_the_tools_were_there(ben
         raise docker.DockerError()
 
     timeout, limit = ("model_timeout", "question_timeout"), ("cli_error", "model_token_limit")
-    assert await ask("window", ends=timeout) == ("partial", "question_timeout")
+    assert await ask("window", ends=timeout) == ("incorrect", "question_timeout")
     assert await ask("window", ends=limit) == ("partial", "model_token_limit")
-    assert await ask("landing", ends=timeout) == ("submitted", "question_timeout")
+    assert await ask("landing", ends=timeout) == ("incorrect", "question_timeout")
+    assert reports.works(bench.store, OWNER)["works"] == []
+    assert {run["resumable"] for run in reports.list_runs(bench.store, OWNER)["runs"]} == {0}
     assert await ask("landing", page=None) == ("format_error", None)
     # Neither of these says anything about the model, so they can be asked again.
     assert await ask("window", ends=("provider_error", "cli_failed")) == ("provider_error", "cli_failed")
     assert await ask("window", opened=False) == ("cli_error", "tools_unavailable")
     assert await ask("landing", opened=False) == ("cli_error", "tools_unavailable")
+    assert await ask("landing", opened=False, ends=timeout) == ("cli_error", "tools_unavailable")
     assert await ask("window", observed=docker_is_gone) == ("sandbox_error", None)
     assert bench.containers == 0
 
