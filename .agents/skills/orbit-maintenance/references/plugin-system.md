@@ -33,7 +33,8 @@
 
 ## Behavior that must be preserved
 
-- The current `plugin.json` only accepts schema v2; `views[].viewMode`, `views[].dataProfile`, `runtime.permissions`, `runtime.limits`, `configSchema`, `catalogActions`, `fileHandlers` and the optional `icon` all belong to the current v2 contract.
+- The current `plugin.json` only accepts schema v2; `views[].viewMode`, `views[].dataProfile`, `runtime.permissions`, `runtime.limits`, `configSchema`, `catalogActions`, `fileHandlers`, optional `icon` and optional `mcpServers` all belong to the current v2 contract.
+- `mcpServers` (`bot/plugins/mcp_injection.py`) injects enabled local plugins' Python stdio MCP entries into `codex` / `codex_server` via `-c mcp_servers.<key>.*` inside `_effective_cli_params` (skipped for remote workspaces and non-Codex CLIs). The host passes `--manifest <plugin.json>` so `codex_server`'s config fingerprint hashes `plugin.json` and automatically reloads the app-server when plugin config changes.
 - `icon` is a relative path inside the plugin directory (`.svg`/`.png`/`.webp`); the manifest is rejected when the path escapes the directory or the type does not match, and the icon is ignored when the file is missing, larger than 128 KiB or escapes through a symlink. The list payload returns `iconUrl` as a data URL, and the frontend `PluginIcon` generates an icon from the extension/renderer when it is absent.
 - The runtime currently only supports `type=python` and `protocol=jsonrpc-stdio`, uses the host Python, reuses processes by `(bot_alias, plugin_id)`, and uses the plugin directory as cwd. Top-level calls on each stdio stream run in sequence so the SDK can read a Host API reply while executing a method. The Host API permissions/limits constrain the host interfaces; the plugin process still inherits the host environment and operating system permissions.
 - The Host API must gate workspace reads, directory listing, controlled workspace writes and artifact writes by the manifest permissions and limits; workspace paths must stay inside the root, workspace files are written atomically under the per-file size limit, and artifacts are stored under per-item, count and total-size quotas.
@@ -50,5 +51,6 @@
 - Plugin runtime and Host API: `tests/test_plugin_runtime.py`, `tests/test_plugins_host_api.py`.
 - External runtime installers: `tests/test_plugin_runtime_installers.py`.
 - Directory installation outcome classification: `tests/test_plugin_install_outcomes.py`.
+- Plugin MCP manifest parsing and Codex injection: `tests/test_plugin_mcp_injection.py`.
 - Plugin market protocol, packages, installs, `.deps` bootstrap and routes: `tests/test_plugin_market.py`.
 - When the plugin file view or waveform UI is involved, run `npm run test:gate`, `npm run lint` and `npm run build`, and complete interactive acceptance in a manually started application.

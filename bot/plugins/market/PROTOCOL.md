@@ -74,6 +74,10 @@ Rules:
 - `type` must be `orbit.plugin-index`. `spec` is the protocol major version; a
   host rejects a higher `spec` and asks for an Orbit update. Unknown fields are
   ignored, so additive changes keep `spec: 1`.
+- Optional `plugin.json` field `mcpServers` (additive under `schemaVersion: 2`
+  and market `spec: 1`; gate older hosts with `requires.orbit`, e.g. `>=3.2.6`)
+  declares Python stdio MCP servers injected automatically into enabled local
+  `codex` / `codex_server` sessions: `{id, entry, args?, cliTypes?, approvalMode?, startupTimeoutSec?, toolTimeoutSec?}`.
 - `id` matches `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])$`, is not a Windows device
   name (`con`, `nul`, `com1`, …) and is unique. It is also
   the installed directory name (`plugins/<id>`). Invalid plugin, version or

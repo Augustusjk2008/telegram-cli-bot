@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -13,6 +14,7 @@ from .models import (
     PluginFileHandlerSpec,
     PluginHostLimits,
     PluginManifest,
+    PluginMcpServerSpec,
     PluginPermissions,
     PluginRuntimeSpec,
     PluginViewSpec,
@@ -21,6 +23,10 @@ from .models import (
 MAX_PLUGIN_READ_BYTES = 256 * 1024 * 1024
 PLUGIN_ICON_EXTENSIONS = {".svg", ".png", ".webp"}
 PLUGIN_VIEW_RENDERERS = frozenset({"waveform", "table", "tree", "document", "hex", "media"})
+PLUGIN_MCP_SERVER_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+PLUGIN_MCP_CLI_TYPES = frozenset({"codex", "codex_server"})
+PLUGIN_MCP_APPROVAL_MODES = frozenset({"approve", "prompt"})
+DEFAULT_PLUGIN_MCP_CLI_TYPES = ("codex", "codex_server")
 
 
 def _expect_mapping(value: Any, label: str) -> dict[str, Any]:
@@ -43,11 +49,14 @@ def _normalize_choice(value: Any, label: str, allowed: set[str], default: str) -
     return text
 
 
-def _parse_icon(value: Any) -> str:
-    if value is None or value == "":
-        return ""
+def _parse_relative_plugin_file(
+    value: Any,
+    label: str,
+    *,
+    suffixes: set[str] | None = None,
+) -> str:
     if not isinstance(value, str):
-        raise ValueError("icon 必须是插件目录内的相对路径")
+        raise ValueError(f"{label} 必须是插件目录内的相对路径")
     text = value.strip().replace("\\", "/")
     path = PurePosixPath(text)
     if (
@@ -56,10 +65,109 @@ def _parse_icon(value: Any) -> str:
         or ":" in text
         or any(part in {"", ".", ".."} for part in text.split("/"))
     ):
-        raise ValueError(f"icon 必须是插件目录内的相对路径: {value}")
-    if path.suffix.lower() not in PLUGIN_ICON_EXTENSIONS:
-        raise ValueError(f"icon 仅支持: {', '.join(sorted(PLUGIN_ICON_EXTENSIONS))}")
+        raise ValueError(f"{label} 必须是插件目录内的相对路径: {value}")
+    if suffixes is not None and path.suffix.lower() not in suffixes:
+        raise ValueError(f"{label} 仅支持: {', '.join(sorted(suffixes))}")
     return path.as_posix()
+
+
+def _parse_icon(value: Any) -> str:
+    if value is None or value == "":
+        return ""
+    return _parse_relative_plugin_file(value, "icon", suffixes=PLUGIN_ICON_EXTENSIONS)
+
+
+def _parse_bounded_int(value: Any, default: int, minimum: int, maximum: int, label: str) -> int:
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{label} 必须是整数")
+    if value < minimum or value > maximum:
+        raise ValueError(f"{label} 必须在 {minimum} 到 {maximum} 之间")
+    return value
+
+
+def _parse_mcp_servers(value: Any) -> tuple[PluginMcpServerSpec, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise ValueError("mcpServers 必须是数组")
+    servers: list[PluginMcpServerSpec] = []
+    seen_ids: set[str] = set()
+    for index, item in enumerate(value):
+        label = f"mcpServers[{index}]"
+        current = _expect_mapping(item, label)
+        server_id = str(current.get("id") or "").strip()
+        if not PLUGIN_MCP_SERVER_ID_RE.match(server_id):
+            raise ValueError(f"{label}.id 无效: {server_id}")
+        if server_id in seen_ids:
+            raise ValueError(f"重复的 mcpServers.id: {server_id}")
+        seen_ids.add(server_id)
+
+        entry = _parse_relative_plugin_file(current.get("entry"), f"{label}.entry", suffixes={".py"})
+
+        args_raw = current.get("args")
+        if args_raw is None:
+            parsed_args: tuple[str, ...] = ()
+        elif not isinstance(args_raw, list):
+            raise ValueError(f"{label}.args 必须是数组")
+        else:
+            args_list: list[str] = []
+            for arg in args_raw:
+                if arg is None or isinstance(arg, (bool, dict, list)):
+                    raise ValueError(f"{label}.args 元素必须是标量值")
+                args_list.append(str(arg))
+            parsed_args = tuple(args_list)
+
+        cli_types_raw = current.get("cliTypes")
+        if cli_types_raw is None:
+            cli_types = DEFAULT_PLUGIN_MCP_CLI_TYPES
+        elif not isinstance(cli_types_raw, list) or not cli_types_raw:
+            raise ValueError(f"{label}.cliTypes 必须是非空数组")
+        else:
+            normalized_types: list[str] = []
+            for raw_type in cli_types_raw:
+                if not isinstance(raw_type, str):
+                    raise ValueError(f"{label}.cliTypes 仅支持: {', '.join(sorted(PLUGIN_MCP_CLI_TYPES))}")
+                cli_name = raw_type.strip().lower()
+                if cli_name not in PLUGIN_MCP_CLI_TYPES:
+                    raise ValueError(f"{label}.cliTypes 仅支持: {', '.join(sorted(PLUGIN_MCP_CLI_TYPES))}")
+                if cli_name not in normalized_types:
+                    normalized_types.append(cli_name)
+            cli_types = tuple(normalized_types)
+
+        approval_mode = _normalize_choice(
+            current.get("approvalMode"),
+            f"{label}.approvalMode",
+            set(PLUGIN_MCP_APPROVAL_MODES),
+            "approve",
+        )
+        startup_timeout_sec = _parse_bounded_int(
+            current.get("startupTimeoutSec"),
+            15,
+            1,
+            120,
+            f"{label}.startupTimeoutSec",
+        )
+        tool_timeout_sec = _parse_bounded_int(
+            current.get("toolTimeoutSec"),
+            300,
+            10,
+            900,
+            f"{label}.toolTimeoutSec",
+        )
+        servers.append(
+            PluginMcpServerSpec(
+                id=server_id,
+                entry=entry,
+                args=parsed_args,
+                cli_types=cli_types,
+                approval_mode=approval_mode,
+                startup_timeout_sec=startup_timeout_sec,
+                tool_timeout_sec=tool_timeout_sec,
+            )
+        )
+    return tuple(servers)
 
 
 def _parse_permissions(value: Any) -> PluginPermissions:
@@ -329,6 +437,7 @@ def load_plugin_manifest(path: Path) -> PluginManifest:
         _parse_action(item, label="catalogActions.item")
         for item in catalog_actions_raw
     )
+    mcp_servers = _parse_mcp_servers(raw.get("mcpServers"))
 
     return PluginManifest(
         root=path.parent.resolve(),
@@ -351,4 +460,5 @@ def load_plugin_manifest(path: Path) -> PluginManifest:
         config_schema=config_schema,
         catalog_actions=catalog_actions,
         icon=_parse_icon(raw.get("icon")),
+        mcp_servers=mcp_servers,
     )

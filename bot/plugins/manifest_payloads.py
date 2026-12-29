@@ -118,6 +118,21 @@ def serialize_action(action) -> dict[str, Any]:
     return payload
 
 
+def serialize_mcp_servers(manifest) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": server.id,
+            "entry": server.entry,
+            "args": list(server.args),
+            "cliTypes": list(server.cli_types),
+            "approvalMode": server.approval_mode,
+            "startupTimeoutSec": server.startup_timeout_sec,
+            "toolTimeoutSec": server.tool_timeout_sec,
+        }
+        for server in getattr(manifest, "mcp_servers", ())
+    ]
+
+
 def build_manifest_signature(manifest) -> str:
     manifest_path = manifest.root / "plugin.json"
     try:
@@ -147,6 +162,7 @@ def build_manifest_signature(manifest) -> str:
             "handlers": [(handler.id, handler.extensions, handler.view_id) for handler in manifest.file_handlers],
             "config_schema": serialize_config_schema(manifest),
             "catalog_actions": [serialize_action(action) for action in manifest.catalog_actions],
+            "mcp_servers": serialize_mcp_servers(manifest),
         },
         ensure_ascii=False,
         sort_keys=True,
@@ -196,6 +212,9 @@ def build_manifest_payload(manifest) -> dict[str, Any]:
     }
     if manifest.config_schema is not None:
         payload["configSchema"] = serialize_config_schema(manifest)
+    mcp_servers = serialize_mcp_servers(manifest)
+    if mcp_servers:
+        payload["mcpServers"] = mcp_servers
     icon_url = build_icon_data_url(manifest)
     if icon_url:
         payload["iconUrl"] = icon_url

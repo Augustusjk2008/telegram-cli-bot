@@ -4854,6 +4854,7 @@ def _effective_cli_params(
     *,
     allow_unsafe_cli: bool = False,
     cluster_child: bool = False,
+    plugin_service: Any = None,
 ) -> CliParamsConfig:
     cli_type = normalize_cli_type(profile.cli_type)
     if cluster_run_id and getattr(profile, "remote_workspace", None) and cli_type == "antigravity":
@@ -4864,6 +4865,10 @@ def _effective_cli_params(
         params = _cluster_child_params(params, cli_type)
     elif cluster_run_id:
         params = _cluster_mcp_injected_params(profile, params)
+    if cli_data_provider(cli_type) == "codex" and not getattr(profile, "remote_workspace", None):
+        from bot.plugins.mcp_injection import inject_plugin_mcp_params
+
+        params = inject_plugin_mcp_params(params, cli_type, plugin_service=plugin_service)
     if getattr(profile, "remote_workspace", None):
         remote = _prepare_remote_chat_for_api(profile)
         values = params.to_dict()
