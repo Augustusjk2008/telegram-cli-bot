@@ -5,9 +5,11 @@ from dataclasses import replace
 
 import pytest
 
+from bot.benchmarks.contracts import Grade
 from bot.benchmarks.database import Database
 from bot.benchmarks.errors import BenchmarkError
 from bot.benchmarks.records import AttemptMetrics, RunSettings
+from bot.benchmarks.reports import run_report
 from bot.benchmarks.store import BenchmarkStore
 from tests.benchmark_support import OWNER, SUITE, TARGET, one, permissions, result
 
@@ -114,6 +116,64 @@ def test_cancellation_and_interruption_never_replay_completed_or_busy_attempts(t
     store.request_cancel(OWNER, run)
     assert store.get_run(OWNER, run)["status"] == "cancelled"
     assert store.claim_attempt(OWNER, run, instance) is None
+
+
+def test_resuming_asks_again_only_what_has_no_answer(tmp_path):
+    now = [1_000]
+    store = BenchmarkStore(permissions(tmp_path), clock=lambda: now[0])
+    names = ["registers-0", "lines-1", "dials-0", "gridpaths-0", "shapes-0", "tangle-0"]
+    other = replace(TARGET, effective_model="other")
+    run = store.create_run(OWNER, SUITE, [TARGET, other], request_key="one", question_ids=names)
+    ends = ["passed", "incorrect", "provider_error", "model_timeout", "grader_error", "cancelled"]
+    for item in store.get_run(OWNER, run)["instances"]:
+        status = ends[names.index(item["question_id"])]
+        if status != "cancelled":
+            question = store.bank.question(SUITE, item["question_id"])
+            points = {"passed": (100, True), "incorrect": (0, False)}.get(status)
+            grade = Grade.unscored(question, status, "why")
+            if points:
+                grade = replace(grade, score=points[0], diagnostic_score=points[0], passed=points[1])
+            store.finish_attempt(OWNER, store.claim_attempt(OWNER, run, item["id"], cli_version="1"), grade)
+    now[0] += 5_000
+    store.request_cancel(OWNER, run)
+    before = store.get_run(OWNER, run)
+    now[0] += 10**9
+    here, there = [target["id"] for target in before["targets"]]
+
+    assert store.resume_run(OWNER, run, {here: TARGET.capabilities}, {there: "benchmark_cli_missing"})
+    # A second click finds the run under way.
+    assert not store.resume_run(OWNER, run, {here: TARGET.capabilities}, {})
+    after = store.get_run(OWNER, run)
+    statuses = {target: [item["status"] for item in after["instances"] if item["target_id"] == target] for target in (here, there)}
+    assert statuses == {here: ["passed", "incorrect", "queued", "queued", "grader_error", "queued"], there: ends}
+    assert (after["status"], after["finished_at"], after["cancel_requested"]) == ("running", None, False)
+    assert [target["stop_reason"] for target in after["targets"]] == [None, "benchmark_cli_missing"]
+
+    # What was tried before leaves its question, and its attempt stays on record.
+    dials = next(item["id"] for item in after["instances"] if item["target_id"] == here and item["question_id"] == "dials-0")
+    shown = next(item for item in run_report(store, OWNER, run)["instances"] if item["id"] == dials)
+    assert (shown["status"], shown["started_at"], shown["error_code"]) == ("queued", None, None)
+    store.finish_attempt(OWNER, store.claim_attempt(OWNER, run, dials, cli_version="2"), result())
+    detail = store.get_instance(OWNER, dials)
+    assert [(a["attempt_number"], a["attempt_kind"], a["status"]) for a in detail["attempts"]] == [
+        (1, "initial", "provider_error"), (2, "resumed", "passed")]
+    now[0] += 2_000
+    store.request_cancel(OWNER, run)
+    after = store.get_run(OWNER, run)
+    assert [target["cli_version"] for target in after["targets"]] == ["1 → 2", "1"]
+    # The break before it was resumed does not count.
+    assert after["finished_at"] - after["started_at"] == 7_000
+
+    store.stop_pending(OWNER, run, "x")
+    for capabilities, code in (({}, "benchmark_nothing_to_resume"), ({"target_x": TARGET.capabilities}, "benchmark_nothing_to_resume")):
+        with pytest.raises(BenchmarkError) as exc:
+            store.resume_run(OWNER, run, capabilities, {})
+        assert exc.value.code == code
+    with store.database.transaction(write=True) as db:
+        db.execute("UPDATE benchmark_instances SET grader_version='1.0.0' WHERE target_id=? AND status='cancelled'", (here,))
+    with pytest.raises(BenchmarkError) as exc:
+        store.resume_run(OWNER, run, {here: TARGET.capabilities}, {})
+    assert exc.value.code == "benchmark_suite_changed"
 
 
 def test_snapshots_do_not_take_paths_credentials_or_arbitrary_launch_config():

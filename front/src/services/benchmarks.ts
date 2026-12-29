@@ -72,6 +72,7 @@ export type BenchmarkCounts = Partial<Record<BenchmarkResultStatus, number>>;
 export type BenchmarkTarget = {
   id: string;
   cliType: BenchmarkCli;
+  /** Every version that answered, if it was switched on the way. */
   cliVersion: string | null;
   provider: string;
   model: string | null;
@@ -96,6 +97,8 @@ export type BenchmarkRun = {
   finishedAt: number | null;
   revision: number;
   pinned: boolean;
+  /** How many questions have no answer yet and can still be asked. Missing from an older host. */
+  resumable?: number;
 };
 
 export type BenchmarkRunSummary = BenchmarkRun & {
@@ -144,7 +147,8 @@ export type BenchmarkAnswer = BenchmarkResult & {
   attempt: { startedAt: number; reportedModel: string | null; toolCount: number | null; outputTruncated: boolean | null } | null;
 };
 
-export type LadderAbility = "reasoning" | "coding" | "seeing" | "instructions";
+/** Efficiency counts the solved text questions at the price of their tokens. An older host does not know it. */
+export type LadderAbility = "reasoning" | "coding" | "seeing" | "instructions" | "efficiency";
 
 /** Adding up to 100. */
 export type LadderWeights = Record<LadderAbility, number>;
@@ -158,6 +162,9 @@ export type LadderResult = Omit<BenchmarkTarget, "id" | "onLadder"> & {
   solved: Record<LadderAbility, number>;
   /** Questions without a result of this model. They count as unsolved. */
   unanswered: number;
+  /** Output tokens of a text question, on average. Null when none were reported, and missing from an older host. */
+  tokensPerQuestion?: number | null;
+  msPerQuestion?: number | null;
 };
 
 export type BenchmarkLadder = {
@@ -177,6 +184,8 @@ export interface BenchmarkClient {
   /** Null while the run still has the revision that is known already. */
   run(runId: string, knownRevision?: number): Promise<BenchmarkReport | null>;
   cancel(runId: string): Promise<BenchmarkReport>;
+  /** Asks again what has no answer, after a check of the CLIs. Every answer stays. */
+  resume(runId: string): Promise<BenchmarkReport>;
   setPinned(runId: string, pinned: boolean): Promise<void>;
   remove(runId: string): Promise<void>;
   answer(resultId: string): Promise<BenchmarkAnswer>;
@@ -234,6 +243,7 @@ export function createBenchmarkClient(
       return "unchanged" in answer ? null : answer;
     },
     cancel: (id) => ask(`${run(id)}/cancel`, "POST"),
+    resume: (id) => ask(`${run(id)}/resume`, "POST"),
     setPinned: async (id, pinned) => { await ask(run(id), "PATCH", { pinned }); },
     remove: async (id) => { await ask(run(id), "DELETE"); },
     answer: (id) => ask(`/api/benchmarks/instances/${encodeURIComponent(id)}`),

@@ -1,6 +1,8 @@
 /** The score of each tested model and its place on the ladder. Pure functions. */
-import type { BenchmarkLadder, BenchmarkTarget, LadderAbility, LadderResult, LadderWeights } from "../../services/benchmarks";
-import { buildSheet, isSolved } from "./results";
+import type {
+  BenchmarkLadder, BenchmarkRun, BenchmarkRunSummary, BenchmarkTarget, LadderAbility, LadderResult, LadderWeights,
+} from "../../services/benchmarks";
+import { buildSheet, countTotals, isActive, isSolved } from "./results";
 
 /** One tested model. Another thinking depth is another model. */
 export type Rung = {
@@ -11,11 +13,8 @@ export type Rung = {
 };
 
 export const ABILITY_NAMES: Record<LadderAbility, string> = {
-  reasoning: "推理", coding: "编程", seeing: "视觉", instructions: "指令",
+  reasoning: "推理", coding: "编程", seeing: "视觉", instructions: "指令", efficiency: "效率",
 };
-
-/** What the page lets a weight sink to, so that its edges stay apart. */
-const LEAST_WEIGHT = 5;
 
 const identity = (target: Pick<BenchmarkTarget, "cliType" | "provider" | "model" | "effort">) =>
   JSON.stringify([target.cliType, target.provider, target.model, target.effort]);
@@ -23,13 +22,15 @@ const identity = (target: Pick<BenchmarkTarget, "cliType" | "provider" | "model"
 export const weightsOf = (ladder: BenchmarkLadder) =>
   Object.fromEntries(ladder.abilities.map(({ id, weight }) => [id, weight])) as LadderWeights;
 
-/** From 0 to 100: every solved question adds its share of the weight of its ability. */
+/** In percent of everything there is: every solved question adds its share of the weight of its ability. */
 export function scoreOf(ladder: BenchmarkLadder, weights: LadderWeights, solved: LadderResult["solved"]) {
   return ladder.abilities.reduce((sum, { id, questions }) => sum + (solved[id] / questions) * weights[id], 0);
 }
 
-/** Only a full score reads 100. */
-export const shownScore = (score: number) => (score < 100 ? Math.min(99, Math.round(score)) : 100);
+const FULL_SCORE = 10_000;
+
+/** Only a full score reads 10000. */
+export const shownScore = (score: number) => (score < 100 - 1e-9 ? Math.min(FULL_SCORE - 1, Math.round((score * FULL_SCORE) / 100)) : FULL_SCORE);
 
 /** A lead of no more than one question shares the rank. */
 export function climb(ladder: BenchmarkLadder, weights: LadderWeights): Rung[] {
@@ -44,12 +45,22 @@ export function climb(ladder: BenchmarkLadder, weights: LadderWeights): Rung[] {
   return rungs.sort((left, right) => right.results[0].score - left.results[0].score);
 }
 
+/** What the best entries solved of each ability, where the models differ. */
+export function bestOf(rungs: Rung[]): Partial<LadderWeights> {
+  const solved = rungs.map(({ results: [{ result }] }) => result.solved);
+  const ids = Object.keys(solved[0] || {}) as LadderAbility[];
+  return Object.fromEntries(ids.flatMap((id) => {
+    const best = Math.max(...solved.map((item) => item[id]));
+    return solved.some((item) => item[id] < best) ? [[id, best]] : [];
+  }));
+}
+
 /** Moves the edge behind an ability. What the one gains, the next one loses. */
 export function moveEdge(abilities: LadderAbility[], weights: LadderWeights, edge: number, to: number): LadderWeights {
   const [left, right] = [abilities[edge], abilities[edge + 1]];
   const start = abilities.slice(0, edge).reduce((sum, id) => sum + weights[id], 0);
   const both = weights[left] + weights[right];
-  const weight = Math.min(Math.max(Math.round(to - start), Math.min(LEAST_WEIGHT, both)), Math.max(both - LEAST_WEIGHT, 0));
+  const weight = Math.min(Math.max(Math.round(to - start), 0), both);
   return { ...weights, [left]: weight, [right]: both - weight };
 }
 
@@ -59,30 +70,50 @@ export function standardOf(ladder: BenchmarkLadder, target: BenchmarkTarget) {
   return best && best.id !== target.id ? best : undefined;
 }
 
+/** The last runs of the same questions with the same model before this one, newest first. */
+export function runsBefore(runs: BenchmarkRunSummary[], run: BenchmarkRun, target: BenchmarkTarget, count: number) {
+  return runs.filter((other) => other.suiteId === run.suiteId && other.createdAt < run.createdAt && !isActive(other.status))
+    .sort((left, right) => right.createdAt - left.createdAt)
+    .flatMap((other) => {
+      const same = other.targets.find((item) => identity(item) === identity(target) && countTotals(item.counts).graded);
+      return same ? [{ runId: other.id, targetId: same.id }] : [];
+    }).slice(0, count);
+}
+
 type Side = Parameters<typeof buildSheet>[0][number];
 
 /**
- * What a run solved of the questions it shares with the ladder, if chance hardly explains the loss: a sign test at 5 %
- * over the questions that only one of the two solved. Five lost ones and none won are the least that count.
+ * What runs solved of the questions they share with the ladder, if chance hardly explains the loss. Were the model
+ * as good as ever, the ladder would hold a random one of all its results of a question, so the chance that it solved
+ * this many follows exactly. For a single run this is the sign test, and it takes five lost questions at least.
  */
-export function shortfall(run: Side, ladder: Side) {
-  const { blocks, columns } = buildSheet([run, ladder], true);
-  const rows = blocks.flatMap((block) => block.rows).map(({ key }) => columns.map((column) => column.marks.get(key)))
-    // An error says nothing about the model.
-    .filter((marks) => marks.every((mark) => mark!.kind !== "error"))
-    .map((marks) => marks.map(isSolved));
-  const lost = rows.filter(([now, before]) => before && !now).length;
-  const won = rows.filter(([now, before]) => now && !before).length;
-  let chance = 0;
-  for (let count = lost, ways = choose(lost + won, lost); count <= lost + won; count += 1) {
-    chance += ways / 2 ** (lost + won);
-    ways = (ways * (lost + won - count)) / (count + 1);
+export function shortfall([latest, ...others]: Side[], ladder: Side) {
+  const questions = new Map<string, { before: boolean; now: boolean[] }>();
+  let lead = 0;
+  for (const run of [latest, ...others]) {
+    const { blocks, columns } = buildSheet([run, ladder], true);
+    for (const { key } of blocks.flatMap((block) => block.rows)) {
+      const marks = columns.map((column) => column.marks.get(key)!);
+      // An error says nothing about the model.
+      if (marks.some((mark) => mark.kind === "error")) continue;
+      const [now, before] = marks.map(isSolved);
+      questions.set(key, { before, now: [...(questions.get(key)?.now || []), now] });
+      if (run === latest) lead += Number(now) - Number(before);
+    }
   }
-  return chance <= 0.05 ? { shared: rows.length, now: rows.filter(([now]) => now).length, before: rows.filter(([, before]) => before).length } : null;
-}
-
-function choose(total: number, count: number) {
-  let ways = 1;
-  for (let item = 1; item <= count; item += 1) ways = (ways * (total - count + item)) / item;
-  return ways;
+  const solved = (results: boolean[]) => results.filter(Boolean).length;
+  const before = solved([...questions.values()].map((question) => question.before));
+  // How likely the ladder is to have solved 0, 1, 2 … of them.
+  let chances = [1];
+  for (const question of questions.values()) {
+    const chance = solved([...question.now, question.before]) / (question.now.length + 1);
+    chances = [...chances, 0].map((stay, count) => stay * (1 - chance) + (chances[count - 1] ?? 0) * chance);
+  }
+  const likely = chances.slice(before).reduce((sum, chance) => sum + chance, 0);
+  // A model that is back on its level is not blamed for the runs before.
+  if (lead >= 0 || likely > 0.05) return null;
+  return {
+    shared: questions.size, before,
+    now: Number([...questions.values()].reduce((sum, { now }) => sum + solved(now) / now.length, 0).toFixed(1)),
+  };
 }

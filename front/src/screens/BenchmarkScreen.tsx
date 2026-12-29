@@ -21,7 +21,7 @@ type Props = {
   onClose: () => void;
 };
 
-type View = { kind: "setup" } | { kind: "ladder" } | { kind: "run"; runId: string } | { kind: "compare"; picks: Pick[] };
+type View = { kind: "setup" } | { kind: "ladder" } | { kind: "run"; runId: string; resumed?: number } | { kind: "compare"; picks: Pick[] };
 
 /** Puts the questions of the bank to the installed CLIs and compares what they answered. */
 export function BenchmarkScreen({ client, onClose }: Props) {
@@ -36,7 +36,8 @@ export function BenchmarkScreen({ client, onClose }: Props) {
   /** Narrow pages show either the list or what is next to it. */
   const [listOpen, setListOpen] = useState(false);
   const [removing, setRemoving] = useState("");
-  const [removeError, setRemoveError] = useState("");
+  const [resuming, setResuming] = useState("");
+  const [listError, setListError] = useState("");
   const pageRef = useRef<HTMLDivElement>(null);
 
   const loadRuns = useCallback(async (offset = 0) => {
@@ -61,7 +62,8 @@ export function BenchmarkScreen({ client, onClose }: Props) {
       setSuites(bank);
       setMore(page.more);
       const active = page.runs.find((run) => isActive(run.status));
-      if (active) setView({ kind: "run", runId: active.id });
+      // Whoever has gone elsewhere in the meantime stays there.
+      if (active) setView((known) => (known.kind === "setup" ? { kind: "run", runId: active.id } : known));
     } catch (err) {
       setError(getErrorMessage(err, "加载模型评测失败"));
     }
@@ -93,11 +95,11 @@ export function BenchmarkScreen({ client, onClose }: Props) {
 
   async function remove(runId: string) {
     setRemoving("");
-    setRemoveError("");
+    setListError("");
     try {
       await client.benchmarks.remove(runId);
     } catch (err) {
-      setRemoveError(getErrorMessage(err, "删除失败"));
+      setListError(getErrorMessage(err, "删除失败"));
       return;
     }
     setRuns((known) => known.filter((run) => run.id !== runId));
@@ -105,6 +107,20 @@ export function BenchmarkScreen({ client, onClose }: Props) {
     // A comparison that shows the run goes with it.
     setView((known) => (known.kind === "run" && known.runId === runId
       || known.kind === "compare" && known.picks.some((pick) => pick.runId === runId) ? { kind: "setup" } : known));
+  }
+
+  async function resume(runId: string) {
+    setResuming(runId);
+    setListError("");
+    try {
+      const { revision } = await client.benchmarks.resume(runId);
+      refresh();
+      show({ kind: "run", runId, resumed: revision });
+    } catch (err) {
+      setListError(getErrorMessage(err, "继续失败"));
+    } finally {
+      setResuming("");
+    }
   }
   const removed = runs.find((run) => run.id === removing);
   const ladderSuite = suites?.find((suite) => suite.ladder);
@@ -115,9 +131,10 @@ export function BenchmarkScreen({ client, onClose }: Props) {
   if (view.kind === "run") {
     main = (
       <RunView
-        key={view.runId}
+        key={`${view.runId} ${view.resumed ?? ""}`}
         client={client}
         runId={view.runId}
+        runs={runs}
         ladderSuite={ladderSuite?.id}
         onChanged={refresh}
         onCompare={compare}
@@ -181,13 +198,15 @@ export function BenchmarkScreen({ client, onClose }: Props) {
       </header>
       <div className="bench-body">
         <nav className="bench-runs" aria-label="评测记录">
-          {removeError ? <p className="bench-note" data-tone="danger" role="alert">{removeError}</p> : null}
+          {listError ? <p className="bench-note" data-tone="danger" role="alert">{listError}</p> : null}
           {suites ? (
             <RunList
               runs={runs}
               more={more}
               openRunId={view.kind === "run" ? view.runId : ""}
               picks={picks}
+              resuming={resuming}
+              onResume={(runId) => void resume(runId)}
               onOpen={(runId) => show({ kind: "run", runId })}
               onRemove={setRemoving}
               onPick={setPicks}

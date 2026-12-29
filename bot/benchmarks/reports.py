@@ -13,22 +13,34 @@ from .contracts import Question
 from .errors import BenchmarkError, not_found
 from .graders.fields import model_answer
 from .preflight import REQUIREMENTS
-from .store import BenchmarkStore
+from .store import RESUMED, BenchmarkStore
 from .targets import CAPABILITIES
 
 _MAX_EXPECTED = 4096
-_RUN = """id,title,suite_id,execution_profile,settings_json,status,stop_reason,
-          created_at,started_at,finished_at,revision,pinned,cancel_requested"""
+
+
+def _listed(names: Iterable[str]) -> str:
+    return ",".join(f"'{name}'" for name in names)
+
+
+# ``resumable`` is how many questions a resumed run would ask.
+_RUN = f"""id,title,suite_id,execution_profile,settings_json,status,stop_reason,
+           created_at,started_at,finished_at,revision,pinned,cancel_requested,
+           CASE WHEN finished_at IS NULL OR suite_id NOT IN ({_listed(OFFERED)}) THEN 0
+                ELSE (SELECT count(*) FROM benchmark_instances WHERE run_id=benchmark_runs.id
+                      AND status IN ({_listed(sorted(RESUMED))})) END AS resumable"""
 TARGET = """id,run_id,cli_type,cli_version,provider_identity AS provider,effective_model AS model,
              effective_effort AS effort,target_fingerprint AS fingerprint,status,stop_reason,
             EXISTS (SELECT 1 FROM benchmark_ladder WHERE target_id=benchmark_targets.id) AS on_ladder"""
-# The newest attempt of a question and the newest grade of that attempt.
+# The newest attempt of a question and the newest grade of that attempt. Once a question is queued again, its
+# earlier attempt says nothing about it any more.
 RESULT = """
     SELECT i.id,i.target_id,i.question_id,i.family,i.repetition,i.status,i.skip_reason,i.instance_digest AS comparison_key,
            i.max_score,g.score,a.started_at,a.duration_ms,a.input_tokens,a.output_tokens,a.reasoning_tokens,
            a.cost_amount,a.cost_currency,a.error_code,a.identity_mismatch
     FROM benchmark_instances i
     LEFT JOIN benchmark_attempts a ON a.rowid=(SELECT max(rowid) FROM benchmark_attempts WHERE instance_id=i.id)
+                                   AND a.status=i.status
     LEFT JOIN benchmark_grades g ON g.rowid=(SELECT max(rowid) FROM benchmark_grades WHERE attempt_id=a.id)"""
 _FLAGS = {"pinned", "on_ladder", "cancel_requested", "identity_mismatch", "output_truncated", "usage_complete"}
 
@@ -115,7 +127,7 @@ def instance_report(store: BenchmarkStore, owner: str, instance_id: str) -> dict
     with store.database.transaction() as db:
         result = read_row(db.execute(f"{RESULT} WHERE i.id=?", (instance_id,)).fetchone())
         suite_id = db.execute("SELECT suite_id FROM benchmark_runs WHERE id=?", (stored["run_id"],)).fetchone()[0]
-    attempt = stored["attempts"][-1] if stored["attempts"] else None
+    attempt = next((item for item in stored["attempts"][-1:] if item["status"] == stored["status"]), None)
     attempt_id = attempt["id"] if attempt else None
     grades = [grade for grade in stored["grades"] if grade["attempt_id"] == attempt_id]
     return {

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from dataclasses import asdict
 
 import pytest
 
@@ -11,7 +12,7 @@ from bot.benchmarks.adapters.commands import Command
 from bot.benchmarks.adapters.protocol import Invocation
 from bot.benchmarks.errors import BenchmarkError
 from bot.benchmarks.records import AttemptMetrics
-from bot.benchmarks.targets import TargetChoice, resolve_target, revalidate
+from bot.benchmarks.targets import TargetChoice, renew, resolve_target, stored_target
 from tests.benchmark_fakes import acp_log, write_fake_acp_cli
 from tests.test_agent_providers import GATE, OTHER, host, seed, service  # noqa: F401
 
@@ -23,11 +24,11 @@ def cli(tmp_path, monkeypatch):
     """A CLI that answers its version and nothing else."""
     path = tmp_path / "bin" / "cli"
     path.parent.mkdir()
-    path.write_text("one", encoding="utf-8")
+    path.write_text("1.2.3", encoding="utf-8")
 
     async def inspect(command, _kind, _root):
         assert command[-1] == "--version"
-        return "cli 1.2.3\n"
+        return f"cli {path.read_text(encoding='utf-8')}\n"
     monkeypatch.setattr(targets, "_locate", lambda _kind: str(path))
     monkeypatch.setattr(targets, "inspect_cli", inspect)
     return path
@@ -63,7 +64,7 @@ async def test_harness_target_has_no_tools_and_asks_which_input_its_model_reads(
     assert set(target.disabled_rows) == (expected | {"agent-instructions"} if profile == "standardized" else expected)
     assert ("native_image" in target.snapshot.capabilities) is image
     assert [message["method"] for message in acp_log(fake)] == ["initialize"]
-    assert revalidate(target).snapshot == target.snapshot
+    assert (await renew(target)).snapshot == target.snapshot
 
 
 @pytest.mark.asyncio
@@ -79,20 +80,39 @@ async def test_target_changes_only_with_what_its_launch_reads(host, service, cli
     os.utime(cli, (1, 1))
     await service.create({**OTHER, "agents": ["claude"]})
     for target in (standardized, existing):
-        assert revalidate(target).snapshot == target.snapshot
+        assert (await renew(target)).snapshot == target.snapshot
 
     # An isolated launch ignores the user's other settings. The existing profile does not.
     config.write_text(CONFIG + 'personality = "pragmatic"\n', encoding="utf-8")
-    assert revalidate(standardized).snapshot == standardized.snapshot
+    assert (await renew(standardized)).snapshot == standardized.snapshot
     with pytest.raises(BenchmarkError):
-        revalidate(existing)
+        await renew(existing)
+
+    # Another version is the same target, also where it has changed the user's settings. Another model is not.
+    cli.write_text("1.1.0", encoding="utf-8")
+    for target in (standardized, existing):
+        renewed = await renew(target)
+        assert renewed.snapshot.cli_version == "1.1.0" and renewed.snapshot.fingerprint == target.snapshot.fingerprint
+        assert (await renew(renewed)).snapshot == renewed.snapshot
     config.write_text('model = "gpt-6.2-sol"\n', encoding="utf-8")
-    with pytest.raises(BenchmarkError):
-        revalidate(standardized)
-    config.write_text(CONFIG, encoding="utf-8")
-    cli.write_text("two", encoding="utf-8")
-    with pytest.raises(BenchmarkError):
-        revalidate(standardized)
+    for target in (standardized, renewed):
+        with pytest.raises(BenchmarkError):
+            await renew(target)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice", [
+    TargetChoice("codex"), TargetChoice("codex", effort="high"), TargetChoice("codex", "gate", "glm-5.4", "low"),
+    TargetChoice("claude"), TargetChoice("claude", "official", "claude-opus-5-6", "max"),
+])
+async def test_a_recorded_target_is_found_again_after_the_usual_choice_has_changed(host, service, cli, choice):  # noqa: F811
+    seed(host.home, {".codex/config.toml": CONFIG, ".claude/settings.json": '{"model": "opus"}'})
+    await service.create({**GATE, "agents": ["codex", "claude"]})
+    snapshot = (await resolve_target(choice, "standardized")).snapshot
+    seed(host.home, {".codex/config.toml": 'model = "gpt-6.2-sol"\n', ".claude/settings.json": '{"model": "sonnet"}'})
+    cli.write_text("2.0.0", encoding="utf-8")
+    again, fingerprint = stored_target({**asdict(snapshot), "id": "target_1"})
+    assert (await resolve_target(again, "standardized")).snapshot.fingerprint == fingerprint == snapshot.fingerprint
 
 
 @pytest.mark.asyncio

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
@@ -184,16 +184,43 @@ def _bind(choice: TargetChoice, profile: str, version: str, catalog: dict,
     return Target(choice, snapshot, profile, executable, config, official, priced, uses_account, route, disabled, catalog)
 
 
-def revalidate(target: Target) -> Target:
-    """Reuse catalog metadata only while the executable, provider and profile revisions match."""
+def _changed() -> BenchmarkError:
+    return BenchmarkError("benchmark_target_changed", "服务、模型或配置已变更，请重新检查")
+
+
+async def renew(target: Target) -> Target:
+    """The target as it would start now. Another version of its CLI is still the same target."""
     try:
-        current = _bind(target.choice, target.profile, target.snapshot.cli_version,
-                        target.catalog, target.disabled_rows, target.snapshot.capabilities)
+        current = await asyncio.to_thread(
+            _bind, target.choice, target.profile, target.snapshot.cli_version,
+            target.catalog, target.disabled_rows, target.snapshot.capabilities,
+        )
     except (ValueError, OSError, BenchmarkError):
-        current = None
-    if current is None or current.snapshot != target.snapshot or current.executable != target.executable:
-        raise BenchmarkError("benchmark_target_changed", "评测工具、供应商或模型配置已变更，请重新检查")
+        raise _changed() from None
+    if current.snapshot == target.snapshot and current.executable == target.executable:
+        return current
+    if (current.snapshot.executable_fingerprint == target.snapshot.executable_fingerprint
+            and current.executable == target.executable):
+        raise _changed()
+    # Another version can have other tools to turn off, so the CLI is asked again.
+    current = await resolve_target(target.choice, target.profile)
+    if "native_image" not in target.snapshot.capabilities:
+        current = without_images(current)
+    if (current.snapshot.fingerprint != target.snapshot.fingerprint
+            or current.snapshot.capabilities != target.snapshot.capabilities):
+        raise _changed()
     return current
+
+
+def stored_target(row: Mapping) -> tuple[TargetChoice, str]:
+    """How to choose a recorded target again, and the fingerprint that it has to have then."""
+    names = {name: row[name] for name in ("effective_model", "effective_effort")}
+    snapshot = TargetSnapshot(row["cli_type"], row["executable_fingerprint"], row["configuration_digest"],
+                              row["provider_identity"], **names)
+    model, effort = names.values()
+    # Without a model, the choice was left to the CLI, and so is its service.
+    provider = row["provider_identity"] if model and row["provider_identity"] != launch.FOLLOW else None
+    return TargetChoice(row["cli_type"], provider, model, effort), snapshot.fingerprint
 
 
 def _harness_rows(dump: str, standardized: bool) -> tuple[str, ...]:

@@ -113,7 +113,7 @@ class BenchmarkHost:
 
     async def start_checked(self, owner: str, revision: str) -> str:
         """Start exactly what was checked, once. Asking again returns the run that was started."""
-        from bot.benchmarks.targets import revalidate
+        from bot.benchmarks.targets import renew
 
         checked = self._checked.get(revision)
         if checked is None or checked.owner != owner or checked.expires <= time.monotonic():
@@ -121,19 +121,68 @@ class BenchmarkHost:
         self.permissions.require_run(owner)
         store, plan = await self.store(), checked.plan
         try:
-            for target in plan.targets:
-                await asyncio.to_thread(revalidate, target)
+            targets = [await renew(target) for target in plan.targets]
         except BenchmarkError:
             self._checked.pop(revision, None)
             raise
         run_id = await asyncio.to_thread(
-            store.create_run, owner, plan.suite_id, [target.snapshot for target in plan.targets],
+            store.create_run, owner, plan.suite_id, [target.snapshot for target in targets],
             request_key=revision, question_ids=[question.question_id for question in plan.questions],
             settings=plan.settings,
         )
         rows = (await asyncio.to_thread(store.get_run, owner, run_id))["targets"]
-        await self.start(owner, run_id, {row["id"]: target for row, target in zip(rows, plan.targets)})
+        await self.start(owner, run_id, {row["id"]: target for row, target in zip(rows, targets)})
         return run_id
+
+    async def resume(self, owner: str, run_id: str) -> None:
+        """Ask again what a finished run has no answer to. Every answer stays, right or wrong.
+
+        A target that cannot run now keeps its questions for later, and the others go on.
+        """
+        from bot.benchmarks.bank.registry import OFFERED
+        from bot.benchmarks.preflight import Issue, check
+        from bot.benchmarks.records import RunSettings
+        from bot.benchmarks.store import RESUMED
+        from bot.benchmarks.targets import stored_target
+
+        await asyncio.to_thread(self.permissions.require_run, owner)
+        store = await self.store()
+        run = await asyncio.to_thread(store.get_run, owner, run_id)
+        if run["finished_at"] is None:
+            return
+        if run["suite_id"] not in OFFERED:
+            raise BenchmarkError("benchmark_suite_retired", "旧题集的评测不能继续")
+        open_questions = [item for item in run["instances"] if item["status"] in RESUMED]
+        if not open_questions:
+            raise BenchmarkError("benchmark_nothing_to_resume", "没有可以继续的题目")
+        waiting = {item["target_id"] for item in open_questions}
+        stored = {row["id"]: stored_target(row) for row in run["targets"] if row["id"] in waiting}
+        async with self._checking:
+            plan = await check(
+                store.bank, run["suite_id"], list(dict.fromkeys(item["question_id"] for item in open_questions)),
+                list(dict.fromkeys(choice for choice, _ in stored.values())), RunSettings(**run["settings"]),
+            )
+        if plan.problems:
+            raise BenchmarkError(plan.problems[0].code, plan.problems[0].message)
+        reports = {report.choice: report for report in plan.reports}
+        ready, refused = {}, {}
+        for target_id, (choice, fingerprint) in stored.items():
+            report = reports[choice]
+            if report.problems:
+                refused[target_id] = report.problems[0]
+            elif report.target.snapshot.fingerprint != fingerprint:
+                refused[target_id] = Issue("benchmark_target_changed", "服务、模型或配置已变更")
+            else:
+                ready[target_id] = report.target
+        if not ready:
+            messages = dict.fromkeys(issue.message for issue in refused.values())
+            raise BenchmarkError(next(iter(refused.values())).code, "；".join(messages))
+        await (await self.coordinator()).settle(run_id)
+        if await asyncio.to_thread(
+            store.resume_run, owner, run_id, {key: target.snapshot.capabilities for key, target in ready.items()},
+            {key: issue.code for key, issue in refused.items()},
+        ):
+            await self.start(owner, run_id, ready)
 
     async def start(self, owner: str, run_id: str, targets: dict[str, Target]) -> asyncio.Task:
         return (await self.coordinator()).start(owner, run_id, targets)

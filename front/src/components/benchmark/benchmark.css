@@ -377,6 +377,15 @@ button.bench-number:hover { background: var(--fill-hover); color: var(--text); }
   gap: 4px;
 }
 
+/* So many buttons leave no room for the title beside them. */
+@media (max-width: 560px) {
+  .bench-result-actions:has(> :nth-child(4)) {
+    grid-row: auto;
+    grid-column: 1 / -1;
+    margin-top: 10px;
+  }
+}
+
 [data-status] { font-weight: 600; }
 [data-status="completed"] { color: var(--status-success); }
 :is([data-status="running"], [data-status="queued"], [data-status="cancelling"]) { color: var(--accent); }
@@ -694,117 +703,141 @@ button.bench-number:hover { background: var(--fill-hover); color: var(--text); }
 .bench-key--main:hover { background: color-mix(in srgb, var(--ink) 86%, var(--paper)); }
 .bench-target .bench-key { margin-top: 8px; }
 
+/* The slash is the mark of this board: strokes, bars, edges and numerals lean the same way. */
 .bench-ladder {
-  --score-room: 112px;
+  --lean: skewX(-16deg);
   position: relative;
-  padding: 18px 28px 10px;
+  padding: 8px 12px 12px;
 }
 
-/* The scale, the rows and what is below an opened row share their columns. */
+/* The heading, the results that wait and the rows share their columns. */
 .bench-rung {
+  position: relative;
   display: grid;
-  grid-template-columns: 52px minmax(150px, 236px) minmax(0, 1fr);
+  grid-template-columns: 32px minmax(150px, 300px) minmax(0, 1fr) 116px;
   align-items: center;
-  gap: 0 20px;
+  gap: 0 18px;
   width: 100%;
-  padding: 0;
+  padding: 0 18px;
   border: 0;
   background: transparent;
   color: inherit;
   text-align: left;
 }
 
-.bench-ladder li > button.bench-rung { min-height: 76px; }
-.bench-ladder li[data-first] > button.bench-rung { min-height: 118px; }
-.bench-ladder ol > li { border-top: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); }
+.bench-ladder ol > li + li { margin-top: 3px; }
 
-.bench-rank {
-  color: var(--pencil);
-  font-size: 30px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.03em;
-  line-height: 1;
+.bench-ladder li > button.bench-rung {
+  isolation: isolate;
+  min-height: 46px;
+  overflow: clip;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 
-[data-first] .bench-rank { color: var(--ink); font-size: 54px; font-weight: 750; }
+.bench-ladder li[data-first] > button.bench-rung { min-height: 64px; }
+.bench-ladder li > button.bench-rung:focus-visible { outline-offset: -2px; }
 
-.bench-rung-name > * { display: block; }
-.bench-rung-name .bench-target-notes { display: flex; }
-.bench-ladder .bench-target-model { max-width: none; }
-.bench-target-model i { font-style: normal; font-weight: 500; opacity: 0.72; }
-[data-first] .bench-target-model { font-size: 19px; }
-
-.bench .bench-lane-track {
-  position: relative;
-  grid-column: 3;
-  margin-right: var(--score-room);
-}
-
-.bench-rung > span.bench-lane-track {
-  container-type: inline-size;
-  height: 34px;
-}
-
-[data-first] .bench-rung > span.bench-lane-track { height: 64px; }
-
-/* As long as the score, and the score stands at its end. */
-.bench-climb {
+/* As long as the score. */
+.bench-fill {
+  --shade: color-mix(in srgb, var(--ink) 13%, transparent);
   position: absolute;
   inset-block: 0;
-  left: 0;
+  left: -40px;
+  z-index: -1;
+  box-sizing: content-box;
+  padding-left: 40px;
+  border-right: 2px solid color-mix(in srgb, var(--ink) 55%, transparent);
+  background: var(--shade);
+  transform: var(--lean);
+  transform-origin: 0 100%;
   transition: width 0.4s ease-out;
 }
 
-.bench-climb-ink {
-  position: absolute;
-  inset: 0;
-  overflow: clip;
+button.bench-rung:hover > .bench-fill { --shade: color-mix(in srgb, var(--ink) 24%, transparent); }
+
+/* The best one is a solid block of light, and whatever it covers turns dark. */
+[data-first] > button.bench-rung {
+  --ink: var(--beam);
+  --pencil: color-mix(in srgb, var(--ink) 74%, var(--paper));
+  color: var(--ink);
 }
 
-.bench-climb > b {
-  position: absolute;
-  top: 50%;
-  left: 100%;
-  padding-left: 10px;
-  font-size: 40px;
-  font-weight: 750;
+[data-first] > button.bench-rung > .bench-fill { --shade: var(--ink); }
+[data-first] > button.bench-rung > :not(.bench-fill) { mix-blend-mode: difference; }
+[data-first] > button.bench-rung .bench-trouble { color: inherit; }
+
+.bench-digits {
+  display: block;
+  flex: none;
+  height: 24px;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  transform: var(--lean);
+}
+
+[data-first] .bench-rung-score .bench-digits { height: 34px; }
+.bench-rank { height: 17px; opacity: 0.62; }
+[data-first] .bench-rank { height: 34px; opacity: 1; }
+
+.bench-rung-name { min-width: 0; }
+.bench-rung-name > * { display: block; }
+.bench-rung-name .bench-target-notes { display: flex; gap: 0 9px; font-size: 11.5px; }
+.bench-rung-name .bench-trouble { display: inline; font-size: inherit; }
+.bench-ladder .bench-target-model { max-width: none; font-size: 15px; }
+.bench-target-model i { font-style: normal; font-weight: 500; opacity: 0.72; }
+[data-first] .bench-target-model { font-size: 18px; }
+
+.bench-lanes { display: flex; min-width: 0; }
+.bench-lanes > span { position: relative; min-width: 0; padding-right: 14px; }
+.bench-rung .bench-lanes > span { transition: flex-grow 0.4s ease-out; }
+
+.bench-lane-count {
+  display: block;
+  color: var(--pencil);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.03em;
-  line-height: 1;
-  translate: 0 -50%;
+  line-height: 16px;
+  white-space: nowrap;
 }
 
-[data-first] .bench-climb > b { font-size: 62px; }
+.bench-lane-count b { color: var(--ink); font-size: 12.5px; }
 
-/* As wide as the lane, not as the part of it that shows. */
-.bench-climb-ink > span {
-  position: absolute;
-  inset-block: 0;
-  left: 0;
-  width: 100cqw;
+.bench-lane-count[data-best] b {
+  display: inline-block;
+  margin: 0 2px 0 -4px;
+  padding: 0 5px;
+  background: var(--ink);
+  color: var(--paper);
+  transform: var(--lean);
 }
 
-.bench-zone {
-  position: absolute;
-  inset-block: 0;
-  height: 100%;
-  transition: left 0.4s ease-out;
+.bench-lane-count svg {
+  display: block;
+  width: 100%;
+  height: 15px;
+  margin-top: 3px;
+  overflow: visible;
+  fill: var(--ink);
+  transform: var(--lean);
 }
 
-.bench-zone .bench-bar-paper { opacity: 0; transition: opacity 0.4s ease-out; }
-.bench-zone[data-spread] .bench-bar-paper { opacity: 1; }
-button.bench-rung:hover .bench-bar-ink { fill: var(--beam); }
+[data-first] .bench-lane-count svg { height: 22px; }
+.bench-stroke-off { opacity: 0.17; }
 
-.bench-ladder[data-climbing] :is(.bench-climb, .bench-zone),
-.bench-ladder:has(.bench-weights > i:active) :is(.bench-climb, .bench-zone) { transition: none; }
+.bench-rung-score { justify-self: end; }
+.bench-rung-score small { display: block; margin-top: 3px; color: var(--pencil); font-size: 11px; font-variant-numeric: tabular-nums; line-height: 13px; text-align: right; }
+.bench-rung-score small:empty { display: none; }
+
+.bench-ladder[data-climbing] .bench-fill,
+.bench-ladder:has(.bench-weights i:active) :is(.bench-fill, .bench-lanes > span) { transition: none; }
 
 .bench-climb-light {
   position: absolute;
   inset-block: 0;
   left: 0;
+  z-index: 1;
   display: none;
-  border-left: 2px solid var(--beam);
   pointer-events: none;
 }
 
@@ -812,78 +845,60 @@ button.bench-rung:hover .bench-bar-ink { fill: var(--beam); }
   position: absolute;
   inset-block: 0;
   right: 0;
-  width: 110px;
-  background: linear-gradient(to left, color-mix(in srgb, var(--beam) 34%, transparent), transparent);
+  width: 150px;
+  border-right: 2px solid var(--beam);
+  background: linear-gradient(to left, color-mix(in srgb, var(--beam) 42%, transparent), transparent);
   content: "";
+  transform: var(--lean);
 }
 
 [data-climbing] > .bench-climb-light { display: block; }
 
-/* The weights as a scale over the lanes. */
-.bench-weights { height: 46px; }
+.bench-ladder-head { min-height: 38px; color: var(--pencil); font-size: 12px; }
+.bench-ladder-head > .bench-lanes { grid-column: 3; }
+.bench-ladder-head > span { text-align: right; }
+.bench-weights > span { line-height: 24px; white-space: nowrap; }
+.bench-weights b { color: var(--ink); font-size: 14px; font-variant-numeric: tabular-nums; }
 
-.bench-weights > span {
+/* The edge between two weights. */
+.bench-weights i {
   position: absolute;
-  inset-block: 0 14px;
-  overflow: hidden;
-  padding-left: 9px;
-  border-left: 1px solid color-mix(in srgb, var(--ink) 34%, transparent);
-  color: var(--pencil);
-  font-size: 12px;
-  line-height: 16px;
-}
-
-.bench-weights b { display: block; color: var(--ink); font-size: 17px; font-variant-numeric: tabular-nums; }
-
-.bench-weights > i {
-  position: absolute;
-  inset-block: 0 14px;
-  z-index: 1;
+  inset-block: 0;
+  left: -21px;
   width: 24px;
-  margin-left: -12px;
-  border-radius: 4px;
   cursor: ew-resize;
   touch-action: none;
 }
 
-.bench-weights > i::before {
+.bench-weights i::before {
   position: absolute;
-  inset: 0 11px;
-  background: color-mix(in srgb, var(--ink) 34%, transparent);
+  inset-block: 2px;
+  left: 11px;
+  width: 3px;
+  background: color-mix(in srgb, var(--ink) 40%, transparent);
   content: "";
+  transform: var(--lean);
 }
 
-.bench-weights > i::after {
+.bench-weights i:is(:hover, :active, :focus-visible)::before { background: var(--beam); }
+.bench-weights i:focus-visible { outline: 2px solid var(--beam); }
+
+/* What the length of a bar means. */
+.bench-ruler { position: relative; height: 18px; color: var(--pencil); font-size: 10.5px; font-variant-numeric: tabular-nums; line-height: 20px; }
+
+.bench-ruler span {
   position: absolute;
-  top: 9px;
-  left: 9px;
-  width: 7px;
-  height: 14px;
-  border-radius: 3px;
-  background: var(--pencil);
-  content: "";
+  top: 0;
+  padding-right: 7px;
+  border-right: 2px solid color-mix(in srgb, var(--ink) 40%, transparent);
+  line-height: 13px;
+  margin-top: 5px;
+  transform: translateX(-100%) var(--lean);
 }
-
-.bench-weights > i:is(:hover, :active, :focus-visible)::before,
-.bench-weights > i:is(:hover, :active, :focus-visible)::after { background: var(--beam); }
-.bench-weights > i:focus-visible { outline: 2px solid var(--beam); }
-
-.bench-abilities { height: 34px; margin-top: -8px; }
-
-.bench-abilities li {
-  position: absolute;
-  overflow: hidden;
-  color: var(--pencil);
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-  line-height: 18px;
-}
-
-.bench-abilities b { color: var(--ink); font-size: 14px; }
 
 .bench-entries {
-  grid-column: 2 / -1;
-  padding: 6px 0 16px !important;
+  padding: 5px 18px 7px 68px !important;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 
 .bench-entries li {
@@ -892,47 +907,40 @@ button.bench-rung:hover .bench-bar-ink { fill: var(--beam); }
   align-items: center;
   gap: 4px 12px;
   min-height: 38px;
-  font-variant-numeric: tabular-nums;
 }
 
-.bench-entries li > b { min-width: 30px; font-size: 18px; }
-.bench-entries li > span { flex: 0 1 236px; }
-.bench-entries small { display: inline-block; margin-left: 10px; color: var(--pencil); font-size: 12px; }
+.bench-entries .bench-digits { height: 15px; }
 
-/* Results that wait for a place, in the columns of those that have one. */
-.bench-picker {
-  margin-bottom: 14px;
-  border-top: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
-}
-
-.bench-picker li + li { border-top: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); }
-.bench-picker label { min-height: 58px; cursor: pointer; }
-.bench-picker input { width: 20px; height: 20px; margin: 0; accent-color: var(--beam); }
-.bench-picker label:hover .bench-bar-ink { fill: var(--beam); }
-.bench-picker .bench-thumb { display: block; height: 100%; }
-.bench-picker .bench-bar-paper { fill: color-mix(in srgb, var(--ink) 13%, transparent); }
-.bench-picker li:not(:has(:checked)) .bench-thumb { opacity: 0.55; }
-.bench-picker .bench-rung > span.bench-lane-track { height: 26px; }
-
-.bench-picker-count {
-  position: absolute;
-  top: 50%;
-  left: 100%;
-  padding-left: 12px;
+.bench-entries li > span {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 0 14px;
   color: var(--pencil);
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
-  translate: 0 -50%;
 }
 
-.bench-picker-count b { color: var(--ink); font-size: 22px; }
+.bench-entries time { color: var(--ink); }
+
+/* Results that wait for a place. */
+.bench-picker { margin-bottom: 12px; }
+.bench-picker li + li { margin-top: 3px; }
+.bench-picker label { min-height: 48px; background: color-mix(in srgb, var(--ink) 5%, transparent); cursor: pointer; }
+.bench-picker label:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+.bench-picker input { width: 19px; height: 19px; margin: 0; accent-color: var(--beam); }
+.bench-picker .bench-thumb { display: block; height: 20px; transform: var(--lean); }
+.bench-picker .bench-bar-paper { fill: color-mix(in srgb, var(--ink) 15%, transparent); }
+.bench-picker li:not(:has(:checked)) .bench-thumb { opacity: 0.55; }
+.bench-picker-count { justify-self: end; color: var(--pencil); font-variant-numeric: tabular-nums; }
+.bench-picker-count b { color: var(--ink); font-size: 18px; }
 
 .bench-picker footer {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 12px;
-  border-top: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
+  padding-top: 10px;
 }
 
 .bench-ladder-empty {
@@ -940,32 +948,28 @@ button.bench-rung:hover .bench-bar-ink { fill: var(--beam); }
   flex-direction: column;
   align-items: center;
   gap: 12px;
-  padding: 56px 0 64px;
-  border-top: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
+  padding: 48px 0 56px;
   color: var(--pencil);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bench-climb,
-  .bench-zone,
-  .bench-zone .bench-bar-paper { transition: none; }
+  .bench-fill,
+  .bench-rung .bench-lanes > span { transition: none; }
 }
 
 @container (max-width: 760px) {
-  .bench-rung { grid-template-columns: 34px minmax(0, 1fr); gap: 8px 10px; }
-  .bench .bench-lane-track { grid-column: 1 / -1; }
-  .bench-ladder li > button.bench-rung,
-  .bench-picker label { padding: 12px 0 14px; }
-  .bench-rank { font-size: 24px; }
-  [data-first] .bench-rank { font-size: 38px; }
-  .bench-climb > b { font-size: 32px; }
-  [data-first] .bench-climb > b { font-size: 46px; }
-  [data-first] .bench-rung > span.bench-lane-track { height: 48px; }
-  .bench-weights > span { padding-left: 6px; }
-  .bench-abilities { height: 40px; margin-top: -4px; }
-  .bench-abilities li > span { display: block; }
-  .bench-entries { grid-column: 1 / -1; }
-  .bench-entries li { padding-block: 5px; }
+  .bench-rung { grid-template-columns: 26px minmax(0, 1fr) auto; gap: 7px 10px; padding: 0 12px; }
+  .bench-ladder li > .bench-rung { padding-block: 9px 10px; }
+  .bench-rung > :is(.bench-lanes, .bench-picker-lane) { grid-row: 2; grid-column: 1 / -1; }
+  .bench-ladder-head > .bench-lanes { grid-row: 1; }
+  .bench-ladder-head > span { display: none; }
+  .bench-lanes > span { padding-right: 9px; }
+  .bench-weights i { left: -18px; }
+  [data-first] .bench-rank { height: 24px; }
+  [data-first] .bench-rung-score .bench-digits { height: 28px; }
+  [data-first] .bench-target-model { font-size: 16px; }
+  .bench-rung-name .bench-target-notes { gap: 0 7px; font-size: 11px; }
+  .bench-entries { padding-inline: 12px !important; }
 }
 
 /* ----------------------------------------------------------------- setup */
@@ -1148,13 +1152,12 @@ button.bench-rung:hover .bench-bar-ink { fill: var(--beam); }
 
 .bench-list-head { display: flex; align-items: center; gap: 4px; }
 
-.bench-list-remove {
+.bench-list-act {
   display: grid;
   flex: none;
   place-items: center;
   width: 28px;
   height: 28px;
-  margin-right: -7px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-control);
@@ -1162,7 +1165,10 @@ button.bench-rung:hover .bench-bar-ink { fill: var(--beam); }
   color: var(--muted);
 }
 
-.bench-list-remove:hover { background: var(--status-danger-bg); color: var(--status-danger); }
+.bench-list-act:last-child { margin-right: -7px; }
+.bench-list-act + .bench-list-act { margin-left: -4px; }
+.bench-list-act:hover { background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
+.bench-list-act[data-tone="danger"]:hover { background: var(--status-danger-bg); color: var(--status-danger); }
 
 .bench-list-run {
   display: flex;
@@ -1317,11 +1323,11 @@ button.bench-rung:hover .bench-bar-ink { fill: var(--beam); }
   .bench-bar h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bench-panel { --panel-width: 100%; border-left: 0; }
   .bench-list-target { min-height: 34px; padding-block: 6px; }
-  .bench-list-run, .bench-list-remove { height: 36px; }
-  .bench-list-remove { width: 36px; }
+  .bench-list-run, .bench-list-act { height: 36px; }
+  .bench-list-act { width: 36px; }
 
   .bench-reader { padding: 16px 14px 14px; }
-  .bench-ladder { --score-room: 78px; padding-bottom: 4px; }
+  .bench-ladder { padding: 6px 6px 8px; }
   .bench-reader tbody tr { gap: 8px 16px; }
   .bench-barcode { height: 52px; }
 

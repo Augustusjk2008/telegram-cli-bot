@@ -8,7 +8,7 @@ import re
 import sqlite3
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 
@@ -24,6 +24,11 @@ _GRADED = {"passed", "incorrect", "partial", "format_error", "rule_violation"}
 _UNSCORED = {"model_timeout", "provider_error", "cli_error", "sandbox_error", "grader_error",
              "unsupported", "cancelled", "interrupted"}
 _ACTIVE = {"queued", "running", "paused", "cancelling"}
+# Ended without a final answer, so resuming the run asks again. ``unsupported`` was never asked, and what
+# ended with ``grader_error`` has its answer.
+RESUMED = _UNSCORED - {"unsupported", "grader_error"}
+# Between the versions of a CLI that was switched during a run.
+_THEN = " → "
 
 
 def _now() -> int:
@@ -200,7 +205,7 @@ class BenchmarkStore:
                 raise not_found()
             return _payload(row), self.database.files.read(row)
 
-    def claim_attempt(self, owner: str, run_id: str, instance_id: str) -> str | None:
+    def claim_attempt(self, owner: str, run_id: str, instance_id: str, *, cli_version: str | None = None) -> str | None:
         """Only one writer can change this scheduled invocation from queued to running."""
         with self.database.transaction(write=True) as db:
             run = _owned(db, owner, run_id)
@@ -217,16 +222,23 @@ class BenchmarkStore:
             db.execute(
                 """INSERT INTO benchmark_attempts
                    (id,run_id,instance_id,stage_id,attempt_number,attempt_kind,status,started_at)
-                   VALUES (?,?,?,'',1,'initial','running',?)""", (attempt_id, run_id, instance_id, now),
+                   SELECT ?,?,?,'',count(*)+1,CASE count(*) WHEN 0 THEN 'initial' ELSE 'resumed' END,'running',?
+                   FROM benchmark_attempts WHERE instance_id=?""", (attempt_id, run_id, instance_id, now, instance_id),
             )
             db.execute(
                 """UPDATE benchmark_runs SET status='running',started_at=coalesce(started_at,?),revision=revision+1
                    WHERE id=?""", (now, run_id),
             )
-            db.execute(
-                """UPDATE benchmark_targets SET status='running'
+            target = db.execute(
+                """SELECT id,cli_version FROM benchmark_targets
                    WHERE id=(SELECT target_id FROM benchmark_instances WHERE id=?)""", (instance_id,),
-            )
+            ).fetchone()
+            # Every version that answered stays on record, in its order.
+            versions = target["cli_version"].split(_THEN) if target["cli_version"] else []
+            if cli_version and versions[-1:] != [cli_version]:
+                versions.append(cli_version)
+            db.execute("UPDATE benchmark_targets SET status='running',cli_version=? WHERE id=?",
+                       (_THEN.join(versions) or None, target["id"]))
             return attempt_id
 
     @staticmethod
@@ -356,6 +368,40 @@ class BenchmarkStore:
             db.execute("UPDATE benchmark_runs SET status=?, revision=revision+1 WHERE id=?",
                        ("paused" if paused else "running", run_id))
 
+    def resume_run(self, owner: str, run_id: str, capabilities: Mapping[str, Sequence[str]],
+                   refused: Mapping[str, str]) -> bool:
+        """Queue what ended without an answer, for the targets that can run now. The others say why they cannot.
+
+        False when somebody else has resumed the run already.
+        """
+        with self.database.transaction(write=True) as db:
+            run = _owned(db, owner, run_id)
+            if run["status"] in _ACTIVE:
+                return False
+            self.permissions.require_run(owner)
+            queued = []
+            for row in db.execute(
+                f"SELECT * FROM benchmark_instances WHERE run_id=? AND status IN ({','.join('?' * len(RESUMED))})",
+                (run_id, *RESUMED),
+            ):
+                question = self.bank.question(run["suite_id"], row["question_id"])
+                if ((question.instance_digest, question.input_digest, question.grader.version, question.grader.digest)
+                        != tuple(row[key] for key in ("instance_digest", "input_digest", "grader_version", "grader_digest"))):
+                    raise BenchmarkError("benchmark_suite_changed", "题库已更新，这次评测不能继续")
+                if row["target_id"] in capabilities and question.missing(capabilities[row["target_id"]]) is None:
+                    queued.append((row["id"],))
+            if not queued:
+                raise BenchmarkError("benchmark_nothing_to_resume", "没有可以继续的题目")
+            db.executemany("UPDATE benchmark_instances SET status='queued' WHERE id=?", queued)
+            db.executemany("UPDATE benchmark_targets SET stop_reason=? WHERE id=? AND run_id=?",
+                           ((refused.get(key), key, run_id) for key in (*capabilities, *refused)))
+            now = self._clock()
+            # The break does not count as time that the run took.
+            db.execute("""UPDATE benchmark_runs SET cancel_requested=0,stop_reason=NULL,started_at=started_at+?-finished_at
+                          WHERE id=?""", (now, run_id))
+            _refresh(db, run_id, now)
+            return True
+
     def stop_pending(self, owner: str, run_id: str, reason: str, *, status: str = "interrupted",
                      target_id: str | None = None, running: bool = False) -> None:
         """Host-side stop after revocation, timeout or shutdown, including for a disabled owner.
@@ -385,7 +431,7 @@ class BenchmarkStore:
             _refresh(db, run_id, self._clock())
 
     def interrupt_unfinished(self) -> int:
-        """Startup recovery only, before admission opens. Never retry a billable attempt."""
+        """Startup recovery only, before admission opens. Only the account resumes a run."""
         if not self.database.path.exists():
             return 0
         with self.database.transaction(write=True) as db:

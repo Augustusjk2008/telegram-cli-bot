@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-import threading
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -21,6 +20,10 @@ from tests.benchmark_fakes import write_fake_cli
 from tests.benchmark_support import OWNER, permissions
 
 QUESTIONS = ["registers-0", "registers-1", "dials-0"]
+
+
+async def unchanged(target):
+    return target
 
 
 class Adapter:
@@ -73,7 +76,7 @@ def bench(tmp_path, monkeypatch):
 
     monkeypatch.setattr(module, "CliAdapter", lambda target, _emit: Adapter(host, target))
     monkeypatch.setattr(module, "build_command", lambda _target, inputs, _root: host.names[inputs.prompt, inputs.attachments])
-    monkeypatch.setattr(module, "revalidate", lambda target: target)
+    monkeypatch.setattr(module, "renew", unchanged)
     monkeypatch.setattr(module.accounting, "record_cost", cost)
     monkeypatch.setattr(module.accounting, "record_quota", quota)
     monkeypatch.setattr(module.accounting, "start_quota", no_capture)
@@ -124,7 +127,7 @@ async def test_one_question_through_a_real_process_keeps_its_answer(tmp_path, mo
     access = permissions(tmp_path)
     store = BenchmarkStore(access, path=tmp_path / "benchmark.sqlite3")
     run = store.create_run(OWNER, "legacy-24@1.0", [snapshot], request_key="coord", question_ids=["dials-0"])
-    monkeypatch.setattr(module, "revalidate", lambda candidate: candidate)
+    monkeypatch.setattr(module, "renew", unchanged)
     await asyncio.wait_for(RunCoordinator(store).start(
         OWNER, run, {store.get_run(OWNER, run)["targets"][0]["id"]: target}), 10)
     detail = store.get_run(OWNER, run)
@@ -167,15 +170,25 @@ async def test_question_that_cannot_be_graded_or_asked_never_costs_a_call(bench)
 
 @pytest.mark.asyncio
 async def test_changed_target_stops_alone_without_a_call(bench, monkeypatch):
-    def revalidate(target):
+    async def renew(target):
         if target.snapshot.effective_model == "a":
             raise BenchmarkError("benchmark_target_changed", "changed")
         return target
-    monkeypatch.setattr(module, "revalidate", revalidate)
+    monkeypatch.setattr(module, "renew", renew)
     state = await bench.drain(*bench.create(("a", "b")))
     assert {model for model, _ in bench.sent} == {"b"} and len(bench.sent) == 3
     assert [t["stop_reason"] for t in state["targets"]] == ["benchmark_target_changed", None]
     assert [t["status"] for t in state["targets"]] == ["interrupted", "completed"]
+
+
+@pytest.mark.asyncio
+async def test_a_cli_switched_during_a_run_goes_on_and_both_versions_are_on_record(bench, monkeypatch):
+    async def renew(target):
+        return replace(target, snapshot=replace(target.snapshot, cli_version="2" if bench.sent else "1"))
+    monkeypatch.setattr(module, "renew", renew)
+    state = await bench.drain(*bench.create())
+    assert state["status"] == "completed" and len(bench.sent) == 3
+    assert (state["targets"][0]["cli_version"], state["targets"][0]["stop_reason"]) == ("1 → 2", None)
 
 
 @pytest.mark.asyncio
@@ -286,16 +299,16 @@ async def test_grader_failure_and_unstorable_answer_stay_with_their_question(ben
 
 @pytest.mark.asyncio
 async def test_shutdown_while_a_target_is_checked_starts_no_call(bench, monkeypatch):
-    checking, release = threading.Event(), threading.Event()
+    checking, release = asyncio.Event(), asyncio.Event()
 
-    def revalidate(target):
+    async def renew(target):
         checking.set()
-        release.wait(5)
+        await release.wait()
         return target
-    monkeypatch.setattr(module, "revalidate", revalidate)
+    monkeypatch.setattr(module, "renew", renew)
     run, targets = bench.create()
     bench.coordinator.start(OWNER, run, targets)
-    await asyncio.to_thread(checking.wait, 5)
+    await asyncio.wait_for(checking.wait(), 5)
     closing = asyncio.create_task(bench.coordinator.close())
     await asyncio.sleep(0)
     release.set()

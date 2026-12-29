@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 
 import pytest
@@ -51,10 +52,46 @@ def test_a_question_counts_when_solved_and_repetitions_share_it(tmp_path):
     ladder.enter(store, OWNER, target)
     state = ladder.read(store, OWNER)
     assert [(item["id"], item["questions"], item["weight"]) for item in state["abilities"]] == [
-        ("reasoning", 18, 40), ("coding", 14, 25), ("seeing", 14, 20), ("instructions", 14, 15)]
+        ("reasoning", 18, 38), ("coding", 14, 24), ("seeing", 14, 19), ("instructions", 14, 14), ("efficiency", 46, 5)]
     result, = state["results"]
-    assert result["solved"] == {"reasoning": 16.5, "coding": 14, "seeing": 13.5, "instructions": 14}
+    assert result["solved"] == {"reasoning": 16.5, "coding": 14, "seeing": 13.5, "instructions": 14, "efficiency": 0}
     assert (result["model"], result["effort"], result["unanswered"]) == ("demo", "high", 0)
+
+
+def test_efficiency_is_the_solved_text_questions_at_the_price_of_their_tokens(tmp_path):
+    store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
+    target, = finished(store, MODEL)
+    ladder.enter(store, OWNER, target)
+    change(store, target, "registers-0", "incorrect")
+    with store.database.transaction(write=True) as db:
+        db.execute("""INSERT INTO benchmark_attempts (id,run_id,instance_id,stage_id,attempt_number,attempt_kind,status,started_at,duration_ms)
+                      SELECT 'a-'||id,run_id,id,'main',1,'initial',status,1,3000 FROM benchmark_instances WHERE target_id=?""", (target,))
+
+    def efficiency(tokens: int) -> tuple[float, int]:
+        """A picture's tokens must not matter, and one question took three times as many as the others."""
+        with store.database.transaction(write=True) as db:
+            db.execute("""UPDATE benchmark_attempts SET output_tokens=CASE (SELECT question_id FROM benchmark_instances WHERE id=instance_id)
+                          WHEN 'dials-0' THEN 9000000 WHEN 'machine-0' THEN ?*3 WHEN 'machine-3' THEN NULL ELSE ? END""", (tokens, tokens))
+        result, = ladder.read(store, OWNER)["results"]
+        assert result["ms_per_question"] == 3000
+        return round(result["solved"]["efficiency"], 2), result["tokens_per_question"]
+
+    # 45 questions report tokens, so the mean is 47/45 of the usual number. One of the 46 was not solved.
+    assert [efficiency(tokens)[1] for tokens in (4500, 45000)] == [4700, 47000]
+    assert efficiency(100)[0] == 45
+    assert efficiency(4000 * 45 // 47)[0] == 45
+    assert efficiency(16000 * 45 // 47)[0] == 22.5
+    assert efficiency(64000)[0] == 0
+
+
+def test_weights_from_before_efficiency_keep_their_proportions(tmp_path):
+    store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
+    finished(store, MODEL)
+    for old, new in (([35, 25, 25, 15], [33, 24, 24, 14, 5]), ([100, 0, 0, 0], [95, 0, 0, 0, 5]), ([40, 25, 20, 15], [38, 24, 19, 14, 5])):
+        with store.database.transaction(write=True) as db:
+            db.execute("INSERT OR REPLACE INTO benchmark_ladder_weights VALUES (?,?)",
+                       (OWNER, json.dumps(dict(zip(("reasoning", "coding", "seeing", "instructions"), old)))))
+        assert [item["weight"] for item in ladder.read(store, OWNER)["abilities"]] == new
 
 
 def test_what_says_nothing_about_the_model_has_to_be_accepted(tmp_path):
@@ -74,7 +111,7 @@ def test_what_says_nothing_about_the_model_has_to_be_accepted(tmp_path):
     change(store, other, "registers-0", "passed")
     with store.database.transaction(write=True) as db:
         db.execute("""INSERT INTO benchmark_attempts (id,run_id,instance_id,stage_id,attempt_number,attempt_kind,status,started_at,identity_mismatch)
-                      SELECT 'a',run_id,id,'main',1,'initial','completed',1,1 FROM benchmark_instances WHERE target_id=? LIMIT 1""", (other,))
+                      SELECT 'a',run_id,id,'main',1,'initial',status,1,1 FROM benchmark_instances WHERE target_id=? LIMIT 1""", (other,))
     refused("benchmark_ladder_unanswered", ladder.enter, store, OWNER, other)
 
 
@@ -100,13 +137,13 @@ def test_only_finished_full_runs_of_a_known_model_enter_and_stay_protected(tmp_p
 async def test_each_account_has_its_own_ladder_and_weights(bench, api):  # noqa: F811
     store = await bench.benchmarks.store()
     target, = finished(store, MODEL)
-    path, weights = f"/api/benchmarks/ladder/targets/{target}", {"reasoning": 10, "coding": 70, "seeing": 0, "instructions": 20}
+    path, weights = f"/api/benchmarks/ladder/targets/{target}", {"reasoning": 10, "coding": 68, "seeing": 0, "instructions": 19, "efficiency": 3}
     for body in ({}, {"accept_unanswered": 1}, {"accept_unanswered": True, "score": 100}):
         assert await api.call("PUT", path, body) == (400, "benchmark_invalid_selection")
     # The right to start evaluations is not needed for one's own results.
     api.auth = api.auth.with_capabilities({CAP_CHAT_SEND})
     assert (await api.call("PUT", path, {"accept_unanswered": False}))[0] == 200
-    for body in ({**weights, "coding": 71}, {**weights, "coding": 70.0}, {**weights, "seeing": -10, "coding": 80}, {"reasoning": 100}):
+    for body in ({**weights, "coding": 71}, {**weights, "coding": 68.0}, {**weights, "seeing": -10, "coding": 78}, {"reasoning": 100}):
         assert await api.call("PUT", "/api/benchmarks/ladder/weights", body) == (400, "benchmark_invalid_selection")
     status, state = await api.call("PUT", "/api/benchmarks/ladder/weights", weights)
     assert status == 200 and {item["id"]: item["weight"] for item in state["abilities"]} == weights
@@ -116,7 +153,7 @@ async def test_each_account_has_its_own_ladder_and_weights(bench, api):  # noqa:
     other = bench.access.accounts.create_admin("admin", "demo-pw").account.account_id
     api.auth = type(mine)(user_id=2, token_used=True, account_id=other, is_local_admin=True, capabilities=mine.capabilities)
     state = (await api.call("GET", "/api/benchmarks/ladder"))[1]
-    assert state["results"] == [] and [item["weight"] for item in state["abilities"]] == [40, 25, 20, 15]
+    assert state["results"] == [] and [item["weight"] for item in state["abilities"]] == [38, 24, 19, 14, 5]
     assert await api.call("PUT", path, {"accept_unanswered": True}) == (404, "benchmark_not_found")
     assert await api.call("DELETE", path) == (404, "benchmark_not_found")
     api.auth = mine

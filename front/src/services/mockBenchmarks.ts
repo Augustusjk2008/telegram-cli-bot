@@ -19,6 +19,8 @@ import {
 import { WebApiClientError, type CliParamsPayload } from "./types";
 
 const CALL_MS = 900;
+/** What ended without an answer. */
+const UNANSWERED: BenchmarkResultStatus[] = ["cancelled", "interrupted", "model_timeout", "provider_error", "cli_error", "sandbox_error"];
 const NO_PYTHON = "评分需要运行模型编写的程序，隔离执行环境尚未提供";
 const NO_BLENDER = "题目需要 Blender 建模环境，尚未提供";
 const NO_IMAGES = "所选模型不能读取图片，或未能确认";
@@ -59,7 +61,7 @@ const SUITES: BenchmarkSuite[] = [
 ];
 SUITES[1].ladder = true;
 /** Whatever is not listed is reasoning. */
-const ABILITIES: Record<Exclude<LadderAbility, "reasoning">, string[]> = {
+const ABILITIES: Record<Exclude<LadderAbility, "reasoning" | "efficiency">, string[]> = {
   coding: ["exprvalue", "repair", "threads", "mutants", "alias", "matches", "steps", "cipher", "swaps", "network"],
   seeing: PICTURES,
   instructions: ["lines", "revisions", "policy", "records", "typeset", "vigil", "scribe"],
@@ -90,7 +92,7 @@ export class MockBenchmarks implements BenchmarkClient {
   private checked = new Map<string, { plan: BenchmarkPlan; runId?: string }>();
   private held: Run[] = [];
   private serial = 0;
-  private weights: LadderWeights = { reasoning: 40, coding: 25, seeing: 20, instructions: 15 };
+  private weights: LadderWeights = { reasoning: 38, coding: 24, seeing: 19, instructions: 14, efficiency: 5 };
 
   constructor(private readonly readOptions: (cliType: BenchmarkCli) => CliParamsPayload) {
     const questionIds = OLDER.families.filter((family) => !family.unavailable).flatMap((family) => family.questionIds);
@@ -185,6 +187,12 @@ export class MockBenchmarks implements BenchmarkClient {
     });
   }
 
+  /** Counted when it is read, like on the host. */
+  private seen(report: BenchmarkReport): BenchmarkReport {
+    const offered = report.finishedAt && SUITES.some((suite) => suite.id === report.suiteId);
+    return { ...structuredClone(report), resumable: offered ? report.instances.filter((result) => UNANSWERED.includes(result.status)).length : 0 };
+  }
+
   private find(runId: string) {
     const run = this.held.find((item) => item.report.id === runId);
     if (!run) throw new WebApiClientError("评测记录不存在", { status: 404, code: "benchmark_not_found" });
@@ -234,7 +242,7 @@ export class MockBenchmarks implements BenchmarkClient {
   async runs(offset = 0) {
     this.held.forEach((run) => this.advance(run));
     const runs = this.held.slice(offset, offset + 50).map(({ report }): BenchmarkRunSummary => {
-      const { instances, ...run } = structuredClone(report);
+      const { instances, ...run } = this.seen(report);
       return {
         ...run,
         targets: run.targets.map((target) => {
@@ -250,7 +258,7 @@ export class MockBenchmarks implements BenchmarkClient {
 
   async run(runId: string, knownRevision?: number) {
     const { report } = this.find(runId);
-    return report.revision === knownRevision ? null : structuredClone(report);
+    return report.revision === knownRevision ? null : this.seen(report);
   }
 
   async cancel(runId: string) {
@@ -259,7 +267,21 @@ export class MockBenchmarks implements BenchmarkClient {
       for (const result of report.instances) if (result.status === "queued" || result.status === "running") result.status = "cancelled";
       Object.assign(report, { status: "cancelled", finishedAt: Date.now(), revision: report.revision + 1 });
     }
-    return structuredClone(report);
+    return this.seen(report);
+  }
+
+  async resume(runId: string) {
+    const run = this.find(runId);
+    const { report } = run;
+    if (!this.seen(report).resumable) throw new WebApiClientError("没有可以继续的题目", { status: 409, code: "benchmark_nothing_to_resume" });
+    let answered = 0;
+    for (const result of report.instances) {
+      if (UNANSWERED.includes(result.status)) Object.assign(result, { status: "queued", startedAt: null, durationMs: null, outputTokens: null, costAmount: null, costCurrency: null, errorCode: null });
+      else if (result.status !== "unsupported") answered += 1;
+    }
+    run.startedAt = Date.now() - (answered / report.settings.concurrency) * CALL_MS;
+    Object.assign(report, { status: "running", stopReason: null, startedAt: run.startedAt, finishedAt: null, revision: report.revision + 1 });
+    return this.seen(report);
   }
 
   async setPinned(runId: string, pinned: boolean) {
@@ -275,14 +297,20 @@ export class MockBenchmarks implements BenchmarkClient {
   }
 
   private standing(target: BenchmarkTarget, { instances }: BenchmarkReport) {
-    const solved = { reasoning: 0, coding: 0, seeing: 0, instructions: 0 };
+    const solved = { reasoning: 0, coding: 0, seeing: 0, instructions: 0, efficiency: 0 };
     let unanswered = 0;
+    const own = instances.filter((result) => result.targetId === target.id && result.durationMs !== null);
+    const text = own.filter((result) => !PICTURES.includes(result.family));
+    const mean = (values: number[]) => Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
     for (const result of instances) {
       if (result.targetId !== target.id) continue;
       if (result.score === null) unanswered += 1;
       if (result.status === "passed") solved[abilityOf(result.family)] += 1;
     }
-    return { solved, unanswered };
+    const tokensPerQuestion = mean(text.map((result) => result.outputTokens || 0));
+    // The same scale as on the host.
+    solved.efficiency = text.filter((result) => result.status === "passed").length * Math.min(1, Math.max(0, 1 - Math.log2(tokensPerQuestion / 4000) / 4));
+    return { solved, unanswered, tokensPerQuestion, msPerQuestion: mean(own.map((result) => result.durationMs!)) };
   }
 
   async ladder(): Promise<BenchmarkLadder> {
@@ -290,7 +318,7 @@ export class MockBenchmarks implements BenchmarkClient {
       suiteId: SUITES[1].id,
       abilities: (Object.keys(this.weights) as LadderAbility[]).map((id) => ({
         id, weight: this.weights[id],
-        questions: SUITES[1].families.filter((family) => abilityOf(family.id) === id).reduce((sum, family) => sum + family.questionIds.length, 0),
+        questions: SUITES[1].families.filter((family) => (id === "efficiency" ? !family.image : abilityOf(family.id) === id)).reduce((sum, family) => sum + family.questionIds.length, 0),
       })),
       results: this.held.flatMap(({ report }) => report.targets.filter((target) => target.onLadder)
         .map((target) => ({ ...target, runId: report.id, createdAt: report.createdAt, ...this.standing(target, report) }))),

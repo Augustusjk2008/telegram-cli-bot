@@ -93,6 +93,11 @@ const REASONS: Record<string, string> = {
   invalid_endpoint: "答案超出范围", expected_single_line: "答案不是单行", invalid_relevance_object: "答案不是要求的 JSON",
   expected_final_answer: "没有 ANSWER 行", expected_answer_object: "答案不是要求的 JSON", invalid_json: "答案不是有效的 JSON",
   duplicate_key: "答案有重复的字段", non_integer_number: "答案含有非整数",
+  benchmark_cli_missing: "未安装 CLI", account_signed_out: "未登录官方账号", cli_options_rejected: "CLI 不接受评测所需的选项",
+  benchmark_probe_failed: "无法检查 CLI", benchmark_version_unknown: "无法确认 CLI 版本", benchmark_policy_unavailable: "无法关闭 CLI 的工具",
+  benchmark_provider_unavailable: "服务已不可用", provider_unavailable: "服务已不可用", benchmark_invalid_target: "CLI 配置有误",
+  benchmark_unsupported: "无法作答剩余的题目", benchmark_model_required: "没有指定模型", provider_model_required: "没有指定模型",
+  cancelled: "已停止", workspace_failed: "无法创建临时目录", coordinator_failed: "评测意外中断",
   line_count: "行数不符", invalid_word: "含有无效的词", empty_line: "含有空行",
 };
 

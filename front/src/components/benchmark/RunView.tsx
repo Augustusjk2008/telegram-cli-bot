@@ -1,14 +1,14 @@
-import { ChartBarDecreasing, LoaderCircle, Pin, PinOff, RotateCcw, Square, Trash2 } from "lucide-react";
+import { ChartBarDecreasing, LoaderCircle, Pin, PinOff, Play, RotateCcw, Square, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { BenchmarkReport, BenchmarkTarget } from "../../services/benchmarks";
+import type { BenchmarkReport, BenchmarkRunSummary, BenchmarkTarget } from "../../services/benchmarks";
 import type { WebBotClient } from "../../services/webBotClient";
 import { getErrorMessage } from "../../utils/errorMessage";
 import { ChatConfirmDialog } from "../ChatConfirmDialog";
-import { reasonName, suiteName } from "./bank";
+import { cliName, reasonName, suiteName } from "./bank";
 import type { Pick } from "./CompareView";
 import { Elapsed } from "./Elapsed";
 import { formatMoment } from "./format";
-import { shortfall, standardOf } from "./ladder";
+import { runsBefore, shortfall, standardOf } from "./ladder";
 import { buildSheet, isActive, RUN_NAMES, totalsOf } from "./results";
 import { ResultSheet } from "./ResultSheet";
 import { useEntry } from "./useEntry";
@@ -17,6 +17,8 @@ import { usePolling } from "./usePolling";
 type Props = {
   client: WebBotClient;
   runId: string;
+  /** The known runs, to judge this one together with those before it. */
+  runs: BenchmarkRunSummary[];
   /** The suite whose results can enter the ladder. */
   ladderSuite?: string;
   onAgain: (run: BenchmarkReport) => void;
@@ -26,29 +28,51 @@ type Props = {
   onRemove: () => void;
 };
 
-type Behind = { name: string; picks: Pick[]; shared: number; now: number; before: number };
+type Behind = NonNullable<ReturnType<typeof shortfall>> & { name: string; picks: Pick[] };
 
-/** Which targets did clearly worse than the same model on the ladder. */
-async function compareToLadder(client: WebBotClient, run: BenchmarkReport): Promise<Behind[]> {
+const nameOf = (target: BenchmarkTarget) => [target.model || cliName(target.cliType), target.effort].filter(Boolean).join(" ");
+
+/**
+ * Which targets did clearly worse than the same model on the ladder. A quick run is too short to show more than a
+ * steep fall, so it is also judged together with the two before it.
+ */
+async function compareToLadder(client: WebBotClient, run: BenchmarkReport, runs: BenchmarkRunSummary[], ladderSuite: string): Promise<Behind[]> {
   const ladder = await client.benchmarks.ladder();
+  const read = async (pick: Pick) => ({ run: (await client.benchmarks.run(pick.runId))!, targetId: pick.targetId });
   const found = await Promise.all(run.targets.map(async (target): Promise<Behind[]> => {
     const standard = standardOf(ladder, target);
-    const other = standard && await client.benchmarks.run(standard.runId);
-    const result = other && shortfall({ run, targetId: target.id }, { run: other, targetId: standard.id });
-    return result ? [{
-      ...result, name: [target.model, target.effort].filter(Boolean).join(" "),
-      picks: [{ runId: run.id, targetId: target.id }, { runId: other.id, targetId: standard.id }],
-    }] : [];
+    if (!standard) return [];
+    const own = { runId: run.id, targetId: target.id };
+    const best = { runId: standard.runId, targetId: standard.id };
+    const [side, measure] = [{ run, targetId: target.id }, await read(best)];
+    const alone = shortfall([side], measure);
+    if (alone) return [{ ...alone, name: nameOf(target), picks: [own, best] }];
+    const before = run.suiteId === ladderSuite ? [] : runsBefore(runs, run, target, 2);
+    const together = before.length ? shortfall([side, ...await Promise.all(before.map(read))], measure) : null;
+    return together ? [{ ...together, name: nameOf(target), picks: [own, ...before, best] }] : [];
   }));
   return found.flat();
 }
 
+/** Why a run or some of its targets stopped early. */
+function stopReasons({ stopReason, targets }: BenchmarkReport) {
+  const names = new Map<string, string[]>();
+  for (const target of targets) {
+    if (target.stopReason) names.set(target.stopReason, [...(names.get(target.stopReason) || []), nameOf(target)]);
+  }
+  return [
+    ...(stopReason ? [reasonName(stopReason)] : []),
+    ...[...names].map(([reason, stopped]) => (stopped.length < targets.length ? `${stopped.join("、")}：` : "") + reasonName(reason)),
+  ];
+}
+
 /** One run, filled in while it is under way. */
-export function RunView({ client, runId, ladderSuite, onAgain, onCompare, onChanged, onRemove }: Props) {
+export function RunView({ client, runId, runs, ladderSuite, onAgain, onCompare, onChanged, onRemove }: Props) {
   const [run, setRun] = useState<BenchmarkReport | null>(null);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [resuming, setResuming] = useState(false);
   const [behind, setBehind] = useState<Behind[]>([]);
   const active = !run || isActive(run.status);
   const status = run?.status;
@@ -67,10 +91,11 @@ export function RunView({ client, runId, ladderSuite, onAgain, onCompare, onChan
   useEffect(() => { if (status) onChanged(); }, [status]);
 
   useEffect(() => {
+    setBehind([]);
     if (!run || active || !ladderSuite) return;
     let current = true;
     // Only an addition to the results, so nothing is said when it fails.
-    void compareToLadder(client, run).then((found) => { if (current) setBehind(found); }, () => undefined);
+    void compareToLadder(client, run, runs, ladderSuite).then((found) => { if (current) setBehind(found); }, () => undefined);
     return () => { current = false; };
   }, [active, client, ladderSuite, run?.id]);
 
@@ -112,7 +137,7 @@ export function RunView({ client, runId, ladderSuite, onAgain, onCompare, onChan
 
   const totals = totalsOf(run.instances);
   const calls = run.instances.length - totals.skipped;
-  const reasons = [...new Set([run.stopReason, ...run.targets.map((target) => target.stopReason)])].filter((item): item is string => Boolean(item));
+  const reasons = stopReasons(run);
   const onLadder = run.targets.some((target) => target.onLadder);
   return (
     <article className="bench-result" aria-label="评测结果">
@@ -121,7 +146,7 @@ export function RunView({ client, runId, ladderSuite, onAgain, onCompare, onChan
         <p className="bench-result-notes">
           <span data-status={run.status}>{RUN_NAMES[run.status]}</span>
           <span role={active ? "progressbar" : undefined} aria-label={active ? "进度" : undefined} aria-valuemin={active ? 0 : undefined} aria-valuemax={active ? calls : undefined} aria-valuenow={active ? calls - totals.open : undefined}>
-            {calls - totals.open}/{calls} 次调用
+            {active ? `${calls - totals.open}/${calls} 次调用` : `${totals.graded}/${calls} 次作答`}
           </span>
           {run.startedAt ? <Elapsed from={run.startedAt} to={active ? null : run.finishedAt} /> : null}
           <span>{run.settings.executionProfile === "existing" ? "沿用我的配置" : "统一条件"}</span>
@@ -134,6 +159,15 @@ export function RunView({ client, runId, ladderSuite, onAgain, onCompare, onChan
             </button>
           ) : (
             <>
+              {run.resumable ? (
+                <button type="button" className="orbit-btn orbit-btn--primary" disabled={busy} onClick={() => {
+                  setResuming(true);
+                  void act(async () => { setRun(await client.benchmarks.resume(run.id)); }, "继续失败").finally(() => setResuming(false));
+                }}>
+                  {resuming ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Play className="h-4 w-4" aria-hidden="true" />}
+                  继续 {run.resumable} 题
+                </button>
+              ) : null}
               <button type="button" className="orbit-btn orbit-btn--secondary" onClick={() => onAgain(run)}>
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />再测一次
               </button>
@@ -154,10 +188,10 @@ export function RunView({ client, runId, ladderSuite, onAgain, onCompare, onChan
         </div>
       </header>
       {error ? <p className="bench-note" data-tone="danger" role="alert">{error}</p> : null}
-      {reasons.length ? <p className="bench-note" data-tone="warning">{reasons.map(reasonName).join("；")}</p> : null}
+      {reasons.length ? <p className="bench-note" data-tone="warning">{reasons.join("；")}</p> : null}
       {behind.map(({ picks, name, shared: questions, now, before }) => (
         <p key={picks[0].targetId} className="bench-note" data-tone="warning">
-          {name} 明显低于天梯：{questions} 道共同题目，本次通过 {now}，天梯 {before}
+          {name} 明显低于天梯：{picks.length > 2 ? `最近 ${picks.length - 1} 次的 ` : ""}{questions} 道共同题目，{picks.length > 2 ? "平均" : "本次"}通过 {now}，天梯 {before}
           <button type="button" className="orbit-btn orbit-btn--ghost" onClick={() => onCompare(picks)}>对比</button>
         </p>
       ))}

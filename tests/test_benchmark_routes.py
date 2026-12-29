@@ -12,12 +12,13 @@ import pytest_asyncio
 from aiohttp.test_utils import TestClient, TestServer
 
 from bot import runtime_paths
+from bot.agent_providers.accounts import SIGNED_OUT, UNKNOWN, AccountStatus
 from bot.benchmarks import coordinator
 from bot.web import server as server_module
 from bot.web.api_common import AuthContext
 from bot.web.auth_store import CAP_CHAT_SEND, CAP_RUN_BENCHMARKS
 from bot.web.server import WebApiServer
-from tests.benchmark_bench import ACCOUNT, MODELS, bench  # noqa: F401
+from tests.benchmark_bench import ACCOUNT, CLAUDE_HELP, MODELS, bench  # noqa: F401
 from tests.benchmark_support import OWNER, SUITE
 from tests.test_agent_providers import host  # noqa: F401
 
@@ -121,6 +122,52 @@ async def test_a_run_from_its_check_to_its_deletion(bench, api):  # noqa: F811
     assert (await api.call("PATCH", path, {"pinned": False}))[0] == 200
     assert await api.call("DELETE", path) == (200, {"id": run["id"]})
     assert await api.call("GET", path) == (404, "benchmark_not_found")
+
+
+@pytest.mark.asyncio
+async def test_a_run_is_resumed_with_another_version_and_keeps_its_answers(bench, api):  # noqa: F811
+    def answers(text):
+        return [{"type": "result", "subtype": "success", "result": text, "usage": {"input_tokens": 3, "output_tokens": 4}}]
+
+    async def finished():
+        while (report := (await api.call("GET", path))[1])["finished_at"] is None:
+            await asyncio.sleep(0.02)
+        return report
+
+    def prompts(kind):
+        log = bench.host.home.parent / "bin" / f"checked-{kind}.py.log"
+        return log.read_text(encoding="utf-8").count("prompt")
+
+    bench.install("codex", account=ACCOUNT, models=MODELS, events=[
+        {"type": "thread.started", "thread_id": "fake"},
+        {"type": "item.completed", "item": {"type": "agent_message", "phase": "final_answer", "text": "No idea."}},
+        {"type": "turn.completed", "usage": {"input_tokens": 3, "output_tokens": 4}},
+    ])
+    questions = [{"suite_id": "quick@1.1", "question_ids": ["journal-0", "policy-3"]}, {"suite_id": SUITE, "question_ids": ["registers-0"]}]
+    runs = []
+    for plan in questions:
+        _, checked = await api.call("POST", PREFLIGHT, {**plan, "targets": [{"cli_type": "codex"}, {"cli_type": "claude"}]})
+        path = f"{RUNS}/{(await api.call('POST', RUNS, {'revision': checked['revision']}))[1]['id']}"
+        runs.append(await asyncio.wait_for(finished(), 20))
+    # Codex answered, although wrongly. Claude Code failed without a word.
+    assert [run["resumable"] for run in runs] == [2, 0]
+    assert await api.call("POST", f"{RUNS}/{runs[1]['id']}/resume") == (409, "benchmark_suite_retired")
+    path = f"{RUNS}/{runs[0]['id']}"
+    asked = prompts("codex")
+
+    bench.install("claude", help_text=CLAUDE_HELP, events=answers("ANSWER: {}"), version="1.1.0")
+    bench.host.account = AccountStatus(SIGNED_OUT)
+    assert await api.call("POST", f"{path}/resume") == (409, "account_signed_out")
+    bench.host.account = AccountStatus(UNKNOWN)
+    status, resumed = await api.call("POST", f"{path}/resume")
+    assert status == 200 and resumed["resumable"] == 0
+    report = await asyncio.wait_for(finished(), 20)
+    assert prompts("codex") == asked
+    assert (report["status"], report["resumable"]) == ("completed", 0)
+    assert [target["cli_version"] for target in report["targets"]] == ["1.2.3", "1.2.3 → 1.1.0"]
+    assert await api.call("POST", f"{path}/resume") == (409, "benchmark_nothing_to_resume")
+    api.auth = api.auth.with_capabilities({CAP_CHAT_SEND})
+    assert (await api.call("POST", f"{path}/resume"))[0] == 403
 
 
 @pytest.mark.asyncio

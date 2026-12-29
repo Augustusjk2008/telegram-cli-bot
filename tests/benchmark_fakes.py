@@ -82,7 +82,7 @@ def note(entry):
 
 if "--version" in arguments:
     note("version")
-    print("cli 1.2.3")
+    print("cli " + CONFIG["version"])
 elif "--help" in arguments:
     note("help")
     print(CONFIG["help"])
@@ -104,7 +104,8 @@ else:
 
 
 def write_checked_cli(directory: Path, kind: str, *, models=(), account=None, help_text="", rejects="",
-                      events=()) -> Path:
+                      events=(), version="1.2.3") -> Path:
     """Answers what a preflight asks, and notes everything it was asked. ``events`` answer a prompt."""
-    config = {"models": list(models), "account": account, "help": help_text, "rejects": rejects, "events": list(events)}
+    config = {"models": list(models), "account": account, "help": help_text, "rejects": rejects, "events": list(events),
+              "version": version}
     return _script(directory / f"checked-{kind}.py", f"CONFIG = {config!r}\n{CHECKED}")

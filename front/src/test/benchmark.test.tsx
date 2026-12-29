@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { draftOf, newDraft, type Draft } from "../components/benchmark/draft";
-import { climb, moveEdge, scoreOf, shortfall, shownScore, weightsOf } from "../components/benchmark/ladder";
+import { bestOf, climb, moveEdge, runsBefore, scoreOf, shortfall, shownScore, weightsOf } from "../components/benchmark/ladder";
 import { buildSheet, columnResults, isSplit, totalsOf } from "../components/benchmark/results";
 import { BenchmarkScreen } from "../screens/BenchmarkScreen";
 import {
@@ -169,6 +169,35 @@ test("a run fills in while it is under way, can be stopped and asked again", asy
   expect(screen.getByText("至多", { exact: false })).toHaveTextContent("至多 3 次调用");
 });
 
+test("a run that was stopped goes on with one click, from the list or from its page", async () => {
+  const { client, user } = await openPage();
+  const [entered] = (await client.benchmarks.runs()).runs.filter((run) => run.suiteId === "full@1.1");
+  const stopped = (await client.benchmarks.run(entered.id))!;
+  const [first, second] = stopped.instances;
+  Object.assign(first, { status: "provider_error", score: null });
+  Object.assign(second, { status: "cancelled", score: null });
+  Object.assign(stopped, { id: "stopped", status: "cancelled", resumable: 2, targets: stopped.targets.map((target) => ({ ...target, stopReason: "cli_usage_limit" })) });
+  const going = { ...structuredClone(stopped), status: "running" as const, finishedAt: null, resumable: 0, revision: 99 };
+  Object.assign(going.instances[0], { status: "queued" });
+  let current: BenchmarkReport = stopped;
+  vi.spyOn(client.benchmarks, "runs").mockImplementation(async () => ({ more: false, runs: [{ ...current, targets: current.targets.map((target) => ({ ...target, counts: {} })) }] }));
+  vi.spyOn(client.benchmarks, "run").mockImplementation(async () => current);
+  const resume = vi.spyOn(client.benchmarks, "resume").mockRejectedValueOnce(new WebApiClientError("Codex 尚未登录官方账号", { status: 409, code: "account_signed_out" }))
+    .mockImplementation(async () => (current = going));
+  cleanup();
+  render(<BenchmarkScreen client={client} onClose={() => undefined} />);
+  await user.click(await screen.findByRole("button", { name: /^完整 60 题/ }));
+  // A reason that all targets share needs no names.
+  expect(await screen.findByText("额度已用完")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "继续 2 题" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Codex 尚未登录官方账号");
+  await user.click(screen.getByRole("button", { name: /^继续 完整 60 题/ }));
+  expect(await screen.findByRole("progressbar", { name: "进度" })).toBeInTheDocument();
+  expect(resume.mock.calls).toEqual([["stopped"], ["stopped"]]);
+  expect(screen.queryByRole("button", { name: /^继续/ })).not.toBeInTheDocument();
+});
+
 test("a run can be deleted from the list, and what shows it goes with it", async () => {
   const { user } = await openPage();
   const history = within(screen.getByRole("navigation", { name: "评测记录" }));
@@ -223,31 +252,33 @@ test("an older host is reported instead of an empty page", async () => {
 
 /** `solved` lists the abilities in the order of the weights. */
 function ladderOf(...results: [model: string, effort: string, ...solved: number[]][]): BenchmarkLadder {
-  const ids = ["reasoning", "coding", "seeing", "instructions"] as const;
+  const ids = ["reasoning", "coding", "seeing", "instructions", "efficiency"] as const;
   return {
     suiteId: "full@1.1",
-    abilities: ids.map((id, index) => ({ id, questions: [20, 10, 10, 10][index], weight: [40, 25, 20, 15][index] })),
+    abilities: ids.map((id, index) => ({ id, questions: [20, 10, 10, 10, 10][index], weight: [40, 25, 20, 10, 5][index] })),
     results: results.map(([model, effort, ...solved], index) => ({
       id: `t${index}`, runId: `r${index}`, cliType: "claude", cliVersion: "1", provider: "official", model, effort, status: "completed",
-      stopReason: null, createdAt: index, unanswered: 0, solved: Object.fromEntries(ids.map((id, item) => [id, solved[item]])) as LadderResult["solved"],
+      stopReason: null, createdAt: index, unanswered: 0, solved: Object.fromEntries(ids.map((id, item) => [id, solved[item] ?? 0])) as LadderResult["solved"],
     })),
   };
 }
 
 test("a model stands on the ladder with its best whole result, and each thinking depth is a model", () => {
-  const ladder = ladderOf(["opus", "high", 10, 10, 5, 10], ["opus", "high", 20, 5, 10, 10], ["opus", "low", 20, 10, 10, 9], ["gpt", "high", 19, 10, 10, 10]);
+  const ladder = ladderOf(["opus", "high", 10, 10, 5, 10, 10], ["opus", "high", 20, 5, 10, 10, 10], ["opus", "low", 20, 10, 10, 9, 10], ["gpt", "high", 20, 10, 10, 10, 5]);
   const weights = weightsOf(ladder);
   const rungs = climb(ladder, weights);
 
-  // One question is worth up to 2.5 here, so 98.5 and 98 share a rank.
+  // One question is worth up to 2.5 here, so 99 and 97.5 share a rank.
   expect(rungs.map(({ rank, results: [{ result, score }] }) => [rank, result.model, result.effort, score])).toEqual([
-    [1, "opus", "low", 98.5], [1, "gpt", "high", 98], [3, "opus", "high", 87.5],
+    [1, "opus", "low", 99], [1, "gpt", "high", 97.5], [3, "opus", "high", 87.5],
   ]);
   // The best answers of two results are not put together.
   expect(rungs[2].results.map(({ result }) => result.id)).toEqual(["t1", "t0"]);
-  const coding = { reasoning: 5, coding: 80, seeing: 5, instructions: 10 };
+  // Named as the best only where the models differ.
+  expect(bestOf(rungs)).toEqual({ coding: 10, instructions: 10, efficiency: 10 });
+  const coding = { reasoning: 5, coding: 80, seeing: 5, instructions: 10, efficiency: 0 };
   expect(climb(ladder, coding).at(-1)!.results.map(({ result }) => result.id)).toEqual(["t0", "t1"]);
-  expect([scoreOf(ladder, weights, { reasoning: 20, coding: 10, seeing: 10, instructions: 10 }), 99.8].map(shownScore)).toEqual([100, 99]);
+  expect([scoreOf(ladder, weights, { reasoning: 20, coding: 10, seeing: 10, instructions: 10, efficiency: 10 }), 99.999, 87.5].map(shownScore)).toEqual([10_000, 9_999, 8_750]);
 });
 
 test("an edge between two weights moves only these two", () => {
@@ -255,8 +286,8 @@ test("an edge between two weights moves only these two", () => {
   const ids = ladder.abilities.map(({ id }) => id);
   const move = (edge: number, to: number) => Object.values(moveEdge(ids, weightsOf(ladder), edge, to));
 
-  expect(move(1, 70.4)).toEqual([40, 30, 15, 15]);
-  expect([move(0, -20), move(2, 300)]).toEqual([[5, 60, 20, 15], [40, 25, 30, 5]]);
+  expect(move(1, 70.4)).toEqual([40, 30, 15, 10, 5]);
+  expect([move(0, -20), move(3, 300)]).toEqual([[0, 65, 20, 10, 5], [40, 25, 20, 15, 0]]);
 });
 
 test("a result is behind the ladder only when chance hardly explains it", () => {
@@ -267,10 +298,30 @@ test("a result is behind the ladder only when chance hardly explains it", () => 
   ];
   const standard = run("before", list(12, 0));
 
-  expect(shortfall(run("now", list(7, 5)), standard)).toEqual({ shared: 12, now: 7, before: 12 });
-  expect(shortfall(run("now", list(8, 4)), standard)).toBeNull();
-  expect(shortfall(run("now", list(7, 1, 4)), standard)).toBeNull();
-  expect(shortfall(run("now", list(7, 5)), run("before", [...list(9, 0), ...list(0, 3)]))).toBeNull();
+  expect(shortfall([run("now", list(7, 5))], standard)).toEqual({ shared: 12, now: 7, before: 12 });
+  expect(shortfall([run("now", list(8, 4))], standard)).toBeNull();
+  expect(shortfall([run("now", list(7, 1, 4))], standard)).toBeNull();
+  expect(shortfall([run("now", list(7, 5))], run("before", [...list(9, 0), ...list(0, 3)]))).toBeNull();
+
+  // Three runs that each lost too little: three questions missed every time have a chance of 1 in 64.
+  const again = [run("now", list(9, 3)), run("second", list(9, 3)), run("third", list(9, 3))];
+  expect(shortfall(again, standard)).toEqual({ shared: 12, now: 9, before: 12 });
+  expect(shortfall([run("now", list(9, 3)), run("second", list(10, 2)), run("third", list(10, 2, 0).reverse())], standard)).toBeNull();
+  // The model is back, so the two runs before say nothing about it any more.
+  expect(shortfall([run("now", list(12, 0)), run("second", list(5, 7)), run("third", list(5, 7))], standard)).toBeNull();
+});
+
+test("a run is judged together with the last ones of the same model and questions", () => {
+  const summary = (id: string, createdAt: number, change: Partial<BenchmarkRunSummary> = {}, counts: BenchmarkRunSummary["targets"][number]["counts"] = { passed: 1 }) => {
+    const { instances: _, ...run } = report(id, [{}]);
+    return { ...run, createdAt, ...change, targets: [{ ...run.targets[0], cliVersion: id, counts }] };
+  };
+  const run = { ...report("now", [{}]), createdAt: 9 };
+  const runs = [
+    summary("newer", 10), summary("live", 8, { status: "running" }), summary("c", 7), summary("failed", 6, {}, { provider_error: 9 }),
+    summary("other", 5, { suiteId: "full@1.1" }), summary("a", 3), summary("b", 4),
+  ];
+  expect(runsBefore(runs, run, run.targets[0], 2).map(({ runId }) => runId)).toEqual(["c", "b"]);
 });
 
 test("the ladder follows its weights, and a result enters and leaves by hand", async () => {
@@ -283,10 +334,10 @@ test("the ladder follows its weights, and a result enters and leaves by hand", a
   // DeepSeek was not asked about pictures. Without their weight it passes GPT.
   const save = vi.spyOn(client.benchmarks, "setLadderWeights");
   screen.getByRole("slider", { name: "编程和视觉的权重" }).focus();
-  await user.keyboard(`{ArrowRight>15}`);
+  await user.keyboard(`{ArrowRight>19}`);
   expect(save).not.toHaveBeenCalled();
   await user.keyboard("{/ArrowRight}");
-  expect(save.mock.calls).toEqual([[{ reasoning: 40, coding: 40, seeing: 5, instructions: 15 }]]);
+  expect(save.mock.calls).toEqual([[{ reasoning: 38, coding: 43, seeing: 0, instructions: 14, efficiency: 5 }]]);
   expect(names().map((name) => name!.match(/deepseek|gpt/)?.[0]).filter(Boolean)).toEqual(["deepseek", "gpt"]);
 
   await user.click(screen.getByRole("button", { name: /deepseek-v4-pro/, expanded: false }));
@@ -330,16 +381,19 @@ test("the weights that a drag ends with are the ones that are saved", async () =
   await user.click(screen.getByRole("button", { name: "天梯" }));
   const edge = await screen.findByRole("slider", { name: "推理和编程的权重" });
   edge.hasPointerCapture = () => true;
-  vi.spyOn(edge.parentElement!, "getBoundingClientRect").mockReturnValue({ left: 0, width: 200 } as DOMRect);
+  // Five columns of 46 have to be there, so one percent is two pixels wide.
+  vi.spyOn(screen.getByRole("group", { name: "权重" }), "getBoundingClientRect").mockReturnValue({ width: 430 } as DOMRect);
+  edge.setPointerCapture = () => undefined;
+  fireEvent(edge, new MouseEvent("pointerdown", { bubbles: true, clientX: 500 }));
   const save = vi.spyOn(client.benchmarks, "setLadderWeights");
 
   // The browser can report the last step and the end before the page is drawn again.
   act(() => {
-    fireEvent(edge, new MouseEvent("pointermove", { bubbles: true, clientX: 60 }));
-    fireEvent(edge, new MouseEvent("pointermove", { bubbles: true, clientX: 46 }));
+    fireEvent(edge, new MouseEvent("pointermove", { bubbles: true, clientX: 480 }));
+    fireEvent(edge, new MouseEvent("pointermove", { bubbles: true, clientX: 470 }));
     fireEvent(edge, new MouseEvent("lostpointercapture", { bubbles: true }));
   });
-  expect(save.mock.calls).toEqual([[{ reasoning: 23, coding: 42, seeing: 20, instructions: 15 }]]);
+  expect(save.mock.calls).toEqual([[{ reasoning: 23, coding: 39, seeing: 19, instructions: 14, efficiency: 5 }]]);
   expect(edge).toHaveAttribute("aria-valuenow", "23");
 });
 

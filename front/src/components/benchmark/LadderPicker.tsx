@@ -57,10 +57,8 @@ export function LadderPicker({ candidates, busy, onEnter, onCancel, onMore }: Pr
                     {totals.failed ? <span className="bench-trouble">{totals.failed} 题出错</span> : null}
                   </span>
                 </span>
-                <span className="bench-lane-track">
-                  {target.results?.length ? <BarcodeThumb kinds={markKinds(target)} /> : null}
-                  <span className="bench-picker-count"><b>{totals.passed}</b>/{totals.graded}</span>
-                </span>
+                <span className="bench-picker-lane">{target.results?.length ? <BarcodeThumb kinds={markKinds(target)} /> : null}</span>
+                <span className="bench-picker-count"><b>{totals.passed}</b>/{totals.graded}</span>
               </label>
             </li>
           );

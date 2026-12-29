@@ -173,7 +173,8 @@ administrator curator.
   transaction. The store records unknown measurements as null. A result and
   its files become visible together. Regrading appends a separate record for
   a matching input and leaves the first grade intact. Startup marks unfinished
-  work interrupted and never starts it automatically.
+  work interrupted and never starts it automatically. The account can
+  [resume](#resuming) it.
 - [Artifact collection](artifacts.py) accepts bounded bytes or one named file
   from a stopped, disposable workspace. Each attempt allows up to 64 files,
   16 MiB per file and 64 MiB combined. Names are display metadata. The store
@@ -200,14 +201,20 @@ left out for now.
 [Target resolution](targets.py) finds the installed CLI as Admin Center does,
 the service it uses and a credential-free model catalog. What a choice leaves
 open follows the CLI's own configuration. No prompt is sent. Before every claim
-the target is resolved again. If its executable, service, model, effort or the configuration
+the target is resolved again. If its service, model, effort or the configuration
 that its launch reads has changed, only that target stops
 (`benchmark_target_changed`). File dates, other services and the
 folders in which Codex was opened do not count as a change.
 
-`target_fingerprint` identifies a target for comparisons over time: CLI and
-version, service, model and effort. It includes the configuration digest only
-while the model is unknown.
+Another version of a CLI is still the same target. A run goes on after an update
+or a downgrade: the CLI is asked again which tools to turn off, and only a
+different service, model, effort or set of capabilities stops the target.
+`cli_version` lists the versions that answered, as in `0.179.0 → 0.177.4`.
+
+`target_fingerprint` identifies a target for comparisons over time: CLI,
+service, model and effort. It includes the configuration digest only
+while the model is unknown. Rows from before 2026-12-29 still have the version
+in it, so nothing compares the stored value.
 
 Both execution profiles run without tools, in an empty temporary folder, with
 read-only or no-approval settings and no cluster injection. `standardized` also
@@ -273,7 +280,8 @@ Continuing a conversation is not checked, because no question needs it yet.
 
 A plan that is ready gets a `revision` for ten minutes, bound to the account and
 kept in memory only. `BenchmarkHost.start_checked` resolves the
-targets again and starts exactly that plan. A changed target needs a new check.
+targets again and starts exactly that plan. A changed target needs a new check,
+another version of its CLI does not.
 
 ### Web API and page
 
@@ -289,18 +297,20 @@ opens from the Bot switcher for an account with `run_benchmarks`.
 | `POST /api/benchmarks/runs` | Starts a checked plan. The body is its `{"revision"}` alone, and sending it again returns the same run |
 | `GET /api/benchmarks/runs/{id}` | One run with every question. With the known `revision` an unchanged run is not sent again |
 | `POST /api/benchmarks/runs/{id}/cancel` | Stops a run and keeps its results |
+| `POST /api/benchmarks/runs/{id}/resume` | [Resumes](#resuming) a finished run. No body. An active run is returned as it is |
 | `PATCH /api/benchmarks/runs/{id}` | `{"pinned"}` |
 | `DELETE /api/benchmarks/runs/{id}` | Deletes a finished run |
 | `GET /api/benchmarks/instances/{id}` | Question, images, answer, reference and grade of one call |
 | `GET /api/benchmarks/ladder` | The entered results by ability, and the weights |
 | `PUT /api/benchmarks/ladder/targets/{id}` | Enters the result of one target. The body is `{"accept_unanswered"}` |
 | `DELETE /api/benchmarks/ladder/targets/{id}` | Takes it off the ladder again |
-| `PUT /api/benchmarks/ladder/weights` | Whole numbers for all four abilities, adding up to 100 |
+| `PUT /api/benchmarks/ladder/weights` | Whole numbers for the four abilities and efficiency, adding up to 100 |
 
-Reading what the CLIs offer, checking and starting need `run_benchmarks`. Reading, stopping and deleting
+Reading what the CLIs offer, checking, starting and resuming need `run_benchmarks`. Reading, stopping and deleting
 one's own runs and changing one's ladder work without it. Another account's run is reported as missing.
 
-The list of runs also says of each target how its questions ended (`results`),
+A run says how many of its questions a resumed run would ask (`resumable`). The list of runs
+also says of each target how its questions ended (`results`),
 as pairs of a status and a count in the order of the questions.
 
 The page puts targets side by side by the questions that were sent to all of
@@ -311,7 +321,7 @@ grade and are shown apart from wrong answers.
 ### Scheduling
 
 One [coordinator](coordinator.py) per host sends each queued question once and
-never retries it.
+never retries it by itself.
 
 - Questions go out in their stored order, which alternates between the targets.
   A run uses `concurrency` calls at a time, one by default. All runs together
@@ -327,6 +337,23 @@ never retries it.
   A pause lets them finish, and resuming needs a new start.
 - Host shutdown and storage migration end every call and record it as
   `interrupted`. The private store drains before it moves.
+
+### Resuming
+
+The account can resume a finished run of a suite in `OFFERED`. Older suites stay
+readable only.
+
+- **Asked again:** every question that ended without a final answer: stopped,
+  interrupted, failed or timed out (`RESUMED` in [store.py](store.py)). The new
+  attempt has the kind `resumed`, and the first one stays on record.
+- **Kept:** every answer, right or wrong, also one that could not be graded, and
+  what the target cannot be asked at all.
+- **Targets:** those with open questions go through the same check as a new plan.
+  Each has to have the service, model and effort of its first start. Other settings
+  may have changed. A target that cannot run now keeps its questions and gets the
+  reason as `stop_reason`, while the others go on. If none can run, nothing changes.
+- **Time:** the break does not count as time that the run took.
+- **Ladder:** an entered result stays entered and takes in the new answers.
 
 ### Results
 
@@ -346,10 +373,17 @@ Each account has [a ladder](ladder.py) for the results of the full suite
 (`LADDER` in [registry.py](bank/registry.py)). A result enters only when the
 account says so, one target of a finished run at a time.
 
-- **Score:** 0 to 100. Every solved question adds its share of the weight of its
+- **Score:** 0 to 10,000. Every solved question adds its share of the weight of its
   ability (reasoning, coding, seeing, instructions). Partial credit adds
   nothing, and each repetition counts for its share of a question. The host
   returns what was solved and the page adds it up, so other weights need no new run.
+- **Efficiency:** the fifth weight, 5 % unless the account changes it. It goes by the
+  mean output tokens per question, thinking included. Up to 4,000 earn all of it
+  and every doubling costs a quarter, so nothing is left from 64,000 on. The result
+  is multiplied by the share of these questions that were solved, because few
+  tokens for a wrong answer are no merit. Only questions without pictures count:
+  the Harness reports no tokens for the others. Weights saved before efficiency
+  had one are scaled down to make room for it.
 - **Entry:** CLI, service, model and thinking depth together. The best entered
   result counts as a whole. A lead of no more than one question shares the rank.
 - **No result:** a failed or stopped call, a missing question, an answer of another
@@ -358,9 +392,13 @@ account says so, one target of a finished run at a time.
   (`benchmark_ladder_unanswered` otherwise). Questions with pictures count as
   unsolved without asking when the vendor itself says that the model reads none.
 - **Falling behind:** a finished run is compared with the entry of the same model
-  over the questions they share, also after a quick run. The page says so when a sign
-  test at 5 % over the questions that only one of the two solved shows a loss,
-  which takes at least five lost ones. Calls without a grade do not count.
+  over the questions they share. The page says so when chance explains the loss in
+  5 % of cases at most: were the model as good as ever, the entry would be a random
+  one of all its results of a question. For one run this is a sign test over the
+  questions that only one of the two solved and takes at least five lost ones.
+  A quick run that shows nothing by itself is judged once more together with up to
+  two quick runs before it. The newest run has to be below the entry in any case.
+  Calls without a grade do not count.
 
 ### Usage and cost
 

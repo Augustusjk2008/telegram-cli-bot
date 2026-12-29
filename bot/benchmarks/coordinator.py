@@ -1,4 +1,4 @@
-"""Send the queued questions of durable runs, each once, in calls of their own. Never opens a chat."""
+"""Send the queued questions of durable runs, in calls of their own. Never repeats one by itself or opens a chat."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from .errors import BenchmarkError
 from .graders import grade
 from .records import AttemptMetrics
 from .store import BenchmarkStore
-from .targets import Target, revalidate
+from .targets import Target, renew
 from .workspace import clear_leftovers, workspace
 
 logger = logging.getLogger(__name__)
@@ -38,6 +38,7 @@ class _Run:
     queue: deque[dict] = field(default_factory=deque)
     dropped: set[str] = field(default_factory=set)
     calls: dict[str, tuple[str, CliAdapter]] = field(default_factory=dict)
+    renewing: asyncio.Lock = field(default_factory=asyncio.Lock)
     stopped: asyncio.Event = field(default_factory=asyncio.Event)
     # Why the host ends the run. Empty when its owner cancelled it, which the store already knows.
     halt: tuple[str, str] | None = None
@@ -56,7 +57,7 @@ class RunCoordinator:
         return bool(self._runs)
 
     def start(self, owner: str, run_id: str, targets: dict[str, Target]) -> asyncio.Task:
-        """Work on a run until nothing is queued. Call it again to resume a paused run."""
+        """Work on a run until nothing is queued. Call it again once a paused run may go on."""
         run = self._runs.get(run_id)
         if run is not None:
             run.again = True
@@ -64,6 +65,11 @@ class RunCoordinator:
         run = self._runs[run_id] = _Run(owner, run_id, dict(targets))
         run.task = asyncio.create_task(self._drain(run), name=f"benchmark-{run_id}")
         return run.task
+
+    async def settle(self, run_id: str) -> None:
+        """Wait for the end of the work on a run that has nothing left to do."""
+        if run := self._runs.get(run_id):
+            await asyncio.wait([run.task])
 
     async def cancel(self, owner: str, run_id: str, *, target_id: str | None = None,
                      instance_id: str | None = None) -> None:
@@ -158,22 +164,21 @@ class RunCoordinator:
 
     async def _call(self, run: _Run, item: dict) -> tuple | None:
         """Claim one question and see it through to its result. Only its own answer can be wrong."""
-        if run.stopped.is_set() or item["target_id"] in run.dropped:
-            return None
-        target = run.targets.get(item["target_id"])
-        try:
-            if target is None:
-                raise BenchmarkError("benchmark_target_changed", "评测工具未解析")
-            target = await asyncio.to_thread(revalidate, target)
-        except BenchmarkError as exc:
-            await self._drop(run, item["target_id"], "interrupted", exc.code)
-            return None
+        async with run.renewing:  # One after the other, so that a switched CLI is asked only once.
+            if run.stopped.is_set() or item["target_id"] in run.dropped:
+                return None
+            try:
+                target = run.targets[item["target_id"]] = await renew(run.targets[item["target_id"]])
+            except BenchmarkError as exc:
+                await self._drop(run, item["target_id"], "interrupted", exc.code)
+                return None
         if run.stopped.is_set():
             return None
         adapter = CliAdapter(target, lambda _: None)
         run.calls[item["id"]] = item["target_id"], adapter
         try:
-            attempt = await asyncio.to_thread(self.store.claim_attempt, run.owner, run.run_id, item["id"])
+            attempt = await asyncio.to_thread(self.store.claim_attempt, run.owner, run.run_id, item["id"],
+                                              cli_version=target.snapshot.cli_version)
             if attempt is None:
                 return None
             question = await asyncio.to_thread(self.store.bank.question, run.suite_id, item["question_id"])

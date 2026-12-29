@@ -95,6 +95,11 @@ def register(app: web.Application, server) -> None:
         await server.benchmarks.cancel(account, run_id)
         return await report(reports.run_report, account, run_id)
 
+    async def resume_run(request: web.Request) -> web.Response:
+        account, run_id = await runner(request), request.match_info["run_id"]
+        await server.benchmarks.resume(account, run_id)
+        return await report(reports.run_report, account, run_id)
+
     async def update_run(request: web.Request) -> web.Response:
         account, run_id = await owner(request), request.match_info["run_id"]
         body = await server._parse_json(request)
@@ -146,6 +151,7 @@ def register(app: web.Application, server) -> None:
     app.router.add_post("/api/benchmarks/runs", start_run)
     app.router.add_get("/api/benchmarks/runs/{run_id}", get_run)
     app.router.add_post("/api/benchmarks/runs/{run_id}/cancel", cancel_run)
+    app.router.add_post("/api/benchmarks/runs/{run_id}/resume", resume_run)
     app.router.add_patch("/api/benchmarks/runs/{run_id}", update_run)
     app.router.add_delete("/api/benchmarks/runs/{run_id}", delete_run)
     app.router.add_get("/api/benchmarks/instances/{instance_id}", get_instance)
