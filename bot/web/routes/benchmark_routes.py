@@ -165,19 +165,8 @@ def register(app: web.Application, server) -> None:
             await asyncio.to_thread(ladder.enter, store, account, target_id, **body)
         return _ok({"id": target_id})
 
-    async def set_ladder_weights(request: web.Request) -> web.Response:
-        account = await owner(request)
-        body = await server._parse_json(request)
-        store = await server.benchmarks.store()
-        try:
-            await asyncio.to_thread(ladder.set_weights, store, account, body)
-        except ValueError as exc:
-            raise _invalid("权重必须是整数，合计 100") from exc
-        return await report(ladder.read, account)
-
     app.router.add_get("/api/benchmarks/catalog", catalog)
     app.router.add_get("/api/benchmarks/ladder", get_ladder)
-    app.router.add_put("/api/benchmarks/ladder/weights", set_ladder_weights)
     app.router.add_put("/api/benchmarks/ladder/targets/{target_id}", change_ladder)
     app.router.add_delete("/api/benchmarks/ladder/targets/{target_id}", change_ladder)
     app.router.add_get("/api/benchmarks/clis", cli_options)

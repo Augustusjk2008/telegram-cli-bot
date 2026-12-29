@@ -22,7 +22,7 @@ export type BenchmarkFamily = {
 
 export type BenchmarkSuite = {
   id: string;
-  /** What it is worth on the ladder. Results of a suite without points cannot enter. */
+  /** What its board on the ladder is worth. The others have none. */
   points: number;
   families: BenchmarkFamily[];
 };
@@ -87,7 +87,7 @@ export type BenchmarkTarget = {
   stopReason: string | null;
   /** Its result has entered the ladder. */
   onLadder?: boolean;
-  /** Of an advanced suite: what its result is worth on the ladder. Missing from an older host. */
+  /** What the result is worth on the board of its suite, if the whole suite was asked. */
   points?: number;
 };
 
@@ -107,6 +107,8 @@ export type BenchmarkRun = {
   pinned: boolean;
   /** How many questions have no answer yet and can still be asked. Missing from an older host. */
   resumable?: number;
+  /** Its results can enter the ladder. Missing from an older host. */
+  ranked?: boolean;
 };
 
 export type BenchmarkRunSummary = BenchmarkRun & {
@@ -166,46 +168,43 @@ export type BenchmarkAnswer = BenchmarkResult & {
   attempt: { startedAt: number; reportedModel: string | null; toolCount: number | null; outputTruncated: boolean | null } | null;
 };
 
-/** Efficiency counts the solved text questions at the price of their tokens. An older host does not know it. */
-export type LadderAbility = "reasoning" | "coding" | "seeing" | "instructions" | "efficiency";
-
-/** Adding up to 100. */
-export type LadderWeights = Record<LadderAbility, number>;
-
-type LadderEntry = Omit<BenchmarkTarget, "onLadder" | "points"> & {
-  runId: string;
-  suiteId: string;
-  createdAt: number;
-  /** Questions without a result of this model. They count as unsolved. */
-  unanswered: number;
-};
-
-/** A result of the full suite. What it is worth depends on the weights. */
-export type LadderBase = LadderEntry & {
-  /** How many questions of each ability. A repeated question can count in part. */
-  solved: Record<LadderAbility, number>;
-  /** Output tokens of a text question, on average. Null when none were reported, and missing from an older host. */
-  tokensPerQuestion?: number | null;
-  msPerQuestion?: number | null;
-};
-
-/** A result of an advanced suite, with points of its own. */
-export type LadderExtra = LadderEntry & {
+/** A model on one board. */
+export type LadderStanding = {
   points: number;
-  /** `waiting` while a work of the model has no score yet. */
-  parts: { id: string; points: number; of: number; waiting: boolean }[];
+  /** A work of the model has no score yet. */
+  waiting: boolean;
+  /** Questions that no entered result has an answer to, because their part of the board was never asked. */
+  missing: string[];
 };
 
 /** One result that the account has entered. */
-export type LadderResult = LadderBase | LadderExtra;
+export type LadderResult = Pick<BenchmarkTarget, "id" | "cliVersion"> & {
+  runId: string;
+  suiteId: string;
+  createdAt: number;
+  /** Where it counts. Empty once other results of the model are better. */
+  boards: string[];
+};
+
+/** Another thinking depth is another model. */
+export type LadderModel = Pick<BenchmarkTarget, "cliType" | "provider" | "model" | "effort"> & {
+  /** All boards and the efficiency together. */
+  points: number;
+  boards: Record<string, LadderStanding>;
+  efficiency: number;
+  /** Output tokens of a text question, on average. Null when none were reported. */
+  tokensPerQuestion: number | null;
+  /** Newest first. */
+  results: LadderResult[];
+};
 
 export type BenchmarkLadder = {
-  /** The suite with the weights. */
+  /** Asks the questions of all boards. */
   suiteId: string;
-  /** In the order of the board, the one with the weights first. */
-  suites: { id: string; points: number }[];
-  abilities: { id: LadderAbility; questions: number; weight: number }[];
-  results: LadderResult[];
+  /** What few tokens add at most. Only the overall board counts it. */
+  efficiency: number;
+  boards: { id: string; suiteId: string; points: number }[];
+  models: LadderModel[];
 };
 
 /** A page that a model has made, which only the account can judge. */
@@ -249,7 +248,6 @@ export interface BenchmarkClient {
   /** Refused with `benchmark_ladder_unanswered` while questions without a result are not accepted as unsolved. */
   enterLadder(targetId: string, acceptUnanswered: boolean): Promise<void>;
   leaveLadder(targetId: string): Promise<void>;
-  setLadderWeights(weights: LadderWeights): Promise<void>;
   /** Newest first. */
   works(): Promise<BenchmarkWork[]>;
   /** The page itself, for a frame. It cannot reach this one. */
@@ -260,9 +258,6 @@ export interface BenchmarkClient {
   /** Goes on without the page. */
   downloadSandbox(): Promise<BenchmarkSandbox>;
 }
-
-/** What the suite with the weights is worth. */
-export const FULL_POINTS = 10_000;
 
 /** The answers of the host in the names of this page. `counts` and `checks` are keyed by data and stay as they are. */
 function camelKeys(value: unknown): unknown {
@@ -299,11 +294,7 @@ export function createBenchmarkClient(
   const rung = (targetId: string) => `/api/benchmarks/ladder/targets/${encodeURIComponent(targetId)}`;
   const instance = (id: string) => `/api/benchmarks/instances/${encodeURIComponent(id)}`;
   return {
-    suites: async () => {
-      // An older host only marks the one suite of its ladder.
-      const { suites } = await ask<{ suites: (BenchmarkSuite & { ladder?: boolean })[] }>("/api/benchmarks/catalog");
-      return suites.map(({ ladder, ...suite }) => ({ ...suite, points: suite.points ?? (ladder ? FULL_POINTS : 0) }));
-    },
+    suites: async () => (await ask<{ suites: BenchmarkSuite[] }>("/api/benchmarks/catalog")).suites,
     options: async () => {
       const known = await request("/api/benchmarks/clis") as Partial<Record<BenchmarkCli, object | null>>;
       return Object.fromEntries(BENCHMARK_CLIS.map((cliType) => [cliType, known[cliType] && readOptions(known[cliType])]));
@@ -322,14 +313,11 @@ export function createBenchmarkClient(
     answer: (id) => ask(instance(id)),
     ladder: async () => {
       const ladder = await ask<BenchmarkLadder>("/api/benchmarks/ladder");
-      return {
-        ...ladder, suites: ladder.suites ?? [{ id: ladder.suiteId, points: FULL_POINTS }],
-        results: ladder.results.map((result) => ({ ...result, suiteId: result.suiteId ?? ladder.suiteId })),
-      };
+      if (!ladder.boards) throw new Error("重启 Orbit 后显示新的天梯");
+      return ladder;
     },
     enterLadder: async (id, acceptUnanswered) => { await ask(rung(id), "PUT", { accept_unanswered: acceptUnanswered }); },
     leaveLadder: async (id) => { await ask(rung(id), "DELETE"); },
-    setLadderWeights: async (weights) => { await ask("/api/benchmarks/ladder/weights", "PUT", weights); },
     works: async () => (await ask<{ works: BenchmarkWork[] }>("/api/benchmarks/works")).works,
     workUrl: (id) => buildApiUrl(`${instance(id)}/work`),
     rate: async (id, score) => { await ask(`${instance(id)}/rating`, "PUT", { score }); },

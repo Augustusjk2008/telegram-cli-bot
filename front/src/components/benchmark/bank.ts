@@ -22,10 +22,17 @@ const FAMILY_NAMES: Record<string, string> = {
 };
 
 const SUITE_NAMES: Record<string, string> = {
-  quick: "快速 12 题", full: "完整 60 题", "space-facts": "空间与知识 40 题", projects: "项目与网页 5 题",
+  quick: "快速 12 题", reasoning: "推理 18 题", coding: "编程 17 题", seeing: "视觉空间 34 题", instructions: "指令 14 题",
+  knowledge: "知识 20 题", design: "设计 2 题", all: "全部 105 题",
   // Only older runs have these.
+  full: "完整 60 题", "space-facts": "空间与知识 40 题", projects: "项目与网页 5 题",
   "quick@1.0": "旧版快速 12 题", "full@1.0": "旧版完整 57 题",
   core: "旧版 12 题", challenge: "挑战 41 题", "challenge@1.0": "挑战 27 题", "legacy-24": "旧版 24 题", "legacy-96": "旧版 96 题", "legacy-long": "长日志",
+};
+
+/** The overall board comes first, and efficiency only counts there. */
+const BOARD_NAMES: Record<string, string> = {
+  overall: "总榜", reasoning: "推理", coding: "编程", seeing: "视觉空间", instructions: "指令", knowledge: "知识", design: "设计", efficiency: "效率",
 };
 
 const CLI_NAMES: Record<BenchmarkCli, string> = {
@@ -35,12 +42,8 @@ const CLI_NAMES: Record<BenchmarkCli, string> = {
 export const suiteName = (suiteId: string) => SUITE_NAMES[suiteId] || SUITE_NAMES[suiteId.split("@")[0]] || suiteId;
 export const cliName = (cliType: BenchmarkCli) => CLI_NAMES[cliType] || cliType;
 
-/** Above its lane on the ladder. */
-const LANE_NAMES: Record<string, string> = { "space-facts": "空间与知识", projects: "项目与网页" };
-export const laneName = (suiteId: string) => LANE_NAMES[suiteId.split("@")[0]] || suiteName(suiteId);
-
-/** The parts that an advanced suite is counted in. */
-export const partName = (part: string) => ({ spatial: "空间", knowledge: "知识" })[part] || FAMILY_NAMES[part] || part;
+/** Of a board, or of the suite that has its questions. */
+export const boardName = (id: string) => BOARD_NAMES[id.split("@")[0]] || suiteName(id);
 
 /** A target goes by its letter everywhere on the page, like the choices of an answer sheet. */
 export const letterOf = (index: number) => String.fromCharCode(65 + index);

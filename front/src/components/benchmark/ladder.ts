@@ -1,96 +1,58 @@
-/** The score of each tested model and its place on the ladder. Pure functions. */
-import {
-  FULL_POINTS, type BenchmarkLadder, type BenchmarkRun, type BenchmarkRunSummary, type BenchmarkTarget, type LadderAbility,
-  type LadderBase, type LadderResult, type LadderWeights,
-} from "../../services/benchmarks";
+/** The places of the tested models on each board of the ladder. Pure functions. */
+import type { BenchmarkLadder, BenchmarkRun, BenchmarkRunSummary, BenchmarkTarget, LadderModel } from "../../services/benchmarks";
 import { buildSheet, countTotals, isActive, isSolved } from "./results";
 
-export type Entry = { result: LadderResult; points: number };
+/** The board that adds up all others. */
+export const OVERALL = "overall";
 
-/** One tested model. Another thinking depth is another model. */
+/** One model on one board. */
 export type Rung = {
   key: string;
-  rank: number;
-  /** The best results of all suites together. */
+  model: LadderModel;
+  /** Null while questions of the board are missing. */
+  rank: number | null;
   points: number;
-  /** For each suite of the board its results, the best one first. It alone counts. */
-  suites: Entry[][];
-};
-
-export const ABILITY_NAMES: Record<LadderAbility, string> = {
-  reasoning: "推理", coding: "编程", seeing: "视觉", instructions: "指令", efficiency: "效率",
+  /** What the points are made of, in the order of the boards. */
+  pieces: { id: string; points: number }[];
+  /** The boards that miss questions, and these questions. */
+  gaps: string[];
+  missing: string[];
 };
 
 /** Another thinking depth is another model. */
 export const identity = (target: Pick<BenchmarkTarget, "cliType" | "provider" | "model" | "effort">) =>
   JSON.stringify([target.cliType, target.provider, target.model, target.effort]);
 
-export const weightsOf = (ladder: BenchmarkLadder) =>
-  Object.fromEntries(ladder.abilities.map(({ id, weight }) => [id, weight])) as LadderWeights;
-
-/** With the weights in percent, every solved question adds its share of the weight of its ability. */
-export function pointsOf(ladder: BenchmarkLadder, weights: LadderWeights, result: LadderResult) {
-  if (!("solved" in result)) return result.points;
-  const percent = ladder.abilities.reduce((sum, { id, questions }) => sum + (result.solved[id] / questions) * weights[id], 0);
-  return (percent * FULL_POINTS) / 100;
-}
-
-/** The points of all suites. */
-export const topOf = (ladder: BenchmarkLadder) => ladder.suites.reduce((sum, { points }) => sum + points, 0);
+/** What a board is worth. */
+export const topOf = (ladder: BenchmarkLadder, board: string) => (board === OVERALL
+  ? ladder.boards.reduce((sum, { points }) => sum + points, ladder.efficiency) : ladder.boards.find(({ id }) => id === board)!.points);
 
 /** Only a full score reads as one. */
-export const shownPoints = (points: number, full: number) => (points < full - 1e-7 ? Math.min(full - 1, Math.round(points)) : full);
+export const shownPoints = (points: number, full: number) => (points < full - 0.05 ? Math.min(full - 1, Math.round(points)) : full);
 
-/** A lead of no more than one question shares the rank. */
-export function climb(ladder: BenchmarkLadder, weights: LadderWeights): Rung[] {
-  const models = new Map<string, Rung>();
-  for (const result of ladder.results) {
-    const suite = ladder.suites.findIndex(({ id }) => id === result.suiteId);
-    if (suite < 0) continue;
-    const key = identity(result);
-    if (!models.has(key)) models.set(key, { key, rank: 1, points: 0, suites: ladder.suites.map(() => []) });
-    models.get(key)!.suites[suite].push({ result, points: pointsOf(ladder, weights, result) });
-  }
-  const rungs = [...models.values()];
+/** The models by score. Those that were not asked everything come last and have no place yet. */
+export function climb(ladder: BenchmarkLadder, board: string): Rung[] {
+  const shown = ladder.boards.filter(({ id }) => board === OVERALL || id === board);
+  const rungs = ladder.models.flatMap((model): Rung[] => {
+    if (board !== OVERALL && !model.results.some(({ boards }) => boards.includes(board))) return [];
+    const pieces = shown.map(({ id }) => ({ id, points: model.boards[id].points }));
+    if (board === OVERALL) pieces.push({ id: "efficiency", points: model.efficiency });
+    const gaps = shown.filter(({ id }) => model.boards[id].missing.length).map(({ id }) => id);
+    return [{
+      key: identity(model), model, rank: gaps.length ? null : 1, points: board === OVERALL ? model.points : pieces[0].points,
+      pieces: pieces.filter(({ points }) => points > 0), gaps, missing: gaps.flatMap((id) => model.boards[id].missing),
+    }];
+  });
   for (const rung of rungs) {
-    for (const entries of rung.suites) entries.sort((left, right) => right.points - left.points);
-    rung.points = rung.suites.reduce((sum, [best]) => sum + (best?.points ?? 0), 0);
+    if (rung.rank) rung.rank += rungs.filter((other) => other.rank && other.points > rung.points).length;
   }
-  const lead = (Math.max(...ladder.abilities.map(({ id, questions }) => weights[id] / questions)) * FULL_POINTS) / 100 + 1e-4;
-  for (const rung of rungs) rung.rank += rungs.filter((other) => other.points > rung.points + lead).length;
-  return rungs.sort((left, right) => right.points - left.points);
+  return rungs.sort((left, right) => Number(!left.rank) - Number(!right.rank) || right.points - left.points);
 }
 
-/** The result of the full suite that counts, if there is one. */
-export const baseOf = (rung: Rung) => rung.suites[0][0]?.result as LadderBase | undefined;
-
-/** What the best entries have in each lane, an ability or a suite, where the models differ. */
-export function bestOf(ladder: BenchmarkLadder, rungs: Rung[]): Record<string, number> {
-  const lanes = [
-    ...ladder.abilities.map(({ id }) => [id, (rung: Rung) => baseOf(rung)?.solved[id]] as const),
-    ...ladder.suites.slice(1).map(({ id }, index) => [id, (rung: Rung) => rung.suites[index + 1][0]?.points] as const),
-  ];
-  return Object.fromEntries(lanes.flatMap(([id, read]) => {
-    const values = rungs.map((rung) => read(rung) ?? 0);
-    const best = Math.max(0, ...values);
-    return values.some((value) => value < best) ? [[id, best]] : [];
-  }));
-}
-
-/** Moves the edge behind an ability. What the one gains, the next one loses. */
-export function moveEdge(abilities: LadderAbility[], weights: LadderWeights, edge: number, to: number): LadderWeights {
-  const [left, right] = [abilities[edge], abilities[edge + 1]];
-  const start = abilities.slice(0, edge).reduce((sum, id) => sum + weights[id], 0);
-  const both = weights[left] + weights[right];
-  const weight = Math.min(Math.max(Math.round(to - start), 0), both);
-  return { ...weights, [left]: weight, [right]: both - weight };
-}
-
-/** The best entered result of the same model, unless it is of this very run. A suite that is not on the ladder is part of the full one. */
-export function standardOf(ladder: BenchmarkLadder, target: BenchmarkTarget, suiteId: string) {
-  const own = ladder.suites.findIndex(({ id }) => id === suiteId);
-  const best = climb(ladder, weightsOf(ladder)).find((rung) => rung.key === identity(target))?.suites[Math.max(0, own)][0]?.result;
-  return best && best.id !== target.id ? best : undefined;
+/** The results of the same model that count on the ladder, unless this very one is among them. */
+export function standardsOf(ladder: BenchmarkLadder, target: BenchmarkTarget) {
+  const counting = ladder.models.find((model) => identity(model) === identity(target))?.results.filter(({ boards }) => boards.length) || [];
+  return counting.some(({ id }) => id === target.id) ? [] : counting;
 }
 
 /** The last runs of the same questions with the same model before this one, newest first. */

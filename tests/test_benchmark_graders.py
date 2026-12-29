@@ -24,6 +24,8 @@ def test_references_and_mutants_across_all_suites():
     assert verify_graders() == {
         "core@1.0": 12, "challenge@1.0": 27, "challenge@1.1": 41, "quick@1.0": 12, "full@1.0": 57,
         "quick@1.1": 12, "full@1.1": 60, "space-facts@1.0": 40, "projects@1.0": 5,
+        "reasoning@1.0": 18, "coding@1.0": 17, "seeing@1.0": 34, "instructions@1.0": 14, "knowledge@1.0": 20, "design@1.0": 2,
+        "all@1.0": 105,
         "legacy-24@1.0": 24, "legacy-96@1.0": 96, "legacy-long@1.0": 16,
     }
 

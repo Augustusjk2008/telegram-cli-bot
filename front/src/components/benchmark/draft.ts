@@ -11,6 +11,7 @@ import {
   type BenchmarkSuite,
   type BenchmarkTarget,
   type CliOptions,
+  type LadderModel,
 } from "../../services/benchmarks";
 import type { CliParamsPayload } from "../../services/types";
 import { effortNames, usedProvider } from "../../utils/cliSelection";
@@ -55,7 +56,7 @@ export function usualChoice(cliType: BenchmarkCli, params: CliParamsPayload | nu
   };
 }
 
-const asBefore = ({ cliType, provider, model, effort }: BenchmarkTarget) =>
+const asBefore = ({ cliType, provider, model, effort }: Pick<BenchmarkTarget, "cliType" | "provider" | "model" | "effort">) =>
   withKey({ cliType, provider, model: model || "", effort: effort || "" });
 
 /** Starts with the models of the last run, or else with every CLI that is installed. */
@@ -85,6 +86,14 @@ export function draftOf(run: BenchmarkReport, suites: BenchmarkSuite[], fallback
     targets: run.targets.map(asBefore),
     settings: run.settings,
   };
+}
+
+/** What a model on the ladder has not been asked yet. */
+export function draftOfMissing(draft: Draft, suites: BenchmarkSuite[], suiteId: string, questionIds: string[], model: LadderModel): Draft {
+  const suite = suites.find((item) => item.id === suiteId)!;
+  const missing = new Set(questionIds);
+  const next = chooseSuite(draft, suites, suite);
+  return { ...next, questionIds: next.questionIds.filter((id) => missing.has(id)), targets: [asBefore(model)] };
 }
 
 export function planOf({ suiteId, questionIds, targets, settings }: Draft): BenchmarkPlan {

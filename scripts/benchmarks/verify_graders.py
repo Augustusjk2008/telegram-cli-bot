@@ -80,9 +80,14 @@ def verify_graders() -> dict[str, int]:
     bank = QuestionBank()
     bank.verify()
     counts = {}
+    verified = set()
     for suite in bank.suite_ids:
         questions = bank.suite(suite)
         for question in questions:
+            # Many suites share their questions.
+            if question.instance_digest in verified:
+                continue
+            verified.add(question.instance_digest)
             material = bank.grading(question)
             if question.grading_mode == "manual":
                 if [grade(material, page).status for page in (b"<svg/>", b"")] != ["submitted", "format_error"]:

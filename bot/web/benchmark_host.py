@@ -180,7 +180,7 @@ class BenchmarkHost:
 
         A target that cannot run now keeps its questions for later, and the others go on.
         """
-        from bot.benchmarks.bank.registry import OFFERED
+        from bot.benchmarks.bank.registry import RESUMABLE
         from bot.benchmarks.preflight import Issue, check
         from bot.benchmarks.records import RunSettings
         from bot.benchmarks.store import RESUMED
@@ -191,7 +191,7 @@ class BenchmarkHost:
         run = await asyncio.to_thread(store.get_run, owner, run_id)
         if run["finished_at"] is None:
             return
-        if run["suite_id"] not in OFFERED:
+        if run["suite_id"] not in RESUMABLE:
             raise BenchmarkError("benchmark_suite_retired", "旧题集的评测不能继续")
         open_questions = [item for item in run["instances"] if item["status"] in RESUMED]
         if not open_questions:

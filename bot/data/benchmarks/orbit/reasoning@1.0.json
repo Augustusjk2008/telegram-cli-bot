@@ -1,0 +1,78 @@
+{
+ "suite_id": "reasoning@1.0",
+ "generator_version": "1.0.0",
+ "questions": [
+  {
+   "from": "full@1.1",
+   "question_id": "registers-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "gridpaths-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "machine-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "machine-3"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "conflict-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "conflict-3"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "journal-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "wiring-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "evidence-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "rotor-1"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "ricochet-1"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "towers-1"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "draft-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "twenty-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "ricochet-2"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "guests-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "flowshop-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "unlock-0"
+  }
+ ]
+}

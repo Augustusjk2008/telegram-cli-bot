@@ -1,0 +1,14 @@
+{
+ "suite_id": "design@1.0",
+ "generator_version": "1.0.0",
+ "questions": [
+  {
+   "from": "projects@1.0",
+   "question_id": "landing-0"
+  },
+  {
+   "from": "projects@1.0",
+   "question_id": "pelican-0"
+  }
+ ]
+}

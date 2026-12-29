@@ -8,8 +8,8 @@ import { cliName, reasonName, suiteName } from "./bank";
 import type { Pick } from "./CompareView";
 import { Elapsed } from "./Elapsed";
 import { formatMoment } from "./format";
-import { runsBefore, shortfall, standardOf } from "./ladder";
-import { buildSheet, isActive, RUN_NAMES, totalsOf } from "./results";
+import { runsBefore, shortfall, standardsOf } from "./ladder";
+import { buildSheet, isActive, rowCount, RUN_NAMES, totalsOf } from "./results";
 import { ResultSheet } from "./ResultSheet";
 import { useEntry } from "./useEntry";
 import { usePolling } from "./usePolling";
@@ -34,22 +34,28 @@ type Behind = NonNullable<ReturnType<typeof shortfall>> & { name: string; picks:
 
 const nameOf = (target: BenchmarkTarget) => [target.model || cliName(target.cliType), target.effort].filter(Boolean).join(" ");
 
-/**
- * Which targets did clearly worse than the same model on the ladder. A quick run is too short to show more than a
- * steep fall, so it is also judged together with the two before it.
- */
-async function compareToLadder(client: WebBotClient, run: BenchmarkReport, runs: BenchmarkRunSummary[], quick: boolean): Promise<Behind[]> {
+/** Fewer questions than this show nothing but a steep fall. */
+const LONG_RUN = 40;
+
+/** Which targets did clearly worse than the same model on the ladder. A short run is also judged together with the two before it. */
+async function compareToLadder(client: WebBotClient, run: BenchmarkReport, runs: BenchmarkRunSummary[]): Promise<Behind[]> {
   const ladder = await client.benchmarks.ladder();
   const read = async (pick: Pick) => ({ run: (await client.benchmarks.run(pick.runId))!, targetId: pick.targetId });
   const found = await Promise.all(run.targets.map(async (target): Promise<Behind[]> => {
-    const standard = standardOf(ladder, target, run.suiteId);
-    if (!standard) return [];
+    const side = { run, targetId: target.id };
+    // Of the results that count there, the one with the most questions in common.
+    const standards = await Promise.all(standardsOf(ladder, target).map(async ({ runId, id }) => {
+      const measure = await read({ runId, targetId: id });
+      return { measure, shared: rowCount(buildSheet([side, measure], true)) };
+    }));
+    const [standard] = standards.sort((left, right) => right.shared - left.shared);
+    if (!standard?.shared) return [];
+    const { measure } = standard;
     const own = { runId: run.id, targetId: target.id };
-    const best = { runId: standard.runId, targetId: standard.id };
-    const [side, measure] = [{ run, targetId: target.id }, await read(best)];
+    const best = { runId: measure.run.id, targetId: measure.targetId };
     const alone = shortfall([side], measure);
     if (alone) return [{ ...alone, name: nameOf(target), picks: [own, best] }];
-    const before = quick ? runsBefore(runs, run, target, 2) : [];
+    const before = new Set(run.instances.map(({ questionId }) => questionId)).size < LONG_RUN ? runsBefore(runs, run, target, 2) : [];
     const together = before.length ? shortfall([side, ...await Promise.all(before.map(read))], measure) : null;
     return together ? [{ ...together, name: nameOf(target), picks: [own, ...before, best] }] : [];
   }));
@@ -78,7 +84,6 @@ export function RunView({ client, runId, runs, suites, onWork, onAgain, onCompar
   const [behind, setBehind] = useState<Behind[]>([]);
   const active = !run || isActive(run.status);
   const status = run?.status;
-  const suite = suites.find(({ id }) => id === run?.suiteId);
 
   usePolling(async () => {
     try {
@@ -98,7 +103,7 @@ export function RunView({ client, runId, runs, suites, onWork, onAgain, onCompar
     if (!run || active || !suites.length) return;
     let current = true;
     // Only an addition to the results, so nothing is said when it fails.
-    void compareToLadder(client, run, runs, !suite?.points).then((found) => { if (current) setBehind(found); }, () => undefined);
+    void compareToLadder(client, run, runs).then((found) => { if (current) setBehind(found); }, () => undefined);
     return () => { current = false; };
   }, [active, client, suites, run?.id]);
 
@@ -209,7 +214,7 @@ export function RunView({ client, runId, runs, suites, onWork, onAgain, onCompar
         sheet={sheet}
         shared={shared}
         onWork={onWork}
-        action={(target) => (target.onLadder || !active && suite?.points ? (
+        action={(target) => (target.onLadder || !active && run.ranked ? (
           <button type="button" className="bench-key" aria-pressed={Boolean(target.onLadder)} disabled={busy}
             onClick={() => void (target.onLadder ? leave(target) : enter([target]))}>
             <ChartBarDecreasing className="h-3.5 w-3.5" aria-hidden="true" />{target.onLadder ? "移出天梯" : "加入天梯"}

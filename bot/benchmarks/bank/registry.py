@@ -31,15 +31,30 @@ ORBIT_PINS = {
     "full@1.1": "883c580ebc4085cc86a99387ecb290cdee31e29e1a833ed99e3dcb47bac3e45f",
     "space-facts@1.0": "0a4cb0198353799ac0d6c4b62e757144599ffac1407075011a0d08adea8d4937",
     "projects@1.0": "28555d9088bc82ddd6ed0924af79efe53b33ec8ac9510807ac98491859fdcc71",
+    "reasoning@1.0": "4682f811868e9c7ce3cf65123e43b43553cc6f4d2d0f61d4e62b8dd71c8d940b",
+    "coding@1.0": "163403211298446d3758dfaafa5593d19b786e0c238419da3323b523a5cc73a5",
+    "seeing@1.0": "b29e6c4d44d8230a64a43e026d6f1d8c788fc1bb435a549f05ac3d913277668a",
+    "instructions@1.0": "c8151b2c1b5a7e935c06ff6250c3e5addb8977d67d44709bb63f8c8e1f8e81bd",
+    "knowledge@1.0": "84b40781d0607ac01f3ee396ab0a4fa81e59fb7666a13c6c35eaf021fc643993",
+    "design@1.0": "7f2f2172a0e633cb35076f77cda1733524128d2e88210c2ef3156f971caf0c7f",
+    "all@1.0": "aef8c7382e9b1cf07526cad2884df9eb9f37768ffd21aca43914f0ae401d53fd",
 }
 # A running host knows every file of an archive and refuses a changed one. New questions therefore come in archives of
 # their own, in a folder below ORBIT, so that an update on disk disturbs no evaluation before the restart.
 ARCHIVES = {"space-facts@1.0": "space-facts", "projects@1.0": "projects"}
+# The boards of the ladder. Each has a suite of its own and is worth this much.
+BOARDS = {
+    "reasoning@1.0": 10_000, "coding@1.0": 10_000, "seeing@1.0": 10_000, "instructions@1.0": 10_000,
+    "knowledge@1.0": 10_000, "design@1.0": 4_000,
+}
+# The questions of all boards together.
+EVERYTHING = "all@1.0"
 # What a new run can choose from. The others stay for older runs and as the source of questions.
-OFFERED = ("quick@1.1", "full@1.1", "space-facts@1.0", "projects@1.0")
-# What a suite adds to the score on the ladder, at most. The full one is its base, which the account weights.
-LADDER = "full@1.1"
-POINTS = {LADDER: 10_000, "space-facts@1.0": 5_000, "projects@1.0": 5_000}
+OFFERED = ("quick@1.1", *BOARDS, EVERYTHING)
+# The boards took their questions from these. A run of them can still be resumed and enter the ladder.
+_FORMER = ("full@1.1", "space-facts@1.0", "projects@1.0")
+RANKED = (*BOARDS, EVERYTHING, *_FORMER)
+RESUMABLE = (*OFFERED, *_FORMER)
 PINS = {
     "legacy-24@1.0": "697c1287c708a711e3165d5e1b7df009eb1241bc63f3986436ce564d2ce67fae",
     "legacy-96@1.0": "2f55b82bee979aabdd5617a709edcdb32b11bdf8ca9661c86cd520c8180b289d",
@@ -182,6 +197,8 @@ class QuestionBank:
         self._roots = {"legacy": root, "orbit": orbit, **{name: orbit / name for name in ARCHIVES.values()}}
         # Shown in this order, although the Legacy questions are read first.
         self._suites: dict[str, dict[str, _Entry]] = {name: {} for name in (*ORBIT_PINS, *PINS)}
+        # By suite, the older one that each question was taken from.
+        self._sources: dict[str, dict[str, str]] = {name: {} for name in self._suites}
         self._members: dict[tuple[str, str], dict[str, Asset]] = {
             (collection, group): {} for collection in self._roots for group in ("public", "grading")
         }
@@ -206,6 +223,7 @@ class QuestionBank:
                 if "from" in row:
                     # An anchor of an older suite is the same question, so results stay comparable.
                     entry = self._suites[row["from"]][row["question_id"]]
+                    self._sources[suite_id][row["question_id"]] = row["from"]
                     self._suites[suite_id][row["question_id"]] = replace(
                         entry, definition=replace(entry.definition, suite_id=suite_id, suite_digest=pin))
                 else:
@@ -238,6 +256,13 @@ class QuestionBank:
         if suite_id not in self._suites:
             raise BankError("unknown suite")
         return tuple(entry.definition for entry in self._suites[suite_id].values())
+
+    def parts(self, suite_id: str) -> tuple[tuple[Question, ...], ...]:
+        """The questions of a suite by the older one they came from, because those were asked together."""
+        parts: dict[str, list[Question]] = {}
+        for question in self.suite(suite_id):
+            parts.setdefault(self._sources[suite_id].get(question.question_id, suite_id), []).append(question)
+        return tuple(map(tuple, parts.values()))
 
     def question(self, suite_id: str, question_id: str) -> Question:
         try:

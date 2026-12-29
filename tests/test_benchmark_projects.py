@@ -263,9 +263,9 @@ def bench(tmp_path, monkeypatch):
     for name in ("record_cost", "record_quota", "start_quota"):
         monkeypatch.setattr(module.accounting, name, nothing)
 
-    def start(*names, models=1, key="run", **settings):
+    def start(*names, suite=SUITE, models=1, key="run", **settings):
         snapshots = [replace(TARGET, effective_model=f"m{index}", capabilities=CAPABILITIES) for index in range(models)]
-        run = state.store.create_run(OWNER, SUITE, snapshots, request_key=key, question_ids=[f"{name}-0" for name in names],
+        run = state.store.create_run(OWNER, suite, snapshots, request_key=key, question_ids=[f"{name}-0" for name in names],
                                      settings=RunSettings(**settings))
         targets = {row["id"]: Target(TargetChoice("codex"), snapshot, "standardized", "codex", CliParamsConfig(), True)
                    for row, snapshot in zip(state.store.get_run(OWNER, run)["targets"], snapshots)}
@@ -305,14 +305,13 @@ async def test_a_page_waits_for_the_score_of_the_account(bench):
     work, = reports.works(bench.store, OWNER)["works"]
     assert (work["id"], work["family"], work["score"], work["model"]) == (page["id"], "landing", None, "m0")
 
-    # Once it is scored, a page looks like every other graded question, on the sheet and in the list, and earns points.
-    for value, status, points in ((0, "incorrect", 0), (73, "partial", 547.5), (100, "passed", 750), (None, "submitted", 0)):
+    # Once it is scored, a page looks like every other graded question, on the sheet and in the list.
+    for value, status in ((0, "incorrect"), (73, "partial"), (100, "passed"), (None, "submitted")):
         bench.store.rate(OWNER, page["id"], value)
         report, = reports.list_runs(bench.store, OWNER)["runs"]
         assert report["targets"][0]["results"] == ([["partial", 2]] if status == "partial" else [[status, 1], ["partial", 1]])
         whole = reports.run_report(bench.store, OWNER, run["id"])
         assert (whole["instances"][0]["status"], whole["instances"][0]["score"]) == (status, value)
-        assert whole["targets"][0]["points"] == report["targets"][0]["points"] == round(points + 750 * 16 / 17, 2)
         assert (whole["status"], whole["resumable"]) == ("completed", 0)
         assert reports.works(bench.store, OWNER)["works"][0]["score"] == value
     for value in (101, -1, 7.5, True, "7"):
@@ -328,16 +327,17 @@ async def test_a_page_waits_for_the_score_of_the_account(bench):
 @pytest.mark.asyncio
 async def test_a_late_page_keeps_its_score_and_loses_points(bench):
     bench.took = 54 * 60_000  # Of 45 minutes.
-    run = await bench.ask("landing")
-    page, = run["instances"]
+    run = await bench.ask("landing", "pelican", suite="design@1.0")
+    page = run["instances"][0]
     assert (page["status"], page["score"], page["kept"]) == ("submitted", None, 0.8)
     for value, status, score in ((100, "partial", 80), (73, "partial", 58.4), (0, "incorrect", 0)):
         bench.store.rate(OWNER, page["id"], value)
         whole = reports.run_report(bench.store, OWNER, run["id"])
         assert (whole["instances"][0]["status"], whole["instances"][0]["score"]) == (status, score)
-        assert whole["targets"][0]["points"] == round(7.5 * score, 2)
+        # Of the 2,000 points that each page is worth on its board.
+        assert whole["targets"][0]["points"] == round(20 * score, 2)
         report, = reports.list_runs(bench.store, OWNER)["runs"]
-        assert report["targets"][0]["results"] == [[status, 1]]
+        assert report["targets"][0]["results"] == [[status, 1], ["submitted", 1]] and report["targets"][0]["points"] == whole["targets"][0]["points"]
         assert reports.works(bench.store, OWNER)["works"][0]["score"] == value
 
 

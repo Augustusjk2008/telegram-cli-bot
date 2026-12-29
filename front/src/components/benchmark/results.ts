@@ -9,7 +9,7 @@ import type {
   BenchmarkSuite,
   BenchmarkTarget,
 } from "../../services/benchmarks";
-import { questionPlace, type SheetBlock } from "./bank";
+import { boardName, questionPlace, type SheetBlock } from "./bank";
 
 /** How a bubble looks. Several repetitions of a question share one bubble. */
 export type MarkKind = "passed" | "partial" | "missed" | "waiting" | "running" | "queued" | "error" | "stopped" | "skipped";
@@ -177,24 +177,26 @@ export function columnResults(sheet: Sheet, column: Column) {
   return sheet.blocks.flatMap((block) => block.rows.flatMap((row) => column.marks.get(row.key)?.results || []));
 }
 
-/** Few questions with a score each, so that how many were solved says little. */
-export const isProjects = (sheet: Sheet) => sheet.columns.every(({ run }) => run.suiteId.startsWith("projects@"));
+/** Tasks with a score each, so that whether they were solved says little. */
+export const isTask = (block: SheetBlock) => ["window", "wal", "dunlin", "landing", "pelican"].includes(block.key);
 
-/** What an advanced suite is worth on the ladder. Null for the others, and where the sheet leaves questions out. */
+/** What a whole board is worth. Null for the other suites, and where the sheet leaves questions out. */
 export function worthOf(sheet: Sheet, suites: BenchmarkSuite[]) {
   const suite = suites.find(({ id }) => sheet.columns.every(({ run }) => run.suiteId === id));
   const whole = sheet.columns.every(({ target, marks }) => target.points !== undefined && marks.size === rowCount(sheet));
   return suite && whole ? suite.points : null;
 }
 
-/** The two halves of the set about space and knowledge. One number for both would hide what a model is good at. */
-export function halvesOf(sheet: Sheet, column: Column) {
-  if (!sheet.columns.every(({ run }) => run.suiteId.startsWith("space-facts@"))) return [];
-  const facts = (block: SheetBlock) => block.key.startsWith("facts");
-  const halves = [["空间", sheet.blocks.filter((block) => !facts(block))], ["知识", sheet.blocks.filter(facts)]] as const;
-  if (halves.some(([, blocks]) => !blocks.length)) return [];
-  return halves.map(([name, blocks]) => ({ name, totals: totalsOf(columnResults({ ...sheet, blocks }, column)) }))
-    .filter(({ totals }) => totals.graded);
+/** The boards of the ladder that the questions belong to. One number for all would hide what a model is good at. */
+export function boardsOf(sheet: Sheet, column: Column, suites: BenchmarkSuite[]) {
+  if (!sheet.columns.every(({ run }) => run.ranked)) return [];
+  const boards = suites.filter(({ points }) => points).flatMap(({ id, families }) => {
+    const own = new Set(families.flatMap(({ questionIds }) => questionIds));
+    const blocks = sheet.blocks.map((block) => ({ ...block, rows: block.rows.filter(({ key }) => own.has(key.split("|")[0])) }))
+      .filter((block) => block.rows.length);
+    return blocks.length ? [{ name: boardName(id), totals: totalsOf(columnResults({ ...sheet, blocks }, column)) }] : [];
+  });
+  return boards.length > 1 ? boards.filter(({ totals }) => totals.graded) : [];
 }
 
 /** The questions of a target in the order of the sheet, for the barcode in the list of runs. */

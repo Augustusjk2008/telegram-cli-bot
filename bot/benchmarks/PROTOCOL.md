@@ -261,7 +261,8 @@ agent in its folder:
 
 ### Projects and pages
 
-The questions of projects@1.0 give the model tools, and these alone. The CLI stays on the host and
+The questions of [projects@1.0](README.md#orbit-suites), which coding@1.0 and design@1.0 took over, give the model tools,
+and these alone. The CLI stays on the host and
 starts one MCP server, `project` ([tools.py](sandbox/tools.py)), which reads, writes, edits and
 lists files. What else the server can do depends on the question's `tool_policy`:
 
@@ -376,10 +377,9 @@ opens from the Bot switcher for an account with `run_benchmarks`.
 | `PUT /api/benchmarks/instances/{id}/rating` | Its score, `{"score"}` from 0 to 100, or null to take it back |
 | `GET /api/benchmarks/sandbox` | Whether projects can run on this computer, and the state of the download |
 | `POST /api/benchmarks/sandbox/image` | Downloads the image for the containers. It goes on without the page |
-| `GET /api/benchmarks/ladder` | The entered results by ability, and the weights |
+| `GET /api/benchmarks/ladder` | The [boards](#ladder), and every model with its points, what it misses and its entered results |
 | `PUT /api/benchmarks/ladder/targets/{id}` | Enters the result of one target. The body is `{"accept_unanswered"}` |
 | `DELETE /api/benchmarks/ladder/targets/{id}` | Takes it off the ladder again |
-| `PUT /api/benchmarks/ladder/weights` | Whole numbers for the four abilities and efficiency, adding up to 100 |
 
 Reading what the CLIs offer, checking, starting, resuming and the two routes of the sandbox need `run_benchmarks`.
 Reading, stopping and deleting one's own runs, scoring pages and changing one's ladder work without it. Another account's run is reported as missing.
@@ -416,8 +416,8 @@ never retries it by itself.
 
 ### Resuming
 
-The account can resume a finished run of a suite in `OFFERED`. Older suites stay
-readable only.
+The account can resume a finished run of a suite in `RESUMABLE`: the offered ones, and those
+that the boards of the ladder were filled from. Older suites stay readable only.
 
 - **Asked again:** every question that ended without a final answer: stopped,
   interrupted or failed (`RESUMED` in [store.py](store.py)), and what an older
@@ -460,46 +460,52 @@ score that the account gives a page stays as it is, and the deduction applies to
 
 ### Ladder
 
-Each account has [a ladder](ladder.py) for the results of the suites that are worth
-points (`POINTS` in [registry.py](bank/registry.py)). A result enters only when the
-account says so, one target of a finished run at a time.
+Each account has [a ladder](ladder.py) with one board for each ability and an overall one. A
+board has a suite of its own (`BOARDS` in [registry.py](bank/registry.py)). A result enters
+only when the account says so, one target of a finished run at a time.
 
-| Suite | Points |
-| --- | --- |
-| full@1.1 | 10,000, shared by the weights |
-| space-facts@1.0 | 5,000: 125 for each of the 20 questions about space once it is solved, and 125 for each of the 20 sheets of facts, by its score |
-| projects@1.0 | 5,000: 2,000 for `dunlin` and 750 for each of the other four, by their score |
+| Board | Suite | Points |
+| --- | --- | --- |
+| Reasoning | reasoning@1.0 | 10,000, the same for each question |
+| Coding | coding@1.0 | 10,000: 3,000 for `dunlin`, 1,500 each for `window` and `wal`, and 4,000 shared by the 14 short questions |
+| Seeing and space | seeing@1.0 | 10,000, the same for each question |
+| Instructions | instructions@1.0 | 10,000, the same for each question |
+| Knowledge | knowledge@1.0 | 10,000, the same for each sheet |
+| Design | design@1.0 | 4,000, the same for each page |
 
-The points of the suites add up to one score of at most 20,000. The weights do not touch
-[the advanced ones](points.py), and a suite that a model was not asked adds nothing.
+The overall score is the sum of the boards and of up to 1,000 points for efficiency, 55,000 in all.
 
-- **Full suite:** every solved question adds its share of the weight of its
-  ability (reasoning, coding, seeing, instructions), a [late one](#overtime) less. Partial credit adds
-  nothing, and each repetition counts for its share of a question. The host
-  returns what was solved and the page adds it up, so other weights need no new run.
-- **Efficiency:** the fifth weight, 5 % unless the account changes it. It goes by the
-  mean output tokens per question, thinking included. Up to 4,000 earn all of it
-  and every doubling costs a quarter, so nothing is left from 64,000 on. The result
-  is multiplied by the share of these questions that were solved, because few
-  tokens for a wrong answer are no merit. Only questions without pictures count:
-  the Harness reports no tokens for the others. Weights saved before efficiency
-  had one are scaled down to make room for it.
-- **Entry:** CLI, service, model and thinking depth together. Of each suite the best entered
-  result counts as a whole. A lead of no more than one question of the full suite shares the rank.
+- **What counts:** [projects, pages and sheets of facts](points.py) count by their score. Every
+  other question counts once it is solved, a [late one](#overtime) less, and partial credit adds
+  nothing. Each repetition counts for its share of a question.
+- **Which results:** those of the boards' suites, of all@1.0, which has the questions of every board, and
+  of the three suites that the boards were filled from (`RANKED`). A question counts by its
+  `instance_digest`, so it does not matter which of these suites asked it.
+- **Entry:** CLI, service, model and thinking depth together are one model. The questions that a
+  board took from the same older suite form a part. Of each part the best entered result counts
+  as a whole, and of equally good ones the one with fewer tokens.
+- **Rank:** only a model that was asked every part of a board has a rank there, and equal scores share
+  it. The overall board needs all boards. The others stand below without a rank, with
+  what they earned so far, and the page can set up a run with just the questions they miss.
+- **Efficiency:** goes by the mean output tokens of the 46 short questions about reasoning, coding and
+  instructions, thinking included. Up to 4,000 earn all of it and every doubling costs a
+  quarter, so nothing is left from 64,000 on. The result is multiplied by the share of
+  these questions that were solved, because few tokens for a wrong answer are no merit.
+  Questions with pictures do not count, because the Harness reports no tokens for them.
 - **Pages without a score:** they have no points until the account has scored them. The result can enter
   before that and takes in the scores by itself.
-- **No result:** a failed or stopped call, a missing question, an answer of another
-  model, and pictures that the Harness or a third-party service could not pass on.
+- **No result:** a failed or stopped call, a question that the run left out of a part, an answer of
+  another model, and pictures that the Harness or a third-party service could not pass on.
   They count as unsolved, and entering such a result needs `accept_unanswered`
   (`benchmark_ladder_unanswered` otherwise). Questions with pictures count as
   unsolved without asking when the vendor itself says that the model reads none.
-- **Falling behind:** a finished run is compared with the entry of the same model
-  in its suite, a quick one with that of the full suite, over the questions they share. The page says so when chance explains the loss in
+- **Falling behind:** a finished run is compared with an entered result of the same model, the one that
+  counts and shares the most questions with it. The page says so when chance explains the loss in
   5 % of cases at most: were the model as good as ever, the entry would be a random
   one of all its results of a question. For one run this is a sign test over the
   questions that only one of the two solved and takes at least five lost ones.
-  A quick run that shows nothing by itself is judged once more together with up to
-  two quick runs before it. The newest run has to be below the entry in any case.
+  A run of fewer than 40 questions that shows nothing by itself is judged once more together with up to
+  two runs of the same suite before it. The newest run has to be below the entry in any case.
   Calls without a grade do not count.
 
 ### Usage and cost

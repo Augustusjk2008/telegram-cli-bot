@@ -1,7 +1,6 @@
 /** An in-memory stand-in for the evaluations of a host: a run that answers a question every second, and older ones. */
 import {
   BENCHMARK_CLIS,
-  FULL_POINTS,
   type BenchmarkAnswer,
   type BenchmarkCheck,
   type BenchmarkChoice,
@@ -15,7 +14,7 @@ import {
   type BenchmarkRunSummary,
   type BenchmarkSuite,
   type BenchmarkSandbox, type BenchmarkWork, type CliOptions,
-  type BenchmarkLadder, type BenchmarkTarget, type LadderAbility, type LadderExtra, type LadderWeights,
+  type BenchmarkLadder, type BenchmarkTarget, type LadderModel, type LadderStanding,
 } from "./benchmarks";
 import { samplePage } from "./mockBenchmarkPages";
 import { WebApiClientError, type CliParamsPayload } from "./types";
@@ -41,45 +40,59 @@ function families(kinds: typeof FAMILIES, count: number): BenchmarkFamily[] {
 }
 
 const PICTURES = ["shapes", "dials", "tangle", "views", "folding", "circuit", "maze", "gears", "differ", "strands", "part", "rebuild", "turn", "twins"];
+/** The tasks, with what they are worth and the minutes for each. */
+const TASKS: Record<string, [worth: number, minutes: number]> = {
+  window: [1_500, 90], wal: [1_500, 90], dunlin: [3_000, 150], landing: [2_000, 45], pelican: [2_000, 45],
+};
 const suiteOf = (id: string, points: number, questionIds: string[]): BenchmarkSuite => ({
   id, points,
   families: [...new Set(questionIds.map((question) => question.split("-")[0]))].map((family) => ({
     id: family, image: PICTURES.includes(family), unavailable: null, questionIds: questionIds.filter((question) => question.startsWith(`${family}-`)),
+    ...(TASKS[family] ? { toolPolicy: TASKS[family][1] > 45 ? "project_tools" as const : "file_tools" as const, seconds: TASKS[family][1] * 60 } : {}),
   })),
 });
+/** The questions of each board, by the older suite they came from. */
+const BOARDS: Record<string, string[][]> = {
+  reasoning: [[
+    "registers-0", "gridpaths-0", "machine-0", "machine-3", "conflict-0", "conflict-3", "journal-0", "wiring-0", "evidence-0", "rotor-1",
+    "ricochet-1", "towers-1", "draft-0", "twenty-0", "ricochet-2", "guests-0", "flowshop-0", "unlock-0",
+  ]],
+  coding: [[
+    "exprvalue-0", "repair-0", "threads-0", "threads-3", "mutants-0", "mutants-1", "alias-0", "alias-2", "matches-1", "steps-1", "cipher-0",
+    "swaps-0", "network-0", "network-1",
+  ], ["window-0", "wal-0", "dunlin-0"]],
+  seeing: [[
+    "shapes-0", "dials-0", "tangle-0", "views-0", "folding-0", "circuit-0", "circuit-3", "maze-1", "gears-1", "differ-1", "maze-2", "differ-2",
+    "strands-0", "strands-1",
+  ], Object.entries({ part: 3, rebuild: 2, turn: 3, twins: 2, assembly: 3, snake: 2, shadow: 2, links: 2, slices: 1 })
+    .flatMap(([family, count]) => Array.from({ length: count }, (_, index) => `${family}-${index}`))],
+  instructions: [[
+    "lines-0", "lines-1", "revisions-0", "revisions-2", "revisions-3", "policy-0", "policy-3", "policy-4", "records-0", "records-3", "typeset-1",
+    "vigil-0", "scribe-0", "scribe-1",
+  ]],
+  knowledge: [["zh", "en"].flatMap((language) => Array.from({ length: 10 }, (_, index) => `facts-${language}-${index}`))],
+  design: [["landing-0", "pelican-0"]],
+};
+const POINTS = (board: string) => (board === "design" ? 4_000 : 10_000);
+const EFFICIENCY = 1_000;
+const boardIds = Object.keys(BOARDS);
+const FULL = ["reasoning", "coding", "seeing", "instructions"].flatMap((board) => BOARDS[board][0]);
 const SUITES: BenchmarkSuite[] = [
   suiteOf("quick@1.1", 0, [
     "journal-0", "conflict-3", "ricochet-2", "mutants-1", "threads-3", "network-0", "dials-0", "maze-1", "differ-2", "policy-3", "revisions-3",
     "scribe-0",
   ]),
-  suiteOf("full@1.1", FULL_POINTS, [
-    "registers-0", "gridpaths-0", "machine-0", "machine-3", "conflict-0", "conflict-3", "journal-0", "wiring-0", "evidence-0", "rotor-1",
-    "ricochet-1", "towers-1", "draft-0", "twenty-0", "ricochet-2", "guests-0", "flowshop-0", "unlock-0", "exprvalue-0", "repair-0", "threads-0",
-    "threads-3", "mutants-0", "mutants-1", "alias-0", "alias-2", "matches-1", "steps-1", "cipher-0", "swaps-0", "network-0", "network-1", "shapes-0",
-    "dials-0", "tangle-0", "views-0", "folding-0", "circuit-0", "circuit-3", "maze-1", "gears-1", "differ-1", "maze-2", "differ-2", "strands-0",
-    "strands-1", "lines-0", "lines-1", "revisions-0", "revisions-2", "revisions-3", "policy-0", "policy-3", "policy-4", "records-0", "records-3",
-    "typeset-1", "vigil-0", "scribe-0", "scribe-1",
-  ]),
-  suiteOf("space-facts@1.0", 5_000, Object.entries({
-    part: 3, rebuild: 2, turn: 3, twins: 2, assembly: 3, snake: 2, shadow: 2, links: 2, slices: 1, "facts-zh": 10, "facts-en": 10,
-  }).flatMap(([family, count]) => Array.from({ length: count }, (_, index) => `${family}-${index}`))),
-  {
-    id: "projects@1.0", points: 5_000,
-    families: Object.entries({ window: 90, wal: 90, dunlin: 150, landing: 45, pelican: 45 }).map(([id, minutes]) => ({
-      id, image: false, unavailable: null, questionIds: [`${id}-0`], toolPolicy: minutes > 45 ? "project_tools" : "file_tools", seconds: minutes * 60,
-    })),
-  },
+  ...boardIds.map((board) => suiteOf(`${board}@1.0`, POINTS(board), BOARDS[board].flat())),
+  suiteOf("all@1.0", 0, Object.values(BOARDS).flat(2)),
 ];
-/** What the parts of the last one are worth. */
-const WORTH: Record<string, number> = { window: 750, wal: 750, dunlin: 2_000, landing: 750, pelican: 750 };
+/** No longer offered, but on the ladder. */
+const FORMER: BenchmarkSuite[] = [
+  suiteOf("full@1.1", 0, FULL),
+  suiteOf("space-facts@1.0", 0, [...BOARDS.seeing[1], ...BOARDS.knowledge[0]]),
+  suiteOf("projects@1.0", 0, [...BOARDS.coding[1], ...BOARDS.design[0]]),
+];
+const isRanked = (suiteId: string) => [...SUITES.slice(1), ...FORMER].some(({ id }) => id === suiteId);
 const WORKS = ["landing", "pelican"];
-/** Whatever is not listed is reasoning. */
-const ABILITIES: Record<Exclude<LadderAbility, "reasoning" | "efficiency">, string[]> = {
-  coding: ["exprvalue", "repair", "threads", "mutants", "alias", "matches", "steps", "cipher", "swaps", "network"],
-  seeing: PICTURES,
-  instructions: ["lines", "revisions", "policy", "records", "typeset", "vigil", "scribe"],
-};
-const abilityOf = (family: string) => (Object.keys(ABILITIES) as (keyof typeof ABILITIES)[]).find((id) => ABILITIES[id].includes(family)) || "reasoning";
 /** How often the models on the ladder are right. */
 const SKILLS: Record<string, number> = {
   "claude-opus-5-6 high": 0.95, "claude-opus-5-6 low": 0.84, "gpt-6.3-astra high": 0.86, "deepseek-v4-pro high": 0.9, "claude-sonnet-5-6 high": 0.62,
@@ -101,22 +114,25 @@ function chance(text: string) {
   return ((hash ^ (hash >>> 16)) >>> 0) / 2 ** 32;
 }
 
-const isAdvanced = (suiteId: string) => suiteId === SUITES[2].id || suiteId === SUITES[3].id;
-
-/** A question about space counts once it is solved, everything else by its score. */
-function partsOf(target: BenchmarkTarget, { instances }: BenchmarkReport): LadderExtra["parts"] {
-  const parts = new Map<string, LadderExtra["parts"][number]>();
-  for (const result of instances) {
-    if (result.targetId !== target.id) continue;
-    const id = WORTH[result.family] ? result.family : result.family === "facts" ? "knowledge" : "spatial";
-    const worth = WORTH[id] || 125;
-    if (!parts.has(id)) parts.set(id, { id, points: 0, of: 0, waiting: false });
-    const part = parts.get(id)!;
-    part.of += worth;
-    part.points += worth * (id === "spatial" ? Number(result.status === "passed") : (result.score ?? 0) / 100);
-    part.waiting ||= result.status === "submitted";
-  }
-  return [...parts.values()];
+/** What a result says about each part of the boards that it was asked about. */
+function measure(target: BenchmarkTarget, { instances }: BenchmarkReport) {
+  const own = new Map(instances.filter((result) => result.targetId === target.id).map((result) => [result.questionId, result]));
+  return boardIds.flatMap((board) => BOARDS[board].flatMap((questionIds, part) => {
+    const results = questionIds.map((id) => own.get(id));
+    if (!results.some(Boolean)) return [];
+    const all = BOARDS[board].flat();
+    const usual = (POINTS(board) - all.reduce((sum, id) => sum + (TASKS[id.split("-")[0]]?.[0] ?? 0), 0)) / Math.max(1, all.filter((id) => !TASKS[id.split("-")[0]]).length);
+    // Tasks and facts count by their score, everything else once it is solved.
+    const share = (result: BenchmarkResult) => (TASKS[result.family] || result.family === "facts" ? (result.score ?? 0) / 100 : Number(result.status === "passed"));
+    const text = results.filter((result) => result && ["reasoning", "coding", "instructions"].includes(board) && !TASKS[result.family]) as BenchmarkResult[];
+    return [{
+      board, part,
+      points: results.reduce((sum, result) => sum + (result ? share(result) * (TASKS[result.family]?.[0] ?? usual) : 0), 0),
+      unanswered: results.filter((result) => !result || (result.score === null && result.status !== "submitted")).length,
+      waiting: results.some((result) => result?.status === "submitted"),
+      solved: text.reduce((sum, result) => sum + share(result), 0), tokens: text.flatMap((result) => result.outputTokens ?? []),
+    }];
+  }));
 }
 
 type Run = { report: BenchmarkReport; startedAt: number };
@@ -127,7 +143,6 @@ export class MockBenchmarks implements BenchmarkClient {
   private serial = 0;
   private ratings = new Map<string, number>();
   private box: BenchmarkSandbox = { state: "no_image", downloading: false, error: null };
-  private weights: LadderWeights = { reasoning: 38, coding: 24, seeing: 19, instructions: 14, efficiency: 5 };
 
   constructor(private readonly readOptions: (cliType: BenchmarkCli) => CliParamsPayload) {
     const questionIds = OLDER.families.filter((family) => !family.unavailable).flatMap((family) => family.questionIds);
@@ -139,14 +154,14 @@ export class MockBenchmarks implements BenchmarkClient {
     ];
     const opus = { ...claude, model: "claude-opus-5-6" };
     for (const [days, suite, targets] of [
-      [9, 1, [opus, codex, deepseek]],
-      [5, 1, [opus, { ...opus, effort: "low" }]],
-      [4, 1, [{ ...claude, model: "claude-sonnet-5-6" }]],
-      [3.5, 2, [opus, codex]],
-      [3, 3, [opus, codex, deepseek]],
-      [2, 3, [opus, codex, deepseek]],
+      [9, 0, [opus, codex, deepseek]],
+      [5, 0, [opus, { ...opus, effort: "low" }]],
+      [4, 0, [{ ...claude, model: "claude-sonnet-5-6" }]],
+      [3.5, 1, [opus, codex]],
+      [3, 2, [opus, codex, deepseek]],
+      [2, 2, [opus, codex, deepseek]],
     ] as [number, number, BenchmarkChoice[]][]) {
-      const { id, families: kinds } = SUITES[suite];
+      const { id, families: kinds } = FORMER[suite];
       this.add({ suiteId: id, questionIds: kinds.flatMap((family) => family.questionIds), settings, targets }, Date.now() - days * 86_400_000);
       const { report } = this.held[0];
       this.advance(this.held[0]);
@@ -217,14 +232,14 @@ export class MockBenchmarks implements BenchmarkClient {
     const luck = chance(text);
     const work = WORKS.includes(result.family);
     const skill = SKILLS[`${target.model} ${target.effort}`];
-    const status: BenchmarkResultStatus = report.suiteId === SUITES[1].id && skill
+    const status: BenchmarkResultStatus = report.suiteId === FORMER[0].id && skill
       ? (chance(`${report.id}|${target.effort}|${text}`) < skill ? "passed" : "incorrect")
-      : work ? "submitted" : WORTH[result.family] ? "partial"
+      : work ? "submitted" : TASKS[result.family] ? "partial"
         : luck < 0.68 ? "passed" : luck < 0.8 ? "partial" : luck < 0.96 ? "incorrect" : "cli_error";
     Object.assign(result, {
       status,
       score: status === "passed" ? 100 : status === "partial" ? 25 + 25 * Math.floor(chance(`${text}s`) * 3) : status === "incorrect" ? 0 : null,
-      durationMs: (WORTH[result.family] ? 20 : 1) * (6_000 + Math.round(chance(`${text}t`) * 50_000)),
+      durationMs: (TASKS[result.family] ? 20 : 1) * (6_000 + Math.round(chance(`${text}t`) * 50_000)),
       outputTokens: 400 + Math.round(chance(`${text}o`) * 4_000),
       costAmount: UNPRICED.has(target.cliType) ? null : (0.02 + chance(`${text}c`) * 0.12).toFixed(6),
       costCurrency: UNPRICED.has(target.cliType) ? null : "USD",
@@ -234,14 +249,17 @@ export class MockBenchmarks implements BenchmarkClient {
 
   /** Counted when it is read, like on the host. */
   private seen(report: BenchmarkReport): BenchmarkReport {
-    const offered = report.finishedAt && SUITES.some((suite) => suite.id === report.suiteId);
+    const offered = report.finishedAt && (isRanked(report.suiteId) || report.suiteId === SUITES[0].id);
     const seen = structuredClone(report);
     for (const result of seen.instances) {
       const score = this.ratings.get(result.id);
       if (score !== undefined) Object.assign(result, { score, status: score === 100 ? "passed" : score ? "partial" : "incorrect" });
     }
-    if (isAdvanced(report.suiteId)) for (const target of seen.targets) target.points = partsOf(target, seen).reduce((sum, part) => sum + part.points, 0);
-    return { ...seen, resumable: offered ? report.instances.filter((result) => UNANSWERED.includes(result.status)).length : 0 };
+    const suite = SUITES.find(({ id, points }) => id === report.suiteId && points);
+    if (suite && new Set(seen.instances.map(({ questionId }) => questionId)).size === suite.families.flatMap(({ questionIds }) => questionIds).length) {
+      for (const target of seen.targets) target.points = measure(target, seen).reduce((sum, { points }) => sum + points, 0);
+    }
+    return { ...seen, ranked: isRanked(report.suiteId), resumable: offered ? report.instances.filter((result) => UNANSWERED.includes(result.status)).length : 0 };
   }
 
   private find(runId: string) {
@@ -349,39 +367,45 @@ export class MockBenchmarks implements BenchmarkClient {
     this.held = this.held.filter((item) => item !== run);
   }
 
-  private standing(target: BenchmarkTarget, report: BenchmarkReport) {
-    const { instances } = report;
-    if (isAdvanced(report.suiteId)) {
-      const parts = partsOf(target, report);
-      const failed = instances.filter((result) => result.targetId === target.id && result.score === null && result.status !== "submitted");
-      return { parts, points: parts.reduce((sum, part) => sum + part.points, 0), unanswered: failed.length };
-    }
-    const solved = { reasoning: 0, coding: 0, seeing: 0, instructions: 0, efficiency: 0 };
-    let unanswered = 0;
-    const own = instances.filter((result) => result.targetId === target.id && result.durationMs !== null);
-    const text = own.filter((result) => !PICTURES.includes(result.family));
-    const mean = (values: number[]) => Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
-    for (const result of instances) {
-      if (result.targetId !== target.id) continue;
-      if (result.score === null) unanswered += 1;
-      if (result.status === "passed") solved[abilityOf(result.family)] += 1;
-    }
-    const tokensPerQuestion = mean(text.map((result) => result.outputTokens || 0));
-    // The same scale as on the host.
-    solved.efficiency = text.filter((result) => result.status === "passed").length * Math.min(1, Math.max(0, 1 - Math.log2(tokensPerQuestion / 4000) / 4));
-    return { solved, unanswered, tokensPerQuestion, msPerQuestion: mean(own.map((result) => result.durationMs!)) };
-  }
-
   async ladder(): Promise<BenchmarkLadder> {
+    const models = new Map<string, { target: BenchmarkTarget; report: BenchmarkReport; parts: ReturnType<typeof measure> }[]>();
+    for (const { report } of this.held) {
+      const seen = this.seen(report);
+      for (const target of seen.targets) {
+        if (!target.onLadder) continue;
+        const key = JSON.stringify([target.cliType, target.provider, target.model, target.effort]);
+        models.set(key, [...(models.get(key) || []), { target, report: seen, parts: measure(target, seen) }]);
+      }
+    }
     return structuredClone({
-      suiteId: SUITES[1].id,
-      suites: SUITES.slice(1).map(({ id, points }) => ({ id, points })),
-      abilities: (Object.keys(this.weights) as LadderAbility[]).map((id) => ({
-        id, weight: this.weights[id],
-        questions: SUITES[1].families.filter((family) => (id === "efficiency" ? !family.image : abilityOf(family.id) === id)).reduce((sum, family) => sum + family.questionIds.length, 0),
-      })),
-      results: this.held.map(({ report }) => this.seen(report)).flatMap((report) => report.targets.filter((target) => target.onLadder)
-        .map((target) => ({ ...target, runId: report.id, suiteId: report.suiteId, createdAt: report.createdAt, ...this.standing(target, report) }))),
+      suiteId: "all@1.0", efficiency: EFFICIENCY,
+      boards: boardIds.map((id) => ({ id, suiteId: `${id}@1.0`, points: POINTS(id) })),
+      models: [...models.values()].map((entries): LadderModel => {
+        // Of all results, the best one of each part counts as a whole.
+        const best = boardIds.flatMap((board) => BOARDS[board].flatMap((_, part) => entries
+          .flatMap(({ target, parts }) => parts.filter((item) => item.board === board && item.part === part).map((item) => ({ ...item, id: target.id })))
+          .sort((left, right) => right.points - left.points).slice(0, 1)));
+        const boards = Object.fromEntries(boardIds.map((id): [string, LadderStanding] => {
+          const counting = best.filter(({ board }) => board === id);
+          return [id, {
+            points: counting.reduce((sum, { points }) => sum + points, 0), waiting: counting.some(({ waiting }) => waiting),
+            missing: BOARDS[id].flatMap((questionIds, part) => (counting.some((item) => item.part === part) ? [] : questionIds)),
+          }];
+        }));
+        const tokens = best.flatMap((item) => item.tokens);
+        const mean = tokens.length ? Math.round(tokens.reduce((sum, count) => sum + count, 0) / tokens.length) : null;
+        // The same scale as on the host.
+        const efficiency = mean ? (EFFICIENCY * best.reduce((sum, { solved }) => sum + solved, 0) * Math.min(1, Math.max(0, 1 - Math.log2(mean / 4000) / 4))) / 46 : 0;
+        const { cliType, provider, model, effort } = entries[0].target;
+        return {
+          cliType, provider, model, effort, boards, efficiency, tokensPerQuestion: mean,
+          points: Object.values(boards).reduce((sum, { points }) => sum + points, efficiency),
+          results: entries.map(({ target, report }) => ({
+            id: target.id, runId: report.id, suiteId: report.suiteId, createdAt: report.createdAt, cliVersion: target.cliVersion,
+            boards: [...new Set(best.filter(({ id }) => id === target.id).map(({ board }) => board))],
+          })),
+        };
+      }),
     });
   }
 
@@ -392,7 +416,7 @@ export class MockBenchmarks implements BenchmarkClient {
 
   async enterLadder(targetId: string, acceptUnanswered: boolean) {
     const { report, target } = this.onLadder(targetId);
-    const { unanswered } = this.standing(target, report);
+    const unanswered = measure(target, report).reduce((sum, part) => sum + part.unanswered, 0);
     if (unanswered && !acceptUnanswered) {
       throw new WebApiClientError(`有 ${unanswered} 题没有该模型的有效结果，在天梯上按 0 分计。`, { status: 409, code: "benchmark_ladder_unanswered" });
     }
@@ -401,10 +425,6 @@ export class MockBenchmarks implements BenchmarkClient {
 
   async leaveLadder(targetId: string) {
     this.onLadder(targetId).target.onLadder = false;
-  }
-
-  async setLadderWeights(weights: LadderWeights) {
-    this.weights = weights;
   }
 
   async works() {
@@ -443,7 +463,7 @@ export class MockBenchmarks implements BenchmarkClient {
     const result = report.instances.find((item) => item.id === resultId)!;
     const target = report.targets.find((item) => item.id === result.targetId)!;
     const right = Math.round((result.score ?? 0) / 25);
-    if (WORTH[result.family]) return this.projectAnswer(report, result);
+    if (TASKS[result.family]) return this.projectAnswer(report, result);
     return {
       ...structuredClone(result),
       inputTokens: result.durationMs === null ? null : 1_240,

@@ -1,0 +1,86 @@
+{
+ "suite_id": "knowledge@1.0",
+ "generator_version": "1.0.0",
+ "questions": [
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-zh-0"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-zh-1"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-zh-2"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-zh-3"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-zh-4"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-zh-5"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-zh-6"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-zh-7"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-zh-8"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-zh-9"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-en-0"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-en-1"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-en-2"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-en-3"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-en-4"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-en-5"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-en-6"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-en-7"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-en-8"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "facts-en-9"
+  }
+ ]
+}

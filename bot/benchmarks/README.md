@@ -13,16 +13,19 @@ have tried them to say how hard they are, so `difficulty` stays null.
 | Suite | Questions | PNGs | Contents |
 | --- | ---: | ---: | --- |
 | quick@1.1 | 12 | 3 | For each ability an older question, a harder one and one of the deepest, drawn by lot |
-| full@1.1 | 60 | 14 | 26 older questions, which weaker models can solve too, 22 harder ones and 12 that go deepest. Contains quick@1.1 |
-| space-facts@1.0 | 40 | 10 | The first advanced suite: 20 questions about space and 20 sheets of facts from memory |
-| projects@1.0 | 5 | 0 | The second advanced suite: two small projects and a large one to repair with tools, and two web pages that the account scores itself |
+| reasoning@1.0 | 18 | 0 | The reasoning questions of full@1.1 |
+| coding@1.0 | 17 | 0 | The coding questions of full@1.1, and two small projects and a large one to repair with tools |
+| seeing@1.0 | 34 | 24 | The pictures of full@1.1, and 20 questions about space |
+| instructions@1.0 | 14 | 0 | The questions of full@1.1 about following instructions |
+| knowledge@1.0 | 20 | 0 | Sheets of facts from memory |
+| design@1.0 | 2 | 0 | Web pages that the account scores itself |
+| all@1.0 | 105 | 24 | The questions of the six suites above |
 
-No model had tried the two advanced suites when they were finished. Each adds up to 5,000 points of its own to the
-10,000 of the full suite, see [Ladder](PROTOCOL.md#ladder).
+Each suite but the first and the last fills one board of the [ladder](PROTOCOL.md#ladder).
 
 A new run can choose only these. The suites below, like the Legacy ones, stay
 for older runs and as the source of the questions, which are the same ones and
-therefore stay comparable.
+therefore stay comparable. Results of the last three still count on the ladder.
 
 | Older suite | Questions | Contents |
 | --- | ---: | --- |
@@ -31,6 +34,9 @@ therefore stay comparable.
 | challenge@1.1 | 41 | The 27 of challenge@1.0 and 14 more for coding and following instructions |
 | quick@1.0 | 12 | For each ability one older question and two harder ones |
 | full@1.0 | 57 | The 26 older questions and 31 harder ones |
+| full@1.1 | 60 | 26 older questions, which weaker models can solve too, 22 harder ones and 12 that go deepest. Contains quick@1.1 |
+| space-facts@1.0 | 40 | 20 questions about space and 20 sheets of facts. No model had tried them when they were finished |
+| projects@1.0 | 5 | Three projects and two web pages. No model had tried them when they were finished |
 
 Which model solved a question before must not decide whether a suite contains it.
 

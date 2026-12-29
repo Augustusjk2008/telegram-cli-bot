@@ -1,6 +1,6 @@
 import { ArrowLeft, ChartBarDecreasing, LoaderCircle, PanelsTopLeft, Plus } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { chooseSuite, draftOf, newDraft, type Draft } from "../components/benchmark/draft";
+import { chooseSuite, draftOf, draftOfMissing, newDraft, type Draft } from "../components/benchmark/draft";
 import { ChatConfirmDialog } from "../components/ChatConfirmDialog";
 import { CompareView, type Pick } from "../components/benchmark/CompareView";
 import { suiteName } from "../components/benchmark/bank";
@@ -13,7 +13,7 @@ import { SetupView } from "../components/benchmark/SetupView";
 import { WorksView } from "../components/benchmark/WorksView";
 import { usePolling } from "../components/benchmark/usePolling";
 import "../components/benchmark/benchmark.css";
-import { FULL_POINTS, type BenchmarkRunSummary, type BenchmarkSuite, type CliOptions } from "../services/benchmarks";
+import type { BenchmarkRunSummary, BenchmarkSuite, CliOptions } from "../services/benchmarks";
 import type { WebBotClient } from "../services/webBotClient";
 import { getErrorMessage } from "../utils/errorMessage";
 
@@ -125,14 +125,14 @@ export function BenchmarkScreen({ client, onClose }: Props) {
     }
   }
   const removed = runs.find((run) => run.id === removing);
-  const pages = suites?.flatMap((suite) => suite.families.filter((family) => family.toolPolicy === "file_tools").map(({ id }) => ({ suite, id }))) || [];
+  const pages = new Set(suites?.flatMap((suite) => suite.families.filter((family) => family.toolPolicy === "file_tools").map(({ id }) => id)));
   const unscored = runs.flatMap((run) => run.targets).reduce((sum, target) => sum + (target.counts.submitted || 0), 0);
   const readOlder = () => void loadRuns(runs.length).catch((err) => setError(getErrorMessage(err, "加载记录失败")));
   const compare = (chosen: Pick[]) => show({ kind: "compare", picks: chosen });
   const openRun = (runId: string) => show({ kind: "run", runId });
   const openWork = (workId?: string) => show({ kind: "works", workId });
-  function prepare(suite: BenchmarkSuite | undefined) {
-    if (draft && suite && suites) setDraft(chooseSuite(draft, suites, suite));
+  function prepare(next: (draft: Draft, suites: BenchmarkSuite[]) => Draft) {
+    if (draft && suites) setDraft(next(draft, suites));
     show({ kind: "setup" });
   }
 
@@ -148,11 +148,7 @@ export function BenchmarkScreen({ client, onClose }: Props) {
         onChanged={refresh}
         onWork={openWork}
         onCompare={compare}
-        onAgain={(run) => {
-          if (!draft || !suites) return;
-          setDraft(draftOf(run, suites, draft));
-          show({ kind: "setup" });
-        }}
+        onAgain={(run) => prepare((known, all) => draftOf(run, all, known))}
         onRemove={() => setRemoving(view.runId)}
       />
     );
@@ -160,8 +156,8 @@ export function BenchmarkScreen({ client, onClose }: Props) {
     main = <CompareView client={client} suites={suites || []} picks={view.picks} onWork={openWork} />;
   } else if (view.kind === "works") {
     main = (
-      <WorksView key={view.workId} client={client} families={pages.map(({ id }) => id)} workId={view.workId}
-        onOpenRun={openRun} onStart={() => prepare(pages[0]?.suite)} onChanged={refresh} />
+      <WorksView key={view.workId} client={client} families={[...pages]} workId={view.workId} onOpenRun={openRun} onChanged={refresh}
+        onStart={() => prepare((known, all) => chooseSuite(known, all, all.find((suite) => suite.families.some(({ id }) => pages.has(id)))!))} />
     );
   } else if (view.kind === "ladder") {
     main = (
@@ -170,9 +166,9 @@ export function BenchmarkScreen({ client, onClose }: Props) {
         runs={runs}
         onMore={more ? readOlder : undefined}
         onOpen={openRun}
-        onCompare={compare}
         onChanged={refresh}
-        onStart={() => prepare(suites?.find((suite) => suite.points === FULL_POINTS))}
+        onStart={(suiteId, rung) => prepare((known, all) => (rung ? draftOfMissing(known, all, suiteId, rung.missing, rung.model)
+          : chooseSuite(known, all, all.find(({ id }) => id === suiteId)!)))}
       />
     );
   } else if (error) {
@@ -204,7 +200,7 @@ export function BenchmarkScreen({ client, onClose }: Props) {
         <button type="button" className="orbit-btn orbit-btn--secondary" aria-pressed={view.kind === "ladder" && !listOpen} onClick={() => show({ kind: "ladder" })}>
           <ChartBarDecreasing className="h-4 w-4" aria-hidden="true" />天梯
         </button>
-        {pages.length ? (
+        {pages.size ? (
           <button type="button" className="orbit-btn orbit-btn--secondary" aria-pressed={view.kind === "works" && !listOpen} onClick={() => openWork()}>
             <PanelsTopLeft className="h-4 w-4" aria-hidden="true" />作品{unscored ? <b className="bench-count" aria-label={`${unscored} 件待评分`}>{unscored}</b> : null}
           </button>

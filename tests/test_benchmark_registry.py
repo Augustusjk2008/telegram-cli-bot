@@ -51,15 +51,18 @@ def test_quick_suite_shares_its_anchors_with_older_runs():
         older = bank.question("legacy-96@1.0", q.question_id)
         assert q.instance_digest == older.instance_digest and q.suite_digest != older.suite_digest
         assert bank.grading(q) == replace(bank.grading(older), question=q)
-    # A quick run is a part of the full one.
-    quick, full, space, projects = ({q.question_id: q.instance_digest for q in bank.suite(name)} for name in OFFERED)
-    assert quick.items() <= full.items() and len(full) == 60
-    # The advanced sets ask nothing that counts on the ladder already.
-    assert (len(space), len(projects)) == (40, 5) and not {*space, *projects} & full.keys()
+    # A quick run is a part of the boards.
+    quick, *boards, everything = ({q.question_id: q.instance_digest for q in bank.suite(name)} for name in OFFERED)
+    assert [len(board) for board in boards] == [18, 17, 34, 14, 20, 2]
+    # No question counts twice, and earlier results count on the boards as well.
+    asked = {name: digest for board in boards for name, digest in board.items()}
+    assert everything == asked and len(asked) == 105 and quick.items() <= asked.items()
+    former = {q.question_id: q.instance_digest for name in ("full@1.1", "space-facts@1.0", "projects@1.0") for q in bank.suite(name)}
+    assert former == asked
     # Only the projects need more than a model that reads images.
     for suite_id in ORBIT_PINS:
         assert {r for q in bank.suite(suite_id) for r in q.requirements} - {"native_image"} == (
-            {"project_tools"} if suite_id == "projects@1.0" else set())
+            {"project_tools"} if suite_id in ("projects@1.0", "coding@1.0", "design@1.0", "all@1.0") else set())
 
 
 def test_new_questions_leave_the_archives_of_older_ones_alone():

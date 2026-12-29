@@ -1,13 +1,12 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { changeTarget, draftOf, newDraft, type Draft } from "../components/benchmark/draft";
-import { bestOf, climb, moveEdge, pointsOf, runsBefore, shortfall, shownPoints, weightsOf } from "../components/benchmark/ladder";
-import { buildSheet, columnResults, halvesOf, isSplit, totalsOf } from "../components/benchmark/results";
+import { climb, OVERALL, runsBefore, shortfall, shownPoints, topOf } from "../components/benchmark/ladder";
+import { boardsOf, buildSheet, columnResults, isSplit, totalsOf } from "../components/benchmark/results";
 import { BenchmarkScreen } from "../screens/BenchmarkScreen";
 import {
   createBenchmarkClient, type BenchmarkLadder, type BenchmarkReport, type BenchmarkResult, type BenchmarkResultStatus, type BenchmarkRunSummary,
-  type LadderBase, type LadderExtra,
 } from "../services/benchmarks";
 import { MockWebBotClient } from "../services/mockWebBotClient";
 import { WebApiClientError, type CliParamsPayload } from "../services/types";
@@ -47,17 +46,18 @@ test("a comparison uses only questions with the same grading that every target w
   expect(totalsOf(columnResults(sheet, sheet.columns[0]))).toMatchObject({ passed: 1, graded: 2, costs: [{ currency: "USD", amount: 0.2 }] });
 });
 
-test("space and knowledge are also counted apart, and a fact can stay open", async () => {
-  const run = report("a", [{ "turn-0": ["passed"], "links-0": ["incorrect"], "facts-zh-0": ["partial"], "facts-en-0": ["passed"] }]);
-  const halves = () => {
-    const sheet = buildSheet([{ run, targetId: "a-0" }]);
-    return halvesOf(sheet, sheet.columns[0]).map(({ name, totals }) => [name, totals.passed, totals.graded, totals.credit]);
-  };
-  expect(halves()).toEqual([]);
-  run.suiteId = "space-facts@1.0";
-  expect(halves()).toEqual([["空间", 1, 2, 0.5], ["知识", 1, 2, 0.75]]);
-
+test("a run over several boards counts each apart, and a fact can stay open", async () => {
   const client = new MockWebBotClient();
+  const suites = await client.benchmarks.suites();
+  const run = report("a", [{ "turn-0": ["passed"], "links-0": ["incorrect"], "facts-zh-0": ["partial"], "facts-en-0": ["passed"] }]);
+  const boards = () => {
+    const sheet = buildSheet([{ run, targetId: "a-0" }]);
+    return boardsOf(sheet, sheet.columns[0], suites).map(({ name, totals }) => [name, totals.passed, totals.graded, totals.credit]);
+  };
+  expect(boards()).toEqual([]);
+  Object.assign(run, { suiteId: "space-facts@1.0", ranked: true });
+  expect(boards()).toEqual([["视觉空间", 1, 2, 0.5], ["知识", 1, 2, 0.75]]);
+
   const { instances, ...summary } = run;
   vi.spyOn(client.benchmarks, "runs").mockResolvedValue({ more: false, runs: [{ ...summary, targets: [{ ...run.targets[0], counts: { passed: 2 } }] }] });
   vi.spyOn(client.benchmarks, "run").mockResolvedValue(run);
@@ -139,13 +139,9 @@ test("the client speaks the host's names and keeps the keys of data", async () =
   expect((await client.runs()).runs[0]).toMatchObject({ suiteId: "s", targets: [{ cliType: "codex", counts: { format_error: 2 } }] });
 });
 
-test("an older host has one suite on its ladder and says so in other words", async () => {
-  const client = createBenchmarkClient(async (path) => (path.endsWith("/catalog")
-    ? { suites: [{ id: "quick@1.1", ladder: false, families: [] }, { id: "full@1.1", ladder: true, families: [] }] }
-    : { suite_id: "full@1.1", abilities: [], results: [{ id: "t", solved: {} }] }), (raw) => raw as CliParamsPayload);
-
-  expect((await client.suites()).map(({ id, points }) => [id, points])).toEqual([["quick@1.1", 0], ["full@1.1", 10_000]]);
-  expect(await client.ladder()).toMatchObject({ suites: [{ id: "full@1.1", points: 10_000 }], results: [{ id: "t", suiteId: "full@1.1" }] });
+test("an older host has no boards and says so", async () => {
+  const client = createBenchmarkClient(async () => ({ suite_id: "full@1.1", abilities: [], results: [] }), (raw) => raw as CliParamsPayload);
+  await expect(client.ladder()).rejects.toThrow("重启 Orbit");
 });
 
 async function openPage(client = new MockWebBotClient()) {
@@ -296,62 +292,37 @@ test("an older host is reported instead of an empty page", async () => {
   await act(async () => undefined);
 });
 
-/** `solved` lists the abilities in the order of the weights. */
-function ladderOf(...results: [model: string, effort: string, ...solved: number[]][]): BenchmarkLadder {
-  const ids = ["reasoning", "coding", "seeing", "instructions", "efficiency"] as const;
+/** The points on the two boards, null for one that was never asked. */
+function ladderOf(...models: [model: string, effort: string, coding: number | null, design: number | null, efficiency?: number][]): BenchmarkLadder {
+  const standing = (id: string, points: number | null) => ({ points: points ?? 0, waiting: false, missing: points === null ? [`${id}-0`] : [] });
   return {
-    suiteId: "full@1.1",
-    suites: [{ id: "full@1.1", points: 10_000 }],
-    abilities: ids.map((id, index) => ({ id, questions: [20, 10, 10, 10, 10][index], weight: [40, 25, 20, 10, 5][index] })),
-    results: results.map(([model, effort, ...solved], index) => ({
-      id: `t${index}`, runId: `r${index}`, suiteId: "full@1.1", cliType: "claude", cliVersion: "1", provider: "official", model, effort, status: "completed",
-      stopReason: null, createdAt: index, unanswered: 0, solved: Object.fromEntries(ids.map((id, item) => [id, solved[item] ?? 0])) as LadderBase["solved"],
+    suiteId: "all@1.0", efficiency: 1_000,
+    boards: [{ id: "coding", suiteId: "coding@1.0", points: 10_000 }, { id: "design", suiteId: "design@1.0", points: 4_000 }],
+    models: models.map(([model, effort, coding, design, efficiency = 0], index) => ({
+      cliType: "claude", provider: "official", model, effort, points: (coding ?? 0) + (design ?? 0) + efficiency, efficiency, tokensPerQuestion: 1,
+      boards: { coding: standing("coding", coding), design: standing("design", design) },
+      results: [{
+        id: `t${index}`, runId: `r${index}`, suiteId: "all@1.0", createdAt: index, cliVersion: "1",
+        boards: [...(coding === null ? [] : ["coding"]), ...(design === null ? [] : ["design"])],
+      }],
     })),
   };
 }
 
-test("a model stands on the ladder with its best whole result, and each thinking depth is a model", () => {
-  const ladder = ladderOf(["opus", "high", 10, 10, 5, 10, 10], ["opus", "high", 20, 5, 10, 10, 10], ["opus", "low", 20, 10, 10, 9, 10], ["gpt", "high", 20, 10, 10, 10, 5]);
-  const weights = weightsOf(ladder);
-  const rungs = climb(ladder, weights);
+test("only models that were asked everything have a place, on the overall board and on each other one", () => {
+  const ladder = ladderOf(["opus", "high", 9_000, 3_000, 500], ["opus", "low", 9_000, 3_500], ["sonnet", "high", 10_000, null, 900], ["gpt", "high", 9_000, 3_500]);
+  const board = (id: string) => climb(ladder, id).map(({ rank, model, points, gaps, missing }) => [rank, `${model.model} ${model.effort}`, points, gaps, missing]);
 
-  // One question is worth up to 250 points here, so 9,900 and 9,750 share a rank.
-  expect(rungs.map(({ rank, points, suites: [[{ result }]] }) => [rank, result.model, result.effort, points])).toEqual([
-    [1, "opus", "low", 9_900], [1, "gpt", "high", 9_750], [3, "opus", "high", 8_750],
+  // An equal score is an equal place, and a model that lacks a board waits below, whatever its points.
+  expect(board(OVERALL)).toEqual([
+    [1, "opus high", 12_500, [], []], [1, "opus low", 12_500, [], []], [1, "gpt high", 12_500, [], []], [null, "sonnet high", 10_900, ["design"], ["design-0"]],
   ]);
-  // The best answers of two results are not put together.
-  expect(rungs[2].suites[0].map(({ result }) => result.id)).toEqual(["t1", "t0"]);
-  // Named as the best only where the models differ.
-  expect(bestOf(ladder, rungs)).toEqual({ coding: 10, instructions: 10, efficiency: 10 });
-  const coding = { reasoning: 5, coding: 80, seeing: 5, instructions: 10, efficiency: 0 };
-  expect(climb(ladder, coding).at(-1)!.suites[0].map(({ result }) => result.id)).toEqual(["t0", "t1"]);
-  const [whole] = ladderOf(["opus", "high", 20, 10, 10, 10, 10]).results;
-  expect([pointsOf(ladder, weights, whole), 9_999.9, 8_750.4].map((points) => shownPoints(points, 10_000))).toEqual([10_000, 9_999, 8_750]);
-});
-
-test("each suite adds the points of its best result, which the weights leave alone", () => {
-  const ladder = ladderOf(["opus", "high", 20, 10, 10, 10, 10], ["gpt", "high", 20, 10, 10, 10, 10]);
-  const [{ solved: _, ...entry }] = ladder.results as LadderBase[];
-  const extra = (id: string, model: string, suiteId: string, points: number): LadderExtra => ({ ...entry, id, model, suiteId, points, parts: [] });
-  ladder.suites.push({ id: "space-facts@1.0", points: 5_000 }, { id: "projects@1.0", points: 5_000 });
-  ladder.results.push(
-    extra("s0", "gpt", "space-facts@1.0", 1_500), extra("s1", "gpt", "space-facts@1.0", 2_500), extra("p0", "gpt", "projects@1.0", 400),
-    extra("p1", "flash", "projects@1.0", 3_000), extra("old", "flash", "space-facts@0.9", 5_000),
-  );
-  const board = (weights = weightsOf(ladder)) => climb(ladder, weights).map(({ rank, points, suites }) => [rank, points, suites.map((entries) => entries[0]?.result.id)]);
-
-  expect(board()).toEqual([[1, 12_900, ["t1", "s1", "p0"]], [2, 10_000, ["t0", undefined, undefined]], [3, 3_000, [undefined, undefined, "p1"]]]);
-  expect(board({ reasoning: 0, coding: 100, seeing: 0, instructions: 0, efficiency: 0 })).toEqual(board());
-  expect(bestOf(ladder, climb(ladder, weightsOf(ladder)))).toMatchObject({ "space-facts@1.0": 2_500, "projects@1.0": 3_000 });
-});
-
-test("an edge between two weights moves only these two", () => {
-  const ladder = ladderOf();
-  const ids = ladder.abilities.map(({ id }) => id);
-  const move = (edge: number, to: number) => Object.values(moveEdge(ids, weightsOf(ladder), edge, to));
-
-  expect(move(1, 70.4)).toEqual([40, 30, 15, 10, 5]);
-  expect([move(0, -20), move(3, 300)]).toEqual([[0, 65, 20, 10, 5], [40, 25, 20, 15, 0]]);
+  expect(board("coding").map(([rank, name]) => [rank, name])).toEqual([[1, "sonnet high"], [2, "opus high"], [2, "opus low"], [2, "gpt high"]]);
+  expect(board("design").map(([rank, name]) => [rank, name])).toEqual([[1, "opus low"], [1, "gpt high"], [3, "opus high"]]);
+  // Efficiency only counts on the overall board.
+  expect(climb(ladder, OVERALL)[0].pieces).toEqual([{ id: "coding", points: 9_000 }, { id: "design", points: 3_000 }, { id: "efficiency", points: 500 }]);
+  expect([OVERALL, "coding", "design"].map((id) => topOf(ladder, id))).toEqual([15_000, 10_000, 4_000]);
+  expect([10_000, 9_999.9, 8_750.4].map((points) => shownPoints(points, 10_000))).toEqual([10_000, 9_999, 8_750]);
 });
 
 test("a result is behind the ladder only when chance hardly explains it", () => {
@@ -388,29 +359,24 @@ test("a run is judged together with the last ones of the same model and question
   expect(runsBefore(runs, run, run.targets[0], 2).map(({ runId }) => runId)).toEqual(["c", "b"]);
 });
 
-test("the ladder follows its weights, and a result enters and leaves by hand", async () => {
+test("each board has its own order, and a model without a place is asked what it misses", async () => {
   const { client, user } = await openPage();
-  const rows = () => within(screen.getByRole("list", { name: "排名" })).getAllByRole("button", { name: /^\d/ }).map((row) => row.textContent!);
-  const order = () => rows().map((name) => name.match(/deepseek|low/)?.[0]).filter(Boolean);
+  const names = (list: string) => within(screen.getByRole("list", { name: list })).getAllByRole("button", { expanded: false }).map((row) => row.textContent!);
   await user.click(screen.getByRole("button", { name: "天梯" }));
   await screen.findByRole("list", { name: "排名" });
-  expect(order()).toEqual(["deepseek", "low"]);
+  expect(names("排名")).toHaveLength(2);
+  expect(names("未测完")).toHaveLength(3);
+  expect(names("未测完").find((name) => name.includes("deepseek"))).toMatch(/缺视觉空间、知识$/);
+  await user.click(within(screen.getByRole("group", { name: "榜单" })).getByRole("button", { name: "推理" }));
+  expect(names("排名")).toHaveLength(5);
+  expect(screen.queryByRole("list", { name: "未测完" })).not.toBeInTheDocument();
 
-  // DeepSeek was not asked about pictures. The more they count, the lower it stands.
-  const save = vi.spyOn(client.benchmarks, "setLadderWeights");
-  screen.getByRole("slider", { name: "编程和视觉的权重" }).focus();
-  await user.keyboard(`{ArrowLeft>24}`);
-  expect(save).not.toHaveBeenCalled();
-  await user.keyboard("{/ArrowLeft}");
-  expect(save.mock.calls).toEqual([[{ reasoning: 38, coding: 0, seeing: 43, instructions: 14, efficiency: 5 }]]);
-  expect(order()).toEqual(["low", "deepseek"]);
-
-  // Without its result of the full suite, the model keeps the points of the projects.
-  await user.click(screen.getByRole("button", { name: /deepseek-v4-pro/, expanded: false }));
-  const entries = within(screen.getByRole("list", { name: "入榜成绩" })).getAllByRole("listitem");
-  expect(entries.map((entry) => entry.querySelector("b")!.textContent)).toEqual(["完整 60 题", "项目与网页 5 题"]);
-  await user.click(within(entries[0]).getByRole("button", { name: "移出天梯" }));
-  await waitFor(() => expect(rows().at(-1)).toMatch(/deepseek-v4-pro.*未测/));
+  // Only the result behind this board is listed. Without it, the model has nothing here any more.
+  await user.click(screen.getByRole("button", { name: /deepseek-v4-pro/ }));
+  const entries = within(screen.getByRole("list", { name: "入榜成绩" }));
+  expect(entries.getAllByRole("listitem")).toHaveLength(1);
+  await user.click(entries.getByRole("button", { name: "移出天梯" }));
+  await waitFor(() => expect(names("排名")).toHaveLength(4));
 
   // Its run is still there, and the questions without a result have to be accepted.
   await user.click(within(screen.getByRole("navigation")).getAllByRole("button", { name: /^完整 60 题/ }).at(-1)!);
@@ -418,7 +384,16 @@ test("the ladder follows its weights, and a result enters and leaves by hand", a
   expect(await screen.findByRole("dialog", { name: "加入天梯" })).toHaveTextContent(/deepseek-v4-pro.*：有 14 题没有该模型的有效结果/);
   await user.click(screen.getByRole("button", { name: "加入" }));
   await waitFor(() => expect(screen.getAllByRole("button", { name: "移出天梯" })).toHaveLength(3));
-  expect((await client.benchmarks.ladder()).results).toHaveLength(11);
+
+  const check = vi.spyOn(client.benchmarks, "check");
+  await user.click(screen.getByRole("button", { name: "天梯" }));
+  await user.click(await screen.findByRole("button", { name: "视觉空间" }));
+  const model = within(screen.getByRole("list", { name: "未测完" })).getAllByRole("listitem").find((item) => item.textContent!.includes("sonnet"))!;
+  await user.click(within(model).getByRole("button", { name: "补测" }));
+  await user.click(await screen.findByRole("button", { name: "检查" }));
+  const [plan] = check.mock.calls[0];
+  expect(plan).toMatchObject({ suiteId: "seeing@1.0", targets: [{ cliType: "claude", model: "claude-sonnet-5-6", effort: "high" }] });
+  expect([plan.questionIds.length, plan.questionIds[0]]).toEqual([20, "part-0"]);
 });
 
 test("a run that falls behind the ladder says so", async () => {
@@ -444,30 +419,10 @@ test("a run that falls behind the ladder says so", async () => {
   expect(await screen.findByText("60 道共同题目")).toBeInTheDocument();
 });
 
-test("the weights that a drag ends with are the ones that are saved", async () => {
-  const { client, user } = await openPage();
-  await user.click(screen.getByRole("button", { name: "天梯" }));
-  const edge = await screen.findByRole("slider", { name: "推理和编程的权重" });
-  edge.hasPointerCapture = () => true;
-  // Five columns of 46 have to be there, so one percent is two pixels wide.
-  vi.spyOn(screen.getByRole("group", { name: "权重" }), "getBoundingClientRect").mockReturnValue({ width: 430 } as DOMRect);
-  edge.setPointerCapture = () => undefined;
-  fireEvent(edge, new MouseEvent("pointerdown", { bubbles: true, clientX: 500 }));
-  const save = vi.spyOn(client.benchmarks, "setLadderWeights");
-
-  // The browser can report the last step and the end before the page is drawn again.
-  act(() => {
-    fireEvent(edge, new MouseEvent("pointermove", { bubbles: true, clientX: 480 }));
-    fireEvent(edge, new MouseEvent("pointermove", { bubbles: true, clientX: 470 }));
-    fireEvent(edge, new MouseEvent("lostpointercapture", { bubbles: true }));
-  });
-  expect(save.mock.calls).toEqual([[{ reasoning: 23, coding: 39, seeing: 19, instructions: 14, efficiency: 5 }]]);
-  expect(edge).toHaveAttribute("aria-valuenow", "23");
-});
-
 test("some results of a finished run are chosen for an empty ladder", async () => {
   const { client, user } = await openPage();
-  for (const { id } of (await client.benchmarks.ladder()).results) await client.benchmarks.leaveLadder(id);
+  const entered = async () => (await client.benchmarks.ladder()).models.flatMap(({ results }) => results.map(({ id }) => id));
+  for (const id of await entered()) await client.benchmarks.leaveLadder(id);
   await user.click(screen.getByRole("button", { name: "天梯" }));
 
   const picker = within(await screen.findByRole("region", { name: "选择成绩" }));
@@ -479,8 +434,8 @@ test("some results of a finished run are chosen for an empty ladder", async () =
   const enter = vi.spyOn(client.benchmarks, "enterLadder");
   await user.click(picker.getByRole("button", { name: "加入天梯 2 项" }));
 
-  expect(within(await screen.findByRole("list", { name: "排名" })).getAllByRole("listitem")).toHaveLength(2);
-  expect((await client.benchmarks.ladder()).results.map(({ id }) => id).sort()).toEqual(enter.mock.calls.map(([id]) => id).sort());
+  expect(within(await screen.findByRole("list", { name: "未测完" })).getAllByRole("listitem")).toHaveLength(2);
+  expect((await entered()).sort()).toEqual(enter.mock.calls.map(([id]) => id).sort());
   // The others stay available.
   await user.click(screen.getByRole("button", { name: "加入成绩" }));
   expect(await screen.findAllByRole("checkbox", { name: boxes[1].getAttribute("aria-label")! })).toHaveLength(1);
@@ -517,7 +472,7 @@ test("the works of a batch show their models once the last one has a score", asy
 
 test("a missing image is downloaded from the page, and the plan is then checked again", async () => {
   const { client, user } = await openPage();
-  await user.click(screen.getByRole("button", { name: "项目与网页 5 题" }));
+  await user.click(screen.getByRole("button", { name: "编程 17 题" }));
   await user.click(screen.getByRole("button", { name: "检查" }));
   const box = { state: "no_image" as "no_image" | "ready", downloading: true, error: null };
   vi.spyOn(client.benchmarks, "sandbox").mockImplementation(async () => ({ ...box }));

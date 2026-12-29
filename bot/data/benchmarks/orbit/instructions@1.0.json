@@ -1,0 +1,62 @@
+{
+ "suite_id": "instructions@1.0",
+ "generator_version": "1.0.0",
+ "questions": [
+  {
+   "from": "full@1.1",
+   "question_id": "lines-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "lines-1"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "revisions-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "revisions-2"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "revisions-3"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "policy-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "policy-3"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "policy-4"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "records-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "records-3"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "typeset-1"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "vigil-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "scribe-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "scribe-1"
+  }
+ ]
+}

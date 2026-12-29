@@ -8,11 +8,11 @@ import sqlite3
 from collections.abc import Iterable
 
 from .bank import QuestionBank
-from .bank.registry import OFFERED, POINTS, BankError
+from .bank.registry import BOARDS, OFFERED, RANKED, RESUMABLE, BankError
 from .contracts import Question
 from .errors import BenchmarkError, not_found
 from .graders.fields import model_answer
-from .points import advanced, is_advanced
+from .points import measure
 from .preflight import REQUIREMENTS
 from .sandbox.project import PAGE
 from .store import RESUMED, BenchmarkStore
@@ -27,10 +27,11 @@ def _listed(names: Iterable[str]) -> str:
     return ",".join(f"'{name}'" for name in names)
 
 
-# ``resumable`` is how many questions a resumed run would ask.
+# ``resumable`` is how many questions a resumed run would ask, and ``ranked`` whether its results can enter the ladder.
 _RUN = f"""id,title,suite_id,execution_profile,settings_json,status,stop_reason,
            created_at,started_at,finished_at,revision,pinned,cancel_requested,
-           CASE WHEN finished_at IS NULL OR suite_id NOT IN ({_listed(OFFERED)}) THEN 0
+           suite_id IN ({_listed(RANKED)}) AS ranked,
+           CASE WHEN finished_at IS NULL OR suite_id NOT IN ({_listed(RESUMABLE)}) THEN 0
                 ELSE (SELECT count(*) FROM benchmark_instances WHERE run_id=benchmark_runs.id
                       AND status IN ({_listed(sorted(RESUMED))})) END AS resumable"""
 TARGET = """id,run_id,cli_type,cli_version,provider_identity AS provider,effective_model AS model,
@@ -55,7 +56,7 @@ RESULT = f"""
                                    AND a.status=i.status
     LEFT JOIN benchmark_grades g ON g.rowid=(SELECT max(rowid) FROM benchmark_grades WHERE attempt_id=a.id)
     LEFT JOIN benchmark_ratings s ON s.attempt_id=a.id"""
-_FLAGS = {"pinned", "on_ladder", "cancel_requested", "identity_mismatch", "output_truncated", "usage_complete"}
+_FLAGS = {"pinned", "ranked", "on_ladder", "cancel_requested", "identity_mismatch", "output_truncated", "usage_complete"}
 
 
 def read_row(row: sqlite3.Row) -> dict:
@@ -80,7 +81,7 @@ def catalog(bank: QuestionBank) -> dict:
                 "unavailable": REQUIREMENTS.get(lacking, lacking) if lacking else None, "question_ids": [],
             })
             family["question_ids"].append(question.question_id)
-        suites.append({"id": suite_id, "points": POINTS.get(suite_id, 0), "families": list(families.values())})
+        suites.append({"id": suite_id, "points": BOARDS.get(suite_id, 0), "families": list(families.values())})
     return {"suites": suites}
 
 
@@ -111,7 +112,7 @@ def list_runs(store: BenchmarkStore, owner: str, *, limit: int = 50, offset: int
             else:
                 results.append([status, 1])
         for run in shown.values():
-            if is_advanced(run["suite_id"]):
+            if run["suite_id"] in BOARDS:
                 own = [target for target in targets.values() if target["run_id"] == run["id"]]
                 _add_points(store.bank, run["suite_id"], own, db.execute(f"{RESULT} WHERE i.run_id=?", (run["id"],)))
     for run in shown.values():
@@ -120,10 +121,13 @@ def list_runs(store: BenchmarkStore, owner: str, *, limit: int = 50, offset: int
 
 
 def _add_points(bank: QuestionBank, suite_id: str, targets: list[dict], rows: Iterable[sqlite3.Row]) -> None:
+    """What each result is worth on the board of the suite, once the whole suite was asked."""
     results = [dict(row) for row in rows]
+    if len({result["question_id"] for result in results}) < len(bank.suite(suite_id)):
+        return
     for target in targets:
         own = (result for result in results if result["target_id"] == target["id"])
-        target["points"] = advanced(bank, suite_id, target, own)["points"]
+        target["points"] = round(sum(item.points for item in measure(bank, target, own, (suite_id,))), 2)
 
 
 def run_report(store: BenchmarkStore, owner: str, run_id: str, *, known_revision: int | None = None) -> dict:
@@ -140,7 +144,7 @@ def run_report(store: BenchmarkStore, owner: str, run_id: str, *, known_revision
         targets = [read_row(item) for item in db.execute(
             f"SELECT {TARGET} FROM benchmark_targets WHERE run_id=? ORDER BY ordinal", (run_id,))]
         results = db.execute(f"{RESULT} WHERE i.run_id=? ORDER BY i.ordinal", (run_id,)).fetchall()
-        if is_advanced(row["suite_id"]):
+        if row["suite_id"] in BOARDS:
             _add_points(store.bank, row["suite_id"], targets, results)
         return {**read_row(row), "targets": targets, "instances": [read_row(item) for item in results]}
 

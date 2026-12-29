@@ -8,9 +8,9 @@ import { countTotals, isActive, markKinds, RUN_NAMES } from "./results";
 type Target = BenchmarkRunSummary["targets"][number];
 export type Candidate = { run: BenchmarkRunSummary; target: Target };
 
-/** What could enter the ladder: every finished result of its suites that is not on it yet, newest first. */
-export function candidatesOf(runs: BenchmarkRunSummary[], suites: { id: string }[], entered: Set<string>): Candidate[] {
-  return runs.filter((run) => suites.some(({ id }) => id === run.suiteId) && !isActive(run.status))
+/** What could enter the ladder: every finished result that is not on it yet, newest first. */
+export function candidatesOf(runs: BenchmarkRunSummary[], entered: Set<string>): Candidate[] {
+  return runs.filter((run) => run.ranked && !isActive(run.status))
     .flatMap((run) => run.targets.filter((target) => target.model && !entered.has(target.id)).map((target) => ({ run, target })));
 }
 
@@ -43,7 +43,7 @@ export function LadderPicker({ candidates, busy, onEnter, onCancel, onMore }: Pr
           const details = targetDetails({ ...target, effort: null });
           return (
             <li key={target.id}>
-              <label className="bench-rung">
+              <label>
                 <input type="checkbox" checked={ticked.has(target.id)} disabled={busy}
                   aria-label={`${targetName(target)}，${suiteName(run.suiteId)}，${formatMoment(run.createdAt)}`}
                   onChange={(event) => tick(target.id, event.target.checked)} />

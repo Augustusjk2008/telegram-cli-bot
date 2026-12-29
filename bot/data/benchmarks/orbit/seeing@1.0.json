@@ -1,0 +1,142 @@
+{
+ "suite_id": "seeing@1.0",
+ "generator_version": "1.0.0",
+ "questions": [
+  {
+   "from": "full@1.1",
+   "question_id": "shapes-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "dials-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "tangle-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "views-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "folding-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "circuit-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "circuit-3"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "maze-1"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "gears-1"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "differ-1"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "maze-2"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "differ-2"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "strands-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "strands-1"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "part-0"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "part-1"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "part-2"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "rebuild-0"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "rebuild-1"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "turn-0"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "turn-1"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "turn-2"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "twins-0"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "twins-1"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "assembly-0"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "assembly-1"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "assembly-2"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "snake-0"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "snake-1"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "shadow-0"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "shadow-1"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "links-0"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "links-1"
+  },
+  {
+   "from": "space-facts@1.0",
+   "question_id": "slices-0"
+  }
+ ]
+}

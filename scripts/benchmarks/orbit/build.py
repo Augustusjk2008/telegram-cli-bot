@@ -113,6 +113,21 @@ def deeper_quick() -> list:
     return rows
 
 
+def of_full(ability: str) -> list[dict]:
+    return taken("full@1.1", *(f"{family}-{seed}" for family, seed in (*kept(ability), *DEEPER[ability])))
+
+
+# One set for each board of the ladder. Every question is an older one, so earlier results count there as well.
+BOARDS = {
+    "reasoning@1.0": of_full("reasoning"),
+    "coding@1.0": [*of_full("coding"), *taken("projects@1.0", "window-0", "wal-0", "dunlin-0")],
+    "seeing@1.0": [*of_full("seeing"),
+                   *taken("space-facts@1.0", *(f"{family}-{seed}" for family, count in SPACE.items() for seed in range(count)))],
+    "instructions@1.0": of_full("instructions"),
+    "knowledge@1.0": taken("space-facts@1.0", *(f"facts-{language}-{sheet}" for language in ("zh", "en") for sheet in range(FACT_SHEETS // 2))),
+    "design@1.0": taken("projects@1.0", "landing-0", "pelican-0"),
+}
+
 SUITES = {
     "core@1.0": [
         *taken("legacy-96@1.0", "registers-1", "gridpaths-1", "lines-1", "lines-4", "shapes-2", "dials-0", "dials-1",
@@ -131,6 +146,9 @@ SUITES = {
                         # Every other sheet is Chinese, the rest are English.
                         *(("facts", seed) for first in (0, 1) for seed in range(first, FACT_SHEETS, 2))],
     "projects@1.0": [(name, 0) for name in PROJECTS],
+    **BOARDS,
+    # Puts a model on every board at once.
+    "all@1.0": [entry for name, rows in BOARDS.items() for entry in taken(name, *(row["question_id"] for row in rows))],
 }
 
 

@@ -1,0 +1,74 @@
+{
+ "suite_id": "coding@1.0",
+ "generator_version": "1.0.0",
+ "questions": [
+  {
+   "from": "full@1.1",
+   "question_id": "exprvalue-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "repair-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "threads-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "threads-3"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "mutants-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "mutants-1"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "alias-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "alias-2"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "matches-1"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "steps-1"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "cipher-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "swaps-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "network-0"
+  },
+  {
+   "from": "full@1.1",
+   "question_id": "network-1"
+  },
+  {
+   "from": "projects@1.0",
+   "question_id": "window-0"
+  },
+  {
+   "from": "projects@1.0",
+   "question_id": "wal-0"
+  },
+  {
+   "from": "projects@1.0",
+   "question_id": "dunlin-0"
+  }
+ ]
+}

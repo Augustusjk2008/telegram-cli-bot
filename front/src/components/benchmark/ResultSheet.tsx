@@ -9,7 +9,7 @@ import { cliName, letterOf, type SheetBlock } from "./bank";
 import { Elapsed } from "./Elapsed";
 import { formatDuration, formatMoment, formatPoints, formatTokens, targetDetails } from "./format";
 import {
-  columnResults, halvesOf, isActive, isProjects, isSolved, isSplit, passRate, RESULT_NAMES, rowCount, totalsOf, worthOf,
+  boardsOf, columnResults, isActive, isSolved, isSplit, isTask, passRate, RESULT_NAMES, rowCount, totalsOf, worthOf,
   type Column, type Mark, type MarkKind, type Sheet, type Totals,
 } from "./results";
 import { useReadingLight } from "./useReadingLight";
@@ -76,9 +76,9 @@ export function ResultSheet({ client, suites, sheet: whole, shared, dated, actio
     return mark && { kind: mark.kind, credit: mark.credit, label: describe(mark) };
   }
 
-  /** Counts questions, so a target with repetitions can be compared to one without. A project counts by its score. */
+  /** Counts questions, so a target with repetitions can be compared to one without. A task counts by its score. */
   function solved(block: SheetBlock, column: number) {
-    if (isProjects(sheet)) {
+    if (isTask(block)) {
       const mark = columns[column].marks.get(block.rows[0].key);
       return passRate(mark) === null ? "–" : Math.round(mark!.credit * 100);
     }
@@ -97,7 +97,7 @@ export function ResultSheet({ client, suites, sheet: whole, shared, dated, actio
         onPointerLeave={(event) => lightRow(event.currentTarget, null)}
       >
         <i ref={lightRef} className="bench-light" aria-hidden="true" />
-        <Reader sheet={sheet} worth={worthOf(sheet, suites)} totals={totals} dated={dated} action={action} markAt={markAt} onOpen={(row, column) => setOpen({ row, column })} />
+        <Reader sheet={sheet} suites={suites} totals={totals} dated={dated} action={action} markAt={markAt} onOpen={(row, column) => setOpen({ row, column })} />
         <div className="bench-sheet-head">
           <ul className="bench-legend" aria-label="图例">
             {LEGEND.filter(([kind]) => kinds.has(kind)).map(([kind, name]) => (
@@ -153,10 +153,9 @@ function soleWins(columns: Column[], split: Set<string>) {
 }
 
 /** The machine that reads the sheet: every target with its whole paper as a barcode, and its numbers. */
-function Reader({ sheet, worth, totals, dated, action, markAt, onOpen }: {
+function Reader({ sheet, suites, totals, dated, action, markAt, onOpen }: {
   sheet: Sheet;
-  /** What it is worth on the ladder in all, if it counts in points. */
-  worth: number | null;
+  suites: BenchmarkSuite[];
   totals: Totals[];
   dated?: boolean;
   action?: Props["action"];
@@ -164,6 +163,7 @@ function Reader({ sheet, worth, totals, dated, action, markAt, onOpen }: {
   onOpen: (row: string, column: number) => void;
 }) {
   const { blocks, columns } = sheet;
+  const worth = worthOf(sheet, suites);
   const names = new Map(blocks.flatMap((block) => block.rows.map((row) => [row.key, `${block.label} ${row.number}`])));
   const { starts, total: width } = barPlaces(blocks.map((block) => block.rows.length));
   const step = Math.min(...starts.slice(1).map((start, index) => start - starts[index]));
@@ -219,9 +219,9 @@ function Reader({ sheet, worth, totals, dated, action, markAt, onOpen }: {
                   <span className="bench-score">
                     <b data-score={score} style={{ minWidth: `${formatPoints(score).length}ch` }}>{formatPoints(score)}</b>/{worth ? formatPoints(worth) : total.graded}
                   </span>
-                  {halvesOf(sheet, column).map((half) => (
-                    <span key={half.name} className="bench-half">
-                      {half.name} {half.totals.passed}/{half.totals.graded} · 均分 {Math.round(half.totals.credit! * 100)}
+                  {boardsOf(sheet, column, suites).map((board) => (
+                    <span key={board.name} className="bench-half">
+                      {board.name} {board.totals.passed}/{board.totals.graded} · 均分 {Math.round(board.totals.credit! * 100)}
                     </span>
                   ))}
                   {total.waiting ? <span className="bench-half">{total.waiting} 件待评分</span> : null}
