@@ -7,14 +7,18 @@ keep their original identifiers and grading rules.
 ## Orbit suites
 
 The [Orbit bank](../data/benchmarks/orbit/) holds the project's own questions.
-All of them can be graded without running a program. Too few models
+All except the [projects](#projects-and-pages) can be graded without running a program. Too few models
 have tried them to say how hard they are, so `difficulty` stays null.
 
 | Suite | Questions | PNGs | Contents |
 | --- | ---: | ---: | --- |
 | quick@1.1 | 12 | 3 | For each ability an older question, a harder one and one of the deepest, drawn by lot |
 | full@1.1 | 60 | 14 | 26 older questions, which weaker models can solve too, 22 harder ones and 12 that go deepest. Contains quick@1.1 |
-| space-facts@1.0 | 40 | 10 | The first advanced suite: 20 questions about space and 20 sheets of facts from memory. No model has tried it yet. It does not count on the ladder |
+| space-facts@1.0 | 40 | 10 | The first advanced suite: 20 questions about space and 20 sheets of facts from memory |
+| projects@1.0 | 5 | 0 | The second advanced suite: two small projects and a large one to repair with tools, and two web pages that the account scores itself |
+
+No model had tried the two advanced suites when they were finished. Each adds up to 5,000 points of its own to the
+10,000 of the full suite, see [Ladder](PROTOCOL.md#ladder).
 
 A new run can choose only these. The suites below, like the Legacy ones, stay
 for older runs and as the source of the questions, which are the same ones and
@@ -77,6 +81,11 @@ Which model solved a question before must not decide whether a suite contains it
 | links | Say how often closed loops of wire in space are linked, for every pair |
 | slices | Count the shapes, pieces and holes in a slanted cut through a block with tunnels |
 | facts | Ten short questions from ten subjects, answered from memory |
+| window | Repair a program that groups a stream of events into sessions |
+| wal | Repair a key-value engine with a write-ahead log and recovery |
+| dunlin | Repair a small SQL database |
+| landing | Make the home page of a lamp, whose colour and time of day a visitor can change |
+| pelican | Draw a pelican that rides a bicycle, as an animated page |
 
 The 12 deepest questions are those of the last six families and the largest question of `ricochet`,
 `maze` and `differ`. Their size was tried out on two models with other seeds, so no question was chosen
@@ -95,6 +104,25 @@ PubMed and MusicBrainz, at four levels of how well known the subject is, and two
 Nobody's own knowledge decided what is asked. Ten sheets are Chinese and ten are English. A right answer
 gains a point, a wrong one costs a point and an open one counts nothing, so guessing does not pay.
 
+### Projects and pages
+
+| Project | Lines | Faults | Hidden checks | Failing at first | Minutes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| window | 340 | 9 | 25 | 17 | 90 |
+| wal | 730 | 18 | 33 | 27 | 90 |
+| dunlin | 5,200 | 62 | 94 | 70 | 150 |
+
+`window` and `wal` are based on two tasks of [Terminal-Bench](https://github.com/harbor-framework/terminal-bench),
+`dunlin` was written for Orbit. The documents of a project state every rule that a check depends on, because
+unstated rules would measure luck. Each folder of
+[projects](../../scripts/benchmarks/orbit/projects/) has the correct program, the faults planted in it, the
+hidden checks and what they have to observe. Those values were worked out by hand from the documents, or come from
+SQLite and plain models where the checks are random, never from the program. The builder refuses a project unless its
+correct program passes every check. Models get the program with the faults and never see a check.
+
+The two pages have a brief and no right answer, so no program scores them. The
+[account does](PROTOCOL.md#projects-and-pages).
+
 The archives of released suites stay as they are. A host that has not restarted since an update refuses an
 archive with files it does not know. New questions come in a folder of their own, see `ARCHIVES` in the registry.
 
@@ -102,8 +130,8 @@ archive with files it does not know. New questions come in a folder of their own
 accepted answers. [solve.py](../../scripts/benchmarks/orbit/solve.py) then solves each question
 a second time from its text alone, by other means and without importing a
 generator. It must find exactly the stored answers, or one of its own that the grader accepts. Facts cannot be
-worked out, so there it checks the sources and what follows from rules. A changed question needs a
-new suite version and new pins.
+worked out, so there it checks the sources and what follows from rules. It leaves out projects@1.0, whose
+checks are tested as described above. A changed question needs a new suite version and new pins.
 
 ```bash
 python -m scripts.benchmarks.orbit.solve

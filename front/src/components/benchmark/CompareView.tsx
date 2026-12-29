@@ -1,6 +1,6 @@
 import { LoaderCircle } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { BenchmarkReport } from "../../services/benchmarks";
+import type { BenchmarkReport, BenchmarkSuite } from "../../services/benchmarks";
 import type { WebBotClient } from "../../services/webBotClient";
 import { getErrorMessage } from "../../utils/errorMessage";
 import { buildSheet } from "./results";
@@ -9,7 +9,12 @@ import { ResultSheet } from "./ResultSheet";
 export type Pick = { runId: string; targetId: string };
 
 /** Targets of any runs side by side, by the questions that all of them were asked. */
-export function CompareView({ client, picks }: { client: WebBotClient; picks: Pick[] }) {
+export function CompareView({ client, suites, picks, onWork }: {
+  client: WebBotClient;
+  suites: BenchmarkSuite[];
+  picks: Pick[];
+  onWork: (workId: string) => void;
+}) {
   const [runs, setRuns] = useState<Map<string, BenchmarkReport> | null>(null);
   const [error, setError] = useState("");
   const runIds = [...new Set(picks.map((pick) => pick.runId))].join(" ");
@@ -39,7 +44,7 @@ export function CompareView({ client, picks }: { client: WebBotClient; picks: Pi
       {!sheet && !error ? (
         <p className="bench-wait" role="status"><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />正在加载</p>
       ) : null}
-      {sheet && shared ? <ResultSheet client={client} sheet={sheet} dated /> : null}
+      {sheet && shared ? <ResultSheet client={client} suites={suites} sheet={sheet} dated onWork={onWork} /> : null}
     </article>
   );
 }

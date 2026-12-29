@@ -15,6 +15,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
 from ..contracts import Asset, Grader, GradingMaterial, Question, QuestionInput, digest
 from ..graders.definitions import corrected_grader
+from ..sandbox.project import FILE_TOOLS, PROJECT_TOOLS
 
 _DATA = Path(__file__).resolve().parents[2] / "data" / "benchmarks"
 LEGACY = _DATA / "legacy"
@@ -29,14 +30,16 @@ ORBIT_PINS = {
     "quick@1.1": "35ed2d2355e8d8634c99e8a2d4da4d85df83e1e65b1573c5ea6dbe6c15e41f26",
     "full@1.1": "883c580ebc4085cc86a99387ecb290cdee31e29e1a833ed99e3dcb47bac3e45f",
     "space-facts@1.0": "0a4cb0198353799ac0d6c4b62e757144599ffac1407075011a0d08adea8d4937",
+    "projects@1.0": "28555d9088bc82ddd6ed0924af79efe53b33ec8ac9510807ac98491859fdcc71",
 }
 # A running host knows every file of an archive and refuses a changed one. New questions therefore come in archives of
 # their own, in a folder below ORBIT, so that an update on disk disturbs no evaluation before the restart.
-ARCHIVES = {"space-facts@1.0": "space-facts"}
+ARCHIVES = {"space-facts@1.0": "space-facts", "projects@1.0": "projects"}
 # What a new run can choose from. The others stay for older runs and as the source of questions.
-OFFERED = ("quick@1.1", "full@1.1", "space-facts@1.0")
-# The one whose results can enter the ladder.
+OFFERED = ("quick@1.1", "full@1.1", "space-facts@1.0", "projects@1.0")
+# What a suite adds to the score on the ladder, at most. The full one is its base, which the account weights.
 LADDER = "full@1.1"
+POINTS = {LADDER: 10_000, "space-facts@1.0": 5_000, "projects@1.0": 5_000}
 PINS = {
     "legacy-24@1.0": "697c1287c708a711e3165d5e1b7df009eb1241bc63f3986436ce564d2ce67fae",
     "legacy-96@1.0": "2f55b82bee979aabdd5617a709edcdb32b11bdf8ca9661c86cd520c8180b289d",
@@ -103,11 +106,17 @@ _DIMENSIONS = {
     "links": ("spatial", "topology"),
     "slices": ("spatial", "topology"),
     "facts": ("knowledge", "recall"),
+    "window": ("project", "debugging"),
+    "wal": ("project", "concurrency"),
+    "dunlin": ("project", "debugging"),
+    "landing": ("design", "web"),
+    "pelican": ("design", "web"),
 }
 _OUTPUTS = {
     "solid": "out.obj", "exprlang": "python_block", "ledger": "solution.py",
     "lines": "text", "relevance": "json", "fields": "json_fields",
     **dict.fromkeys(("part", "cubes", "turn", "pieces", "chain", "outlines", "facts"), "json_answer"),
+    "project": "project", "page": "index.html",
 }
 
 
@@ -146,7 +155,9 @@ def _definition(manifest: dict, row: dict, pin: str, source: Grader | None) -> Q
         requirements.append("native_image")
     if kind in ("exprlang", "ledger"):
         requirements.append("isolated_python")
-    if row["tool_policy"] != "no_tools":
+    if row["tool_policy"] in (PROJECT_TOOLS, FILE_TOOLS):
+        requirements.append("project_tools")
+    elif row["tool_policy"] != "no_tools":
         requirements.append("isolated_workspace")
     if kind == "solid":
         requirements.append("blender")
@@ -159,7 +170,8 @@ def _definition(manifest: dict, row: dict, pin: str, source: Grader | None) -> Q
         requirements=tuple(requirements), grader=corrected_grader(kind), original_grader=source,
         reference_digest=digest([row["reference"]["sha256"], row.get("parameters", {}).get("sha256")]),
         document_sha256=row.get("document_sha256"), bins=tuple(row.get("bins", ())),
-        timeout_seconds=row.get("timeout_seconds", 900),
+        timeout_seconds=row.get("timeout_seconds", 900), project=Asset(**row["project"]) if "project" in row else None,
+        grading_mode="manual" if kind == "page" else "automatic",
     )
 
 
@@ -180,8 +192,9 @@ class QuestionBank:
         ref = Asset(**row["reference"])
         params = Asset(**row["parameters"]) if "parameters" in row else None
         self._suites[suite_id][question.question_id] = _Entry(question, collection, ref, params)
-        for asset in (question.prompt, *question.attachments):
-            self._members[collection, "public"][f"{question.question_id}/{asset.name}"] = asset
+        for asset in (question.prompt, *question.attachments, question.project):
+            if asset:
+                self._members[collection, "public"][f"{question.question_id}/{asset.name}"] = asset
         for asset in (ref, params, *(Asset(**f) for f in row.get("fixtures", ()))):
             if asset:
                 self._members[collection, "grading"][f"{question.question_id}/{asset.name}"] = asset
@@ -287,7 +300,7 @@ class QuestionBank:
 
             return QuestionInput(read(question.prompt).decode("utf-8"), tuple(
                 (asset.name, read(asset)) for asset in question.attachments
-            ))
+            ), read(question.project) if question.project else b"")
 
     def grading(self, question: Question) -> GradingMaterial:
         entry = self._entry(question)

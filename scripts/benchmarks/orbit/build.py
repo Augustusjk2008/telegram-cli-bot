@@ -10,15 +10,15 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import io
 import json
 from concurrent.futures import ProcessPoolExecutor
 from importlib import import_module
 from pathlib import Path
 from random import Random
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from bot.benchmarks.bank.registry import ARCHIVES, ORBIT
+
+from .item import bundle
 
 GENERATOR = "1.0.0"
 CHALLENGE = ("machine", "conflict", "journal", "folding", "circuit", "wiring", "revisions", "repair", "evidence")
@@ -54,6 +54,9 @@ DROPPED = {(family, 0) for family in ("rotor", "ricochet", "towers", "matches", 
 # a picture, and facts from memory.
 SPACE = {"part": 3, "rebuild": 2, "turn": 3, "twins": 2, "assembly": 3, "snake": 2, "shadow": 2, "links": 2, "slices": 1}
 FACT_SHEETS = 20
+
+# The second advanced suite: three projects to repair and two pages that are judged by eye. See projects/.
+PROJECTS = ("window", "wal", "dunlin", "landing", "pelican")
 
 
 def taken(suite: str, *names: str) -> list[dict]:
@@ -127,6 +130,7 @@ SUITES = {
     "space-facts@1.0": [*((family, seed) for family, count in SPACE.items() for seed in range(count)),
                         # Every other sheet is Chinese, the rest are English.
                         *(("facts", seed) for first in (0, 1) for seed in range(first, FACT_SHEETS, 2))],
+    "projects@1.0": [(name, 0) for name in PROJECTS],
 }
 
 
@@ -148,16 +152,20 @@ def question(entry):
         item = import_module("scripts.benchmarks.orbit.circuit").make_table(seed)
     elif any(family in names for names in GUESTS.values()):
         item = import_module("scripts.benchmarks.orbit.guest").make(family)
+    elif family in PROJECTS:
+        item = import_module("scripts.benchmarks.orbit.projects.questions").make(family)
     else:
         item = import_module(f"scripts.benchmarks.orbit.{family}").make(seed)
     public = {"question.txt": item.prompt.encode()}
     grading = {"answer.json": packed(item.reference or {"fields": item.fields})}
     if item.image:
         public["image.png"] = item.image
+    if item.project:
+        public["project.zip"], grading["checks.py"] = item.project, item.checks
     if item.source is not None:
         # What the picture shows, so that a check needs no eyes.
         grading["source.json"] = packed(item.source)
-    return family, seed, item.grader, public, grading
+    return {"tool_policy": item.tool_policy, "grader": item.grader, "seconds": item.seconds}, public, grading
 
 
 def build() -> dict[str, bytes]:
@@ -168,7 +176,7 @@ def build() -> dict[str, bytes]:
     folders = {e: f"{ARCHIVES[suite]}/" for suite in ARCHIVES for e in SUITES[suite]}
     before = {e for name in ("core@1.0", "challenge@1.0", "challenge@1.1") for e in SUITES[name] if isinstance(e, tuple)}
     with ProcessPoolExecutor(6) as pool:
-        for family, seed, grader, public, grading in pool.map(question, entries):
+        for (family, seed), (task, public, grading) in zip(entries, pool.map(question, entries)):
             name = named(family, seed)
 
             def store(group, files, key):
@@ -176,24 +184,18 @@ def build() -> dict[str, bytes]:
                 payloads.setdefault(f"{folders.get((family, seed), '')}{group}.zip", {})[f"{name}/{key}"] = data
                 return {"name": key, "size": len(data), "sha256": sha(data)}
 
+            # The harder questions need more time. The limit is not part of a question's identity.
+            seconds = task["seconds"] or (None if (family, seed) in before or family == "facts" else 1800)
             rows[family, seed] = {
-                "question_id": name, "family": family, "level": None, "seed": seed, "tool_policy": "no_tools",
+                "question_id": name, "family": family, "level": None, "seed": seed, "tool_policy": task["tool_policy"],
                 "prompt": store("public", public, "question.txt"),
-                "attachments": [store("public", public, key) for key in public if key != "question.txt"],
-                "reference": store("grading", grading, "answer.json"), "grader": grader,
-                # The harder questions need more time. The limit is not part of a question's identity.
-                **({} if (family, seed) in before or family == "facts" else {"timeout_seconds": 1800}),
-                **({"parameters": store("grading", grading, "source.json")} if "source.json" in grading else {}),
+                "attachments": [store("public", public, key) for key in public if key == "image.png"],
+                "reference": store("grading", grading, "answer.json"), "grader": task["grader"],
+                **({"timeout_seconds": seconds} if seconds else {}),
+                **{"parameters": store("grading", grading, key) for key in grading if key != "answer.json"},
+                **{"project": store("public", public, key) for key in public if key == "project.zip"},
             }
-    files = {}
-    for path, members in payloads.items():
-        out = io.BytesIO()
-        with ZipFile(out, "w", ZIP_DEFLATED, compresslevel=9) as bundle:
-            for key in sorted(members):
-                info = ZipInfo(key, (1980, 1, 1, 0, 0, 0))
-                info.compress_type, info.external_attr = ZIP_DEFLATED, 0o100644 << 16
-                bundle.writestr(info, members[key])
-        files[path] = out.getvalue()
+    files = {path: bundle(members, compress=True) for path, members in payloads.items()}
     for suite_id, picked in SUITES.items():
         manifest = {"suite_id": suite_id, "generator_version": GENERATOR, "questions": [
             rows[e] if isinstance(e, tuple) else e for e in picked]}

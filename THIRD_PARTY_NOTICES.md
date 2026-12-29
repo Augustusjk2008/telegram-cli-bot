@@ -100,6 +100,18 @@ resolve the constraints in `requirements.txt` independently.
 
 DOCX Preview bundles the unmodified `msdoc2docx` 0.36.6 Python wheel under the MIT License, copyright 2026 doc2docx contributors. The wheel contains the license at `msdoc2docx-0.36.6.dist-info/licenses/LICENSE`. Its SHA-256 digest is `34a1c9303188cb2fd83c7baa25624768e908ac739c3b9a5080276d6e3d0d9d38`. [Upstream release](https://pypi.org/project/msdoc2docx/0.36.6/)
 
+## Evaluation projects
+
+Two projects of the evaluation suite `projects@1.0` are modified versions of tasks from
+[Terminal-Bench](https://github.com/harbor-framework/terminal-bench) under the Apache License 2.0, taken at
+commit `9b10a685411bc3ec1cd0c6e1d4f3d3842b50c189`: `window` of `session-window-debug` (Derek Pham, Snorkel AI)
+and `wal` of `wal-recovery-ordering` (Snorkel AI). The README of each folder in
+`scripts/benchmarks/orbit/projects/` states the changes. The archives in
+`bot/data/benchmarks/orbit/projects/` contain the same programs.
+
+The container image for these projects is downloaded on request and not part of any release: the official
+Docker image of Python 3.13 on Debian 12, with the licenses of its packages in `/usr/share/doc`.
+
 ## Windows portable bundle
 
 The Windows portable edition aggregates third-party runtimes and tools; those

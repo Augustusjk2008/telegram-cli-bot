@@ -8,15 +8,19 @@ import sqlite3
 from collections.abc import Iterable
 
 from .bank import QuestionBank
-from .bank.registry import LADDER, OFFERED, BankError
+from .bank.registry import OFFERED, POINTS, BankError
 from .contracts import Question
 from .errors import BenchmarkError, not_found
 from .graders.fields import model_answer
+from .points import advanced, is_advanced
 from .preflight import REQUIREMENTS
+from .sandbox.project import PAGE
 from .store import RESUMED, BenchmarkStore
 from .targets import CAPABILITIES
 
 _MAX_EXPECTED = 4096
+_MAX_CHANGES = 300_000
+_MAX_WORKS = 200
 
 
 def _listed(names: Iterable[str]) -> str:
@@ -32,16 +36,21 @@ _RUN = f"""id,title,suite_id,execution_profile,settings_json,status,stop_reason,
 TARGET = """id,run_id,cli_type,cli_version,provider_identity AS provider,effective_model AS model,
              effective_effort AS effort,target_fingerprint AS fingerprint,status,stop_reason,
             EXISTS (SELECT 1 FROM benchmark_ladder WHERE target_id=benchmark_targets.id) AS on_ladder"""
-# The newest attempt of a question and the newest grade of that attempt. Once a question is queued again, its
-# earlier attempt says nothing about it any more.
-RESULT = """
-    SELECT i.id,i.target_id,i.question_id,i.family,i.repetition,i.status,i.skip_reason,i.instance_digest AS comparison_key,
-           i.max_score,g.score,a.started_at,a.duration_ms,a.input_tokens,a.output_tokens,a.reasoning_tokens,
+# A work that the account has scored looks like every other graded question.
+_STATUS = """CASE WHEN s.score IS NULL THEN i.status WHEN s.score=100 THEN 'passed'
+                  WHEN s.score=0 THEN 'incorrect' ELSE 'partial' END AS status"""
+# The newest attempt of a question and the newest grade of that attempt, or the score that the account gave it. Once a
+# question is queued again, its earlier attempt says nothing about it any more.
+RESULT = f"""
+    SELECT i.id,i.target_id,i.question_id,i.family,i.repetition,{_STATUS},i.skip_reason,i.instance_digest AS comparison_key,
+           i.max_score,coalesce(s.score,g.score) AS score,
+           a.started_at,a.duration_ms,a.input_tokens,a.output_tokens,a.reasoning_tokens,
            a.cost_amount,a.cost_currency,a.error_code,a.identity_mismatch
     FROM benchmark_instances i
     LEFT JOIN benchmark_attempts a ON a.rowid=(SELECT max(rowid) FROM benchmark_attempts WHERE instance_id=i.id)
                                    AND a.status=i.status
-    LEFT JOIN benchmark_grades g ON g.rowid=(SELECT max(rowid) FROM benchmark_grades WHERE attempt_id=a.id)"""
+    LEFT JOIN benchmark_grades g ON g.rowid=(SELECT max(rowid) FROM benchmark_grades WHERE attempt_id=a.id)
+    LEFT JOIN benchmark_ratings s ON s.attempt_id=a.id"""
 _FLAGS = {"pinned", "on_ladder", "cancel_requested", "identity_mismatch", "output_truncated", "usage_complete"}
 
 
@@ -62,11 +71,12 @@ def catalog(bank: QuestionBank) -> dict:
             lacking = question.missing(CAPABILITIES)
             family = families.setdefault(question.family, {
                 "id": question.family, "dimensions": list(question.dimensions), "image": bool(question.attachments),
+                "tool_policy": question.tool_policy, "seconds": question.timeout_seconds,
                 # Why no target can be asked yet.
                 "unavailable": REQUIREMENTS.get(lacking, lacking) if lacking else None, "question_ids": [],
             })
             family["question_ids"].append(question.question_id)
-        suites.append({"id": suite_id, "ladder": suite_id == LADDER, "families": list(families.values())})
+        suites.append({"id": suite_id, "points": POINTS.get(suite_id, 0), "families": list(families.values())})
     return {"suites": suites}
 
 
@@ -85,7 +95,8 @@ def list_runs(store: BenchmarkStore, owner: str, *, limit: int = 50, offset: int
         targets = {row["id"]: {**read_row(row), "counts": {}, "results": []} for row in db.execute(
             f"SELECT {TARGET} FROM benchmark_targets WHERE run_id IN ({marks}) ORDER BY run_id,ordinal", tuple(shown))}
         for target_id, status in db.execute(
-            f"SELECT target_id,status FROM benchmark_instances WHERE run_id IN ({marks}) ORDER BY run_id,ordinal", tuple(shown),
+            f"""SELECT i.target_id,{_STATUS} FROM benchmark_instances i LEFT JOIN benchmark_ratings s ON s.instance_id=i.id
+                WHERE i.run_id IN ({marks}) ORDER BY i.run_id,i.ordinal""", tuple(shown),
         ):
             counts, results = targets[target_id]["counts"], targets[target_id]["results"]
             counts[status] = counts.get(status, 0) + 1
@@ -94,9 +105,20 @@ def list_runs(store: BenchmarkStore, owner: str, *, limit: int = 50, offset: int
                 results[-1][1] += 1
             else:
                 results.append([status, 1])
+        for run in shown.values():
+            if is_advanced(run["suite_id"]):
+                own = [target for target in targets.values() if target["run_id"] == run["id"]]
+                _add_points(store.bank, run["suite_id"], own, db.execute(f"{RESULT} WHERE i.run_id=?", (run["id"],)))
     for run in shown.values():
         run["targets"] = [target for target in targets.values() if target["run_id"] == run["id"]]
     return {"runs": list(shown.values()), "more": len(runs) > limit}
+
+
+def _add_points(bank: QuestionBank, suite_id: str, targets: list[dict], rows: Iterable[sqlite3.Row]) -> None:
+    results = [dict(row) for row in rows]
+    for target in targets:
+        own = (result for result in results if result["target_id"] == target["id"])
+        target["points"] = advanced(bank, suite_id, target, own)["points"]
 
 
 def run_report(store: BenchmarkStore, owner: str, run_id: str, *, known_revision: int | None = None) -> dict:
@@ -110,13 +132,31 @@ def run_report(store: BenchmarkStore, owner: str, run_id: str, *, known_revision
             raise not_found()
         if row["revision"] == known_revision:
             return {"unchanged": True, "revision": known_revision}
-        return {
-            **read_row(row),
-            "targets": [read_row(item) for item in db.execute(
-                f"SELECT {TARGET} FROM benchmark_targets WHERE run_id=? ORDER BY ordinal", (run_id,))],
-            "instances": [read_row(item) for item in db.execute(
-                f"{RESULT} WHERE i.run_id=? ORDER BY i.ordinal", (run_id,))],
-        }
+        targets = [read_row(item) for item in db.execute(
+            f"SELECT {TARGET} FROM benchmark_targets WHERE run_id=? ORDER BY ordinal", (run_id,))]
+        results = db.execute(f"{RESULT} WHERE i.run_id=? ORDER BY i.ordinal", (run_id,)).fetchall()
+        if is_advanced(row["suite_id"]):
+            _add_points(store.bank, row["suite_id"], targets, results)
+        return {**read_row(row), "targets": targets, "instances": [read_row(item) for item in results]}
+
+
+def works(store: BenchmarkStore, owner: str) -> dict:
+    """The pages that models have made, newest first, for the account to look at and to score."""
+    store.permissions.account(owner)
+    if store.database.is_empty():
+        return {"works": []}
+    with store.database.transaction() as db:
+        return {"works": [dict(row) for row in db.execute(
+            """SELECT i.id,i.run_id,i.target_id,i.question_id,i.family,i.repetition,r.created_at,s.score,t.cli_type,
+                      t.cli_version,t.provider_identity AS provider,t.effective_model AS model,t.effective_effort AS effort
+               FROM benchmark_instances i
+               JOIN benchmark_runs r ON r.id=i.run_id
+               JOIN benchmark_targets t ON t.id=i.target_id
+               JOIN benchmark_attempts a ON a.instance_id=i.id AND a.status=i.status
+               JOIN benchmark_artifacts f ON f.attempt_id=a.id AND f.logical_name=?
+               LEFT JOIN benchmark_ratings s ON s.attempt_id=a.id
+               WHERE r.owner_account_id=? AND i.status='submitted'
+               ORDER BY r.created_at DESC,r.id,i.ordinal LIMIT ?""", (PAGE, owner, _MAX_WORKS))]}
 
 
 def instance_report(store: BenchmarkStore, owner: str, instance_id: str) -> dict:
@@ -129,14 +169,19 @@ def instance_report(store: BenchmarkStore, owner: str, instance_id: str) -> dict
         suite_id = db.execute("SELECT suite_id FROM benchmark_runs WHERE id=?", (stored["run_id"],)).fetchone()[0]
     attempt = next((item for item in stored["attempts"][-1:] if item["status"] == stored["status"]), None)
     attempt_id = attempt["id"] if attempt else None
-    grades = [grade for grade in stored["grades"] if grade["attempt_id"] == attempt_id]
+    grade = next((item for item in reversed(stored["grades"]) if item["attempt_id"] == attempt_id), None)
+    details = grade["details"] if grade else {}
+    artifacts = {item["logical_name"]: item["id"] for item in stored["artifacts"] if item["attempt_id"] == attempt_id}
     return {
         **result,
         "question": _question(store.bank, suite_id, stored),
-        "answer": _answer(store, owner, (item for item in stored["artifacts"] if item["attempt_id"] == attempt_id)),
-        "checks": grades[-1]["details"].get("checks") if grades else None,
-        "reason": grades[-1]["details"].get("reason") if grades else None,
-        "grader_version": grades[-1]["grader_version"] if grades else stored["grader_version"],
+        "answer": _text(store, owner, artifacts.get("response.txt")),
+        "changes": (_text(store, owner, artifacts.get("changes.diff")) or "")[:_MAX_CHANGES] or None,
+        "has_work": PAGE in artifacts,
+        "checks": details.get("checks"), "reason": details.get("reason"),
+        # Of a project: how many of its faulty checks are right now, and which of the others are wrong now.
+        "repaired": details.get("repaired"), "broken": details.get("broken"), "damaged": details.get("damaged"),
+        "grader_version": grade["grader_version"] if grade else stored["grader_version"],
         "attempt": attempt and {key: attempt[key] for key in (
             "started_at", "finished_at", "first_response_at", "reported_model", "reported_provider", "tool_count",
             "tool_policy_status", "output_truncated",
@@ -153,6 +198,7 @@ def _question(bank: QuestionBank, suite_id: str, stored: dict) -> dict | None:
         inputs = bank.inputs(question)
         return {
             "prompt": inputs.prompt, "dimensions": list(question.dimensions), "expected": _expected(bank, question),
+            "tool_policy": question.tool_policy,
             "images": [f"data:image/png;base64,{base64.b64encode(data).decode('ascii')}" for _, data in inputs.attachments],
         }
     except BankError:
@@ -168,12 +214,21 @@ def _expected(bank: QuestionBank, question: Question) -> str | None:
     return reference.decode("utf-8", "replace")
 
 
-def _answer(store: BenchmarkStore, owner: str, artifacts: Iterable[dict]) -> str | None:
-    """Nothing once the answer has expired. The result stays."""
-    for artifact in artifacts:
-        if artifact["logical_name"] == "response.txt":
-            try:
-                return store.read_artifact(owner, artifact["id"])[1].decode("utf-8", "replace")
-            except (BenchmarkError, OSError):
-                return None
-    return None
+def _text(store: BenchmarkStore, owner: str, artifact_id: str | None) -> str | None:
+    """Nothing once the file has expired. The result stays."""
+    if artifact_id is None:
+        return None
+    try:
+        return store.read_artifact(owner, artifact_id)[1].decode("utf-8", "replace")
+    except (BenchmarkError, OSError):
+        return None
+
+
+def read_work(store: BenchmarkStore, owner: str, instance_id: str) -> bytes:
+    """The page that a model has made."""
+    if not store.database.is_empty():
+        stored = store.get_instance(owner, instance_id)
+        for artifact in reversed(stored["artifacts"]):
+            if artifact["logical_name"] == PAGE and stored["status"] == "submitted":
+                return store.read_artifact(owner, artifact["id"])[1]
+    raise not_found()

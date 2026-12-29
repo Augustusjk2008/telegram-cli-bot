@@ -21,6 +21,8 @@ from .permissions import BenchmarkPermissions
 from .records import AttemptMetrics, RunSettings, TargetSnapshot
 
 _GRADED = {"passed", "incorrect", "partial", "format_error", "rule_violation"}
+# A finished work that only the account can judge.
+_SUBMITTED = "submitted"
 _UNSCORED = {"model_timeout", "provider_error", "cli_error", "sandbox_error", "grader_error",
              "unsupported", "cancelled", "interrupted"}
 _ACTIVE = {"queued", "running", "paused", "cancelling"}
@@ -244,7 +246,7 @@ class BenchmarkStore:
     @staticmethod
     def _insert_grade(db: sqlite3.Connection, attempt: sqlite3.Row, grade: Grade, now: int) -> None:
         scored = grade.status in _GRADED
-        if (grade.status not in _GRADED | _UNSCORED or grade.question_id != attempt["question_id"]
+        if (grade.status not in _GRADED | _UNSCORED | {_SUBMITTED} or grade.question_id != attempt["question_id"]
                 or grade.max_score != attempt["max_score"]):
             raise ValueError("grade does not match question")
         if scored:
@@ -451,6 +453,27 @@ class BenchmarkStore:
                 _refresh(db, row["id"], now)
             return len(rows)
 
+    def rate(self, owner: str, instance_id: str, score: int | None) -> None:
+        """The score that the account gives a work. Without one, the work waits for it again."""
+        self.permissions.account(owner)
+        if score is not None and (type(score) is not int or not 0 <= score <= 100):
+            raise ValueError("invalid score")
+        with self.database.transaction(write=True) as db:
+            row = db.execute(
+                """SELECT a.id,a.run_id FROM benchmark_attempts a JOIN benchmark_instances i ON i.id=a.instance_id
+                   JOIN benchmark_runs r ON r.id=a.run_id
+                   WHERE i.id=? AND r.owner_account_id=? AND i.status=? AND a.status=i.status
+                   ORDER BY a.rowid DESC LIMIT 1""", (instance_id, owner, _SUBMITTED),
+            ).fetchone()
+            if row is None:
+                raise not_found()
+            if score is None:
+                db.execute("DELETE FROM benchmark_ratings WHERE attempt_id=?", (row["id"],))
+            else:
+                db.execute("INSERT OR REPLACE INTO benchmark_ratings VALUES (?,?,?,?,?)",
+                           (row["id"], instance_id, row["run_id"], score, self._clock()))
+            db.execute("UPDATE benchmark_runs SET revision=revision+1 WHERE id=?", (row["run_id"],))
+
     def set_pinned(self, owner: str, run_id: str, pinned: bool) -> None:
         self.permissions.account(owner)
         if type(pinned) is not bool:
@@ -499,7 +522,7 @@ def _status(statuses: set[str], cancelling: bool) -> str:
     for state in ("interrupted", "cancelled"):
         if state in statuses:
             return state
-    return "completed" if statuses <= _GRADED else "incomplete"
+    return "completed" if statuses <= _GRADED | {_SUBMITTED} else "incomplete"
 
 
 def _refresh(db: sqlite3.Connection, run_id: str, now: int, target_id: str | None = None) -> None:

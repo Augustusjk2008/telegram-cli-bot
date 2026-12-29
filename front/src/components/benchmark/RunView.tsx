@@ -1,6 +1,6 @@
-import { ChartBarDecreasing, LoaderCircle, Pin, PinOff, Play, RotateCcw, Square, Trash2 } from "lucide-react";
+import { ChartBarDecreasing, LoaderCircle, PanelsTopLeft, Pin, PinOff, Play, RotateCcw, Square, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { BenchmarkReport, BenchmarkRunSummary, BenchmarkTarget } from "../../services/benchmarks";
+import type { BenchmarkReport, BenchmarkRunSummary, BenchmarkSuite, BenchmarkTarget } from "../../services/benchmarks";
 import type { WebBotClient } from "../../services/webBotClient";
 import { getErrorMessage } from "../../utils/errorMessage";
 import { ChatConfirmDialog } from "../ChatConfirmDialog";
@@ -19,8 +19,10 @@ type Props = {
   runId: string;
   /** The known runs, to judge this one together with those before it. */
   runs: BenchmarkRunSummary[];
-  /** The suite whose results can enter the ladder. */
-  ladderSuite?: string;
+  /** Those that are offered now. */
+  suites: BenchmarkSuite[];
+  /** Opens a page that a model has made, or all of them. */
+  onWork: (workId?: string) => void;
   onAgain: (run: BenchmarkReport) => void;
   onCompare: (picks: Pick[]) => void;
   /** Something the list of runs shows has changed. */
@@ -36,18 +38,18 @@ const nameOf = (target: BenchmarkTarget) => [target.model || cliName(target.cliT
  * Which targets did clearly worse than the same model on the ladder. A quick run is too short to show more than a
  * steep fall, so it is also judged together with the two before it.
  */
-async function compareToLadder(client: WebBotClient, run: BenchmarkReport, runs: BenchmarkRunSummary[], ladderSuite: string): Promise<Behind[]> {
+async function compareToLadder(client: WebBotClient, run: BenchmarkReport, runs: BenchmarkRunSummary[], quick: boolean): Promise<Behind[]> {
   const ladder = await client.benchmarks.ladder();
   const read = async (pick: Pick) => ({ run: (await client.benchmarks.run(pick.runId))!, targetId: pick.targetId });
   const found = await Promise.all(run.targets.map(async (target): Promise<Behind[]> => {
-    const standard = standardOf(ladder, target);
+    const standard = standardOf(ladder, target, run.suiteId);
     if (!standard) return [];
     const own = { runId: run.id, targetId: target.id };
     const best = { runId: standard.runId, targetId: standard.id };
     const [side, measure] = [{ run, targetId: target.id }, await read(best)];
     const alone = shortfall([side], measure);
     if (alone) return [{ ...alone, name: nameOf(target), picks: [own, best] }];
-    const before = run.suiteId === ladderSuite ? [] : runsBefore(runs, run, target, 2);
+    const before = quick ? runsBefore(runs, run, target, 2) : [];
     const together = before.length ? shortfall([side, ...await Promise.all(before.map(read))], measure) : null;
     return together ? [{ ...together, name: nameOf(target), picks: [own, ...before, best] }] : [];
   }));
@@ -67,7 +69,7 @@ function stopReasons({ stopReason, targets }: BenchmarkReport) {
 }
 
 /** One run, filled in while it is under way. */
-export function RunView({ client, runId, runs, ladderSuite, onAgain, onCompare, onChanged, onRemove }: Props) {
+export function RunView({ client, runId, runs, suites, onWork, onAgain, onCompare, onChanged, onRemove }: Props) {
   const [run, setRun] = useState<BenchmarkReport | null>(null);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -76,6 +78,7 @@ export function RunView({ client, runId, runs, ladderSuite, onAgain, onCompare, 
   const [behind, setBehind] = useState<Behind[]>([]);
   const active = !run || isActive(run.status);
   const status = run?.status;
+  const suite = suites.find(({ id }) => id === run?.suiteId);
 
   usePolling(async () => {
     try {
@@ -92,12 +95,12 @@ export function RunView({ client, runId, runs, ladderSuite, onAgain, onCompare, 
 
   useEffect(() => {
     setBehind([]);
-    if (!run || active || !ladderSuite) return;
+    if (!run || active || !suites.length) return;
     let current = true;
     // Only an addition to the results, so nothing is said when it fails.
-    void compareToLadder(client, run, runs, ladderSuite).then((found) => { if (current) setBehind(found); }, () => undefined);
+    void compareToLadder(client, run, runs, !suite?.points).then((found) => { if (current) setBehind(found); }, () => undefined);
     return () => { current = false; };
-  }, [active, client, ladderSuite, run?.id]);
+  }, [active, client, suites, run?.id]);
 
   const [sheet, shared] = useMemo(() => {
     const targets = run?.targets.map((target) => ({ run, targetId: target.id })) || [];
@@ -146,7 +149,7 @@ export function RunView({ client, runId, runs, ladderSuite, onAgain, onCompare, 
         <p className="bench-result-notes">
           <span data-status={run.status}>{RUN_NAMES[run.status]}</span>
           <span role={active ? "progressbar" : undefined} aria-label={active ? "进度" : undefined} aria-valuemin={active ? 0 : undefined} aria-valuemax={active ? calls : undefined} aria-valuenow={active ? calls - totals.open : undefined}>
-            {active ? `${calls - totals.open}/${calls} 次调用` : `${totals.graded}/${calls} 次作答`}
+            {active ? `${calls - totals.open}/${calls} 次调用` : `${totals.graded + totals.waiting}/${calls} 次作答`}
           </span>
           {run.startedAt ? <Elapsed from={run.startedAt} to={active ? null : run.finishedAt} /> : null}
           <span>{run.settings.executionProfile === "existing" ? "沿用我的配置" : "统一条件"}</span>
@@ -159,8 +162,13 @@ export function RunView({ client, runId, runs, ladderSuite, onAgain, onCompare, 
             </button>
           ) : (
             <>
+              {totals.waiting ? (
+                <button type="button" className="orbit-btn orbit-btn--primary" onClick={() => onWork()}>
+                  <PanelsTopLeft className="h-4 w-4" aria-hidden="true" />评分 {totals.waiting} 件作品
+                </button>
+              ) : null}
               {run.resumable ? (
-                <button type="button" className="orbit-btn orbit-btn--primary" disabled={busy} onClick={() => {
+                <button type="button" className={`orbit-btn orbit-btn--${totals.waiting ? "secondary" : "primary"}`} disabled={busy} onClick={() => {
                   setResuming(true);
                   void act(async () => { setRun(await client.benchmarks.resume(run.id)); }, "继续失败").finally(() => setResuming(false));
                 }}>
@@ -197,10 +205,12 @@ export function RunView({ client, runId, runs, ladderSuite, onAgain, onCompare, 
       ))}
       <ResultSheet
         client={client}
+        suites={suites}
         sheet={sheet}
         shared={shared}
-        action={(target) => (target.onLadder || !active && run.suiteId === ladderSuite ? (
-          <button type="button" className="bench-key" aria-pressed={Boolean(target.onLadder)} disabled={busy} 
+        onWork={onWork}
+        action={(target) => (target.onLadder || !active && suite?.points ? (
+          <button type="button" className="bench-key" aria-pressed={Boolean(target.onLadder)} disabled={busy}
             onClick={() => void (target.onLadder ? leave(target) : enter([target]))}>
             <ChartBarDecreasing className="h-3.5 w-3.5" aria-hidden="true" />{target.onLadder ? "移出天梯" : "加入天梯"}
           </button>

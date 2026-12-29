@@ -4,7 +4,7 @@ import { Bubble } from "./AnswerSheet";
 import { BarcodeThumb } from "./Barcode";
 import { cliName, letterOf, suiteName } from "./bank";
 import type { Pick } from "./CompareView";
-import { formatMoment, targetName } from "./format";
+import { formatMoment, formatPoints, targetName } from "./format";
 import { countTotals, isActive, markKinds, RUN_NAMES } from "./results";
 
 type Props = {
@@ -32,7 +32,8 @@ export function RunList({ runs, more, openRunId, picks, resuming, onOpen, onResu
           {runs.map((run) => {
             const totals = run.targets.map((target) => countTotals(target.counts));
             const open = totals.reduce((sum, item) => sum + item.open, 0);
-            const all = totals.reduce((sum, item) => sum + item.open + item.graded + item.failed, 0);
+            const all = totals.reduce((sum, item) => sum + item.open + item.graded + item.waiting + item.failed, 0);
+            const waiting = totals.reduce((sum, item) => sum + item.waiting, 0);
             const onLadder = run.targets.some((target) => target.onLadder);
             return (
               <li key={run.id} data-open={run.id === openRunId || undefined}>
@@ -42,7 +43,7 @@ export function RunList({ runs, more, openRunId, picks, resuming, onOpen, onResu
                     <time dateTime={new Date(run.createdAt).toISOString()}>{formatMoment(run.createdAt)}</time>
                     {run.pinned ? <Pin className="h-3 w-3" role="img" aria-label="已固定" /> : null}
                     {onLadder ? <ChartBarDecreasing className="h-3.5 w-3.5" role="img" aria-label="已在天梯" /> : null}
-                    {run.status === "completed" ? null : (
+                    {waiting && !open ? <span data-status="submitted">待评分 {waiting}</span> : run.status === "completed" ? null : (
                       <span data-status={run.status}>{isActive(run.status) ? `${all - open}/${all}` : RUN_NAMES[run.status]}</span>
                     )}
                   </button>
@@ -73,7 +74,7 @@ export function RunList({ runs, more, openRunId, picks, resuming, onOpen, onResu
                     />
                     <Bubble letter={letterOf(index)} kind="queued" />
                     <span>{target.model || cliName(target.cliType)}<small>{target.effort}</small></span>
-                    <b>{totals[index].passed}/{totals[index].graded}</b>
+                    <b>{target.points === undefined ? `${totals[index].passed}/${totals[index].graded}` : formatPoints(target.points)}</b>
                     {target.results?.length ? <BarcodeThumb kinds={markKinds(target)} /> : null}
                   </label>
                 ))}

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import type { BenchmarkTarget } from "../../services/benchmarks";
+import type { BenchmarkSuite, BenchmarkTarget } from "../../services/benchmarks";
 import type { WebBotClient } from "../../services/webBotClient";
 import { formatCostAmount } from "../admin/costStatsModel";
 import { AnswerPanel } from "./AnswerPanel";
@@ -7,25 +7,28 @@ import { AnswerSheet, Bubble, type SheetMark } from "./AnswerSheet";
 import { Barcode, barPlaces } from "./Barcode";
 import { cliName, letterOf, type SheetBlock } from "./bank";
 import { Elapsed } from "./Elapsed";
-import { formatDuration, formatMoment, formatTokens, targetDetails } from "./format";
+import { formatDuration, formatMoment, formatPoints, formatTokens, targetDetails } from "./format";
 import {
-  columnResults, halvesOf, isActive, isSolved, isSplit, passRate, RESULT_NAMES, rowCount, totalsOf,
+  columnResults, halvesOf, isActive, isProjects, isSolved, isSplit, passRate, RESULT_NAMES, rowCount, totalsOf, worthOf,
   type Column, type Mark, type MarkKind, type Sheet, type Totals,
 } from "./results";
 import { useReadingLight } from "./useReadingLight";
 
 type Props = {
   client: WebBotClient;
+  suites: BenchmarkSuite[];
   sheet: Sheet;
   /** The same without the questions that some target was not asked. */
   shared?: Sheet;
   /** Says of each target when it was asked. */
   dated?: boolean;
   action?: (target: BenchmarkTarget) => ReactNode;
+  /** Opens a page that a model has made. */
+  onWork: (workId: string) => void;
 };
 
 const LEGEND: [MarkKind, string][] = [
-  ["passed", "通过"], ["partial", "部分得分"], ["missed", "未通过"], ["error", "出错"],
+  ["passed", "通过"], ["partial", "部分得分"], ["missed", "未通过"], ["waiting", "待评分"], ["error", "出错"],
   ["running", "作答中"], ["queued", "排队中"], ["stopped", "已停止"], ["skipped", "未发送"],
 ];
 
@@ -46,7 +49,7 @@ function lightRow(page: HTMLElement, target: EventTarget | null) {
 }
 
 /** The reader with one lane for each target, and below it the sheet itself. */
-export function ResultSheet({ client, sheet: whole, shared, dated, action }: Props) {
+export function ResultSheet({ client, suites, sheet: whole, shared, dated, action, onWork }: Props) {
   const [sharedOnly, setSharedOnly] = useState(false);
   const [splitOnly, setSplitOnly] = useState(false);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -73,8 +76,12 @@ export function ResultSheet({ client, sheet: whole, shared, dated, action }: Pro
     return mark && { kind: mark.kind, credit: mark.credit, label: describe(mark) };
   }
 
-  /** Counts questions, so a target with repetitions can be compared to one without. */
+  /** Counts questions, so a target with repetitions can be compared to one without. A project counts by its score. */
   function solved(block: SheetBlock, column: number) {
+    if (isProjects(sheet)) {
+      const mark = columns[column].marks.get(block.rows[0].key);
+      return passRate(mark) === null ? "–" : Math.round(mark!.credit * 100);
+    }
     const rates = block.rows.flatMap((row) => passRate(columns[column].marks.get(row.key)) ?? []);
     const count = rates.reduce((sum, rate) => sum + rate, 0);
     return rates.length ? Number(count.toFixed(1)) : "–";
@@ -90,7 +97,7 @@ export function ResultSheet({ client, sheet: whole, shared, dated, action }: Pro
         onPointerLeave={(event) => lightRow(event.currentTarget, null)}
       >
         <i ref={lightRef} className="bench-light" aria-hidden="true" />
-        <Reader sheet={sheet} totals={totals} dated={dated} action={action} markAt={markAt} onOpen={(row, column) => setOpen({ row, column })} />
+        <Reader sheet={sheet} worth={worthOf(sheet, suites)} totals={totals} dated={dated} action={action} markAt={markAt} onOpen={(row, column) => setOpen({ row, column })} />
         <div className="bench-sheet-head">
           <ul className="bench-legend" aria-label="图例">
             {LEGEND.filter(([kind]) => kinds.has(kind)).map(([kind, name]) => (
@@ -131,6 +138,7 @@ export function ResultSheet({ client, sheet: whole, shared, dated, action }: Pro
           row={open.row}
           column={open.column}
           onColumn={(column) => setOpen({ row: open.row, column })}
+          onWork={onWork}
           onClose={() => setOpen(null)}
         />
       ) : null}
@@ -145,8 +153,10 @@ function soleWins(columns: Column[], split: Set<string>) {
 }
 
 /** The machine that reads the sheet: every target with its whole paper as a barcode, and its numbers. */
-function Reader({ sheet, totals, dated, action, markAt, onOpen }: {
+function Reader({ sheet, worth, totals, dated, action, markAt, onOpen }: {
   sheet: Sheet;
+  /** What it is worth on the ladder in all, if it counts in points. */
+  worth: number | null;
   totals: Totals[];
   dated?: boolean;
   action?: Props["action"];
@@ -164,7 +174,7 @@ function Reader({ sheet, totals, dated, action, markAt, onOpen }: {
           <tr>
             <th scope="col">评测对象</th>
             <th scope="col"><span className="sr-only">答题</span></th>
-            <th scope="col">通过</th>
+            <th scope="col">{worth ? "智力分" : "通过"}</th>
             <th scope="col">平均得分</th>
             <th scope="col">中位耗时</th>
             <th scope="col">输出 tokens</th>
@@ -176,6 +186,7 @@ function Reader({ sheet, totals, dated, action, markAt, onOpen }: {
             const { target, run } = column;
             const total = totals[index];
             const letter = letterOf(index);
+            const score = worth ? target.points! : total.passed;
             return (
               <tr key={column.key}>
                 <th scope="row">
@@ -205,12 +216,15 @@ function Reader({ sheet, totals, dated, action, markAt, onOpen }: {
                   />
                 </td>
                 <td className="bench-total">
-                  <span className="bench-score"><b data-score={total.passed} style={{ minWidth: `${String(total.passed).length}ch` }}>{total.passed}</b>/{total.graded}</span>
+                  <span className="bench-score">
+                    <b data-score={score} style={{ minWidth: `${formatPoints(score).length}ch` }}>{formatPoints(score)}</b>/{worth ? formatPoints(worth) : total.graded}
+                  </span>
                   {halvesOf(sheet, column).map((half) => (
                     <span key={half.name} className="bench-half">
                       {half.name} {half.totals.passed}/{half.totals.graded} · 均分 {Math.round(half.totals.credit! * 100)}
                     </span>
                   ))}
+                  {total.waiting ? <span className="bench-half">{total.waiting} 件待评分</span> : null}
                   {total.failures.map(([status, count]) => (
                     <span key={status} className="bench-trouble" data-status={status}>{RESULT_NAMES[status]} {count}</span>
                   ))}

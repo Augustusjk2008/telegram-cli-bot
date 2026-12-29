@@ -15,6 +15,7 @@ from bot.benchmarks.adapters.runner import CliAdapter
 from bot.benchmarks.contracts import QuestionInput
 from bot.benchmarks.errors import BenchmarkError
 from bot.benchmarks.records import TargetSnapshot
+from bot.benchmarks.sandbox.project import ToolServer
 from bot.benchmarks.targets import Target, TargetChoice
 from bot.benchmarks import workspace as workspaces
 from bot.benchmarks.workspace import clear_leftovers, workspace
@@ -103,6 +104,35 @@ def test_commands_reuse_orbit_builders_and_keep_input_out_of_argv(tmp_path):
                 assert command.prompt_blocks[1]["type"] == "image"
                 assert command.prompt_blocks[1]["mimeType"] == "image/png"
                 assert command.env["DSH_PERMISSION_MODE"] == "read-only"
+
+
+def test_a_project_brings_its_own_tools_and_leaves_all_others_out(tmp_path):
+    server = ToolServer("docker", ("exec", "orbit", "--seconds", "60"))
+    for kind in ("codex", "claude", "deepseek"):
+        with workspace() as root:
+            command = build_command(target(kind), TEXT, root, server)
+            argv = " ".join(command.argv)
+            assert command.works and "What" not in argv
+            if kind == "codex":
+                assert 'mcp_servers.project.command="docker"' in argv
+                assert 'mcp_servers.project.args=["exec", "orbit", "--seconds", "60"]' in argv
+                assert "features.shell_tool=false" in argv and "--ignore-user-config" in argv
+            if kind == "claude":
+                # Safe mode would leave the server out as well.
+                assert "--restricted" in command.argv and "--safe-mode" not in command.argv
+                assert command.argv[command.argv.index("--tools") + 1] == ""
+                assert command.argv[command.argv.index("--allowedTools") + 1] == "mcp__project"
+                servers = json.loads((root / "tools.json").read_text())["mcpServers"]
+                assert servers["project"]["args"] == list(server.arguments) and len(servers) == 1
+            if kind == "deepseek":
+                patch = json.loads((root / "no-tools.json").read_text())
+                (added,), = [row["insert"] for row in patch if "insert" in row]
+                assert (added["config"]["command"], added["config"]["serverName"]) == ("docker", "project")
+                assert [row["id"] for row in patch if row.get("disabled")] == ["tool-bash", "tool-fs"]
+    # A server of the user with this name would be switched off, and ours with it.
+    with workspace() as root, pytest.raises(BenchmarkError) as caught:
+        build_command(target("codex", profile="existing", disabled_rows=("project",)), TEXT, root, server)
+    assert caught.value.code == "benchmark_policy_unavailable"
 
 
 @pytest.mark.parametrize("profile", ["standardized", "existing"])

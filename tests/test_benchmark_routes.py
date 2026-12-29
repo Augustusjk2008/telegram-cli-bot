@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -14,12 +15,17 @@ from aiohttp.test_utils import TestClient, TestServer
 from bot import runtime_paths
 from bot.agent_providers.accounts import SIGNED_OUT, UNKNOWN, AccountStatus
 from bot.benchmarks import coordinator
+from bot.benchmarks.artifacts import Artifact
+from bot.benchmarks.graders import grade
+from bot.benchmarks.records import RunSettings
+from bot.benchmarks.sandbox import docker
+from bot.benchmarks.targets import CAPABILITIES
 from bot.web import server as server_module
 from bot.web.api_common import AuthContext
 from bot.web.auth_store import CAP_CHAT_SEND, CAP_RUN_BENCHMARKS
 from bot.web.server import WebApiServer
 from tests.benchmark_bench import ACCOUNT, CLAUDE_HELP, MODELS, bench  # noqa: F401
-from tests.benchmark_support import OWNER, SUITE
+from tests.benchmark_support import OWNER, SUITE, TARGET
 from tests.test_agent_providers import host  # noqa: F401
 
 BODY = {"suite_id": SUITE, "question_ids": ["registers-0", "dials-0"], "targets": [{"cli_type": "codex"}]}
@@ -46,7 +52,7 @@ async def api(bench, monkeypatch):  # noqa: F811
             response = await client.request(method, path, json=body)
             answer = await response.json()
             return response.status, answer["data"] if response.status == 200 else answer["error"]["code"]
-        state.call = call
+        state.call, state.client = call, client
         yield state
         await bench.benchmarks.close()
 
@@ -61,8 +67,8 @@ async def test_a_run_from_its_check_to_its_deletion(bench, api):  # noqa: F811
     status, catalog = await api.call("GET", "/api/benchmarks/catalog")
     assert status == 200
     # The page offers the first one.
-    assert [item["id"] for item in catalog["suites"]] == ["quick@1.1", "full@1.1", "space-facts@1.0"]
-    assert [item["ladder"] for item in catalog["suites"]] == [False, True, False]
+    assert [(item["id"], item["points"]) for item in catalog["suites"]] == [
+        ("quick@1.1", 0), ("full@1.1", 10_000), ("space-facts@1.0", 5_000), ("projects@1.0", 5_000)]
     families = {item["id"]: item for item in catalog["suites"][1]["families"]}
     assert (families["dials"]["unavailable"], families["dials"]["image"], len(families["dials"]["question_ids"])) == (None, True, 1)
 
@@ -169,6 +175,67 @@ async def test_a_run_is_resumed_with_another_version_and_keeps_its_answers(bench
     assert await api.call("POST", f"{path}/resume") == (409, "benchmark_nothing_to_resume")
     api.auth = api.auth.with_capabilities({CAP_CHAT_SEND})
     assert (await api.call("POST", f"{path}/resume"))[0] == 403
+
+
+@pytest.mark.asyncio
+async def test_a_page_is_shown_apart_from_orbit_and_scored_by_its_owner(bench, api):  # noqa: F811
+    store, page = await bench.benchmarks.store(), "<!doctype html><title>鹈鹕</title><script>1</script>"
+    run = store.create_run(OWNER, "projects@1.0", [replace(TARGET, capabilities=CAPABILITIES)], request_key="page",
+                           question_ids=["pelican-0"], settings=RunSettings())
+    instance = store.get_run(OWNER, run)["instances"][0]["id"]
+    path = f"/api/benchmarks/instances/{instance}"
+    assert await api.call("GET", f"{path}/work") == (404, "benchmark_not_found")
+    material = store.bank.grading(store.bank.question("projects@1.0", "pelican-0"))
+    store.finish_attempt(OWNER, store.claim_attempt(OWNER, run, instance), grade(material, page.encode()),
+                         artifacts=[Artifact("index.html", page.encode())])
+
+    response = await api.client.get(f"{path}/work")
+    policy = response.headers["Content-Security-Policy"]
+    assert (response.status, response.content_type, await response.text()) == (200, "text/html", page)
+    # Opened by itself it must be as harmless as in the frame of the page.
+    assert "sandbox allow-scripts;" in policy and "allow-same-origin" not in policy
+    assert "default-src 'none'" in policy and "connect-src" not in policy and "http" not in policy
+    assert (await api.call("GET", path))[1]["has_work"] is True
+
+    for body in ({"score": 101}, {"score": "9"}, {"score": True}, {}, {"score": 5, "owner": "x"}):
+        assert await api.call("PUT", f"{path}/rating", body) == (400, "benchmark_invalid_selection")
+    assert await api.call("PUT", f"{path}/rating", {"score": 88}) == (200, {"id": instance})
+    assert (await api.call("GET", path))[1]["score"] == 88
+    assert [(item["id"], item["score"]) for item in (await api.call("GET", "/api/benchmarks/works"))[1]["works"]] == [(instance, 88)]
+    mine, other = api.auth, bench.access.accounts.create_admin("admin", "demo-pw").account.account_id
+    api.auth = AuthContext(user_id=2, token_used=True, account_id=other, is_local_admin=True, capabilities=mine.capabilities)
+    assert await api.call("GET", "/api/benchmarks/works") == (200, {"works": []})
+    assert await api.call("GET", f"{path}/work") == (404, "benchmark_not_found")
+    assert await api.call("PUT", f"{path}/rating", {"score": 1}) == (404, "benchmark_not_found")
+
+
+@pytest.mark.asyncio
+async def test_what_projects_need_is_downloaded_once_and_ends_with_the_host(bench, api, monkeypatch):  # noqa: F811
+    pulls, state = [], "no_image"
+
+    def pull(stopped):
+        nonlocal state
+        pulls.append(stopped)
+        if len(pulls) == 1:
+            raise docker.DockerError("docker_pull_failed", "下载失败")
+        stopped.wait(10)
+        state = "ready"
+    monkeypatch.setattr(docker, "inspect", lambda: docker.Docker(state))
+    monkeypatch.setattr(docker, "pull", pull)
+
+    async def now():
+        return (await api.call("GET", "/api/benchmarks/sandbox"))[1]
+    assert await now() == {"state": "no_image", "downloading": False, "error": None}
+    await api.call("POST", "/api/benchmarks/sandbox/image")
+    while (await now())["downloading"]:
+        await asyncio.sleep(0.01)
+    assert await now() == {"state": "no_image", "downloading": False, "error": "下载失败"}
+    for _ in range(2):
+        assert (await api.call("POST", "/api/benchmarks/sandbox/image"))[1] == {"state": "no_image", "downloading": True, "error": None}
+    api.auth = api.auth.with_capabilities({CAP_CHAT_SEND})
+    assert (await api.call("GET", "/api/benchmarks/sandbox"))[0] == (await api.call("POST", "/api/benchmarks/sandbox/image"))[0] == 403
+    await asyncio.wait_for(bench.benchmarks.close(), 5)
+    assert len(pulls) == 2 and state == "ready"
 
 
 @pytest.mark.asyncio

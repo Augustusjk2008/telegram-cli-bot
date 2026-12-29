@@ -19,6 +19,7 @@ MAX_ATTEMPT_BYTES = 64 * 1024 * 1024
 _TYPES = {
     ".txt": "text/plain", ".md": "text/markdown", ".py": "text/plain", ".obj": "text/plain",
     ".json": "application/json", ".csv": "text/csv", ".svg": "image/svg+xml", ".html": "text/html",
+    ".diff": "text/plain",
     ".png": "image/png", ".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".webp": "image/webp",
     ".gif": "image/gif", ".css": "text/css", ".js": "text/javascript",
 }

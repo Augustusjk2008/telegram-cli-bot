@@ -75,7 +75,8 @@ def bench(tmp_path, monkeypatch):
         return None
 
     monkeypatch.setattr(module, "CliAdapter", lambda target, _emit: Adapter(host, target))
-    monkeypatch.setattr(module, "build_command", lambda _target, inputs, _root: host.names[inputs.prompt, inputs.attachments])
+    monkeypatch.setattr(module, "build_command",
+                        lambda _target, inputs, _root, _server: host.names[inputs.prompt, inputs.attachments])
     monkeypatch.setattr(module, "renew", unchanged)
     monkeypatch.setattr(module.accounting, "record_cost", cost)
     monkeypatch.setattr(module.accounting, "record_quota", quota)

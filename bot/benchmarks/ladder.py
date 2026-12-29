@@ -1,5 +1,5 @@
-"""The ladder of an account: what its tested models solved, by ability, and how many tokens that took.
-The page adds up the score.
+"""The ladder of an account. The full suite is the base: what a model solved, by ability, and how many tokens that took.
+Each advanced suite adds points of its own. The page adds up the score.
 
 Only the account decides which results enter. No other rule adds or removes one."""
 
@@ -10,9 +10,10 @@ import math
 import sqlite3
 
 from .bank import QuestionBank
-from .bank.registry import LADDER
+from .bank.registry import LADDER, POINTS
 from .contracts import Question
 from .errors import BenchmarkError, not_found
+from .points import advanced, by_question, is_answered
 from .reports import RESULT, TARGET, read_row
 from .store import BenchmarkStore
 
@@ -26,8 +27,6 @@ _WEIGHTS = {"reasoning": 38, "coding": 24, "seeing": 19, "instructions": 14, "ef
 # costs a quarter, so nothing is left at 64,000. Set from the first complete runs, which took 4,900 to 23,900.
 _LEAST_TOKENS = 4_000
 _DOUBLINGS = 4
-# The model answered, or took too long. Whatever else ended a call says nothing about the model.
-_ANSWERED = {"passed", "partial", "incorrect", "format_error", "rule_violation", "model_timeout"}
 
 
 def _abilities(bank: QuestionBank) -> dict[str, list[Question]]:
@@ -51,25 +50,21 @@ def _weights(stored: str | None) -> dict[str, int]:
     return {**whole, "efficiency": _WEIGHTS["efficiency"]}
 
 
-def _is_answered(target: dict, result: dict) -> bool:
-    if result["skip_reason"] == "requires_native_image":
-        # A vendor knows whether its models read images. The Harness and other services may be wrong about it.
-        return target["cli_type"] != "deepseek" and target["provider"] == "official"
-    return result["status"] in _ANSWERED and not result["identity_mismatch"]
+def _standing(db: sqlite3.Connection, bank: QuestionBank, target: dict, suite_id: str) -> dict:
+    results = [dict(row) for row in db.execute(f"{RESULT} WHERE i.target_id=?", (target["id"],))]
+    return _base(bank, target, results) if suite_id == LADDER else advanced(bank, suite_id, target, results)
 
 
-def _standing(db: sqlite3.Connection, bank: QuestionBank, target: dict) -> dict:
+def _base(bank: QuestionBank, target: dict, rows: list[dict]) -> dict:
     """How much of each ability was solved, at what expense, and how many questions have no result of this model."""
-    results: dict[tuple[str, str], list[dict]] = {}
-    for row in db.execute(f"{RESULT} WHERE i.target_id=?", (target["id"],)):
-        results.setdefault((row["question_id"], row["comparison_key"]), []).append(dict(row))
+    results = by_question(rows)
     solved, unanswered = {}, 0
     solved_text, tokens, durations = 0.0, [], []
     for ability, questions in _abilities(bank).items():
         solved[ability] = 0.0
         for question in questions:
             own = results.get((question.question_id, question.instance_digest), [])
-            valid = [item for item in own if _is_answered(target, item)]
+            valid = [item for item in own if is_answered(target, item)]
             unanswered += not own or len(valid) < len(own)
             # Every repetition counts for its share.
             share = sum(item["status"] == "passed" for item in valid) / max(1, len(own))
@@ -104,16 +99,19 @@ def read(store: BenchmarkStore, owner: str) -> dict:
             if own := db.execute("SELECT weights_json FROM benchmark_ladder_weights WHERE owner_account_id=?", (owner,)).fetchone():
                 stored = own[0]
             targets = [read_row(row) for row in db.execute(
-                f"""SELECT {TARGET},(SELECT created_at FROM benchmark_runs WHERE id=run_id) AS created_at FROM benchmark_targets
+                f"""SELECT {TARGET},(SELECT created_at FROM benchmark_runs WHERE id=run_id) AS created_at,
+                           (SELECT suite_id FROM benchmark_runs WHERE id=run_id) AS suite_id
+                    FROM benchmark_targets
                     WHERE id IN (SELECT l.target_id FROM benchmark_ladder l JOIN benchmark_runs r ON r.id=l.run_id
-                                 WHERE r.owner_account_id=? AND r.suite_id=?)
-                    ORDER BY created_at DESC,id""", (owner, LADDER))]
-            results = [{**target, **_standing(db, store.bank, target)} for target in targets]
+                                 WHERE r.owner_account_id=? AND r.suite_id IN ({",".join("?" * len(POINTS))}))
+                    ORDER BY created_at DESC,id""", (owner, *POINTS))]
+            results = [{**target, **_standing(db, store.bank, target, target["suite_id"])} for target in targets]
     weights = _weights(stored)
     questions = _abilities(store.bank)
     questions["efficiency"] = [item for items in questions.values() for item in items if not item.attachments]
     return {
         "suite_id": LADDER, "results": results,
+        "suites": [{"id": suite_id, "points": points} for suite_id, points in POINTS.items()],
         "abilities": [{"id": name, "questions": len(items), "weight": weights[name]} for name, items in questions.items()],
     }
 
@@ -134,11 +132,11 @@ def enter(store: BenchmarkStore, owner: str, target_id: str, *, accept_unanswere
         target, run = _target(db, owner, target_id)
         if run["finished_at"] is None:
             raise BenchmarkError("benchmark_run_busy", "评测还没有结束")
-        if run["suite_id"] != LADDER:
-            raise BenchmarkError("benchmark_ladder_suite", "只有完整题集的成绩可以进入天梯")
+        if run["suite_id"] not in POINTS:
+            raise BenchmarkError("benchmark_ladder_suite", "这套题的成绩不能进入天梯")
         if not target["model"]:
             raise BenchmarkError("benchmark_ladder_model", "评测时没有指定模型，不能进入天梯")
-        unanswered = _standing(db, store.bank, target)["unanswered"]
+        unanswered = _standing(db, store.bank, target, run["suite_id"])["unanswered"]
         if unanswered and not accept_unanswered:
             raise BenchmarkError("benchmark_ladder_unanswered", f"有 {unanswered} 题没有该模型的有效结果，在天梯上按 0 分计。")
         db.execute("INSERT OR IGNORE INTO benchmark_ladder (target_id,run_id) VALUES (?,?)", (target_id, run["id"]))

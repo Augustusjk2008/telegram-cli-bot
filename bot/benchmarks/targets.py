@@ -33,7 +33,7 @@ from .workspace import workspace
 
 SUPPORTED = ("codex", "claude", "deepseek")
 # The most that a target can have. A question that needs more is not asked yet.
-CAPABILITIES = ("text", "observed_tools", "native_image")
+CAPABILITIES = ("text", "observed_tools", "native_image", "project_tools")
 
 
 @dataclass(frozen=True)

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from ..contracts import Grade, GradingMaterial
 from .common import InvalidAnswer, InvalidReference, Result, read_text
-from .definitions import OBJ_LIMIT, TEXT_LIMIT, WORKER_LIMIT, corrected_grader
+from .definitions import OBJ_LIMIT, PAGE_LIMIT, TEXT_LIMIT, WORKER_LIMIT, corrected_grader
 from .facts import facts
 from .fields import fields
 from .geometry import solid
 from .part import part
 from .programming import check_outputs
+from .project import project
 from .spatial import chain, cubes, outlines, pieces, turn
 from .text import dials, lines, numbers, relevance
 
@@ -18,23 +19,26 @@ _DIRECT = {
     "lines": lines, "relevance": relevance, "solid": solid, "fields": fields,
     "pieces": pieces, "chain": chain, "outlines": outlines, "cubes": cubes, "turn": turn, "part": part, "facts": facts,
 }
-_PROGRAMS = {"exprlang", "ledger"}
+_WORKERS = {"exprlang": check_outputs, "ledger": check_outputs, "project": project}
+_LIMITS = {"solid": OBJ_LIMIT, "page": PAGE_LIMIT}
 
 
 def _assess(material: GradingMaterial, raw: str | bytes, *, worker: bool, rule_violation: bool) -> Grade:
     question = material.question
     kind = question.grader.kind
-    if kind not in _DIRECT and kind not in _PROGRAMS or question.grader != corrected_grader(kind):
+    if kind not in (*_DIRECT, *_WORKERS, "page") or question.grader != corrected_grader(kind):
         return Grade.unscored(question, "grader_error", "unknown_grader")
-    if kind in _PROGRAMS and not worker:
+    if kind in _WORKERS and not worker:
         return Grade.unscored(question, "unsupported", "isolated_python_required")
-    if worker and kind not in _PROGRAMS:
+    if worker and kind not in _WORKERS:
         raise ValueError("worker results require a programming question")
 
-    limit = WORKER_LIMIT if worker else OBJ_LIMIT if kind == "solid" else TEXT_LIMIT
+    limit = WORKER_LIMIT if worker else _LIMITS.get(kind, TEXT_LIMIT)
     try:
-        check = check_outputs if worker else _DIRECT[kind]
-        result = check(material, read_text(raw, limit))
+        text = read_text(raw, limit)
+        if kind == "page":
+            return Grade.submitted(question)
+        result = (_WORKERS if worker else _DIRECT)[kind](material, text)
         status = "passed" if result.passed else "partial" if result.fraction else "incorrect"
     except InvalidAnswer as exc:
         result = Result(0, False, {"reason": str(exc)})
@@ -50,7 +54,7 @@ def _assess(material: GradingMaterial, raw: str | bytes, *, worker: bool, rule_v
 
 
 def grade(material: GradingMaterial, submission: str | bytes, *, rule_violation: bool = False) -> Grade:
-    """Grade the answer text, or the bounded out.obj contents for a modeling task."""
+    """Grade the answer text, the bounded out.obj contents for a modeling task, or accept a page for scoring by hand."""
     return _assess(material, submission, worker=False, rule_violation=rule_violation)
 
 

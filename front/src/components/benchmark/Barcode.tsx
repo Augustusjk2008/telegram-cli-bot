@@ -16,7 +16,7 @@ export function barPlaces(sizes: number[]) {
 
 function height({ kind, credit }: Pick<Mark, "kind" | "credit">) {
   if (kind === "partial") return Math.min(0.85, Math.max(0.2, credit));
-  return kind === "passed" || kind === "running" ? 1 : kind === "error" ? 0.16 : 0;
+  return kind === "passed" || kind === "running" || kind === "waiting" ? 1 : kind === "error" ? 0.16 : 0;
 }
 
 type Props = {
@@ -57,6 +57,7 @@ export function BarcodeThumb({ kinds }: { kinds: MarkKind[] }) {
     <svg className="bench-thumb" viewBox={`0 0 ${kinds.length - 1 + WIDTH} 1`} preserveAspectRatio="none" aria-hidden="true">
       <path className="bench-bar-paper" d={path((kind) => (kind === "skipped" ? 0 : 1))} />
       <path className="bench-bar-ink" d={path((kind) => (kind === "passed" ? 1 : kind === "partial" ? 0.5 : 0))} />
+      <path className="bench-bar-wait" d={path((kind) => (kind === "waiting" ? 1 : 0))} />
     </svg>
   );
 }

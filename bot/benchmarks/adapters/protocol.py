@@ -23,7 +23,8 @@ from .process import MAX_STREAM
 _PARSERS = {"codex": CodexJsonStreamParser, "claude": ClaudeJsonStreamParser, "deepseek": DeepSeekJsonStreamParser}
 _ASSISTANT = {"agent_message", "assistant_message", "reasoning", "todo_list", "message", "error"}
 _TOOL_TYPES = {"tool_use", "server_tool_use", "mcp_tool_use"}
-_MAX_EVENTS = 50_000
+# For an answer, and for hours of work with tools.
+_MAX_EVENTS, _MAX_WORK_EVENTS = 50_000, 5_000_000
 
 
 @dataclass(frozen=True)
@@ -67,9 +68,10 @@ def identity_mismatch(target: Target, provider: str | None, model: str | None) -
 
 
 class Stream:
-    def __init__(self, target: Target, emit: Callable[[str], None]):
+    def __init__(self, target: Target, emit: Callable[[str], None], *, works: bool = False):
         self.target = target
         self.emit = emit
+        self.works = works
         self.parser = _PARSERS[target.kind](raw_tail_max_bytes=MAX_STREAM, final_text_max_bytes=MAX_STREAM)
         self.start = time.monotonic()
         self.first_response = None
@@ -142,7 +144,7 @@ class Stream:
         if not line.strip():
             return
         self.count += 1
-        if self.count > _MAX_EVENTS:
+        if self.count > (_MAX_WORK_EVENTS if self.works else _MAX_EVENTS):
             raise BenchmarkError("benchmark_output_limit", "评测事件过多")
         try:
             event = json.loads(line)
@@ -204,7 +206,8 @@ class Stream:
                 status, error = "cli_error", "model_token_limit"
             elif self.truncated:
                 status, error = "cli_error", "benchmark_output_limit"
-            elif code != 0 or self.failed or result.terminal_status == "failed" or not self.terminal or not answer:
+            elif (code != 0 or self.failed or result.terminal_status == "failed" or not self.terminal
+                  or not answer and not self.works):
                 # Never classify a model's answer, or persist raw CLI diagnostics.
                 startup = stderr if not result.session_id and not answer and code and 0 < code < 128 else ""
                 failure = classify_failure(result.terminal_error, startup)

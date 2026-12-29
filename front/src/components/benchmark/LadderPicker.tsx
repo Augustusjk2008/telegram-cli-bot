@@ -1,16 +1,16 @@
 import { useState } from "react";
 import type { BenchmarkRunSummary } from "../../services/benchmarks";
 import { BarcodeThumb } from "./Barcode";
-import { cliName } from "./bank";
-import { formatMoment, targetDetails, targetName } from "./format";
+import { cliName, suiteName } from "./bank";
+import { formatMoment, formatPoints, targetDetails, targetName } from "./format";
 import { countTotals, isActive, markKinds, RUN_NAMES } from "./results";
 
 type Target = BenchmarkRunSummary["targets"][number];
 export type Candidate = { run: BenchmarkRunSummary; target: Target };
 
-/** What could enter the ladder: every finished result of its suite that is not on it yet, newest first. */
-export function candidatesOf(runs: BenchmarkRunSummary[], suiteId: string, entered: Set<string>): Candidate[] {
-  return runs.filter((run) => run.suiteId === suiteId && !isActive(run.status))
+/** What could enter the ladder: every finished result of its suites that is not on it yet, newest first. */
+export function candidatesOf(runs: BenchmarkRunSummary[], suites: { id: string }[], entered: Set<string>): Candidate[] {
+  return runs.filter((run) => suites.some(({ id }) => id === run.suiteId) && !isActive(run.status))
     .flatMap((run) => run.targets.filter((target) => target.model && !entered.has(target.id)).map((target) => ({ run, target })));
 }
 
@@ -45,20 +45,24 @@ export function LadderPicker({ candidates, busy, onEnter, onCancel, onMore }: Pr
             <li key={target.id}>
               <label className="bench-rung">
                 <input type="checkbox" checked={ticked.has(target.id)} disabled={busy}
-                  aria-label={`${targetName(target)}，${formatMoment(run.createdAt)}`}
+                  aria-label={`${targetName(target)}，${suiteName(run.suiteId)}，${formatMoment(run.createdAt)}`}
                   onChange={(event) => tick(target.id, event.target.checked)} />
                 <span className="bench-rung-name">
                   <span className="bench-target-model">{target.model}{target.effort ? <i> {target.effort}</i> : null}</span>
                   <span className="bench-target-notes">
+                    <span>{suiteName(run.suiteId)}</span>
                     <time dateTime={new Date(run.createdAt).toISOString()}>{formatMoment(run.createdAt)}</time>
                     <span>{cliName(target.cliType)}</span>
                     {details ? <span>{details}</span> : null}
                     {run.status === "completed" ? null : <span className="bench-trouble">{RUN_NAMES[run.status]}</span>}
                     {totals.failed ? <span className="bench-trouble">{totals.failed} 题出错</span> : null}
+                    {totals.waiting ? <span>{totals.waiting} 件待评分</span> : null}
                   </span>
                 </span>
                 <span className="bench-picker-lane">{target.results?.length ? <BarcodeThumb kinds={markKinds(target)} /> : null}</span>
-                <span className="bench-picker-count"><b>{totals.passed}</b>/{totals.graded}</span>
+                <span className="bench-picker-count">
+                  {target.points === undefined ? <><b>{totals.passed}</b>/{totals.graded}</> : <><b>{formatPoints(target.points)}</b> 分</>}
+                </span>
               </label>
             </li>
           );

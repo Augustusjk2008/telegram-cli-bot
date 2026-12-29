@@ -55,6 +55,8 @@ class Question:
     grading_mode: str = "automatic"
     max_points: int = 100
     timeout_seconds: int = 900
+    # The files that the model works on, as a ZIP.
+    project: Asset | None = None
 
     @property
     def suite_version(self) -> str:
@@ -73,6 +75,7 @@ class Question:
         """A shared prompt can ask about a different diagram on every seed."""
         return digest({
             "prompt": self.prompt.sha256, "attachments": [asdict(a) for a in self.attachments],
+            **({"project": self.project.sha256} if self.project else {}),
         })
 
     @property
@@ -107,6 +110,7 @@ class Question:
 class QuestionInput:
     prompt: str
     attachments: tuple[tuple[str, bytes], ...]
+    project: bytes = field(default=b"", repr=False)
 
     def write_to(self, directory: Path) -> None:
         """Create a new input directory inside an already isolated workspace."""
@@ -153,6 +157,14 @@ class Grade:
         return cls(
             question.question_id, question.instance_digest, question.grader.version, question.grader.digest,
             status, question.max_points, None, None, None, {"reason": reason},
+        )
+
+    @classmethod
+    def submitted(cls, question: Question) -> Grade:
+        """Finished, and waiting for the score of the account, which is kept apart from the grades."""
+        return cls(
+            question.question_id, question.instance_digest, question.grader.version, question.grader.digest,
+            "submitted", question.max_points, None, None, None, {},
         )
 
     def payload(self) -> dict[str, Any]:

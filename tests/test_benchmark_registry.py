@@ -52,13 +52,14 @@ def test_quick_suite_shares_its_anchors_with_older_runs():
         assert q.instance_digest == older.instance_digest and q.suite_digest != older.suite_digest
         assert bank.grading(q) == replace(bank.grading(older), question=q)
     # A quick run is a part of the full one.
-    quick, full, space = ({q.question_id: q.instance_digest for q in bank.suite(name)} for name in OFFERED)
+    quick, full, space, projects = ({q.question_id: q.instance_digest for q in bank.suite(name)} for name in OFFERED)
     assert quick.items() <= full.items() and len(full) == 60
-    # The advanced set asks nothing that the ladder already counts.
-    assert len(space) == 40 and not space.keys() & full.keys()
-    # Every question of the new suites can be graded without a sandbox.
+    # The advanced sets ask nothing that counts on the ladder already.
+    assert (len(space), len(projects)) == (40, 5) and not {*space, *projects} & full.keys()
+    # Only the projects need more than a model that reads images.
     for suite_id in ORBIT_PINS:
-        assert not {r for q in bank.suite(suite_id) for r in q.requirements} - {"native_image"}
+        assert {r for q in bank.suite(suite_id) for r in q.requirements} - {"native_image"} == (
+            {"project_tools"} if suite_id == "projects@1.0" else set())
 
 
 def test_new_questions_leave_the_archives_of_older_ones_alone():

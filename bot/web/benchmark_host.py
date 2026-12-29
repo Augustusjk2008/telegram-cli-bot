@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import secrets
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -19,6 +21,8 @@ if TYPE_CHECKING:
     from bot.benchmarks.records import RunSettings
     from bot.benchmarks.store import BenchmarkStore
     from bot.benchmarks.targets import Target, TargetChoice
+
+logger = logging.getLogger(__name__)
 
 _REVISION_SECONDS = 600
 _MAX_REVISIONS = 32
@@ -41,13 +45,18 @@ class BenchmarkHost:
         self._checking = asyncio.Lock()
         # Plans that passed their check, by the revision that starts them. Lost with the host, on purpose.
         self._checked: dict[str, _Checked] = {}
+        self._download: asyncio.Task | None = None
+        self._download_stopped = threading.Event()
+        self._download_error: str | None = None
 
     def _open(self) -> BenchmarkStore:
+        from bot.benchmarks.sandbox import docker
         from bot.benchmarks.store import BenchmarkStore
 
         store = BenchmarkStore(self.permissions, blocked=self._blocked)
         if store.database.path.exists():
-            store.interrupt_unfinished()
+            if store.interrupt_unfinished():
+                docker.remove_leftovers()
             store.expire_artifacts()
         return store
 
@@ -66,10 +75,14 @@ class BenchmarkHost:
     async def close(self) -> None:
         async with self._lock:
             self._checked.clear()
+            self._download_stopped.set()
             try:
+                if self._download is not None:
+                    await self._download
                 if self._coordinator is not None:
                     await self._coordinator.close()
             finally:
+                self._download, self._download_stopped = None, threading.Event()
                 self._coordinator = None
                 if self._store is not None:
                     await asyncio.to_thread(self._store.database.close)
@@ -89,6 +102,34 @@ class BenchmarkHost:
 
         await asyncio.to_thread(self.permissions.require_run, owner)
         return dict(zip(SUPPORTED, await asyncio.gather(*(asyncio.to_thread(cli_options, kind) for kind in SUPPORTED))))
+
+    async def sandbox(self, owner: str) -> dict:
+        """Whether projects can run on this computer, and how the download of what they need is going."""
+        from bot.benchmarks.sandbox import docker
+
+        await asyncio.to_thread(self.permissions.require_run, owner)
+        downloading = self._download is not None and not self._download.done()
+        state = "no_image" if downloading else (await asyncio.to_thread(docker.inspect)).state
+        return {"state": state, "downloading": downloading, "error": self._download_error}
+
+    async def download_sandbox(self, owner: str) -> dict:
+        """Goes on without the page. A second request joins the first one."""
+        await asyncio.to_thread(self.permissions.require_run, owner)
+        if self._download is None or self._download.done():
+            self._download_error = None
+            self._download = asyncio.create_task(self._pull(), name="benchmark-sandbox")
+        return await self.sandbox(owner)
+
+    async def _pull(self) -> None:
+        from bot.benchmarks.sandbox import docker
+
+        try:
+            await asyncio.to_thread(docker.pull, self._download_stopped)
+        except BenchmarkError as exc:
+            self._download_error = exc.message
+        except OSError:
+            logger.exception("无法下载项目题的运行环境")
+            self._download_error = "运行环境下载失败"
 
     async def preflight(self, owner: str, suite_id: str, question_ids: Sequence[str] | None,
                         chosen: Sequence[TargetChoice], settings: RunSettings) -> dict:

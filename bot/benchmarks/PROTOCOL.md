@@ -30,8 +30,8 @@ member, including the reference meshes. A missing or changed asset raises
 
 Use `suite_ids` and `suite(id)` for discovery. The catalog offers
 only the suites in `OFFERED`. Older runs still need the others. Only `bank.inputs(q)` belongs
-in a model invocation. It provides the verbatim prompt and named attachment
-bytes. `write_to(directory)` creates a fresh input directory and refuses to
+in a model invocation. It provides the verbatim prompt, named attachment
+bytes and the files of a project as a ZIP. `write_to(directory)` creates a fresh input directory and refuses to
 reuse an existing one. The caller must provide an isolated parent. Creating
 a directory alone provides no sandbox. Keep the bank, the rest of the catalog
 and all grading material outside the agent's reach.
@@ -41,8 +41,8 @@ and all grading material outside the agent's reach.
 [Question and Grade](contracts.py) expose JSON-serializable `payload()` data
 for the host. Legacy difficulty is uncalibrated and remains null. The original
 level, seed, generator version, language-independent capability requirements
-and the timeout (900 seconds, 1800 for the harder Orbit questions) are available
-separately. The timeout is not part of the question's identity. A modeling task still
+and the timeout (900 seconds, 1800 for the harder Orbit questions, up to 9000 for
+a project) are available separately. The timeout is not part of the question's identity. A modeling task still
 requires an isolated workspace and Blender to produce the requested file.
 Static grading of an existing OBJ file needs only the Python standard library.
 
@@ -96,6 +96,8 @@ diagnostic score while setting credited points to zero and pass to false.
 | Part | Up to 40 boxes, cylinders and prisms in whole millimetres that add or cut material. Only the finished shape counts. Each feature of the part is compared at its faces, which notices a deviation of 1 mm, and the overlap has to reach 0.98. |
 | Facts | Ten answers. Right minus wrong, but not less than zero, at 10 points each. `null`, an empty text or "unknown" is open and costs nothing. Passing requires 60 points. Case, accents and punctuation do not matter, a family name is enough for a person, and the order of atoms in a formula is free. |
 | Programming | Isolated worker required. Each case has equal weight after structural validation. |
+| Project | Isolated worker required. The share of the checks failing at first that pass in the end, minus the checks that passed at first and fail now, but not less than zero. The untouched project has 0 points. Passing requires every check. |
+| Page | A UTF-8 file `index.html` of up to 2 MiB. It gets the status `submitted` and no score, see [Projects and pages](#projects-and-pages). |
 | Solid | Bounded, connected, consistently oriented OBJ with a positive signed volume. A topology failure gets zero. Geometry credit and pass thresholds are described below. |
 
 ### Programming boundary
@@ -107,6 +109,8 @@ array, up to 512 KiB. Never pass raw model output through that entry point.
 The entire array must have the correct length and shape. Each expression
 returns an integer or null. Each ledger result contains one boolean per event
 and integer balances. JSON booleans, floats and integers are distinct.
+A project works the same way: the worker only reports what each check has
+observed, and the host compares it with the expected values.
 
 ### Static geometry
 
@@ -220,8 +224,8 @@ service, model and effort. It includes the configuration digest only
 while the model is unknown. Rows from before 2026-12-29 still have the version
 in it, so nothing compares the stored value.
 
-Both execution profiles run without tools, in an empty temporary folder, with
-read-only or no-approval settings and no cluster injection. `standardized` also
+Both execution profiles run in an empty temporary folder, with read-only or
+no-approval settings, no cluster injection and no tools of the CLI. `standardized` also
 leaves out project instructions and, at the vendor's own service, the user's
 Codex and Claude configuration. `existing` keeps both. A tool call that happens
 anyway is recorded and breaks the rules of a tool-free question.
@@ -236,6 +240,40 @@ DeepSeek text questions use the headless JSON CLI, as chats do. Only questions
 with an image use [ACP](adapters/deepseek_acp.py), which reports no token usage.
 Whether the chosen model reads images is asked in an ACP `initialize`.
 
+### Projects and pages
+
+The questions of projects@1.0 give the model tools, and these alone. The CLI stays on the host and
+starts one MCP server, `project` ([tools.py](sandbox/tools.py)), which reads, writes, edits and
+lists files. What else the server can do depends on the question's `tool_policy`:
+
+| | `project_tools` | `file_tools` |
+| --- | --- | --- |
+| Questions | window, wal, dunlin | landing, pelican |
+| Place | A Docker container of its own | The temporary folder of the call. No path leads out of it |
+| Commands | `run_command`, bash as a user without rights | None |
+| Result | The files, checked in a second container | `index.html` |
+
+- **Container:** Linux with Python 3.13, two processors, 2 GiB of memory, up to 512 processes and
+  no network. Its root file system is read-only and no folder of the host is mounted, so the project
+  is copied in and its result out. Codex, Claude and the Harness, their logins and keys stay outside.
+  [docker.py](sandbox/docker.py) pins the image by its digest and fetches it from Docker Hub, a mirror
+  in China or Amazon's copy (45 MB). The page offers that download. On Windows the containers need
+  Docker Desktop in its Linux mode.
+- **Checks:** once the model has finished, its processes end and only its files go on. The checks run
+  in a new container that the model has never seen ([runner.py](sandbox/runner.py)), each in a process
+  of its own. They use the original documents and report observations. The expected values never
+  enter a container.
+- **Time:** every command says how much is left. When the time is over, or the model's own output limit
+  ends the turn, the project or page counts as it is. A call that never reached the tools is `cli_error` with
+  `tools_unavailable`. If Docker fails, the question is `sandbox_error` after three tries of the checks.
+- **Launch:** Codex gets the server through `-c mcp_servers.project.*`, Claude through `--mcp-config`
+  and the Harness through a row of its patch. Claude's `--safe-mode` would leave the server out, so
+  `--restricted` takes its place.
+- **Pages:** only the account can judge them. The gallery 作品 shows the pages of one run side by side
+  and hides the models until all of them have a score from 0 to 100. A score can be changed or taken
+  back at any time and is kept apart from the grades (`benchmark_ratings`). A page is served with a
+  content security policy that gives it an origin of its own, scripts and no network.
+
 ### Temporary files
 
 Nothing that a call needs only while it runs is kept. Each call works in a new
@@ -246,7 +284,8 @@ Claude file no session. The Harness does, with a summary next to it, and Orbit
 deletes both. It leaves the Harness's copies of the pictures, which are stored once per
 picture and shared with other sessions. After each run, Orbit also removes
 folders and Harness sessions of evaluations that are older than two days, which
-only a crash or a locked file can leave behind.
+only a crash or a locked file can leave behind. A container is removed after its use. One that
+outlives a crash of the host goes with the next start, or ends by itself soon after the time for its project.
 
 ### Preflight
 
@@ -264,7 +303,9 @@ one report for each target, in order:
 
 A blocked target blocks the whole plan. It is never left out and never replaced
 by another model. So do a damaged bank, less than 512 MiB of free disk space
-and more calls than `max_invocations`. Storage migration, a pending update and
+and more calls than `max_invocations`. With a project in the plan, Docker has to answer, run Linux
+containers and have the image (`docker_missing`, `docker_stopped`, `docker_no_linux`, `docker_no_image`), and
+Claude Code has to know `--restricted` (`cli_too_old`). Storage migration, a pending update and
 missing rights refuse the request.
 
 `warnings` do not block: a model or effort that the service does not list, as
@@ -304,14 +345,19 @@ opens from the Bot switcher for an account with `run_benchmarks`.
 | `POST /api/benchmarks/runs/{id}/resume` | [Resumes](#resuming) a finished run. No body. An active run is returned as it is |
 | `PATCH /api/benchmarks/runs/{id}` | `{"pinned"}` |
 | `DELETE /api/benchmarks/runs/{id}` | Deletes a finished run |
-| `GET /api/benchmarks/instances/{id}` | Question, images, answer, reference and grade of one call |
+| `GET /api/benchmarks/instances/{id}` | Question, images, answer, reference and grade of one call. Of a project also the checks and the model's changes as a diff |
+| `GET /api/benchmarks/works` | The pages that models have made, newest first, with their scores |
+| `GET /api/benchmarks/instances/{id}/work` | Such a page itself |
+| `PUT /api/benchmarks/instances/{id}/rating` | Its score, `{"score"}` from 0 to 100, or null to take it back |
+| `GET /api/benchmarks/sandbox` | Whether projects can run on this computer, and the state of the download |
+| `POST /api/benchmarks/sandbox/image` | Downloads the image for the containers. It goes on without the page |
 | `GET /api/benchmarks/ladder` | The entered results by ability, and the weights |
 | `PUT /api/benchmarks/ladder/targets/{id}` | Enters the result of one target. The body is `{"accept_unanswered"}` |
 | `DELETE /api/benchmarks/ladder/targets/{id}` | Takes it off the ladder again |
 | `PUT /api/benchmarks/ladder/weights` | Whole numbers for the four abilities and efficiency, adding up to 100 |
 
-Reading what the CLIs offer, checking, starting and resuming need `run_benchmarks`. Reading, stopping and deleting
-one's own runs and changing one's ladder work without it. Another account's run is reported as missing.
+Reading what the CLIs offer, checking, starting, resuming and the two routes of the sandbox need `run_benchmarks`.
+Reading, stopping and deleting one's own runs, scoring pages and changing one's ladder work without it. Another account's run is reported as missing.
 
 A run says how many of its questions a resumed run would ask (`resumable`). The list of runs
 also says of each target how its questions ended (`results`),
@@ -329,7 +375,8 @@ never retries it by itself.
 
 - Questions go out in their stored order, which alternates between the targets.
   A run uses `concurrency` calls at a time, one by default. All runs together
-  use at most four.
+  use at most four, and at most two of them projects. While both containers are
+  in use, questions that need none go first.
 - A question that needs a missing capability (`requires_isolated_python`,
   `requires_native_image`) is stored as `unsupported` when the run is created
   and never costs a call.
@@ -350,8 +397,8 @@ readable only.
 - **Asked again:** every question that ended without a final answer: stopped,
   interrupted, failed or timed out (`RESUMED` in [store.py](store.py)). The new
   attempt has the kind `resumed`, and the first one stays on record.
-- **Kept:** every answer, right or wrong, also one that could not be graded, and
-  what the target cannot be asked at all.
+- **Kept:** every answer, right or wrong, also one that could not be graded, a page
+  with or without a score, and what the target cannot be asked at all.
 - **Targets:** those with open questions go through the same check as a new plan.
   Each has to have the service, model and effort of its first start. Other settings
   may have changed. A target that cannot run now keeps its questions and gets the
@@ -366,18 +413,28 @@ for Claude, a completed `turn_end` with a final answer for the headless Harness
 and the stop reason `end_turn` over ACP. An answer cut off by the model's output
 limit is `cli_error` with `model_token_limit`. Service failures come from the
 CLI's own error events, never from an answer. The store keeps the answer, the
-grade and the measurements, but no raw output and no reasoning. Unknown
+grade and the measurements, of a project also the diff of its changes and of a
+page the file, but no raw output and no reasoning. Unknown
 measurements stay null. A reported model or service that differs from the
 target sets `identity_mismatch`. Aliases and dated versions of the same model
 do not.
 
 ### Ladder
 
-Each account has [a ladder](ladder.py) for the results of the full suite
-(`LADDER` in [registry.py](bank/registry.py)). A result enters only when the
+Each account has [a ladder](ladder.py) for the results of the suites that are worth
+points (`POINTS` in [registry.py](bank/registry.py)). A result enters only when the
 account says so, one target of a finished run at a time.
 
-- **Score:** 0 to 10,000. Every solved question adds its share of the weight of its
+| Suite | Points |
+| --- | --- |
+| full@1.1 | 10,000, shared by the weights |
+| space-facts@1.0 | 5,000: 125 for each of the 20 questions about space once it is solved, and 125 for each of the 20 sheets of facts, by its score |
+| projects@1.0 | 5,000: 2,000 for `dunlin` and 750 for each of the other four, by their score |
+
+The points of the suites add up to one score of at most 20,000. The weights do not touch
+[the advanced ones](points.py), and a suite that a model was not asked adds nothing.
+
+- **Full suite:** every solved question adds its share of the weight of its
   ability (reasoning, coding, seeing, instructions). Partial credit adds
   nothing, and each repetition counts for its share of a question. The host
   returns what was solved and the page adds it up, so other weights need no new run.
@@ -388,15 +445,17 @@ account says so, one target of a finished run at a time.
   tokens for a wrong answer are no merit. Only questions without pictures count:
   the Harness reports no tokens for the others. Weights saved before efficiency
   had one are scaled down to make room for it.
-- **Entry:** CLI, service, model and thinking depth together. The best entered
-  result counts as a whole. A lead of no more than one question shares the rank.
+- **Entry:** CLI, service, model and thinking depth together. Of each suite the best entered
+  result counts as a whole. A lead of no more than one question of the full suite shares the rank.
+- **Pages without a score:** they have no points until the account has scored them. The result can enter
+  before that and takes in the scores by itself.
 - **No result:** a failed or stopped call, a missing question, an answer of another
   model, and pictures that the Harness or a third-party service could not pass on.
   They count as unsolved, and entering such a result needs `accept_unanswered`
   (`benchmark_ladder_unanswered` otherwise). Questions with pictures count as
   unsolved without asking when the vendor itself says that the model reads none.
 - **Falling behind:** a finished run is compared with the entry of the same model
-  over the questions they share. The page says so when chance explains the loss in
+  in its suite, a quick one with that of the full suite, over the questions they share. The page says so when chance explains the loss in
   5 % of cases at most: were the model as good as ever, the entry would be a random
   one of all its results of a question. For one run this is a sign test over the
   questions that only one of the two solved and takes at least five lost ones.

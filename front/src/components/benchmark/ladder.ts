@@ -1,57 +1,79 @@
 /** The score of each tested model and its place on the ladder. Pure functions. */
-import type {
-  BenchmarkLadder, BenchmarkRun, BenchmarkRunSummary, BenchmarkTarget, LadderAbility, LadderResult, LadderWeights,
+import {
+  FULL_POINTS, type BenchmarkLadder, type BenchmarkRun, type BenchmarkRunSummary, type BenchmarkTarget, type LadderAbility,
+  type LadderBase, type LadderResult, type LadderWeights,
 } from "../../services/benchmarks";
 import { buildSheet, countTotals, isActive, isSolved } from "./results";
+
+export type Entry = { result: LadderResult; points: number };
 
 /** One tested model. Another thinking depth is another model. */
 export type Rung = {
   key: string;
   rank: number;
-  /** The best result first. It alone decides. */
-  results: { result: LadderResult; score: number }[];
+  /** The best results of all suites together. */
+  points: number;
+  /** For each suite of the board its results, the best one first. It alone counts. */
+  suites: Entry[][];
 };
 
 export const ABILITY_NAMES: Record<LadderAbility, string> = {
   reasoning: "推理", coding: "编程", seeing: "视觉", instructions: "指令", efficiency: "效率",
 };
 
-const identity = (target: Pick<BenchmarkTarget, "cliType" | "provider" | "model" | "effort">) =>
+/** Another thinking depth is another model. */
+export const identity = (target: Pick<BenchmarkTarget, "cliType" | "provider" | "model" | "effort">) =>
   JSON.stringify([target.cliType, target.provider, target.model, target.effort]);
 
 export const weightsOf = (ladder: BenchmarkLadder) =>
   Object.fromEntries(ladder.abilities.map(({ id, weight }) => [id, weight])) as LadderWeights;
 
-/** In percent of everything there is: every solved question adds its share of the weight of its ability. */
-export function scoreOf(ladder: BenchmarkLadder, weights: LadderWeights, solved: LadderResult["solved"]) {
-  return ladder.abilities.reduce((sum, { id, questions }) => sum + (solved[id] / questions) * weights[id], 0);
+/** With the weights in percent, every solved question adds its share of the weight of its ability. */
+export function pointsOf(ladder: BenchmarkLadder, weights: LadderWeights, result: LadderResult) {
+  if (!("solved" in result)) return result.points;
+  const percent = ladder.abilities.reduce((sum, { id, questions }) => sum + (result.solved[id] / questions) * weights[id], 0);
+  return (percent * FULL_POINTS) / 100;
 }
 
-const FULL_SCORE = 10_000;
+/** The points of all suites. */
+export const topOf = (ladder: BenchmarkLadder) => ladder.suites.reduce((sum, { points }) => sum + points, 0);
 
-/** Only a full score reads 10000. */
-export const shownScore = (score: number) => (score < 100 - 1e-9 ? Math.min(FULL_SCORE - 1, Math.round((score * FULL_SCORE) / 100)) : FULL_SCORE);
+/** Only a full score reads as one. */
+export const shownPoints = (points: number, full: number) => (points < full - 1e-7 ? Math.min(full - 1, Math.round(points)) : full);
 
 /** A lead of no more than one question shares the rank. */
 export function climb(ladder: BenchmarkLadder, weights: LadderWeights): Rung[] {
-  const models = new Map<string, Rung["results"]>();
+  const models = new Map<string, Rung>();
   for (const result of ladder.results) {
+    const suite = ladder.suites.findIndex(({ id }) => id === result.suiteId);
+    if (suite < 0) continue;
     const key = identity(result);
-    models.set(key, [...(models.get(key) || []), { result, score: scoreOf(ladder, weights, result.solved) }]);
+    if (!models.has(key)) models.set(key, { key, rank: 1, points: 0, suites: ladder.suites.map(() => []) });
+    models.get(key)!.suites[suite].push({ result, points: pointsOf(ladder, weights, result) });
   }
-  const rungs = [...models].map(([key, results]) => ({ key, rank: 1, results: results.sort((left, right) => right.score - left.score) }));
-  const lead = Math.max(...ladder.abilities.map(({ id, questions }) => weights[id] / questions)) + 1e-6;
-  for (const rung of rungs) rung.rank += rungs.filter((other) => other.results[0].score > rung.results[0].score + lead).length;
-  return rungs.sort((left, right) => right.results[0].score - left.results[0].score);
+  const rungs = [...models.values()];
+  for (const rung of rungs) {
+    for (const entries of rung.suites) entries.sort((left, right) => right.points - left.points);
+    rung.points = rung.suites.reduce((sum, [best]) => sum + (best?.points ?? 0), 0);
+  }
+  const lead = (Math.max(...ladder.abilities.map(({ id, questions }) => weights[id] / questions)) * FULL_POINTS) / 100 + 1e-4;
+  for (const rung of rungs) rung.rank += rungs.filter((other) => other.points > rung.points + lead).length;
+  return rungs.sort((left, right) => right.points - left.points);
 }
 
-/** What the best entries solved of each ability, where the models differ. */
-export function bestOf(rungs: Rung[]): Partial<LadderWeights> {
-  const solved = rungs.map(({ results: [{ result }] }) => result.solved);
-  const ids = Object.keys(solved[0] || {}) as LadderAbility[];
-  return Object.fromEntries(ids.flatMap((id) => {
-    const best = Math.max(...solved.map((item) => item[id]));
-    return solved.some((item) => item[id] < best) ? [[id, best]] : [];
+/** The result of the full suite that counts, if there is one. */
+export const baseOf = (rung: Rung) => rung.suites[0][0]?.result as LadderBase | undefined;
+
+/** What the best entries have in each lane, an ability or a suite, where the models differ. */
+export function bestOf(ladder: BenchmarkLadder, rungs: Rung[]): Record<string, number> {
+  const lanes = [
+    ...ladder.abilities.map(({ id }) => [id, (rung: Rung) => baseOf(rung)?.solved[id]] as const),
+    ...ladder.suites.slice(1).map(({ id }, index) => [id, (rung: Rung) => rung.suites[index + 1][0]?.points] as const),
+  ];
+  return Object.fromEntries(lanes.flatMap(([id, read]) => {
+    const values = rungs.map((rung) => read(rung) ?? 0);
+    const best = Math.max(0, ...values);
+    return values.some((value) => value < best) ? [[id, best]] : [];
   }));
 }
 
@@ -64,9 +86,10 @@ export function moveEdge(abilities: LadderAbility[], weights: LadderWeights, edg
   return { ...weights, [left]: weight, [right]: both - weight };
 }
 
-/** The best entered result of the same model, unless it is of this very run. */
-export function standardOf(ladder: BenchmarkLadder, target: BenchmarkTarget) {
-  const best = climb(ladder, weightsOf(ladder)).find((rung) => rung.key === identity(target))?.results[0].result;
+/** The best entered result of the same model, unless it is of this very run. A suite that is not on the ladder is part of the full one. */
+export function standardOf(ladder: BenchmarkLadder, target: BenchmarkTarget, suiteId: string) {
+  const own = ladder.suites.findIndex(({ id }) => id === suiteId);
+  const best = climb(ladder, weightsOf(ladder)).find((rung) => rung.key === identity(target))?.suites[Math.max(0, own)][0]?.result;
   return best && best.id !== target.id ? best : undefined;
 }
 

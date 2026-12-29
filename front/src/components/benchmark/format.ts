@@ -16,6 +16,8 @@ export function formatTokens(value: number | null) {
   return value < 10_000 ? value.toLocaleString("en-US") : `${(value / 1000).toFixed(value < 100_000 ? 1 : 0)}k`;
 }
 
+export const formatPoints = (points: number) => Math.round(points).toLocaleString("en-US");
+
 const twoDigits = (value: number) => String(value).padStart(2, "0");
 
 export function formatMoment(ms: number, now = new Date()) {

@@ -1,6 +1,6 @@
-import { ArrowLeft, ChartBarDecreasing, LoaderCircle, Plus } from "lucide-react";
+import { ArrowLeft, ChartBarDecreasing, LoaderCircle, PanelsTopLeft, Plus } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { draftOf, gradedQuestions, newDraft, type Draft } from "../components/benchmark/draft";
+import { chooseSuite, draftOf, newDraft, type Draft } from "../components/benchmark/draft";
 import { ChatConfirmDialog } from "../components/ChatConfirmDialog";
 import { CompareView, type Pick } from "../components/benchmark/CompareView";
 import { suiteName } from "../components/benchmark/bank";
@@ -10,9 +10,10 @@ import { LadderView } from "../components/benchmark/LadderView";
 import { RunList } from "../components/benchmark/RunList";
 import { RunView } from "../components/benchmark/RunView";
 import { SetupView } from "../components/benchmark/SetupView";
+import { WorksView } from "../components/benchmark/WorksView";
 import { usePolling } from "../components/benchmark/usePolling";
 import "../components/benchmark/benchmark.css";
-import type { BenchmarkRunSummary, BenchmarkSuite, CliOptions } from "../services/benchmarks";
+import { FULL_POINTS, type BenchmarkRunSummary, type BenchmarkSuite, type CliOptions } from "../services/benchmarks";
 import type { WebBotClient } from "../services/webBotClient";
 import { getErrorMessage } from "../utils/errorMessage";
 
@@ -21,7 +22,8 @@ type Props = {
   onClose: () => void;
 };
 
-type View = { kind: "setup" } | { kind: "ladder" } | { kind: "run"; runId: string; resumed?: number } | { kind: "compare"; picks: Pick[] };
+type View = { kind: "setup" } | { kind: "ladder" } | { kind: "works"; workId?: string }
+  | { kind: "run"; runId: string; resumed?: number } | { kind: "compare"; picks: Pick[] };
 
 /** Puts the questions of the bank to the installed CLIs and compares what they answered. */
 export function BenchmarkScreen({ client, onClose }: Props) {
@@ -123,9 +125,16 @@ export function BenchmarkScreen({ client, onClose }: Props) {
     }
   }
   const removed = runs.find((run) => run.id === removing);
-  const ladderSuite = suites?.find((suite) => suite.ladder);
+  const pages = suites?.flatMap((suite) => suite.families.filter((family) => family.toolPolicy === "file_tools").map(({ id }) => ({ suite, id }))) || [];
+  const unscored = runs.flatMap((run) => run.targets).reduce((sum, target) => sum + (target.counts.submitted || 0), 0);
   const readOlder = () => void loadRuns(runs.length).catch((err) => setError(getErrorMessage(err, "加载记录失败")));
   const compare = (chosen: Pick[]) => show({ kind: "compare", picks: chosen });
+  const openRun = (runId: string) => show({ kind: "run", runId });
+  const openWork = (workId?: string) => show({ kind: "works", workId });
+  function prepare(suite: BenchmarkSuite | undefined) {
+    if (draft && suite && suites) setDraft(chooseSuite(draft, suites, suite));
+    show({ kind: "setup" });
+  }
 
   let main;
   if (view.kind === "run") {
@@ -135,8 +144,9 @@ export function BenchmarkScreen({ client, onClose }: Props) {
         client={client}
         runId={view.runId}
         runs={runs}
-        ladderSuite={ladderSuite?.id}
+        suites={suites || []}
         onChanged={refresh}
+        onWork={openWork}
         onCompare={compare}
         onAgain={(run) => {
           if (!draft || !suites) return;
@@ -147,20 +157,22 @@ export function BenchmarkScreen({ client, onClose }: Props) {
       />
     );
   } else if (view.kind === "compare") {
-    main = <CompareView client={client} picks={view.picks} />;
+    main = <CompareView client={client} suites={suites || []} picks={view.picks} onWork={openWork} />;
+  } else if (view.kind === "works") {
+    main = (
+      <WorksView key={view.workId} client={client} families={pages.map(({ id }) => id)} workId={view.workId}
+        onOpenRun={openRun} onStart={() => prepare(pages[0]?.suite)} onChanged={refresh} />
+    );
   } else if (view.kind === "ladder") {
     main = (
       <LadderView
         client={client}
         runs={runs}
         onMore={more ? readOlder : undefined}
-        onOpen={(runId) => show({ kind: "run", runId })}
+        onOpen={openRun}
         onCompare={compare}
         onChanged={refresh}
-        onStart={() => {
-          if (draft && ladderSuite) setDraft({ ...draft, suiteId: ladderSuite.id, questionIds: gradedQuestions(ladderSuite) });
-          show({ kind: "setup" });
-        }}
+        onStart={() => prepare(suites?.find((suite) => suite.points === FULL_POINTS))}
       />
     );
   } else if (error) {
@@ -175,7 +187,7 @@ export function BenchmarkScreen({ client, onClose }: Props) {
   } else {
     main = (
       <SetupView client={client} suites={suites} options={options} draft={draft} onChange={setDraft}
-        onStarted={(runId) => { refresh(); show({ kind: "run", runId }); }} />
+        onStarted={(runId) => { refresh(); openRun(runId); }} />
     );
   }
 
@@ -192,6 +204,11 @@ export function BenchmarkScreen({ client, onClose }: Props) {
         <button type="button" className="orbit-btn orbit-btn--secondary" aria-pressed={view.kind === "ladder" && !listOpen} onClick={() => show({ kind: "ladder" })}>
           <ChartBarDecreasing className="h-4 w-4" aria-hidden="true" />天梯
         </button>
+        {pages.length ? (
+          <button type="button" className="orbit-btn orbit-btn--secondary" aria-pressed={view.kind === "works" && !listOpen} onClick={() => openWork()}>
+            <PanelsTopLeft className="h-4 w-4" aria-hidden="true" />作品{unscored ? <b className="bench-count" aria-label={`${unscored} 件待评分`}>{unscored}</b> : null}
+          </button>
+        ) : null}
         <button type="button" className="orbit-btn orbit-btn--secondary" aria-pressed={view.kind === "setup" && !listOpen} onClick={() => show({ kind: "setup" })}>
           <Plus className="h-4 w-4" aria-hidden="true" />新评测
         </button>
@@ -207,7 +224,7 @@ export function BenchmarkScreen({ client, onClose }: Props) {
               picks={picks}
               resuming={resuming}
               onResume={(runId) => void resume(runId)}
-              onOpen={(runId) => show({ kind: "run", runId })}
+              onOpen={openRun}
               onRemove={setRemoving}
               onPick={setPicks}
               onCompare={() => compare(picks)}

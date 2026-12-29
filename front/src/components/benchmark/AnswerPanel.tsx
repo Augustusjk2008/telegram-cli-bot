@@ -4,10 +4,12 @@ import type { BenchmarkAnswer } from "../../services/benchmarks";
 import type { WebBotClient } from "../../services/webBotClient";
 import { getErrorMessage } from "../../utils/errorMessage";
 import { formatCostAmount } from "../admin/costStatsModel";
+import { GitDiffViewer } from "../GitDiffViewer";
 import { Bubble } from "./AnswerSheet";
 import { checkName, letterOf, reasonName } from "./bank";
 import { formatDuration, formatTokens, targetName } from "./format";
 import { isGraded, RESULT_NAMES, type Column } from "./results";
+import { WorkPicture } from "./WorkFrame";
 
 type Props = {
   client: WebBotClient;
@@ -16,11 +18,12 @@ type Props = {
   row: string;
   column: number;
   onColumn: (column: number) => void;
+  onWork: (workId: string) => void;
   onClose: () => void;
 };
 
 /** One question: what was asked, what each target answered and how that was graded. */
-export function AnswerPanel({ client, title, columns, row, column, onColumn, onClose }: Props) {
+export function AnswerPanel({ client, title, columns, row, column, onColumn, onWork, onClose }: Props) {
   const [repetition, setRepetition] = useState(0);
   const [answer, setAnswer] = useState<BenchmarkAnswer | null>(null);
   const [error, setError] = useState("");
@@ -48,6 +51,7 @@ export function AnswerPanel({ client, title, columns, row, column, onColumn, onC
   }, [client, id, status]);
 
   const shown = answer && answer.id === id ? answer : null;
+  const withTools = (shown?.question?.toolPolicy || "no_tools") !== "no_tools";
   return (
     <aside
       ref={panelRef}
@@ -100,18 +104,25 @@ export function AnswerPanel({ client, title, columns, row, column, onColumn, onC
             <dt>结果</dt>
             <dd>{RESULT_NAMES[result.status]}{result.score !== null ? ` ${Math.round(result.score)}/${result.maxScore}` : ""}</dd>
           </div>
+          {shown?.broken ? <div><dt>修复</dt><dd>{shown.repaired}/{shown.broken}</dd></div> : null}
+          {shown?.damaged?.length ? <div data-tone="warn"><dt>弄坏</dt><dd>{shown.damaged.length}</dd></div> : null}
           <div><dt>耗时</dt><dd>{formatDuration(result.durationMs)}</dd></div>
           <div><dt>输入 / 输出 tokens</dt><dd>{shown ? formatTokens(shown.inputTokens) : "—"} / {formatTokens(result.outputTokens)}</dd></div>
           {result.costAmount && result.costCurrency ? (
             <div><dt>费用</dt><dd>{formatCostAmount(Number(result.costAmount), result.costCurrency)}</dd></div>
           ) : null}
           {shown?.identityMismatch ? <div data-tone="warn"><dt>实际作答的模型</dt><dd>{shown.attempt?.reportedModel || "未知"}</dd></div> : null}
-          {shown?.attempt?.toolCount ? <div data-tone="warn"><dt>工具调用</dt><dd>{shown.attempt.toolCount}</dd></div> : null}
+          {shown?.attempt?.toolCount ? <div data-tone={withTools ? undefined : "warn"}><dt>工具调用</dt><dd>{shown.attempt.toolCount}</dd></div> : null}
         </dl>
       ) : null}
       {error ? <p className="bench-note" data-tone="danger" role="alert">{error}</p> : null}
       {!shown && !error && result ? (
         <p className="bench-wait" role="status"><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />正在加载</p>
+      ) : null}
+      {shown?.hasWork ? (
+        <button type="button" className="bench-open" aria-label={`打开${title}`} onClick={() => onWork(shown.id)}>
+          <WorkPicture src={client.benchmarks.workUrl(shown.id)} title={title} />
+        </button>
       ) : null}
       {shown ? <AnswerBody answer={shown} /> : null}
     </aside>
@@ -125,14 +136,13 @@ function AnswerBody({ answer }: { answer: BenchmarkAnswer }) {
   return (
     <>
       {reason ? <p className="bench-note" data-tone={isGraded(answer) ? "warning" : "danger"}>{reasonName(reason)}</p> : null}
-      {checks && Object.keys(checks).length > 1 ? (
-        <ul className="bench-checks" aria-label="判分项">
-          {Object.entries(checks).map(([name, passed]) => {
-            // Null is a fact that the model did not answer.
-            const [Icon, verdict] = passed === null ? [Minus, "未作答"] as const : passed ? [Check, "正确"] as const : [X, "错误"] as const;
-            return <li key={name} data-passed={String(passed)}><Icon aria-hidden="true" />{checkName(name)}<span className="sr-only">{verdict}</span></li>;
-          })}
-        </ul>
+      {checks && answer.broken ? <ProjectChecks checks={checks} damaged={answer.damaged || []} />
+        : checks && Object.keys(checks).length > 1 ? <Checks label="判分项" checks={Object.entries(checks)} /> : null}
+      {answer.changes ? (
+        <section>
+          <h3>改动</h3>
+          <GitDiffViewer className="bench-diff utility-controls" ariaLabel="改动" content={answer.changes} />
+        </section>
       ) : null}
       {finished ? (
         <section>
@@ -148,4 +158,34 @@ function AnswerBody({ answer }: { answer: BenchmarkAnswer }) {
       </section>
     </>
   );
+}
+
+type CheckEntry = [name: string, passed: boolean | null];
+
+function Checks({ label, checks }: { label: string; checks: CheckEntry[] }) {
+  return (
+    <ul className="bench-checks" aria-label={label}>
+      {checks.map(([name, passed]) => {
+        // Null is a fact that the model did not answer.
+        const [Icon, verdict] = passed === null ? [Minus, "未作答"] as const : passed ? [Check, "正确"] as const : [X, "错误"] as const;
+        return <li key={name} data-passed={String(passed)}><Icon aria-hidden="true" />{checkName(name)}<span className="sr-only">{verdict}</span></li>;
+      })}
+    </ul>
+  );
+}
+
+/** So many that those in order would hide the others. */
+function ProjectChecks({ checks, damaged }: { checks: NonNullable<BenchmarkAnswer["checks"]>; damaged: string[] }) {
+  const entries = Object.entries(checks);
+  const groups = [
+    ["弄坏", entries.filter(([name, passed]) => !passed && damaged.includes(name))],
+    ["未修复", entries.filter(([name, passed]) => !passed && !damaged.includes(name))],
+    ["通过", entries.filter(([, passed]) => passed)],
+  ] as const;
+  return groups.map(([label, found]) => (found.length ? (
+    <details key={label} className="bench-check-group" open={label !== "通过"}>
+      <summary>{label} {found.length} 项</summary>
+      <Checks label={label} checks={found} />
+    </details>
+  ) : null));
 }

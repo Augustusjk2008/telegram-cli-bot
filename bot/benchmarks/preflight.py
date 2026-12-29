@@ -28,6 +28,8 @@ from .bank.registry import BankError
 from .contracts import Question, QuestionInput
 from .errors import BenchmarkError
 from .records import RunSettings
+from .sandbox import docker
+from .sandbox.project import FILE_TOOLS, PROJECT_TOOLS, ToolServer
 from .targets import CliProbe, Target, TargetChoice, probe_cli, resolve_target, without_images
 from .workspace import workspace
 
@@ -41,7 +43,14 @@ REQUIREMENTS = {
     "native_image": "所选模型不能读取图片，或未能确认",
     "isolated_python": "评分需要运行模型编写的程序，隔离执行环境尚未提供",
     "isolated_workspace": "题目需要可写的隔离工作区，尚未提供",
+    "project_tools": "所选工具不能用于项目题",
     "blender": "题目需要 Blender 建模环境，尚未提供",
+}
+_DOCKER = {
+    "missing": "项目题需要 Docker，本机尚未安装",
+    "stopped": "项目题需要 Docker，它没有运行，或当前账号无权使用",
+    "no_linux": "项目题需要 Docker 切换到 Linux 容器",
+    "no_image": "尚未下载项目题的运行环境",
 }
 _LAST_FAILURES = {
     KIND_USAGE_LIMIT: "上次使用时额度已用完", KIND_BALANCE: "上次使用时余额不足",
@@ -135,9 +144,10 @@ async def check(bank: QuestionBank, suite_id: str, question_ids: Sequence[str] |
     by_cli: dict[str, list[TargetReport]] = {}
     for report in reports:
         by_cli.setdefault(report.choice.cli_type, []).append(report)
+    policies = {question.tool_policy for question in questions}
     problems, *_ = await asyncio.gather(
-        asyncio.to_thread(_host_problems, bank),
-        *(_check_cli(kind, group, settings.execution_profile) for kind, group in by_cli.items()),
+        asyncio.to_thread(_host_problems, bank, PROJECT_TOOLS in policies),
+        *(_check_cli(kind, group, settings.execution_profile, policies) for kind, group in by_cli.items()),
     )
     known: set[str] = set()
     for report in reports:
@@ -153,7 +163,7 @@ async def check(bank: QuestionBank, suite_id: str, question_ids: Sequence[str] |
     return Plan(suite_id, questions, settings, tuple(reports), tuple(problems), calls)
 
 
-def _host_problems(bank: QuestionBank) -> list[Issue]:
+def _host_problems(bank: QuestionBank, needs_docker: bool) -> list[Issue]:
     problems = []
     try:
         bank.verify()
@@ -167,6 +177,8 @@ def _host_problems(bank: QuestionBank) -> list[Issue]:
         free = 0
     if free < MIN_FREE_BYTES:
         problems.append(Issue("disk_space_low", f"磁盘可用空间不足 {MIN_FREE_BYTES // 1024 // 1024} MB"))
+    if needs_docker and (state := docker.inspect().state) in _DOCKER:
+        problems.append(Issue(f"docker_{state}", _DOCKER[state]))
     return problems
 
 
@@ -194,7 +206,7 @@ def _images_unknown(target: Target) -> bool:
     return target.kind != "deepseek" and not target.official and not (model and is_own_model(target.kind, model))
 
 
-async def _check_cli(kind: str, reports: list[TargetReport], profile: str) -> None:
+async def _check_cli(kind: str, reports: list[TargetReport], profile: str, policies: set[str]) -> None:
     """Start each program once for all of its targets, and never two of the same at a time."""
     try:
         probe = await probe_cli(kind, profile)
@@ -206,7 +218,7 @@ async def _check_cli(kind: str, reports: list[TargetReport], profile: str) -> No
     for report in reports:
         try:
             report.target = await resolve_target(report.choice, profile, probe)
-            options = await _check_options(report, options)
+            options = await _check_options(report, options, policies)
             if report.target.official and kind != "deepseek":
                 account = account or await _read_account(report.target)
                 _check_account(report, account)
@@ -215,23 +227,33 @@ async def _check_cli(kind: str, reports: list[TargetReport], profile: str) -> No
             report.problems.append(Issue(exc.code, exc.message))
 
 
-async def _check_options(report: TargetReport, listed: str | None) -> str | None:
+async def _check_options(report: TargetReport, listed: str | None, policies: set[str]) -> str | None:
     """Whether this version takes the options that restrict it. Asks for its help, so nothing runs."""
     target, name = report.target, _NAMES[report.target.kind]
     if target.kind == "deepseek":
         return None  # Its two profiles have already shown the tools that a launch disables.
-    with workspace() as root:
-        argv = build_command(target, QuestionInput("", ()), root).argv
-        if target.kind == "codex":
+    options: set[str] = set()
+    # Questions with tools are launched with other options than the rest.
+    for server in {ToolServer("orbit", ()) if policy in (PROJECT_TOOLS, FILE_TOOLS) else None for policy in policies}:
+        with workspace() as root:
+            argv = build_command(target, QuestionInput("", ()), root, server).argv
+            options.update(item for item in argv if item.startswith("--"))
+            if target.kind == "claude":
+                # Claude Code prints its help whatever else it is given, so only its list can tell.
+                listed = listed or await inspect_cli(
+                    [*build_executable_invocation(target.executable), "--help"], target.kind, root)
+                continue
             try:
                 await inspect_cli([*argv, "--help"], target.kind, root)
             except BenchmarkError:
                 report.problems.append(Issue("cli_options_rejected", f"无法确认 {name} 接受评测所需的选项，请更新后重试"))
-            return None
-        # Claude Code prints its help whatever else it is given, so only its list can tell.
-        listed = listed or await inspect_cli([*build_executable_invocation(target.executable), "--help"], target.kind, root)
-    unlisted = sorted({item for item in argv if item.startswith("--") and item not in listed})
-    if unlisted:
+                return None
+    if target.kind == "codex":
+        return None
+    unlisted = sorted(item for item in options if item not in listed)
+    if "--restricted" in unlisted:
+        report.problems.append(Issue("cli_too_old", f"{name} 的版本过旧，不能用于项目题，请更新后重试"))
+    elif unlisted:
         report.warnings.append(Issue("cli_options_unlisted", f"{name} 的帮助中没有列出 {'、'.join(unlisted)}，可能需要更新"))
     return listed
 

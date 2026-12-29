@@ -9,12 +9,18 @@ from pathlib import Path
 
 from bot.cli import build_cli_command
 from bot.cli_params import CliParamsConfig, deepseek_permission_mode
+from bot.deepseek_cli import build_deepseek_mcp_patch
 from bot.platform.executables import build_executable_invocation
 
 from ..contracts import QuestionInput
 from ..errors import BenchmarkError
+from ..sandbox.project import SERVER, ToolServer
 from ..targets import Target
 from .process import environment
+
+# A call of a tool can take as long as its longest command, with some room.
+_TOOL_SECONDS = 900
+_START_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -24,9 +30,16 @@ class Command:
     payload: str = field(repr=False)
     # Native content blocks for the Harness ACP transport, which is used for images only.
     prompt_blocks: list[dict] | None = field(default=None, repr=False)
+    # The model works with tools, for up to hours. Its last words may be empty, because the result lies elsewhere.
+    works: bool = False
 
 
-def _codex(target: Target, inputs: QuestionInput, root: Path) -> list[str]:
+def _quoted(value: object) -> str:
+    """JSON strings, numbers and lists mean the same in TOML."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _codex(target: Target, inputs: QuestionInput, root: Path, server: ToolServer | None) -> list[str]:
     args = ["--ephemeral", "--sandbox", "read-only"]
     overrides = [
         'approval_policy="never"', "agents.enabled=false", "features.multi_agent=false",
@@ -39,7 +52,15 @@ def _codex(target: Target, inputs: QuestionInput, root: Path) -> list[str]:
             args.append("--ignore-user-config")
         overrides.extend(["project_doc_max_bytes=0", "features.memories=false"])
     if "--ignore-user-config" not in args:
+        if server and SERVER in target.disabled_rows:
+            raise BenchmarkError("benchmark_policy_unavailable", f"Codex 配置中已有名为 {SERVER} 的 MCP 服务，请先改名")
         overrides.extend(f"mcp_servers.{name}.enabled=false" for name in target.disabled_rows)
+    if server:
+        overrides.extend(f"mcp_servers.{SERVER}.{key}={_quoted(value)}" for key, value in {
+            "command": server.command, "args": server.arguments, "default_tools_approval_mode": "approve",
+            "required": True, "startup_timeout_sec": _START_SECONDS, "tool_timeout_sec": _TOOL_SECONDS,
+        }.items())
+        overrides.append("skills.include_instructions=false")
     for option in overrides:
         args.extend(["-c", option])
     for name, _ in inputs.attachments:
@@ -47,13 +68,20 @@ def _codex(target: Target, inputs: QuestionInput, root: Path) -> list[str]:
     return args
 
 
-def _claude(target: Target, inputs: QuestionInput) -> tuple[list[str], str]:
+def _claude(target: Target, inputs: QuestionInput, root: Path, server: ToolServer | None) -> tuple[list[str], str]:
     args = [
         "--no-session-persistence", "--input-format", "stream-json", "--strict-mcp-config",
         "--tools", "", "--permission-mode", "dontAsk", "--disable-slash-commands",
     ]
+    if server:
+        config = root / "tools.json"
+        config.write_text(json.dumps({"mcpServers": {SERVER: {
+            "type": "stdio", "command": server.command, "args": server.arguments,
+        }}}), encoding="utf-8")
+        args += ["--mcp-config", str(config), "--allowedTools", f"mcp__{SERVER}"]
     if target.profile == "standardized":
-        args += ["--safe-mode", "--setting-sources", "" if target.official else "user"]
+        # Safe mode leaves out every tool server. The restricted mode has the same effect on what the user has set up.
+        args += ["--restricted" if server else "--safe-mode", "--setting-sources", "" if target.official else "user"]
     content = [{"type": "text", "text": inputs.prompt}]
     for _, data in inputs.attachments:
         content.append({"type": "image", "source": {
@@ -84,8 +112,19 @@ def acp_command(target: Target, root: Path, blocks: list[dict]) -> Command:
     ], env, "", prompt_blocks=blocks)
 
 
-def build_command(target: Target, inputs: QuestionInput, root: Path) -> Command:
-    """Only the verified input and a host-created policy reach the fresh working directory."""
+def _harness_tools(server: ToolServer) -> dict:
+    row, = build_deepseek_mcp_patch("orbit-project", {
+        "serverName": SERVER, "transport": "stdio", "command": server.command, "args": server.arguments,
+        "startupTimeoutMs": _START_SECONDS * 1000, "toolCallTimeoutMs": _TOOL_SECONDS * 1000, "failOnStartupError": True,
+    })
+    return row
+
+
+def build_command(target: Target, inputs: QuestionInput, root: Path, server: ToolServer | None = None) -> Command:
+    """Only the verified input and a host-created policy reach the fresh working directory.
+
+    With ``server``, its tools are the only ones that the model has. Without, there are none.
+    """
     if inputs.attachments and "native_image" not in target.snapshot.capabilities:
         raise BenchmarkError("benchmark_image_unsupported", "该工具的当前协议不支持原生图片")
     inputs.write_to(root / "input")
@@ -93,9 +132,11 @@ def build_command(target: Target, inputs: QuestionInput, root: Path) -> Command:
     env = environment(root)
     payload = inputs.prompt
     if target.kind == "codex":
-        args = _codex(target, inputs, root)
+        args = _codex(target, inputs, root, server)
     elif target.kind == "claude":
-        args, payload = _claude(target, inputs)
+        args, payload = _claude(target, inputs, root, server)
+        if server:
+            env.update(MCP_TIMEOUT=str(_START_SECONDS * 1000), MCP_TOOL_TIMEOUT=str(_TOOL_SECONDS * 1000))
     elif target.kind == "deepseek" and inputs.attachments:
         return acp_command(target, root, [{"type": "text", "text": inputs.prompt}, *(
             {"type": "image", "data": base64.b64encode(data).decode("ascii"), "mimeType": "image/png"}
@@ -103,7 +144,7 @@ def build_command(target: Target, inputs: QuestionInput, root: Path) -> Command:
         )])
     elif target.kind == "deepseek":
         # Only the headless events report usage, the model used and how the turn ended.
-        args = ["--patch", _patch(target, root)]
+        args = ["--patch", _patch(target, root, *([_harness_tools(server)] if server else ()))]
     else:
         raise BenchmarkError("benchmark_cli_unsupported", "此工具尚不支持评测")
     config.set_param(target.kind, "extra_args", args)
@@ -116,4 +157,4 @@ def build_command(target: Target, inputs: QuestionInput, root: Path) -> Command:
     if target.kind == "claude" and argv[-2:] == ["--", "-"]:
         # Structured stdin carries the entire message without a positional prompt.
         argv = argv[:-2]
-    return Command(argv, env, payload)
+    return Command(argv, env, payload, works=server is not None)

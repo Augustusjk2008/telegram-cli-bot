@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import accounting
 from .adapters.commands import build_command
 from .adapters.protocol import Invocation
 from .adapters.runner import CliAdapter
 from .artifacts import Artifact
-from .contracts import Grade, Question
+from .contracts import Grade, GradingMaterial, Question
 from .errors import BenchmarkError
-from .graders import grade
+from .graders import grade, grade_worker_results
 from .records import AttemptMetrics
+from .sandbox.docker import DockerError
+from .sandbox.project import FILE_TOOLS, PAGE, PROJECT_TOOLS, changes, open_work, run_checks
 from .store import BenchmarkStore
 from .targets import Target, renew
 from .workspace import clear_leftovers, workspace
@@ -24,6 +27,39 @@ logger = logging.getLogger(__name__)
 
 # Every further question to this target would fail the same way.
 _TARGET_FAILURES = {"cli_usage_limit", "cli_balance", "cli_auth", "cli_model"}
+# How a model ends its own work on a project early. What it has made by then counts.
+_OWN_ENDS = {"question_timeout", "model_token_limit"}
+# Each container may use two processors and two gigabytes.
+_MAX_CONTAINERS = 2
+# The work of an hour is worth another try when Docker does not answer.
+_CHECK_AGAIN_SECONDS = (5, 30)
+# Hidden checks can run for minutes after the last call. Whoever cancels does not have to wait for them.
+_CANCEL_SECONDS = 20
+
+
+def _failed(invocation: Invocation, status: str, reason: str) -> Invocation:
+    """The call has cost what it has cost, but its result says nothing about the model."""
+    return replace(invocation, status=status, metrics=replace(invocation.metrics, error_code=reason))
+
+
+async def _enter(limit: asyncio.Semaphore, stopped: asyncio.Event) -> bool:
+    """Wait for a place, but no longer than the run goes on."""
+    place, stop = asyncio.ensure_future(limit.acquire()), asyncio.ensure_future(stopped.wait())
+    try:
+        await asyncio.wait((place, stop), return_when=asyncio.FIRST_COMPLETED)
+        return place.done()
+    finally:
+        for waiting in (place, stop):
+            waiting.cancel()  # Means nothing to the one that is done.
+
+
+def _observed(material: GradingMaterial, project: bytes, work: dict[str, bytes]) -> bytes:
+    for seconds in _CHECK_AGAIN_SECONDS:
+        try:
+            return run_checks(material, project, work)
+        except DockerError:
+            time.sleep(seconds)
+    return run_checks(material, project, work)
 
 
 @dataclass
@@ -51,6 +87,9 @@ class RunCoordinator:
     def __init__(self, store: BenchmarkStore, *, max_concurrency: int = 4):
         self.store = store
         self._admission = asyncio.Semaphore(max_concurrency)
+        self._containers = asyncio.Semaphore(_MAX_CONTAINERS)
+        # Projects that have a container or wait for one.
+        self._projects = 0
         self._runs: dict[str, _Run] = {}
 
     def is_busy(self) -> bool:
@@ -83,7 +122,7 @@ class RunCoordinator:
                 adapter.cancel()
         if target_id is None and instance_id is None:
             run.stopped.set()
-            await asyncio.wait([run.task])
+            await asyncio.wait([run.task], timeout=_CANCEL_SECONDS)
 
     async def close(self) -> None:
         """Host shutdown or storage migration: end every call and record what happened to it."""
@@ -141,10 +180,20 @@ class RunCoordinator:
                 self._runs.pop(run.run_id, None)
             await asyncio.to_thread(clear_leftovers)
 
+    def _take(self, run: _Run) -> dict:
+        """The next question in the stored order, which alternates between the targets.
+
+        While all containers are in use, one that needs none goes first.
+        """
+        item = run.queue[0]
+        if self._projects >= _MAX_CONTAINERS:
+            item = next((other for other in run.queue if other["tool_policy"] != PROJECT_TOOLS), item)
+        run.queue.remove(item)
+        return item
+
     async def _work(self, run: _Run) -> None:
-        """Take questions in their stored order, which alternates between the targets."""
         while run.queue and not run.stopped.is_set():
-            item = run.queue.popleft()
+            item = self._take(run)
             if item["target_id"] in run.dropped:
                 continue
             try:
@@ -157,8 +206,19 @@ class RunCoordinator:
                 self._halt(run, "interrupted", "coordinator_failed")
 
     async def _question(self, run: _Run, item: dict) -> None:
-        async with self._admission:
+        needs_container = item["tool_policy"] == PROJECT_TOOLS
+        entered: list[asyncio.Semaphore] = []
+        self._projects += needs_container
+        try:
+            for limit in [self._containers, self._admission] if needs_container else [self._admission]:
+                if not await _enter(limit, run.stopped):
+                    return
+                entered.append(limit)
             quota = await self._call(run, item)
+        finally:
+            self._projects -= needs_container
+            for limit in entered:
+                limit.release()
         if quota is not None and run.halt is None:
             await accounting.record_quota(*quota)
 
@@ -182,44 +242,76 @@ class RunCoordinator:
             if attempt is None:
                 return None
             question = await asyncio.to_thread(self.store.bank.question, run.suite_id, item["question_id"])
-            invocation, capture = await self._invoke(target, adapter, question, run.timeout or question.timeout_seconds)
+            invocation, capture, work = await self._invoke(
+                target, adapter, question, run.timeout or question.timeout_seconds)
         finally:
             del run.calls[item["id"]]
         await accounting.record_cost(target, invocation, attempt_id=attempt, run_id=run.run_id, user=run.user)
-        result, artifacts = await asyncio.to_thread(self._grade, question, invocation)
+        result, artifacts = await asyncio.to_thread(self._grade, question, invocation, work)
         await asyncio.to_thread(self.store.finish_attempt, run.owner, attempt, result,
                                 metrics=invocation.metrics, artifacts=artifacts)
         if invocation.metrics.error_code in _TARGET_FAILURES:
             await self._drop(run, item["target_id"], "provider_error", invocation.metrics.error_code)
         return target, capture, invocation
 
-    async def _invoke(self, target: Target, adapter: CliAdapter, question: Question, timeout: float) -> tuple[Invocation, object]:
-        invocation = capture = None
+    async def _invoke(self, target: Target, adapter: CliAdapter, question: Question,
+                      timeout: float) -> tuple[Invocation, object, dict[str, bytes] | None]:
+        """The call, and the files that the model has made if the question gave it tools."""
+        invocation = capture = files = work = None
         try:
             with workspace() as root:
                 inputs = await asyncio.to_thread(self.store.bank.inputs, question)
-                command = await asyncio.to_thread(build_command, target, inputs, root)
-                capture = await accounting.start_quota(target, command)
-                invocation = await adapter.run_turn(command, root, f"benchmark.{target.kind}", timeout)
+                try:
+                    work = await asyncio.to_thread(open_work, question, inputs, root, timeout)
+                    command = await asyncio.to_thread(build_command, target, inputs, root, work and work.server)
+                    capture = await accounting.start_quota(target, command)
+                    invocation = await adapter.run_turn(command, root, f"benchmark.{target.kind}", timeout)
+                    if work and (invocation.status == "completed" or invocation.metrics.error_code in _OWN_ENDS):
+                        if await asyncio.to_thread(work.was_opened):
+                            files = await asyncio.to_thread(work.collect)
+                        else:
+                            invocation = _failed(invocation, "cli_error", "tools_unavailable")
+                finally:
+                    if work:
+                        await asyncio.to_thread(work.close)
         except (BenchmarkError, OSError, ValueError) as exc:
-            logger.warning("模型评测调用未能启动 %s: %s", question.question_id, type(exc).__name__)
+            logger.warning("模型评测调用未能完成 %s: %s", question.question_id, type(exc).__name__)
             code = exc.code if isinstance(exc, BenchmarkError) else "workspace_failed"
-            invocation = invocation or Invocation("sandbox_error", "", AttemptMetrics(error_code=code))
-        return invocation, capture
+            if invocation is None:
+                invocation = Invocation("sandbox_error", "", AttemptMetrics(error_code=code))
+            elif work and files is None:
+                invocation = _failed(invocation, "sandbox_error", code)
+        return invocation, capture, files
 
-    def _grade(self, question: Question, invocation: Invocation) -> tuple[Grade, list[Artifact]]:
+    def _grade(self, question: Question, invocation: Invocation,
+               work: dict[str, bytes] | None) -> tuple[Grade, list[Artifact]]:
         answer = invocation.answer.encode("utf-8", "replace")
         artifacts = []
-        if answer:
-            try:
-                artifacts.append(Artifact("response.txt", answer))
-            except BenchmarkError as exc:
-                logger.warning("模型评测回答未保存 %s: %s", question.question_id, exc.code)
-        if invocation.status != "completed":
+
+        def keep(name: str, data: bytes) -> None:
+            if data:
+                try:
+                    artifacts.append(Artifact(name, data))
+                except BenchmarkError as exc:
+                    logger.warning("模型评测回答未保存 %s: %s", question.question_id, exc.code)
+
+        keep("response.txt", answer)
+        if invocation.status != "completed" and not work:
             return Grade.unscored(question, invocation.status, invocation.metrics.error_code or invocation.status), artifacts
         try:
-            used_tools = bool(invocation.metrics.tool_count) and question.tool_policy == "no_tools"
-            return grade(self.store.bank.grading(question), answer, rule_violation=used_tools), artifacts
+            material = self.store.bank.grading(question)
+            if question.tool_policy == PROJECT_TOOLS:
+                project = self.store.bank.inputs(question).project
+                keep("changes.diff", changes(project, work))
+                return grade_worker_results(material, _observed(material, project, work)), artifacts
+            if question.tool_policy == FILE_TOOLS:
+                page = work.get(PAGE, b"")
+                keep(PAGE, page)
+                return grade(material, page), artifacts
+            return grade(material, answer, rule_violation=bool(invocation.metrics.tool_count)), artifacts
+        except DockerError as exc:
+            # The work is lost with its container, so the question has to be asked again.
+            return Grade.unscored(question, "sandbox_error", exc.code), artifacts
         except Exception:
             logger.exception("模型评测评分失败 %s", question.question_id)
             return Grade.unscored(question, "grader_error", "grader_failed"), artifacts

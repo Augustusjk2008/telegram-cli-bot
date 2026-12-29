@@ -18,10 +18,11 @@ const FAMILY_NAMES: Record<string, string> = {
   strands: "缠绕曲线", guests: "最大宾客", flowshop: "五机排程", unlock: "解锁轮取", network: "残缺排序网", scribe: "逐字改稿",
   part: "工程图建模", rebuild: "双视还原", turn: "空间旋转", twins: "旋转配对", assembly: "积木拼装", snake: "折叠链条",
   shadow: "影子造型", links: "闭环相扣", slices: "斜切截面", "facts-zh": "中文知识", "facts-en": "英文知识",
+  window: "会话窗口", wal: "预写日志", dunlin: "SQL 数据库", landing: "产品网页", pelican: "骑车的鹈鹕",
 };
 
 const SUITE_NAMES: Record<string, string> = {
-  quick: "快速 12 题", full: "完整 60 题", "space-facts": "进阶 · 空间与知识 40 题",
+  quick: "快速 12 题", full: "完整 60 题", "space-facts": "空间与知识 40 题", projects: "项目与网页 5 题",
   // Only older runs have these.
   "quick@1.0": "旧版快速 12 题", "full@1.0": "旧版完整 57 题",
   core: "旧版 12 题", challenge: "挑战 41 题", "challenge@1.0": "挑战 27 题", "legacy-24": "旧版 24 题", "legacy-96": "旧版 96 题", "legacy-long": "长日志",
@@ -31,6 +32,13 @@ const CLI_NAMES: Record<BenchmarkCli, string> = { codex: "Codex", claude: "Claud
 
 export const suiteName = (suiteId: string) => SUITE_NAMES[suiteId] || SUITE_NAMES[suiteId.split("@")[0]] || suiteId;
 export const cliName = (cliType: BenchmarkCli) => CLI_NAMES[cliType] || cliType;
+
+/** Above its lane on the ladder. */
+const LANE_NAMES: Record<string, string> = { "space-facts": "空间与知识", projects: "项目与网页" };
+export const laneName = (suiteId: string) => LANE_NAMES[suiteId.split("@")[0]] || suiteName(suiteId);
+
+/** The parts that an advanced suite is counted in. */
+export const partName = (part: string) => ({ spatial: "空间", knowledge: "知识" })[part] || FAMILY_NAMES[part] || part;
 
 /** A target goes by its letter everywhere on the page, like the choices of an answer sheet. */
 export const letterOf = (index: number) => String.fromCharCode(65 + index);
@@ -49,11 +57,11 @@ export function questionPlace(questionId: string, family: string) {
 
 /** The blocks of a suite. Those that cannot be graded yet have a reason and come last. */
 export function suiteBlocks(suite: BenchmarkSuite) {
-  const blocks = new Map<string, SheetBlock & Pick<BenchmarkFamily, "image" | "unavailable">>();
-  for (const { id, image, unavailable, questionIds } of suite.families) {
+  const blocks = new Map<string, SheetBlock & Pick<BenchmarkFamily, "image" | "unavailable" | "toolPolicy" | "seconds">>();
+  for (const { questionIds, ...family } of suite.families) {
     for (const questionId of questionIds) {
-      const { block, label, number } = questionPlace(questionId, id);
-      if (!blocks.has(block)) blocks.set(block, { key: block, label, image, unavailable, rows: [] });
+      const { block, label, number } = questionPlace(questionId, family.id);
+      if (!blocks.has(block)) blocks.set(block, { ...family, key: block, label, rows: [] });
       blocks.get(block)!.rows.push({ key: questionId, number });
     }
   }
@@ -84,7 +92,8 @@ const CHECK_NAMES: Record<string, string> = {
 
 /** What was graded on its own: a position of the answer, a line, or one rule. */
 export function checkName(check: string): string {
-  const [name, position] = check.split(".");
+  // The checks of a project have whole titles, which can hold a point as well.
+  const [, name, position] = /^(\w+)\.(\w+)$/.exec(check) || [];
   if (position) return `${checkName(name)} ${position}`;
   return CHECK_NAMES[check] || (/^\d+$/.test(check) ? `第 ${check} 项` : check.replace(/^line_(\d+)$/, "第 $1 行"));
 }
@@ -92,7 +101,9 @@ export function checkName(check: string): string {
 const REASONS: Record<string, string> = {
   cli_usage_limit: "额度已用完", cli_balance: "余额不足", cli_auth: "登录或密钥无效", cli_model: "模型不可用",
   cli_busy: "服务繁忙", cli_failed: "CLI 异常退出", incomplete_protocol: "回答不完整", model_token_limit: "超过模型的输出上限",
-  benchmark_output_limit: "输出超出限制", benchmark_invalid_output: "CLI 输出无法识别", model_timeout: "超过单题时限",
+  question_timeout: "超过单题时限", tools_unavailable: "CLI 没有连上题目的工具", sandbox_error: "隔离环境出错",
+  docker_failed: "Docker 未能完成操作", docker_missing: "未安装 Docker", docker_unavailable: "Docker 或运行环境不可用",
+  empty_or_invalid_text: "没有交出有效的内容", benchmark_output_limit: "输出超出限制", benchmark_invalid_output: "CLI 输出无法识别", model_timeout: "超过单题时限",
   host_interrupted: "Orbit 已停止或重启", run_timeout: "超过评测总时限", benchmark_target_changed: "CLI、服务或配置已变更",
   benchmark_bot_changed: "智能体已变更", benchmark_bot_unavailable: "智能体不可用", benchmark_forbidden: "权限已收回",
   bot_forbidden: "权限已收回", expected_single_final_answer: "没有唯一的 ANSWER 行", invalid_number_list: "答案不是要求的数列",

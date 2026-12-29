@@ -6,12 +6,13 @@ import type {
   BenchmarkResult,
   BenchmarkResultStatus,
   BenchmarkRunStatus,
+  BenchmarkSuite,
   BenchmarkTarget,
 } from "../../services/benchmarks";
 import { questionPlace, type SheetBlock } from "./bank";
 
 /** How a bubble looks. Several repetitions of a question share one bubble. */
-export type MarkKind = "passed" | "partial" | "missed" | "running" | "queued" | "error" | "stopped" | "skipped";
+export type MarkKind = "passed" | "partial" | "missed" | "waiting" | "running" | "queued" | "error" | "stopped" | "skipped";
 
 export type Mark = {
   kind: MarkKind;
@@ -33,7 +34,7 @@ export type Sheet = { blocks: SheetBlock[]; columns: Column[] };
 
 const KIND_OF: Record<BenchmarkResultStatus, MarkKind> = {
   queued: "queued", running: "running", passed: "passed", partial: "partial",
-  incorrect: "missed", format_error: "missed", rule_violation: "missed",
+  incorrect: "missed", format_error: "missed", rule_violation: "missed", submitted: "waiting",
   model_timeout: "error", provider_error: "error", cli_error: "error", sandbox_error: "error", grader_error: "error",
   unsupported: "skipped", cancelled: "stopped", interrupted: "stopped",
 };
@@ -42,7 +43,7 @@ const GRADED = new Set<MarkKind>(["passed", "partial", "missed"]);
 
 export const RESULT_NAMES: Record<BenchmarkResultStatus, string> = {
   queued: "排队中", running: "作答中", passed: "通过", partial: "部分得分", incorrect: "未通过",
-  format_error: "格式错误", rule_violation: "违反规则", model_timeout: "超时", provider_error: "服务出错",
+  format_error: "格式错误", rule_violation: "违反规则", submitted: "待评分", model_timeout: "超时", provider_error: "服务出错",
   cli_error: "CLI 出错", sandbox_error: "隔离环境出错", grader_error: "评分出错", unsupported: "未发送",
   cancelled: "已停止", interrupted: "已中断",
 };
@@ -126,6 +127,8 @@ export type Totals = {
   durationMs: number | null;
   outputTokens: number | null;
   costs: { currency: string; amount: number }[];
+  /** Works that have no score yet. */
+  waiting: number;
   /** Attempts without a grade, by reason. */
   failures: [BenchmarkResultStatus, number][];
   open: number;
@@ -141,6 +144,7 @@ export function totalsOf(results: BenchmarkResult[]): Totals {
   const tokens = results.flatMap((result) => result.outputTokens ?? []);
   const costs = new Map<string, number>();
   const failures = new Map<BenchmarkResultStatus, number>();
+  let waiting = 0;
   let open = 0;
   let skipped = 0;
   for (const result of results) {
@@ -149,6 +153,7 @@ export function totalsOf(results: BenchmarkResult[]): Totals {
       costs.set(result.costCurrency, (costs.get(result.costCurrency) || 0) + Number(result.costAmount));
     }
     if (kind === "error" || kind === "stopped") failures.set(result.status, (failures.get(result.status) || 0) + 1);
+    else if (kind === "waiting") waiting += 1;
     else if (kind === "queued" || kind === "running") open += 1;
     else if (kind === "skipped") skipped += 1;
   }
@@ -160,6 +165,7 @@ export function totalsOf(results: BenchmarkResult[]): Totals {
       : durations.length % 2 ? durations[middle] : (durations[middle - 1] + durations[middle]) / 2,
     outputTokens: tokens.length ? sum(tokens) : null,
     costs: [...costs].map(([currency, amount]) => ({ currency, amount })),
+    waiting,
     failures: [...failures],
     open,
     skipped,
@@ -169,6 +175,16 @@ export function totalsOf(results: BenchmarkResult[]): Totals {
 /** The results of a target on the questions of the sheet. */
 export function columnResults(sheet: Sheet, column: Column) {
   return sheet.blocks.flatMap((block) => block.rows.flatMap((row) => column.marks.get(row.key)?.results || []));
+}
+
+/** Few questions with a score each, so that how many were solved says little. */
+export const isProjects = (sheet: Sheet) => sheet.columns.every(({ run }) => run.suiteId.startsWith("projects@"));
+
+/** What an advanced suite is worth on the ladder. Null for the others, and where the sheet leaves questions out. */
+export function worthOf(sheet: Sheet, suites: BenchmarkSuite[]) {
+  const suite = suites.find(({ id }) => sheet.columns.every(({ run }) => run.suiteId === id));
+  const whole = sheet.columns.every(({ target, marks }) => target.points !== undefined && marks.size === rowCount(sheet));
+  return suite && whole ? suite.points : null;
 }
 
 /** The two halves of the set about space and knowledge. One number for both would hide what a model is good at. */
@@ -190,7 +206,7 @@ export const rowCount = (sheet: Sheet) => sum(sheet.blocks.map((block) => block.
 
 /** The same numbers for the list of runs, which only knows how many questions ended how. */
 export function countTotals(counts: BenchmarkCounts) {
-  const totals = { passed: counts.passed || 0, graded: 0, failed: 0, open: 0 };
+  const totals = { passed: counts.passed || 0, graded: 0, waiting: counts.submitted || 0, failed: 0, open: 0 };
   for (const [status, count] of Object.entries(counts) as [BenchmarkResultStatus, number][]) {
     const kind = KIND_OF[status];
     if (GRADED.has(kind)) totals.graded += count;

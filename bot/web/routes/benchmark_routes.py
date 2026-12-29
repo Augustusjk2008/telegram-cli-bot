@@ -15,6 +15,17 @@ from bot.web.api_common import WebApiError
 from bot.web.auth_store import CAP_RUN_BENCHMARKS
 
 
+# What a model has made runs its own scripts and nothing else: no network, no way to this page or its session.
+_WORK_HEADERS = {
+    "Content-Security-Policy": "; ".join((
+        "default-src 'none'", "sandbox allow-scripts", "script-src 'unsafe-inline' 'unsafe-eval' data: blob:",
+        "style-src 'unsafe-inline' data:", "img-src data: blob:", "font-src data:", "media-src data: blob:",
+        "worker-src data: blob:", "form-action 'none'", "base-uri 'none'", "frame-ancestors 'self'",
+    )),
+    "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+}
+
+
 def _ok(data: Any) -> web.Response:
     return web.json_response({"ok": True, "data": data}, dumps=lambda obj: json.dumps(obj, ensure_ascii=False))
 
@@ -90,6 +101,30 @@ def register(app: web.Application, server) -> None:
     async def get_instance(request: web.Request) -> web.Response:
         return await report(reports.instance_report, await owner(request), request.match_info["instance_id"])
 
+    async def list_works(request: web.Request) -> web.Response:
+        return await report(reports.works, await owner(request))
+
+    async def get_work(request: web.Request) -> web.Response:
+        account, store = await owner(request), await server.benchmarks.store()
+        page = await asyncio.to_thread(reports.read_work, store, account, request.match_info["instance_id"])
+        return web.Response(body=page, content_type="text/html", charset="utf-8", headers=_WORK_HEADERS)
+
+    async def rate_work(request: web.Request) -> web.Response:
+        account, instance_id = await owner(request), request.match_info["instance_id"]
+        body = await server._parse_json(request)
+        store = await server.benchmarks.store()
+        try:
+            await asyncio.to_thread(store.rate, account, instance_id, **body)
+        except (TypeError, ValueError) as exc:
+            raise _invalid("评分必须是 0 到 100 的整数") from exc
+        return _ok({"id": instance_id})
+
+    async def sandbox(request: web.Request) -> web.Response:
+        return _ok(await server.benchmarks.sandbox(await runner(request)))
+
+    async def download_sandbox(request: web.Request) -> web.Response:
+        return _ok(await server.benchmarks.download_sandbox(await runner(request)))
+
     async def cancel_run(request: web.Request) -> web.Response:
         account, run_id = await owner(request), request.match_info["run_id"]
         await server.benchmarks.cancel(account, run_id)
@@ -155,3 +190,8 @@ def register(app: web.Application, server) -> None:
     app.router.add_patch("/api/benchmarks/runs/{run_id}", update_run)
     app.router.add_delete("/api/benchmarks/runs/{run_id}", delete_run)
     app.router.add_get("/api/benchmarks/instances/{instance_id}", get_instance)
+    app.router.add_get("/api/benchmarks/works", list_works)
+    app.router.add_get("/api/benchmarks/instances/{instance_id}/work", get_work)
+    app.router.add_put("/api/benchmarks/instances/{instance_id}/rating", rate_work)
+    app.router.add_get("/api/benchmarks/sandbox", sandbox)
+    app.router.add_post("/api/benchmarks/sandbox/image", download_sandbox)

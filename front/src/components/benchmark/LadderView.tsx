@@ -1,16 +1,17 @@
 import { ChartBarDecreasing, Columns3, LoaderCircle, Plus } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import {
-  MAX_BENCHMARK_TARGETS, type BenchmarkLadder, type BenchmarkRunSummary, type LadderResult, type LadderWeights,
+  FULL_POINTS, MAX_BENCHMARK_TARGETS, type BenchmarkLadder, type BenchmarkRunSummary, type LadderResult, type LadderWeights,
 } from "../../services/benchmarks";
 import type { WebBotClient } from "../../services/webBotClient";
 import { getErrorMessage } from "../../utils/errorMessage";
-import { cliName, suiteName } from "./bank";
+import { cliName, laneName, partName, suiteName } from "./bank";
 import type { Pick } from "./CompareView";
 import { Digits } from "./Digits";
-import { formatMoment, formatTokens, targetDetails } from "./format";
+import { formatMoment, formatPoints, formatTokens, targetDetails } from "./format";
 import { candidatesOf, LadderPicker } from "./LadderPicker";
-import { ABILITY_NAMES, bestOf, climb, moveEdge, shownScore, weightsOf, type Rung } from "./ladder";
+import { ABILITY_NAMES, baseOf, bestOf, climb, moveEdge, shownPoints, topOf, weightsOf, type Entry, type Rung } from "./ladder";
+import { Strokes } from "./Strokes";
 import { useClimb, useSliding } from "./useClimb";
 import { useEntry } from "./useEntry";
 
@@ -27,7 +28,7 @@ type Props = {
   onChanged: () => void;
 };
 
-/** A board with one line for each tested model: a stroke for every solved question, and a bar as long as the score. */
+/** A board with one line for each tested model: strokes for what it solved, and a bar as long as the score, one piece for each suite. */
 export function LadderView({ client, runs, onMore, onOpen, onCompare, onStart, onChanged }: Props) {
   const [ladder, setLadder] = useState<BenchmarkLadder | null>(null);
   /** Runs ahead of the stored ones while an edge is moved. */
@@ -55,8 +56,9 @@ export function LadderView({ client, runs, onMore, onOpen, onCompare, onStart, o
   useEffect(() => { void load(); }, [load]);
 
   const rungs = useMemo(() => (ladder && weights ? climb(ladder, weights) : []), [ladder, weights]);
-  const best = useMemo(() => bestOf(rungs), [rungs]);
-  useClimb(pageRef, rungs.length > 0, turn);
+  const best = useMemo(() => (ladder ? bestOf(ladder, rungs) : {}), [ladder, rungs]);
+  const top = ladder ? topOf(ladder) : 0;
+  useClimb(pageRef, rungs.length > 0, top, turn);
   useSliding(listRef);
 
   async function save() {
@@ -91,9 +93,12 @@ export function LadderView({ client, runs, onMore, onOpen, onCompare, onStart, o
     onChanged();
   });
   const candidates = useMemo(
-    () => (ladder ? candidatesOf(runs, ladder.suiteId, new Set(ladder.results.map(({ id }) => id))) : []),
+    () => (ladder ? candidatesOf(runs, ladder.suites, new Set(ladder.results.map(({ id }) => id))) : []),
     [ladder, runs],
   );
+
+  // Only the full suite has enough questions in common to be worth comparing one by one.
+  const comparable = rungs.flatMap((rung) => baseOf(rung) ?? []).slice(0, MAX_BENCHMARK_TARGETS);
 
   const leave = (result: LadderResult) => act(async () => {
     await client.benchmarks.leaveLadder(result.id);
@@ -105,16 +110,16 @@ export function LadderView({ client, runs, onMore, onOpen, onCompare, onStart, o
     <article className="bench-result" aria-label="天梯">
       <header className="bench-result-head">
         <h2>天梯</h2>
-        <p className="bench-result-notes">{ladder ? <span>智力分 · {suiteName(ladder.suiteId)}</span> : null}</p>
+        <p className="bench-result-notes">{ladder ? <span>智力分 · 满分 {formatPoints(top)}</span> : null}</p>
         <div className="bench-result-actions">
           {rungs.length && candidates.length ? (
             <button type="button" className="orbit-btn orbit-btn--secondary" aria-expanded={picking} onClick={() => setPicking(!picking)}>
               <Plus className="h-4 w-4" aria-hidden="true" />加入成绩
             </button>
           ) : null}
-          {rungs.length > 1 ? (
+          {comparable.length > 1 ? (
             <button type="button" className="orbit-btn orbit-btn--secondary"
-              onClick={() => onCompare(rungs.slice(0, MAX_BENCHMARK_TARGETS).map(({ results: [{ result }] }) => ({ runId: result.runId, targetId: result.id })))}>
+              onClick={() => onCompare(comparable.map(({ runId, id }) => ({ runId, targetId: id })))}>
               <Columns3 className="h-4 w-4" aria-hidden="true" />逐题对比
             </button>
           ) : null}
@@ -128,8 +133,13 @@ export function LadderView({ client, runs, onMore, onOpen, onCompare, onStart, o
         <div ref={pageRef} className="bench-reader bench-ladder">
           <i className="bench-climb-light" aria-hidden="true" />
           <div className="bench-rung bench-ladder-head">
-            <Weights ladder={ladder} weights={weights} onDone={() => void save()}
-              onChange={(next) => { latest.current = next; setWeights(next); }} />
+            <div className="bench-lanes">
+              <Weights ladder={ladder} weights={weights} onDone={() => void save()}
+                onChange={(next) => { latest.current = next; setWeights(next); }} />
+              {ladder.suites.slice(1).map(({ id, points }) => (
+                <span key={id} style={{ flexGrow: points }}>{laneName(id)} <b>{formatPoints(points)}</b></span>
+              ))}
+            </div>
             <span>智力分</span>
           </div>
           {candidates.length && (picking || !rungs.length) ? (
@@ -140,12 +150,12 @@ export function LadderView({ client, runs, onMore, onOpen, onCompare, onStart, o
             <>
               <ol ref={listRef} aria-label="排名">
                 {rungs.map((rung) => (
-                  <Row key={rung.key} rung={rung} ladder={ladder} weights={weights} best={best} lead={rungs[0].results[0].score} open={open === rung.key}
+                  <Row key={rung.key} rung={rung} ladder={ladder} weights={weights} best={best} top={top} lead={rungs[0].points} open={open === rung.key}
                     onToggle={() => setOpen(open === rung.key ? "" : rung.key)} onOpen={onOpen} onLeave={(result) => void leave(result)} />
                 ))}
               </ol>
               <div className="bench-ruler" aria-hidden="true">
-                {[25, 50, 75, 100].map((at) => <span key={at} style={{ left: `${at}%` }}>{shownScore(at)}</span>)}
+                {[25, 50, 75, 100].map((at) => <span key={at} style={{ left: `${at}%` }}>{formatPoints((top * at) / 100)}</span>)}
               </div>
             </>
           ) : candidates.length ? null : (
@@ -162,101 +172,117 @@ export function LadderView({ client, runs, onMore, onOpen, onCompare, onStart, o
   );
 }
 
-const total = (solved: LadderResult["solved"]) =>
+const total = (solved: LadderWeights) =>
   Number((solved.reasoning + solved.coding + solved.seeing + solved.instructions).toFixed(1));
 
-function Row({ rung, ladder, weights, best, lead, open, onToggle, onOpen, onLeave }: {
+function Row({ rung, ladder, weights, best, top, lead, open, onToggle, onOpen, onLeave }: {
   rung: Rung;
   ladder: BenchmarkLadder;
   weights: LadderWeights;
-  best: Partial<LadderWeights>;
-  /** The score at the top. */
+  best: Record<string, number>;
+  /** All there is to earn. */
+  top: number;
+  /** The points of the first model. */
   lead: number;
   open: boolean;
   onToggle: () => void;
   onOpen: (runId: string) => void;
   onLeave: (result: LadderResult) => void;
 }) {
-  const [{ result, score }] = rung.results;
+  const base = baseOf(rung);
+  const counted = rung.suites.flatMap(([entry]) => entry ?? []);
+  const [{ result }] = counted;
   const details = targetDetails({ ...result, effort: null });
+  const unanswered = counted.reduce((sum, entry) => sum + entry.result.unanswered, 0);
+  const shown = shownPoints(rung.points, top);
+  // One piece of the bar behind the other.
+  let from = 0;
+  const pieces = counted.map(({ points }) => ({ from, to: from += (points * 100) / top })).filter((piece) => piece.to > piece.from);
   return (
     <li data-first={rung.rank === 1 || undefined} data-open={open || undefined}>
       <button type="button" className="bench-rung" aria-expanded={open} onClick={onToggle}>
-        <i className="bench-fill" style={{ width: `${score}%` }} />
+        {pieces.map((piece) => (
+          <i key={piece.from} className="bench-fill" data-from={piece.from} data-to={piece.to}
+            style={{ left: `${piece.from}%`, width: `${piece.to - piece.from}%` }} />
+        ))}
         <Digits className="bench-rank" value={rung.rank} />
         <span className="bench-rung-name">
           <span className="bench-target-model">{result.model}{result.effort ? <i> {result.effort}</i> : null}</span>
           <span className="bench-target-notes">
             <span>{cliName(result.cliType)}</span>
             {details ? <span>{details}</span> : null}
-            {result.msPerQuestion ? <span>{Math.round(result.msPerQuestion / 1000)} 秒/题</span> : null}
-            {rung.results.length > 1 ? <span>{rung.results.length} 次取最高</span> : null}
-            {result.unanswered ? <span className="bench-trouble">{result.unanswered} 题无结果</span> : null}
+            {base?.msPerQuestion ? <span>{Math.round(base.msPerQuestion / 1000)} 秒/题</span> : null}
+            {rung.suites.some((entries) => entries.length > 1) ? <span>多次取最高</span> : null}
+            {unanswered ? <span className="bench-trouble">{unanswered} 题无结果</span> : null}
           </span>
         </span>
-        <Lanes ladder={ladder} weights={weights}>
-          {({ id, questions }) => (
-            <span className="bench-lane-count" data-best={best[id] === result.solved[id] || undefined}>
-              {id === "efficiency" ? <b title="平均每道文字题的输出 token">{formatTokens(result.tokensPerQuestion ?? null)}</b>
-                : <><b>{Number(result.solved[id].toFixed(1))}</b>/{questions}</>}
-              <Strokes share={result.solved[id] / questions} count={id === "efficiency" ? 10 : questions} />
+        <span className="bench-lanes" data-basic={rung.suites.slice(1).every((entries) => !entries.length) || undefined}>
+          <span style={{ flexGrow: ladder.suites[0].points }}>
+            {ladder.abilities.map(({ id, questions }) => (
+              <span key={id} style={laneWidth(weights[id])}>
+                <span className="bench-lane-count" data-best={base && best[id] === base.solved[id] || undefined}>
+                  {!base ? "未测" : id === "efficiency" ? <b title="平均每道文字题的输出 token">{formatTokens(base.tokensPerQuestion ?? null)}</b>
+                    : <><b>{Number(base.solved[id].toFixed(1))}</b>/{questions}</>}
+                  <Strokes groups={[{ share: base ? base.solved[id] / questions : 0, count: id === "efficiency" ? 10 : questions }]} />
+                </span>
+              </span>
+            ))}
+          </span>
+          {ladder.suites.slice(1).map(({ id, points }, index) => (
+            <span key={id} style={{ flexGrow: points }}>
+              <ExtraLane entry={rung.suites[index + 1][0]} points={points} best={best[id]} />
             </span>
-          )}
-        </Lanes>
+          ))}
+        </span>
         <span className="bench-rung-score">
-          <Digits value={shownScore(score)} places={4} data-score={score} />
-          <small>{score < lead ? `−${shownScore(lead) - shownScore(score)}` : null}</small>
+          <Digits value={shown} places={String(top).length} data-score={shown} />
+          <small>{rung.points < lead ? `−${formatPoints(shownPoints(lead, top) - shown)}` : null}</small>
         </span>
       </button>
       {open ? (
         <ul className="bench-entries" aria-label="入榜成绩">
-          {rung.results.map((entry) => (
-            <li key={entry.result.id}>
-              <Digits value={shownScore(entry.score)} places={4} />
+          {rung.suites.flatMap((entries, index) => entries.map((entry, place) => (
+            <li key={entry.result.id} data-off={place > 0 || undefined}>
+              <Digits value={shownPoints(entry.points, ladder.suites[index].points)} places={String(top).length} />
               <span>
+                <b>{suiteName(entry.result.suiteId)}</b>
                 <time dateTime={new Date(entry.result.createdAt).toISOString()}>{formatMoment(entry.result.createdAt)}</time>
-                <span>通过 {total(entry.result.solved)}</span>
-                {entry.result.tokensPerQuestion ? <span>{formatTokens(entry.result.tokensPerQuestion)} token/题</span> : null}
+                {"solved" in entry.result ? <span>通过 {total(entry.result.solved)}</span>
+                  : entry.result.parts.map((part) => (
+                    <span key={part.id}>{partName(part.id)} {part.waiting ? "待评分" : `${formatPoints(part.points)}/${formatPoints(part.of)}`}</span>
+                  ))}
+                {"solved" in entry.result && entry.result.tokensPerQuestion ? <span>{formatTokens(entry.result.tokensPerQuestion)} token/题</span> : null}
                 {entry.result.cliVersion ? <span>{cliName(entry.result.cliType)} {entry.result.cliVersion}</span> : null}
               </span>
               <button type="button" className="bench-key" onClick={() => onOpen(entry.result.runId)}>答题卡</button>
               <button type="button" className="bench-key" onClick={() => onLeave(entry.result)}>移出天梯</button>
             </li>
-          ))}
+          )))}
         </ul>
       ) : null}
     </li>
   );
 }
 
-/** Every ability has room for its number. The rest of the line is shared by weight. */
+/** Every ability has room for its number. The rest of the lane of the full suite is shared by weight. */
 const LEAST_WIDTH = 46;
+const laneWidth = (weight: number) => ({ flex: `${weight} 1 ${LEAST_WIDTH}px` });
 
-function Lanes({ ladder, weights, children }: { ladder: BenchmarkLadder; weights: LadderWeights; children: (ability: BenchmarkLadder["abilities"][number]) => ReactNode }) {
+/** What a stroke of an advanced suite is worth. */
+const STROKE_POINTS = 125;
+
+/** An advanced suite in one number, and its parts as groups of strokes. */
+function ExtraLane({ entry, points, best }: { entry: Entry | undefined; points: number; best: number | undefined }) {
+  const parts = entry && "parts" in entry.result ? entry.result.parts : [{ id: "", points: 0, of: points, waiting: false }];
   return (
-    <span className="bench-lanes">
-      {ladder.abilities.map((ability) => (
-        <span key={ability.id} style={{ flex: `${weights[ability.id]} 1 ${LEAST_WIDTH}px` }}>{children(ability)}</span>
-      ))}
+    <span className="bench-lane-count" data-best={entry && best === entry.points || undefined}>
+      {entry ? <b>{formatPoints(entry.points)}</b> : "未测"}{parts.some((part) => part.waiting) ? " 待评分" : null}
+      <Strokes groups={parts.map((part) => ({ share: part.points / part.of, count: Math.round(part.of / STROKE_POINTS) }))} />
     </span>
   );
 }
 
-const STROKE = 0.62;
-
-/** A stroke for each question, the solved ones first. */
-function Strokes({ share, count }: { share: number; count: number }) {
-  const lit = Array.from({ length: count }, (_, index) => Math.min(1, Math.max(0, share * count - index)) * STROKE);
-  const stroke = (from: number, to: number) => (to - from > 0.01 ? `M${from} 1V0H${to}V1z` : "");
-  return (
-    <svg viewBox={`0 0 ${count - 1 + STROKE} 1`} preserveAspectRatio="none" aria-hidden="true">
-      <path className="bench-stroke-off" d={lit.map((width, index) => stroke(index + width, index + STROKE)).join("")} />
-      <path d={lit.map((width, index) => stroke(index, index + width)).join("")} />
-    </svg>
-  );
-}
-
-/** The heading of the lanes. Its edges can be moved, and every row follows at once. */
+/** The heading of the abilities. Its edges can be moved, and every row follows at once. */
 function Weights({ ladder, weights, onChange, onDone }: {
   ladder: BenchmarkLadder;
   weights: LadderWeights;
@@ -281,9 +307,9 @@ function Weights({ ladder, weights, onChange, onDone }: {
     onChange(moveEdge(ids, weights, edge, edgeAt(edge) + by));
   }
   return (
-    <div ref={laneRef} className="bench-lanes bench-weights" role="group" aria-label="权重">
+    <div ref={laneRef} className="bench-weights" role="group" aria-label="权重" style={{ flexGrow: FULL_POINTS }}>
       {ids.map((id, index) => (
-        <span key={id} style={{ flex: `${weights[id]} 1 ${LEAST_WIDTH}px` }}>
+        <span key={id} style={laneWidth(weights[id])}>
           {ABILITY_NAMES[id]} <b>{weights[id]}</b>
           {index ? (
             <i

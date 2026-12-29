@@ -1,4 +1,4 @@
-import { Copy, Image, LoaderCircle, Plus, Trash2 } from "lucide-react";
+import { Copy, Download, Image, LoaderCircle, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import {
   BENCHMARK_CLIS,
@@ -17,7 +17,8 @@ import { getErrorMessage } from "../../utils/errorMessage";
 import { CustomOptionSelect } from "../CustomOptionSelect";
 import { AnswerSheet, Bubble } from "./AnswerSheet";
 import { cliName, letterOf, suiteBlocks, suiteName } from "./bank";
-import { addTarget, changeTarget, gradedQuestions, planOf, usualChoice, type Draft, type DraftTarget } from "./draft";
+import { addTarget, changeTarget, chooseSuite, gradedQuestions, planOf, usualChoice, type Draft, type DraftTarget } from "./draft";
+import { usePolling } from "./usePolling";
 
 type Props = {
   client: WebBotClient;
@@ -37,6 +38,7 @@ export function SetupView({ client, suites, options, draft, onChange, onStarted 
   const [busy, setBusy] = useState<"check" | "start" | "">("");
   const [error, setError] = useState("");
   const [checked, setChecked] = useState<{ plan: string; result: BenchmarkCheck } | null>(null);
+  const [downloading, setDownloading] = useState(false);
   const suite = suites.find((item) => item.id === draft.suiteId)!;
   const blocks = suiteBlocks(suite);
   const selected = new Set(draft.questionIds);
@@ -81,6 +83,25 @@ export function SetupView({ client, suites, options, draft, onChange, onStarted 
     onStarted(await client.benchmarks.start(check!.revision!));
   }, "启动评测失败");
 
+  async function download() {
+    setError("");
+    setDownloading(true);
+    try {
+      await client.benchmarks.downloadSandbox();
+    } catch (err) {
+      setDownloading(false);
+      setError(getErrorMessage(err, "下载失败"));
+    }
+  }
+  usePolling(async () => {
+    const box = await client.benchmarks.sandbox().catch(() => null);
+    if (!box || box.downloading) return;
+    setDownloading(false);
+    if (box.state !== "ready") setError(box.error || "下载失败");
+    // The plan that asked for it, unless it was changed in the meantime.
+    else if (check) await checkPlan();
+  }, 2000, downloading);
+
   const lacking = targets.map((_, index) => new Map(
     check?.targets[index]?.unsupported.flatMap((item) => item.questionIds.map((id) => [id, item.message] as const)),
   ));
@@ -90,7 +111,7 @@ export function SetupView({ client, suites, options, draft, onChange, onStarted 
         <legend className="sr-only">评测设置</legend>
         <div className="bench-conditions">
           <Choice label="题集" value={suite.id} options={suites.map((item) => [item.id, suiteName(item.id)])}
-            onChange={(id) => change({ suiteId: id, questionIds: gradedQuestions(suites.find((item) => item.id === id)!) })} />
+            onChange={(id) => change(chooseSuite(draft, suites, suites.find((item) => item.id === id)!))} />
           <Choice label="条件" value={settings.executionProfile} options={[["standardized", "统一条件"], ["existing", "沿用我的配置"]]}
             onChange={(executionProfile) => set({ executionProfile })} />
           <NumberField label="重复" value={settings.repetitions} options={REPETITIONS} onChange={(repetitions) => set({ repetitions })} />
@@ -144,6 +165,7 @@ export function SetupView({ client, suites, options, draft, onChange, onStarted 
                 <span>{block.label}</span>
                 {block.image ? <Image className="h-3.5 w-3.5" role="img" aria-label="图片题" /> : null}
                 {block.unavailable ? <small>{block.unavailable}</small> : null}
+                {block.seconds && block.toolPolicy?.match(/^(project|file)_tools$/) ? <small>最长 {Math.round(block.seconds / 60)} 分钟</small> : null}
               </label>
             );
           }}
@@ -164,7 +186,17 @@ export function SetupView({ client, suites, options, draft, onChange, onStarted 
       <footer className="bench-go">
         <div className="bench-go-notes" aria-live="polite">
           {error ? <p className="bench-note" data-tone="danger">{error}</p> : null}
-          {check?.problems.map((problem) => <p key={problem.code} className="bench-note" data-tone="danger">{problem.message}</p>)}
+          {check?.problems.map((problem) => (
+            <p key={problem.code} className="bench-note" data-tone="danger">
+              {problem.message}
+              {problem.code === "docker_no_image" ? (
+                <button type="button" className="orbit-btn orbit-btn--secondary orbit-btn--sm" disabled={downloading} onClick={() => void download()}>
+                  {downloading ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Download className="h-3.5 w-3.5" aria-hidden="true" />}
+                  {downloading ? "正在下载" : "下载 45 MB"}
+                </button>
+              ) : null}
+            </p>
+          ))}
         </div>
         <p className="bench-calls">
           {check ? "" : "至多 "}<b>{calls}</b> 次调用

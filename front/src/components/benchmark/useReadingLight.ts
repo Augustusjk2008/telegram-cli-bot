@@ -1,10 +1,11 @@
 import { useLayoutEffect, type RefObject } from "react";
+import { formatPoints } from "./format";
 
 const SWEEP_MS = 1100;
 
 /**
  * Once the results are complete, a light passes over them from left to right. What it has passed is
- * inked, and each score counts the solved questions behind it. Everything is there from the start:
+ * inked, and each score goes up with the solved questions behind it. Everything is there from the start:
  * this only hides it for a moment, and not at all where motion is unwelcome.
  */
 export function useReadingLight(page: RefObject<HTMLElement | null>, light: RefObject<HTMLElement | null>, ready: boolean) {
@@ -34,13 +35,13 @@ export function useReadingLight(page: RefObject<HTMLElement | null>, light: RefO
       window.clearTimeout(timer);
       delete root!.dataset.reading;
       for (const { item } of marks) item.style.removeProperty("--at");
-      for (const { item } of scores) item.textContent = item.dataset.score!;
+      for (const { item } of scores) item.textContent = formatPoints(Number(item.dataset.score));
     }
     function count(now: number) {
       const passed = (now - start) / SWEEP_MS;
       for (const { item, value, solved } of scores) {
         const behind = solved.filter((at) => at <= passed).length;
-        item.textContent = String(Math.round(solved.length ? (value * behind) / solved.length : value));
+        item.textContent = formatPoints(solved.length ? (value * behind) / solved.length : value * Math.min(1, passed));
       }
       frame = window.requestAnimationFrame(count);
     }

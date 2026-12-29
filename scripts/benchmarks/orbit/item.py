@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from random import Random
 from typing import Any
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 
 @dataclass
@@ -18,6 +21,12 @@ class Item:
     # A question that asks to build something is checked by rules instead of by named answers.
     grader: str = "fields"
     reference: dict | None = field(default=None, repr=False)
+    # Work with tools: which ones, the files as a ZIP, the source of the hidden checks.
+    tool_policy: str = "no_tools"
+    project: bytes | None = field(default=None, repr=False)
+    checks: bytes | None = field(default=None, repr=False)
+    # Without it, the build decides.
+    seconds: int | None = None
 
 
 # The hard version of an older family has the seed after its earlier questions.
@@ -36,6 +45,18 @@ def each(items) -> dict:
 def chosen(*accept) -> dict:
     """Sets, in any order. Several sets may be right."""
     return {"shape": "set", "accept": [sorted(items) for items in accept]}
+
+
+def bundle(files: Mapping[str, bytes], compress: bool = False) -> bytes:
+    """A ZIP that depends on nothing but the files. Compressed, it also depends on zlib."""
+    out = io.BytesIO()
+    kind = ZIP_DEFLATED if compress else ZIP_STORED
+    with ZipFile(out, "w", kind, compresslevel=9) as archive:
+        for name in sorted(files):
+            info = ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+            info.compress_type, info.external_attr = kind, 0o100644 << 16
+            archive.writestr(info, files[name])
+    return out.getvalue()
 
 
 def rng(family: str, seed: int) -> Random:

@@ -24,6 +24,7 @@ PART_FACE_SAMPLES = 40
 PART_FACE_SHARE = 0.9
 PART_IOU = 0.98
 FACTS_PASS = 0.6
+PAGE_LIMIT = 2 * 1024 * 1024
 
 # A change in semantics also requires a version bump, including for code-only fixes.
 _RULES = {
@@ -44,6 +45,8 @@ _RULES = {
         "boundary_offset_mm": BOUNDARY_OFFSET_MM, "credit": "features times intersection over union",
     },
     "facts": {"right": 1, "wrong": -1, "unanswered": 0, "passed": FACTS_PASS, "match": "letters and digits of any listed form"},
+    "project": {"worker": "observations", "match": "equal JSON", "credit": "broken checks repaired, minus working ones broken"},
+    "page": {"file": "index.html", "limit": PAGE_LIMIT, "credit": "0 to 100, given by the account"},
     "exprlang": {"worker": "evaluate", "type": "int or null", "limit": WORKER_LIMIT},
     "ledger": {"worker": "process", "type": "bool array and integer balances", "limit": WORKER_LIMIT},
     "solid": {

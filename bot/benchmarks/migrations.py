@@ -151,7 +151,16 @@ _LADDER = (
     "CREATE INDEX benchmark_ladder_run ON benchmark_ladder(run_id)",
     "CREATE TABLE benchmark_ladder_weights (owner_account_id TEXT PRIMARY KEY, weights_json TEXT NOT NULL)",
 )
-_MIGRATIONS = (_INITIAL, _EXECUTION, _REASONS, _LADDER)
+_RATINGS = (
+    # The score of a work that is judged by eye. It can change, so it is no grade.
+    """CREATE TABLE benchmark_ratings (
+        attempt_id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, run_id TEXT NOT NULL,
+        score INTEGER NOT NULL CHECK (score BETWEEN 0 AND 100), updated_at INTEGER NOT NULL,
+        FOREIGN KEY (attempt_id, instance_id, run_id)
+            REFERENCES benchmark_attempts(id, instance_id, run_id) ON DELETE CASCADE
+    )""",
+)
+_MIGRATIONS = (_INITIAL, _EXECUTION, _REASONS, _LADDER, _RATINGS)
 
 
 def migrate(db: sqlite3.Connection) -> None:

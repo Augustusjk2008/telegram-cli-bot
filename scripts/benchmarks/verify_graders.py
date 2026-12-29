@@ -37,6 +37,12 @@ def _examples(material: GradingMaterial):
         answer[next(iter(answer))] = "wrong"
         return grade, good, "ANSWER: " + json.dumps(answer)
 
+    if kind == "project":
+        checks = json.loads(material.reference)["checks"]
+        good = {check["id"]: {"value": check["expected"]} for check in checks}
+        first = next(check["id"] for check in checks if check["broken"])
+        return grade_worker_results, json.dumps(good).encode(), json.dumps({**good, first: {"error": "wrong"}}).encode()
+
     if kind in ("part", "cubes", "outlines", "pieces", "chain", "turn", "facts"):
         good = model_answer(material.reference)
         answer = json.loads(good.removeprefix("ANSWER: "))
@@ -78,6 +84,10 @@ def verify_graders() -> dict[str, int]:
         questions = bank.suite(suite)
         for question in questions:
             material = bank.grading(question)
+            if question.grading_mode == "manual":
+                if [grade(material, page).status for page in (b"<svg/>", b"")] != ["submitted", "format_error"]:
+                    raise ValueError(f"{suite}/{question.question_id}: a page is not taken as it should be")
+                continue
             check, good, bad = _examples(material)
             accepted, rejected = check(material, good), check(material, bad)
             if (not accepted.passed or rejected.status not in ("incorrect", "partial")

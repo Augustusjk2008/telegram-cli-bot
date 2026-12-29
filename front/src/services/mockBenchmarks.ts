@@ -1,6 +1,7 @@
-/** An in-memory stand-in for the evaluations of a host: a run that answers a question every second, and two older ones. */
+/** An in-memory stand-in for the evaluations of a host: a run that answers a question every second, and older ones. */
 import {
   BENCHMARK_CLIS,
+  FULL_POINTS,
   type BenchmarkAnswer,
   type BenchmarkCheck,
   type BenchmarkChoice,
@@ -13,9 +14,10 @@ import {
   type BenchmarkResultStatus,
   type BenchmarkRunSummary,
   type BenchmarkSuite,
-  type CliOptions,
-  type BenchmarkLadder, type BenchmarkTarget, type LadderAbility, type LadderWeights,
+  type BenchmarkSandbox, type BenchmarkWork, type CliOptions,
+  type BenchmarkLadder, type BenchmarkTarget, type LadderAbility, type LadderExtra, type LadderWeights,
 } from "./benchmarks";
+import { samplePage } from "./mockBenchmarkPages";
 import { WebApiClientError, type CliParamsPayload } from "./types";
 
 const CALL_MS = 900;
@@ -39,18 +41,18 @@ function families(kinds: typeof FAMILIES, count: number): BenchmarkFamily[] {
 }
 
 const PICTURES = ["shapes", "dials", "tangle", "views", "folding", "circuit", "maze", "gears", "differ", "strands", "part", "rebuild", "turn", "twins"];
-const suiteOf = (id: string, questionIds: string[]): BenchmarkSuite => ({
-  id,
+const suiteOf = (id: string, points: number, questionIds: string[]): BenchmarkSuite => ({
+  id, points,
   families: [...new Set(questionIds.map((question) => question.split("-")[0]))].map((family) => ({
     id: family, image: PICTURES.includes(family), unavailable: null, questionIds: questionIds.filter((question) => question.startsWith(`${family}-`)),
   })),
 });
 const SUITES: BenchmarkSuite[] = [
-  suiteOf("quick@1.1", [
+  suiteOf("quick@1.1", 0, [
     "journal-0", "conflict-3", "ricochet-2", "mutants-1", "threads-3", "network-0", "dials-0", "maze-1", "differ-2", "policy-3", "revisions-3",
     "scribe-0",
   ]),
-  suiteOf("full@1.1", [
+  suiteOf("full@1.1", FULL_POINTS, [
     "registers-0", "gridpaths-0", "machine-0", "machine-3", "conflict-0", "conflict-3", "journal-0", "wiring-0", "evidence-0", "rotor-1",
     "ricochet-1", "towers-1", "draft-0", "twenty-0", "ricochet-2", "guests-0", "flowshop-0", "unlock-0", "exprvalue-0", "repair-0", "threads-0",
     "threads-3", "mutants-0", "mutants-1", "alias-0", "alias-2", "matches-1", "steps-1", "cipher-0", "swaps-0", "network-0", "network-1", "shapes-0",
@@ -58,11 +60,19 @@ const SUITES: BenchmarkSuite[] = [
     "strands-1", "lines-0", "lines-1", "revisions-0", "revisions-2", "revisions-3", "policy-0", "policy-3", "policy-4", "records-0", "records-3",
     "typeset-1", "vigil-0", "scribe-0", "scribe-1",
   ]),
-  suiteOf("space-facts@1.0", Object.entries({
+  suiteOf("space-facts@1.0", 5_000, Object.entries({
     part: 3, rebuild: 2, turn: 3, twins: 2, assembly: 3, snake: 2, shadow: 2, links: 2, slices: 1, "facts-zh": 10, "facts-en": 10,
   }).flatMap(([family, count]) => Array.from({ length: count }, (_, index) => `${family}-${index}`))),
+  {
+    id: "projects@1.0", points: 5_000,
+    families: Object.entries({ window: 90, wal: 90, dunlin: 150, landing: 45, pelican: 45 }).map(([id, minutes]) => ({
+      id, image: false, unavailable: null, questionIds: [`${id}-0`], toolPolicy: minutes > 45 ? "project_tools" : "file_tools", seconds: minutes * 60,
+    })),
+  },
 ];
-SUITES[1].ladder = true;
+/** What the parts of the last one are worth. */
+const WORTH: Record<string, number> = { window: 750, wal: 750, dunlin: 2_000, landing: 750, pelican: 750 };
+const WORKS = ["landing", "pelican"];
 /** Whatever is not listed is reasoning. */
 const ABILITIES: Record<Exclude<LadderAbility, "reasoning" | "efficiency">, string[]> = {
   coding: ["exprvalue", "repair", "threads", "mutants", "alias", "matches", "steps", "cipher", "swaps", "network"],
@@ -75,7 +85,7 @@ const SKILLS: Record<string, number> = {
   "claude-opus-5-6 high": 0.95, "claude-opus-5-6 low": 0.84, "gpt-6.3-astra high": 0.86, "deepseek-v4-pro high": 0.9, "claude-sonnet-5-6 high": 0.62,
 };
 /** Two older runs were made with this one, which is no longer offered. */
-const OLDER: BenchmarkSuite = { id: "legacy-24@1.0", families: families(FAMILIES, 3) };
+const OLDER: BenchmarkSuite = { id: "legacy-24@1.0", points: 0, families: families(FAMILIES, 3) };
 
 const readsImages = (choice: BenchmarkChoice) => choice.cliType !== "deepseek";
 const familyOf = (questionId: string) => [...SUITES, OLDER].flatMap((suite) => suite.families).find((family) => family.questionIds.includes(questionId))!;
@@ -89,12 +99,32 @@ function chance(text: string) {
   return ((hash ^ (hash >>> 16)) >>> 0) / 2 ** 32;
 }
 
+const isAdvanced = (suiteId: string) => suiteId === SUITES[2].id || suiteId === SUITES[3].id;
+
+/** A question about space counts once it is solved, everything else by its score. */
+function partsOf(target: BenchmarkTarget, { instances }: BenchmarkReport): LadderExtra["parts"] {
+  const parts = new Map<string, LadderExtra["parts"][number]>();
+  for (const result of instances) {
+    if (result.targetId !== target.id) continue;
+    const id = WORTH[result.family] ? result.family : result.family === "facts" ? "knowledge" : "spatial";
+    const worth = WORTH[id] || 125;
+    if (!parts.has(id)) parts.set(id, { id, points: 0, of: 0, waiting: false });
+    const part = parts.get(id)!;
+    part.of += worth;
+    part.points += worth * (id === "spatial" ? Number(result.status === "passed") : (result.score ?? 0) / 100);
+    part.waiting ||= result.status === "submitted";
+  }
+  return [...parts.values()];
+}
+
 type Run = { report: BenchmarkReport; startedAt: number };
 
 export class MockBenchmarks implements BenchmarkClient {
   private checked = new Map<string, { plan: BenchmarkPlan; runId?: string }>();
   private held: Run[] = [];
   private serial = 0;
+  private ratings = new Map<string, number>();
+  private box: BenchmarkSandbox = { state: "no_image", downloading: false, error: null };
   private weights: LadderWeights = { reasoning: 38, coding: 24, seeing: 19, instructions: 14, efficiency: 5 };
 
   constructor(private readonly readOptions: (cliType: BenchmarkCli) => CliParamsPayload) {
@@ -105,14 +135,22 @@ export class MockBenchmarks implements BenchmarkClient {
       { cliType: "codex", provider: "official", model: "gpt-6.3-astra", effort: "high" },
       { cliType: "deepseek", provider: "deepseek", model: "deepseek-v4-pro", effort: "high" },
     ];
-    for (const [days, targets] of [
-      [9, [{ ...claude, model: "claude-opus-5-6" }, codex, deepseek]],
-      [5, [{ ...claude, model: "claude-opus-5-6" }, { ...claude, model: "claude-opus-5-6", effort: "low" }]],
-      [4, [{ ...claude, model: "claude-sonnet-5-6" }]],
-    ] as [number, BenchmarkChoice[]][]) {
-      this.add({ suiteId: SUITES[1].id, questionIds: SUITES[1].families.flatMap((family) => family.questionIds), settings, targets }, Date.now() - days * 86_400_000);
+    const opus = { ...claude, model: "claude-opus-5-6" };
+    for (const [days, suite, targets] of [
+      [9, 1, [opus, codex, deepseek]],
+      [5, 1, [opus, { ...opus, effort: "low" }]],
+      [4, 1, [{ ...claude, model: "claude-sonnet-5-6" }]],
+      [3.5, 2, [opus, codex]],
+      [3, 3, [opus, codex, deepseek]],
+      [2, 3, [opus, codex, deepseek]],
+    ] as [number, number, BenchmarkChoice[]][]) {
+      const { id, families: kinds } = SUITES[suite];
+      this.add({ suiteId: id, questionIds: kinds.flatMap((family) => family.questionIds), settings, targets }, Date.now() - days * 86_400_000);
+      const { report } = this.held[0];
       this.advance(this.held[0]);
-      for (const target of this.held[0].report.targets) target.onLadder = true;
+      if (days === 2) continue;
+      for (const target of report.targets) target.onLadder = true;
+      for (const { id: work, status } of report.instances) if (status === "submitted") this.ratings.set(work, 40 + Math.round(chance(work) * 55));
     }
     this.add({
       suiteId: OLDER.id, questionIds, settings: { ...settings, repetitions: 3 },
@@ -175,14 +213,16 @@ export class MockBenchmarks implements BenchmarkClient {
     const target = report.targets.find((item) => item.id === result.targetId)!;
     const text = `${target.model}|${result.questionId}|${result.repetition}`;
     const luck = chance(text);
+    const work = WORKS.includes(result.family);
     const skill = SKILLS[`${target.model} ${target.effort}`];
     const status: BenchmarkResultStatus = report.suiteId === SUITES[1].id && skill
       ? (chance(`${report.id}|${target.effort}|${text}`) < skill ? "passed" : "incorrect")
-      : luck < 0.68 ? "passed" : luck < 0.8 ? "partial" : luck < 0.96 ? "incorrect" : "cli_error";
+      : work ? "submitted" : WORTH[result.family] ? "partial"
+        : luck < 0.68 ? "passed" : luck < 0.8 ? "partial" : luck < 0.96 ? "incorrect" : "cli_error";
     Object.assign(result, {
       status,
       score: status === "passed" ? 100 : status === "partial" ? 25 + 25 * Math.floor(chance(`${text}s`) * 3) : status === "incorrect" ? 0 : null,
-      durationMs: 6_000 + Math.round(chance(`${text}t`) * 50_000),
+      durationMs: (WORTH[result.family] ? 20 : 1) * (6_000 + Math.round(chance(`${text}t`) * 50_000)),
       outputTokens: 400 + Math.round(chance(`${text}o`) * 4_000),
       costAmount: target.cliType === "deepseek" ? null : (0.02 + chance(`${text}c`) * 0.12).toFixed(6),
       costCurrency: target.cliType === "deepseek" ? null : "USD",
@@ -193,7 +233,13 @@ export class MockBenchmarks implements BenchmarkClient {
   /** Counted when it is read, like on the host. */
   private seen(report: BenchmarkReport): BenchmarkReport {
     const offered = report.finishedAt && SUITES.some((suite) => suite.id === report.suiteId);
-    return { ...structuredClone(report), resumable: offered ? report.instances.filter((result) => UNANSWERED.includes(result.status)).length : 0 };
+    const seen = structuredClone(report);
+    for (const result of seen.instances) {
+      const score = this.ratings.get(result.id);
+      if (score !== undefined) Object.assign(result, { score, status: score === 100 ? "passed" : score ? "partial" : "incorrect" });
+    }
+    if (isAdvanced(report.suiteId)) for (const target of seen.targets) target.points = partsOf(target, seen).reduce((sum, part) => sum + part.points, 0);
+    return { ...seen, resumable: offered ? report.instances.filter((result) => UNANSWERED.includes(result.status)).length : 0 };
   }
 
   private find(runId: string) {
@@ -227,10 +273,12 @@ export class MockBenchmarks implements BenchmarkClient {
         unsupported: images.length ? [{ message: NO_IMAGES, questionIds: images }] : [],
       };
     });
-    const ready = targets.every((target) => !target.problems.length);
+    const problems = this.box.state !== "ready" && plan.questionIds.some((id) => familyOf(id).toolPolicy === "project_tools")
+      ? [{ code: "docker_no_image", message: "尚未下载项目题的运行环境" }] : [];
+    const ready = !problems.length && targets.every((target) => !target.problems.length);
     const revision = ready ? `checked_${++this.serial}` : null;
     if (revision) this.checked.set(revision, { plan: structuredClone(plan) });
-    return { calls: targets.reduce((sum, target) => sum + target.calls, 0), ready, problems: [], targets, revision };
+    return { calls: targets.reduce((sum, target) => sum + target.calls, 0), ready, problems, targets, revision };
   }
 
   async start(revision: string) {
@@ -299,7 +347,13 @@ export class MockBenchmarks implements BenchmarkClient {
     this.held = this.held.filter((item) => item !== run);
   }
 
-  private standing(target: BenchmarkTarget, { instances }: BenchmarkReport) {
+  private standing(target: BenchmarkTarget, report: BenchmarkReport) {
+    const { instances } = report;
+    if (isAdvanced(report.suiteId)) {
+      const parts = partsOf(target, report);
+      const failed = instances.filter((result) => result.targetId === target.id && result.score === null && result.status !== "submitted");
+      return { parts, points: parts.reduce((sum, part) => sum + part.points, 0), unanswered: failed.length };
+    }
     const solved = { reasoning: 0, coding: 0, seeing: 0, instructions: 0, efficiency: 0 };
     let unanswered = 0;
     const own = instances.filter((result) => result.targetId === target.id && result.durationMs !== null);
@@ -319,12 +373,13 @@ export class MockBenchmarks implements BenchmarkClient {
   async ladder(): Promise<BenchmarkLadder> {
     return structuredClone({
       suiteId: SUITES[1].id,
+      suites: SUITES.slice(1).map(({ id, points }) => ({ id, points })),
       abilities: (Object.keys(this.weights) as LadderAbility[]).map((id) => ({
         id, weight: this.weights[id],
         questions: SUITES[1].families.filter((family) => (id === "efficiency" ? !family.image : abilityOf(family.id) === id)).reduce((sum, family) => sum + family.questionIds.length, 0),
       })),
-      results: this.held.flatMap(({ report }) => report.targets.filter((target) => target.onLadder)
-        .map((target) => ({ ...target, runId: report.id, createdAt: report.createdAt, ...this.standing(target, report) }))),
+      results: this.held.map(({ report }) => this.seen(report)).flatMap((report) => report.targets.filter((target) => target.onLadder)
+        .map((target) => ({ ...target, runId: report.id, suiteId: report.suiteId, createdAt: report.createdAt, ...this.standing(target, report) }))),
     });
   }
 
@@ -350,11 +405,43 @@ export class MockBenchmarks implements BenchmarkClient {
     this.weights = weights;
   }
 
+  async works() {
+    return this.held.map(({ report }) => this.seen(report)).flatMap((report) => report.instances.flatMap((result): BenchmarkWork[] => {
+      if (!WORKS.includes(result.family) || result.durationMs === null) return [];
+      const { cliType, cliVersion, provider, model, effort } = report.targets.find((target) => target.id === result.targetId)!;
+      const { id, targetId, questionId, family, repetition, score } = result;
+      return [{ id, runId: report.id, targetId, questionId, family, repetition, createdAt: report.createdAt, score, cliType, cliVersion, provider, model, effort }];
+    }));
+  }
+
+  workUrl(workId: string) {
+    const [family] = workId.split("_").slice(-2)[0].split("-");
+    return samplePage(family, Math.floor(chance(workId) * 97));
+  }
+
+  async rate(workId: string, score: number | null) {
+    if (score === null) this.ratings.delete(workId);
+    else this.ratings.set(workId, score);
+  }
+
+  async sandbox() {
+    return { ...this.box };
+  }
+
+  async downloadSandbox() {
+    if (this.box.state !== "ready") {
+      this.box = { state: "no_image", downloading: true, error: null };
+      window.setTimeout(() => { this.box = { state: "ready", downloading: false, error: null }; }, 3_000);
+    }
+    return this.sandbox();
+  }
+
   async answer(resultId: string): Promise<BenchmarkAnswer> {
-    const report = this.held.map((run) => run.report).find((item) => item.instances.some((result) => result.id === resultId))!;
+    const report = this.held.map((run) => this.seen(run.report)).find((item) => item.instances.some((result) => result.id === resultId))!;
     const result = report.instances.find((item) => item.id === resultId)!;
     const target = report.targets.find((item) => item.id === result.targetId)!;
     const right = Math.round((result.score ?? 0) / 25);
+    if (WORTH[result.family]) return this.projectAnswer(report, result);
     return {
       ...structuredClone(result),
       inputTokens: result.durationMs === null ? null : 1_240,
@@ -370,6 +457,37 @@ export class MockBenchmarks implements BenchmarkClient {
         : Object.fromEntries([1, 2, 3, 4].map((item) => [String(item), item <= right || (result.family === "facts" && item === 4 ? null : false)])),
       reason: null,
       attempt: result.durationMs === null ? null : { startedAt: report.createdAt, reportedModel: target.model, toolCount: 0, outputTruncated: false },
+    };
+  }
+
+  private projectAnswer(report: BenchmarkReport, result: BenchmarkResult): BenchmarkAnswer {
+    const work = WORKS.includes(result.family);
+    const broken = { window: 17, wal: 27, dunlin: 70 }[result.family] ?? 0;
+    const damaged = work || result.score === 100 ? [] : ["会话从开始到触发"];
+    const repaired = Math.round(((result.score ?? 0) / 100) * broken) + damaged.length;
+    const names = ["合并后仍能撤回发出过的结果", "负值的合并", "空闲来源不再拖住水位线", "先触发，再回收"];
+    return {
+      ...structuredClone(result),
+      inputTokens: 912_400,
+      reasoningTokens: null,
+      identityMismatch: false,
+      question: {
+        prompt: work ? "请用一个网页画一只正在骑自行车的鹈鹕。" : "Repair the Python project in the project folder.", expected: null, images: [],
+        toolPolicy: work ? "file_tools" : "project_tools",
+      },
+      answer: work ? "页面写好了。" : "The project is repaired.",
+      checks: work ? null : Object.fromEntries([
+        ...Array.from({ length: broken }, (_, index) => [`${names[index % names.length]}（${index + 1}）`, index < repaired]),
+        ["会话从开始到触发", !damaged.length], ["不同的键互不影响", true],
+      ]),
+      reason: null,
+      ...(work ? { hasWork: true } : {
+        repaired, broken, damaged,
+        changes: "diff --git a/engine/merge.py b/engine/merge.py\n--- a/engine/merge.py\n+++ b/engine/merge.py\n@@ -18,5 +18,6 @@ def merge(left, right):\n     merged = Session(left.key)\n-    merged.created = left.created\n+    merged.created = max(left.created, right.created)\n+    merged.sent = left.sent + right.sent\n     merged.start = min(left.start, right.start)\n     return merged\n",
+      }),
+      attempt: {
+        startedAt: report.createdAt, reportedModel: report.targets.find((target) => target.id === result.targetId)!.model, toolCount: 64, outputTruncated: false,
+      },
     };
   }
 }

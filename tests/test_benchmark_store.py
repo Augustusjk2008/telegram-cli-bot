@@ -19,7 +19,7 @@ def test_lazy_schema_migration_reopen_and_forward_guard(tmp_path):
     db = Database(path)
     assert not path.exists()
     with db.transaction() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     with Database(path).transaction(write=True) as conn:

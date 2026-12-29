@@ -12,6 +12,7 @@ from bot.benchmarks.bank.registry import LADDER
 from bot.benchmarks.errors import BenchmarkError
 from bot.benchmarks.records import RunSettings
 from bot.benchmarks.store import BenchmarkStore
+from bot.benchmarks.targets import CAPABILITIES
 from bot.web.auth_store import CAP_CHAT_SEND
 from tests.benchmark_support import OWNER, SUITE, TARGET, permissions
 from tests.test_agent_providers import host  # noqa: F401
@@ -131,6 +132,51 @@ def test_only_finished_full_runs_of_a_known_model_enter_and_stay_protected(tmp_p
     ladder.leave(store, OWNER, target)
     assert ladder.read(store, OWNER)["results"] == []
     store.delete_run(OWNER, run["id"])
+
+
+def test_advanced_suites_add_points_of_their_own(tmp_path):
+    store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
+
+    def grade(target: str, question: str, status: str, score: float | None) -> None:
+        change(store, target, question, status)
+        with store.database.transaction(write=True) as db:
+            instance = db.execute("SELECT id,run_id FROM benchmark_instances WHERE target_id=? AND question_id=?", (target, question)).fetchone()
+            attempt = f"a-{instance[0]}"
+            db.execute("""INSERT INTO benchmark_attempts (id,run_id,instance_id,stage_id,attempt_number,attempt_kind,status,started_at)
+                          VALUES (?,?,?,'main',1,'initial',?,1)""", (attempt, instance[1], instance[0], status))
+            db.execute("""INSERT INTO benchmark_grades (id,run_id,instance_id,attempt_id,grader_version,grader_digest,instance_digest,status,score,max_score,details_json,created_at)
+                          VALUES (?,?,?,?,'1','x','x',?,?,100,'{}',1)""", (f"g-{attempt}", instance[1], instance[0], attempt, status, score))
+
+    def parts(target: str) -> tuple[dict, float]:
+        result = next(item for item in ladder.read(store, OWNER)["results"] if item["id"] == target)
+        assert result["suite_id"] != LADDER and "solved" not in result
+        return {item["id"]: (item["points"], item["of"]) for item in result["parts"]}, result["points"]
+
+    full = replace(MODEL, capabilities=CAPABILITIES)
+    target, = finished(store, full, suite="space-facts@1.0", status="incorrect")
+    space, facts = ([item.question_id for item in store.bank.suite("space-facts@1.0") if item.dimensions[0] == name]
+                    for name in ("spatial", "knowledge"))
+    grade(target, space[0], "passed", 100)
+    # Half of a body is not a body, but five known facts of ten are five known facts.
+    grade(target, space[1], "partial", 90)
+    grade(target, facts[0], "partial", 50)
+    grade(target, facts[1], "passed", 80)
+    ladder.enter(store, OWNER, target)
+    assert parts(target) == ({"spatial": (125, 2500), "knowledge": (162.5, 2500)}, 287.5)
+
+    target, = finished(store, full, suite="projects@1.0", status="incorrect", key="projects")
+    grade(target, "dunlin-0", "partial", 60)
+    grade(target, "window-0", "passed", 100)
+    grade(target, "landing-0", "submitted", None)
+    grade(target, "pelican-0", "submitted", None)
+    # Waiting for a score is no reason to stay out. The points follow.
+    ladder.enter(store, OWNER, target)
+    pages = {item["question_id"]: item["id"] for item in reports.run_report(store, OWNER, next(
+        run["id"] for run in reports.list_runs(store, OWNER)["runs"] if run["suite_id"] == "projects@1.0"))["instances"]}
+    store.rate(OWNER, pages["landing-0"], 80)
+    assert parts(target) == ({"window": (750, 750), "wal": (0, 750), "dunlin": (1200, 2000), "landing": (600, 750),
+                              "pelican": (0, 750)}, 2550)
+    assert [part["id"] for item in ladder.read(store, OWNER)["results"] for part in item["parts"] if part["waiting"]] == ["pelican"]
 
 
 @pytest.mark.asyncio

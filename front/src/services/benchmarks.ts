@@ -1,4 +1,5 @@
 /** Orbit Benchmark: the question bank, checked plans and an account's own runs. */
+import { buildApiUrl } from "../utils/publicBase";
 import type { CliParamsPayload } from "./types";
 
 /** The CLIs an evaluation can run on. */
@@ -13,12 +14,16 @@ export type BenchmarkFamily = {
   /** Why no target can be asked yet. */
   unavailable: string | null;
   questionIds: string[];
+  /** With `project_tools` the model works in a container, with `file_tools` on files alone. Missing from an older host. */
+  toolPolicy?: "no_tools" | "project_tools" | "file_tools";
+  /** The time for one question. Missing from an older host. */
+  seconds?: number;
 };
 
 export type BenchmarkSuite = {
   id: string;
-  /** Its results can enter the ladder. Missing from an older host, which has no ladder. */
-  ladder?: boolean;
+  /** What it is worth on the ladder. Results of a suite without points cannot enter. */
+  points: number;
   families: BenchmarkFamily[];
 };
 
@@ -64,7 +69,7 @@ export type BenchmarkRunStatus =
   | "queued" | "running" | "paused" | "cancelling" | "completed" | "incomplete" | "interrupted" | "cancelled";
 
 export type BenchmarkResultStatus =
-  | "queued" | "running" | "passed" | "partial" | "incorrect" | "format_error" | "rule_violation" | "model_timeout"
+  | "queued" | "running" | "passed" | "partial" | "incorrect" | "format_error" | "rule_violation" | "submitted" | "model_timeout"
   | "provider_error" | "cli_error" | "sandbox_error" | "grader_error" | "unsupported" | "cancelled" | "interrupted";
 
 export type BenchmarkCounts = Partial<Record<BenchmarkResultStatus, number>>;
@@ -81,6 +86,8 @@ export type BenchmarkTarget = {
   stopReason: string | null;
   /** Its result has entered the ladder. */
   onLadder?: boolean;
+  /** Of an advanced suite: what its result is worth on the ladder. Missing from an older host. */
+  points?: number;
 };
 
 export type BenchmarkRun = {
@@ -139,12 +146,20 @@ export type BenchmarkAnswer = BenchmarkResult & {
   /** Another model or service than the chosen one answered. */
   identityMismatch: boolean | null;
   /** Null when this program no longer has the question. */
-  question: { prompt: string; expected: string | null; images: string[] } | null;
+  question: { prompt: string; expected: string | null; images: string[]; toolPolicy?: BenchmarkFamily["toolPolicy"] } | null;
   /** Null without an answer, and once it has expired. */
   answer: string | null;
   /** Null in place of an answer that the model left open. */
   checks: Record<string, boolean | null> | null;
   reason: string | null;
+  /** Of a project: how many of its faulty checks are right now, and which of the others are wrong now. */
+  repaired?: number | null;
+  broken?: number | null;
+  damaged?: string[] | null;
+  /** What the model changed in a project, as a diff. */
+  changes?: string | null;
+  /** There is a page of the model to look at. */
+  hasWork?: boolean;
   attempt: { startedAt: number; reportedModel: string | null; toolCount: number | null; outputTruncated: boolean | null } | null;
 };
 
@@ -154,24 +169,61 @@ export type LadderAbility = "reasoning" | "coding" | "seeing" | "instructions" |
 /** Adding up to 100. */
 export type LadderWeights = Record<LadderAbility, number>;
 
-/** One result that the account has entered. */
-export type LadderResult = Omit<BenchmarkTarget, "id" | "onLadder"> & {
-  id: string;
+type LadderEntry = Omit<BenchmarkTarget, "onLadder" | "points"> & {
   runId: string;
+  suiteId: string;
   createdAt: number;
-  /** How many questions of each ability. A repeated question can count in part. */
-  solved: Record<LadderAbility, number>;
   /** Questions without a result of this model. They count as unsolved. */
   unanswered: number;
+};
+
+/** A result of the full suite. What it is worth depends on the weights. */
+export type LadderBase = LadderEntry & {
+  /** How many questions of each ability. A repeated question can count in part. */
+  solved: Record<LadderAbility, number>;
   /** Output tokens of a text question, on average. Null when none were reported, and missing from an older host. */
   tokensPerQuestion?: number | null;
   msPerQuestion?: number | null;
 };
 
+/** A result of an advanced suite, with points of its own. */
+export type LadderExtra = LadderEntry & {
+  points: number;
+  /** `waiting` while a work of the model has no score yet. */
+  parts: { id: string; points: number; of: number; waiting: boolean }[];
+};
+
+/** One result that the account has entered. */
+export type LadderResult = LadderBase | LadderExtra;
+
 export type BenchmarkLadder = {
+  /** The suite with the weights. */
   suiteId: string;
+  /** In the order of the board, the one with the weights first. */
+  suites: { id: string; points: number }[];
   abilities: { id: LadderAbility; questions: number; weight: number }[];
   results: LadderResult[];
+};
+
+/** A page that a model has made, which only the account can judge. */
+export type BenchmarkWork = Pick<BenchmarkTarget, "cliType" | "cliVersion" | "provider" | "model" | "effort"> & {
+  /** Of the question in its run, so its answer can be read with it. */
+  id: string;
+  runId: string;
+  targetId: string;
+  questionId: string;
+  family: string;
+  repetition: number;
+  createdAt: number;
+  /** From 0 to 100, null until the account has given one. */
+  score: number | null;
+};
+
+/** What projects run in. `error` is that of the last download. */
+export type BenchmarkSandbox = {
+  state: "ready" | "no_image" | "stopped" | "no_linux" | "missing";
+  downloading: boolean;
+  error: string | null;
 };
 
 export interface BenchmarkClient {
@@ -195,7 +247,19 @@ export interface BenchmarkClient {
   enterLadder(targetId: string, acceptUnanswered: boolean): Promise<void>;
   leaveLadder(targetId: string): Promise<void>;
   setLadderWeights(weights: LadderWeights): Promise<void>;
+  /** Newest first. */
+  works(): Promise<BenchmarkWork[]>;
+  /** The page itself, for a frame. It cannot reach this one. */
+  workUrl(workId: string): string;
+  /** Null takes the score back. */
+  rate(workId: string, score: number | null): Promise<void>;
+  sandbox(): Promise<BenchmarkSandbox>;
+  /** Goes on without the page. */
+  downloadSandbox(): Promise<BenchmarkSandbox>;
 }
+
+/** What the suite with the weights is worth. */
+export const FULL_POINTS = 10_000;
 
 /** The answers of the host in the names of this page. `counts` and `checks` are keyed by data and stay as they are. */
 function camelKeys(value: unknown): unknown {
@@ -230,8 +294,13 @@ export function createBenchmarkClient(
   const ask = async <T>(path: string, method?: string, body?: object) => camelKeys(await request(path, method, body)) as T;
   const run = (id: string) => `/api/benchmarks/runs/${encodeURIComponent(id)}`;
   const rung = (targetId: string) => `/api/benchmarks/ladder/targets/${encodeURIComponent(targetId)}`;
+  const instance = (id: string) => `/api/benchmarks/instances/${encodeURIComponent(id)}`;
   return {
-    suites: async () => (await ask<{ suites: BenchmarkSuite[] }>("/api/benchmarks/catalog")).suites,
+    suites: async () => {
+      // An older host only marks the one suite of its ladder.
+      const { suites } = await ask<{ suites: (BenchmarkSuite & { ladder?: boolean })[] }>("/api/benchmarks/catalog");
+      return suites.map(({ ladder, ...suite }) => ({ ...suite, points: suite.points ?? (ladder ? FULL_POINTS : 0) }));
+    },
     options: async () => {
       const known = await request("/api/benchmarks/clis") as Record<BenchmarkCli, object | null>;
       return Object.fromEntries(BENCHMARK_CLIS.map((cliType) => [cliType, known[cliType] && readOptions(known[cliType])])) as CliOptions;
@@ -247,10 +316,21 @@ export function createBenchmarkClient(
     resume: (id) => ask(`${run(id)}/resume`, "POST"),
     setPinned: async (id, pinned) => { await ask(run(id), "PATCH", { pinned }); },
     remove: async (id) => { await ask(run(id), "DELETE"); },
-    answer: (id) => ask(`/api/benchmarks/instances/${encodeURIComponent(id)}`),
-    ladder: () => ask("/api/benchmarks/ladder"),
+    answer: (id) => ask(instance(id)),
+    ladder: async () => {
+      const ladder = await ask<BenchmarkLadder>("/api/benchmarks/ladder");
+      return {
+        ...ladder, suites: ladder.suites ?? [{ id: ladder.suiteId, points: FULL_POINTS }],
+        results: ladder.results.map((result) => ({ ...result, suiteId: result.suiteId ?? ladder.suiteId })),
+      };
+    },
     enterLadder: async (id, acceptUnanswered) => { await ask(rung(id), "PUT", { accept_unanswered: acceptUnanswered }); },
     leaveLadder: async (id) => { await ask(rung(id), "DELETE"); },
     setLadderWeights: async (weights) => { await ask("/api/benchmarks/ladder/weights", "PUT", weights); },
+    works: async () => (await ask<{ works: BenchmarkWork[] }>("/api/benchmarks/works")).works,
+    workUrl: (id) => buildApiUrl(`${instance(id)}/work`),
+    rate: async (id, score) => { await ask(`${instance(id)}/rating`, "PUT", { score }); },
+    sandbox: () => ask("/api/benchmarks/sandbox"),
+    downloadSandbox: () => ask("/api/benchmarks/sandbox/image", "POST"),
   };
 }

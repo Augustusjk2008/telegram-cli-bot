@@ -12,7 +12,7 @@ from ..targets import Target
 from ..workspace import forget_harness_session
 from .commands import Command
 from .deepseek_acp import AcpTurn
-from .process import run_process
+from .process import MAX_STREAM, MAX_WORK_STREAM, run_process
 from .protocol import Invocation, Stream
 
 
@@ -38,9 +38,10 @@ class CliAdapter:
             turn = AcpTurn(self.target, command, root, self.emit, label)
             work = turn.run()
         else:
-            turn = Stream(self.target, self.emit)
+            turn = Stream(self.target, self.emit, works=command.works)
             work = run_process(command.argv, root, command.env, kind=self.target.kind, label=label,
-                               consume=turn.consume, payload=command.payload)
+                               consume=turn.consume, payload=command.payload,
+                               limit=MAX_WORK_STREAM if command.works else MAX_STREAM)
         if self._stop is not None:
             work.close()
             return turn.finish(None, status=self._stop[0], error=self._stop[1])

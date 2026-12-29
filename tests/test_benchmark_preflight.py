@@ -13,6 +13,7 @@ from bot.agent_providers.health import get_provider_health
 from bot.benchmarks import preflight
 from bot.benchmarks.errors import BenchmarkError
 from bot.benchmarks.records import RunSettings
+from bot.benchmarks.sandbox import docker
 from bot.benchmarks.targets import TargetChoice
 from tests.benchmark_bench import ACCOUNT, CLAUDE_HELP, MODELS, bench  # noqa: F401
 from tests.benchmark_support import BANK, OWNER, SUITE
@@ -93,6 +94,31 @@ async def test_host_and_budget_problems_block_the_plan(bench, monkeypatch):  # n
         with pytest.raises(BenchmarkError) as exc:
             await bench.check(*chosen, questions=questions)
         assert exc.value.status == 400
+
+
+@pytest.mark.asyncio
+async def test_projects_need_docker_and_a_recent_claude_code(bench, monkeypatch):  # noqa: F811
+    state = "missing"
+    monkeypatch.setattr(docker, "inspect", lambda: docker.Docker(state))
+    chosen, settings = (TargetChoice("codex"), TargetChoice("claude")), RunSettings()
+
+    async def check(*questions):
+        return await preflight.check(BANK, "projects@1.0", questions, chosen, settings)
+
+    for state in ("missing", "stopped", "no_linux", "no_image"):
+        assert codes((await check("window-0")).problems) == [f"docker_{state}"]
+    # A page is made without commands, so nothing but the CLI is needed.
+    assert not (await check("landing-0")).problems
+    state = "ready"
+    plan = await check("window-0", "landing-0")
+    assert not plan.problems and codes(plan.reports[1].problems) == ["cli_too_old"] and not plan.reports[0].problems
+    bench.install("claude", help_text=f"{CLAUDE_HELP} --restricted --mcp-config --allowedTools")
+    plan = await check("window-0", "landing-0")
+    assert plan.ready and plan.calls == 4 and not any(report.warnings for report in plan.reports)
+    # All other questions work with an older version as before.
+    bench.install("claude", help_text=CLAUDE_HELP)
+    assert (await bench.check(TargetChoice("claude"))).ready
+    assert "prompt" not in bench.asked()
 
 
 @pytest.mark.asyncio

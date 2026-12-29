@@ -1,21 +1,21 @@
 import { useLayoutEffect, type RefObject } from "react";
 import { digitsPath } from "./Digits";
-import { shownScore } from "./ladder";
 
 const CLIMB_MS = 1400;
 const isStill = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? true;
 
 /**
- * One light passes over the whole board. It leaves the strokes behind it, and each bar stops at its score.
- * React has everything in place from the start. This only holds it back for a moment. Another `turn` repeats it.
+ * One light passes over the whole board, which is `top` points wide. It leaves the strokes behind it, and each bar
+ * stops at its score. React has everything in place from the start. This only holds it back for a moment. Another
+ * `turn` repeats it.
  */
-export function useClimb(page: RefObject<HTMLElement | null>, ready: boolean, turn: number) {
+export function useClimb(page: RefObject<HTMLElement | null>, ready: boolean, top: number, turn: number) {
   useLayoutEffect(() => {
     const root = page.current;
     const light = root?.querySelector<HTMLElement>(".bench-climb-light");
     if (!ready || !root || !light || isStill()) return;
     const rows = [...root.querySelectorAll<HTMLElement>("li > .bench-rung")].map((row) => ({
-      fill: row.querySelector<HTMLElement>(".bench-fill")!,
+      fills: [...row.querySelectorAll<HTMLElement>(".bench-fill")],
       lane: row.querySelector<HTMLElement>(".bench-lanes")!,
       score: row.querySelector<SVGElement>("[data-score]")!,
     }));
@@ -26,10 +26,14 @@ export function useClimb(page: RefObject<HTMLElement | null>, ready: boolean, tu
 
     /** A change in the meantime moves the goal, so it is read each time. */
     function place(at: number) {
-      for (const { fill, score } of rows) {
-        const goal = Number(score.dataset.score);
-        fill.style.width = `${Math.min(goal, at)}%`;
-        score.firstElementChild!.setAttribute("d", digitsPath(String(shownScore(Math.min(goal, at))), Number(score.dataset.places)));
+      for (const { fills, score } of rows) {
+        for (const fill of fills) {
+          const [from, to] = [Number(fill.dataset.from), Number(fill.dataset.to)];
+          fill.style.width = `${Math.max(0, Math.min(to, at) - from)}%`;
+          fill.style.visibility = at > from ? "" : "hidden";
+        }
+        const points = Math.min(Number(score.dataset.score), Math.round((at / 100) * top));
+        score.firstElementChild!.setAttribute("d", digitsPath(String(points), Number(score.dataset.places)));
       }
     }
     function finish() {
@@ -41,7 +45,7 @@ export function useClimb(page: RefObject<HTMLElement | null>, ready: boolean, tu
     function step(now: number) {
       const passed = Math.min(1, (now - start) / CLIMB_MS);
       const at = 100 * (1 - (1 - passed) ** 2);
-      const [board, row, lane] = [root!, rows[0].fill.parentElement!, rows[0].lane].map((item) => item.getBoundingClientRect());
+      const [board, row, lane] = [root!, rows[0].lane.parentElement!, rows[0].lane].map((item) => item.getBoundingClientRect());
       const x = row.left + (row.width * at) / 100;
       place(at);
       for (const item of rows) item.lane.style.clipPath = `inset(-4px ${Math.max(0, lane.right - x)}px -4px -8px)`;
@@ -51,7 +55,7 @@ export function useClimb(page: RefObject<HTMLElement | null>, ready: boolean, tu
     }
     step(start);
     return finish;
-  }, [ready, turn]);
+  }, [ready, top, turn]);
 }
 
 /** Rows that change places slide there. */

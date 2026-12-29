@@ -31,6 +31,18 @@ const withKey = (choice: BenchmarkChoice): DraftTarget => ({ ...choice, key: ++l
 export const gradedQuestions = (suite: BenchmarkSuite) =>
   suite.families.flatMap((family) => (family.unavailable ? [] : family.questionIds));
 
+/** Projects take so long that two of them run at a time, unless the account wants it otherwise. */
+const usualConcurrency = (suite: BenchmarkSuite | undefined) => (suite?.families.some((family) => family.toolPolicy === "project_tools") ? 2 : 1);
+
+export function chooseSuite(draft: Draft, suites: BenchmarkSuite[], suite: BenchmarkSuite): Draft {
+  const { settings } = draft;
+  const before = usualConcurrency(suites.find((item) => item.id === draft.suiteId));
+  return {
+    ...draft, suiteId: suite.id, questionIds: gradedQuestions(suite),
+    settings: settings.concurrency === before ? { ...settings, concurrency: usualConcurrency(suite) } : settings,
+  };
+}
+
 const isMissing = (params: CliParamsPayload | null) => params?.availability === "missing" || params?.availability === "unsupported";
 
 /** What this CLI uses as long as nobody has chosen anything else. */
