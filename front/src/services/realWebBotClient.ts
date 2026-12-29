@@ -22,6 +22,7 @@ import {
   WebApiClientError,
 } from "./types";
 import { appendFileLocation } from "../utils/fileLinks";
+import { readHostClock } from "../utils/hostClock";
 import { buildWsUrl, withApiBase } from "../utils/publicBase";
 import { ChatStreamIncompleteError } from "./chatStreamError";
 import { UploadedChatImages } from "./chatAttachmentImages";
@@ -5199,6 +5200,7 @@ export class RealWebBotClient implements WebBotClient {
     for (let attempt = 0; attempt < (canRetry ? 2 : 1); attempt += 1) {
       try {
         response = await fetch(withApiBase(path), requestInit);
+        readHostClock(response.headers?.get?.("date"));
         break;
       } catch (error) {
         if (!canRetry || attempt !== 0 || !isRetryableFetchNetworkError(error)) {

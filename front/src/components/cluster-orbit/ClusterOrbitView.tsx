@@ -3,6 +3,7 @@ import { useReducedMotion } from "motion/react";
 import type { ClusterAgentTask } from "../../services/types";
 import { useResolvedAppearance } from "../../theme/appearanceRuntime";
 import { CLUSTER_MEMBER_STATE_LABELS, clusterCompletedText, describeClusterMember, type ClusterMember } from "../../utils/clusterTeam";
+import { hostNow } from "../../utils/hostClock";
 import type { ActivitySource } from "../../utils/pollActivity";
 import { layOutPlate, LINE_END } from "./plate";
 import { Scene } from "./scene";
@@ -42,7 +43,7 @@ function TaskTime({ from, to, running }: { from: string; to: string; running: bo
     return () => window.clearInterval(timer);
   }, [running]);
   const start = Date.parse(from);
-  const end = running ? Date.now() : Date.parse(to);
+  const end = running ? hostNow() : Date.parse(to);
   return Number.isNaN(end - start) ? null : <span className="cluster-orbit-time">{duration(end - start)}</span>;
 }
 

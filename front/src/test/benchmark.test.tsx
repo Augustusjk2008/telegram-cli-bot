@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { changeTarget, draftOf, newDraft, type Draft } from "../components/benchmark/draft";
+import { Elapsed } from "../components/benchmark/Elapsed";
 import { climb, OVERALL, runsBefore, shortfall, shownPoints, topOf } from "../components/benchmark/ladder";
 import { boardsOf, buildSheet, columnResults, isSplit, totalsOf } from "../components/benchmark/results";
 import { BenchmarkScreen } from "../screens/BenchmarkScreen";
@@ -9,12 +10,14 @@ import {
   createBenchmarkClient, type BenchmarkLadder, type BenchmarkReport, type BenchmarkResult, type BenchmarkResultStatus, type BenchmarkRunSummary,
 } from "../services/benchmarks";
 import { MockWebBotClient } from "../services/mockWebBotClient";
+import { RealWebBotClient } from "../services/realWebBotClient";
 import { WebApiClientError, type CliParamsPayload } from "../services/types";
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 /** `results` lists for each target how its questions ended, one status for each repetition. */
@@ -137,6 +140,19 @@ test("the client speaks the host's names and keeps the keys of data", async () =
   });
   expect(await client.run("r", 3)).toBeNull();
   expect((await client.runs()).runs[0]).toMatchObject({ suiteId: "s", targets: [{ cliType: "codex", counts: { format_error: 2 } }] });
+});
+
+test("a run starts at 0 although the clock of the host is 20 seconds slow", async () => {
+  vi.useFakeTimers({ now: Date.parse("2026-12-30T10:00:20.900Z") });
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ok: true, data: { runs: [], more: false } }), {
+    headers: { date: "Wed, 30 Dec 2026 10:00:00 GMT" },
+  }));
+  await new RealWebBotClient().benchmarks.runs();
+
+  const { container } = render(<Elapsed from={Date.parse("2026-12-30T10:00:00.300Z")} to={null} />);
+  expect(container.textContent).toBe("0 秒");
+  act(() => { vi.advanceTimersByTime(5_000); });
+  expect(container.textContent).toMatch(/^[45] 秒$/);
 });
 
 test("an older host has no boards and says so", async () => {
