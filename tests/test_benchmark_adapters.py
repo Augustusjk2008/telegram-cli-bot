@@ -261,7 +261,7 @@ async def test_acp_permission_request_is_always_refused(tmp_path, offered, outco
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("kind", "inputs"), [("codex", TEXT), ("deepseek", IMAGE)])
 async def test_timeout_and_cancellation_end_the_call_with_their_own_status(tmp_path, monkeypatch, kind, inputs):
-    monkeypatch.setattr("bot.benchmarks.adapters.deepseek_acp._CLOSE_SECONDS", .1)
+    monkeypatch.setattr("bot.benchmarks.adapters.acp._CLOSE_SECONDS", .1)
     cli = (write_fake_acp_cli(tmp_path, sleep=30) if kind == "deepseek" else
            write_fake_cli(tmp_path, kind, events=codex_events()[:1], sleep=30))
     t = target(kind, cli)

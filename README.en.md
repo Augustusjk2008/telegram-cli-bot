@@ -408,7 +408,7 @@ CLI types and default commands are listed below. `CLI_PATH` / `cli_path` also ac
 | `codex` | `codex` | `codex exec` with JSON events |
 | `codex_server` | `codex` | Persistent `codex app-server --stdio`, under `execution_mode=cli` |
 | `claude` | `claude` | Claude CLI |
-| `antigravity` | `agy` | Antigravity print / stream-json |
+| `antigravity` | `agy` | Antigravity print / stream-json, with ACP for image questions in evaluations |
 | `deepseek` | `dsh` | DeepSeek Harness headless / JSONL, with ACP for image questions in evaluations |
 | `opencode` | `opencode` | OpenCode V2 `opencode run` / JSONL |
 

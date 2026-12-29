@@ -10,8 +10,9 @@ from pathlib import Path
 from ..errors import BenchmarkError
 from ..targets import Target
 from ..workspace import forget_harness_session
+from .acp import AcpTurn
+from .antigravity import forget_call
 from .commands import Command
-from .deepseek_acp import AcpTurn
 from .process import MAX_STREAM, MAX_WORK_STREAM, run_process
 from .protocol import Invocation, Stream
 
@@ -64,3 +65,5 @@ class CliAdapter:
             self._process = None
             if self.target.kind == "deepseek":
                 await asyncio.to_thread(forget_harness_session, root)
+            elif self.target.kind == "antigravity":
+                await asyncio.to_thread(forget_call, root, turn.session_id)

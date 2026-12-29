@@ -43,10 +43,10 @@ export function chooseSuite(draft: Draft, suites: BenchmarkSuite[], suite: Bench
   };
 }
 
-const isMissing = (params: CliParamsPayload | null) => params?.availability === "missing" || params?.availability === "unsupported";
+const isMissing = (params: CliParamsPayload | null | undefined) => params === undefined || params?.availability === "missing" || params?.availability === "unsupported";
 
 /** What this CLI uses as long as nobody has chosen anything else. */
-export function usualChoice(cliType: BenchmarkCli, params: CliParamsPayload | null): BenchmarkChoice {
+export function usualChoice(cliType: BenchmarkCli, params: CliParamsPayload | null | undefined): BenchmarkChoice {
   return {
     cliType,
     provider: params ? usedProvider(params) : "",
@@ -94,7 +94,7 @@ export function planOf({ suiteId, questionIds, targets, settings }: Draft): Benc
   };
 }
 
-/** Another service brings its own model, and another Harness model drops an effort that it does not have. */
+/** Another service brings its own model, and another model drops a depth that its CLI does not list for it. */
 export function changeTarget(target: DraftTarget, change: Partial<BenchmarkChoice>, options: CliOptions): DraftTarget {
   if (change.cliType && change.cliType !== target.cliType) {
     return { ...usualChoice(change.cliType, options[change.cliType]), key: target.key };
@@ -108,7 +108,7 @@ export function changeTarget(target: DraftTarget, change: Partial<BenchmarkChoic
     next.model = provider?.defaultModel || (next.cliType === "deepseek" && first) || "";
     next.effort = provider?.defaultReasoningEffort || (next.cliType === "deepseek" ? target.effort : "");
   }
-  if (next.cliType === "deepseek" && next.model !== target.model && change.effort === undefined) {
+  if ((next.cliType === "deepseek" || next.cliType === "antigravity") && next.model !== target.model && change.effort === undefined) {
     const efforts = effortNames(params, next.model, next.provider);
     if (efforts.length && !efforts.includes(next.effort)) next.effort = "";
   }

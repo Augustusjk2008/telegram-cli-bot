@@ -1,6 +1,7 @@
-"""Images reach the DeepSeek Harness over ACP, its only transport with native image input.
+"""Images reach the DeepSeek Harness and Antigravity over ACP, their only transport with native image input.
 
-Text questions use the headless JSON CLI, as Orbit chats do: only that one reports token usage.
+Everything else uses their headless JSON CLIs. The one of the Harness alone reports token usage, and
+Antigravity refuses there to start without the agent that has no tools.
 """
 
 from __future__ import annotations
@@ -22,9 +23,10 @@ from bot.web import api_service as cli
 from ..errors import BenchmarkError
 from ..records import AttemptMetrics
 from ..targets import Target
+from .antigravity import IDLE_TOOLS, check_start, headless_command
 from .commands import Command, acp_command
-from .process import MAX_LINE, MAX_STREAM
-from .protocol import Invocation, identity_mismatch, model_name, provider_name
+from .process import MAX_LINE, MAX_STREAM, inspect_cli
+from .protocol import Invocation, identity_mismatch, model_name, number, provider_name
 
 # Starting, opening a session and choosing a model take seconds. None of them reaches a model.
 _HANDSHAKE_SECONDS = 60
@@ -33,7 +35,7 @@ _STOPS = {"max_tokens": "model_token_limit", "refusal": "model_refusal"}
 
 
 class AcpError(Exception):
-    """The Harness answered a request with an error."""
+    """The CLI answered a request with an error."""
 
 
 def _choices(option: Any) -> list[str]:
@@ -103,28 +105,28 @@ class _AcpProcess:
         try:
             await asyncio.to_thread(self._write, json.dumps({"jsonrpc": "2.0", **message}, ensure_ascii=False) + "\n")
         except (OSError, ValueError) as exc:
-            raise BenchmarkError("cli_failed", "DeepSeek ACP 进程已退出") from exc
+            raise BenchmarkError("cli_failed", "ACP 进程已退出") from exc
 
     async def _read(self, method: str, deadline: float | None) -> dict[str, Any]:
         while True:
             if deadline is not None and time.monotonic() >= deadline:
-                raise BenchmarkError("handshake_timeout", f"DeepSeek ACP 请求超时: {method}")
+                raise BenchmarkError("handshake_timeout", f"ACP 请求超时: {method}")
             try:
                 line = await asyncio.to_thread(self.lines.get, True, 0.25)
             except queue.Empty:
                 continue
             if line is cli._PROCESS_STDOUT_EOF:
-                raise BenchmarkError("cli_failed", "DeepSeek ACP 输出流已结束")
+                raise BenchmarkError("cli_failed", "ACP 输出流已结束")
             if isinstance(line, cli.CliOutputLimitError):
-                raise BenchmarkError("benchmark_output_limit", "DeepSeek ACP 输出超出限制")
+                raise BenchmarkError("benchmark_output_limit", "ACP 输出超出限制")
             if isinstance(line, Exception):
-                raise BenchmarkError("benchmark_invalid_output", "DeepSeek ACP 输出读取失败") from line
+                raise BenchmarkError("benchmark_invalid_output", "ACP 输出读取失败") from line
             if not line.strip():
                 continue
             try:
                 message = json.loads(line)
             except (ValueError, RecursionError) as exc:
-                raise BenchmarkError("benchmark_invalid_output", "DeepSeek ACP 返回了无效 JSON") from exc
+                raise BenchmarkError("benchmark_invalid_output", "ACP 返回了无效 JSON") from exc
             if isinstance(message, dict):
                 return message
 
@@ -161,7 +163,7 @@ class _AcpProcess:
         await self._send({"id": message.get("id"), "result": {"outcome": outcome}})
 
     async def initialize(self) -> bool:
-        """Open the protocol. Returns whether the configured model reads images."""
+        """Open the protocol. Returns whether it takes images, which the Harness decides by its configured model."""
         hello = await self.request("initialize", {
             "protocolVersion": 1,
             "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False},
@@ -212,6 +214,8 @@ class AcpTurn:
         self.messages: dict[str, str] = {}
         self.tools: set[str] = set()
         self.route: tuple[str | None, str | None] = (None, None)
+        self.session_id = ""
+        self.usage: dict[str, Any] = {}
         self.outcome: tuple[str, str | None] = ("cli_error", "incomplete_protocol")
 
     def _update(self, update: dict[str, Any]) -> None:
@@ -225,6 +229,8 @@ class AcpTurn:
                     self.first_response = time.time_ns() // 1_000_000
                     self.emit("progress")
         elif kind in {"tool_call", "tool_call_update"} and update.get("toolCallId"):
+            if update.get("name") in IDLE_TOOLS and self.target.kind == "antigravity":
+                return
             if update["toolCallId"] not in self.tools:
                 self.tools.add(update["toolCallId"])
                 self.emit("tool_called")
@@ -234,15 +240,28 @@ class AcpTurn:
         if option.get("currentValue") == value:
             return options
         if value not in _choices(option):
-            raise BenchmarkError(missing, "Harness 未提供选定的模型或思考深度")
+            raise BenchmarkError(missing, "所选工具未提供选定的模型或思考深度")
         changed = await self.client.request("session/set_config_option", {
             "sessionId": session_id, "configId": option.get("id") or option.get("configId") or name, "value": value,
         })
         return changed.get("configOptions") or options
 
-    async def run(self) -> tuple[int, str]:
-        session_id = ""
+    def _selected_model(self, options: Any) -> tuple[str | None, str | None]:
+        value = _find(options, "model").get("currentValue") or ""
+        if self.target.kind == "antigravity":
+            return None, model_name(value)
         try:
+            provider, model = json.loads(value)
+            return provider_name(provider), model_name(model)
+        except (ValueError, TypeError):
+            return None, None
+
+    async def run(self) -> tuple[int, str]:
+        try:
+            if self.target.kind == "antigravity":
+                # Over ACP it would answer with all its tools if it did not find the agent, and say nothing.
+                check_start(await inspect_cli(
+                    headless_command(self.target, self.client.root), "antigravity", self.client.root, may_fail=True))
             await self.client.start()
             if not await self.client.initialize():
                 self.outcome = ("unsupported", "requires_native_image")
@@ -250,26 +269,25 @@ class AcpTurn:
             session = await self.client.request(
                 "session/new", {"cwd": str(self.client.root / "work"), "mcpServers": []},
             )
-            session_id = str(session.get("sessionId") or "")
+            session_id = self.session_id = str(session.get("sessionId") or "")
             if not session_id:
-                raise BenchmarkError("benchmark_invalid_output", "DeepSeek ACP 未返回会话 ID")
+                raise BenchmarkError("benchmark_invalid_output", "ACP 未返回会话 ID")
             self.emit("session_created")
             options = session.get("configOptions")
-            if self.target.route:
-                options = await self._choose(session_id, options, "model", json.dumps(
-                    self.target.route, separators=(",", ":"), ensure_ascii=False,
-                ), "benchmark_model_unavailable")
+            model = self.target.snapshot.effective_model if self.target.kind == "antigravity" else self.target.route and json.dumps(
+                self.target.route, separators=(",", ":"), ensure_ascii=False)
+            if model:
+                options = await self._choose(session_id, options, "model", model, "benchmark_model_unavailable")
             if effort := self.target.snapshot.effective_effort:
                 options = await self._choose(session_id, options, "reasoning_effort", effort, "benchmark_effort_unavailable")
-            try:
-                provider, model = json.loads(_find(options, "model").get("currentValue") or "")
-                self.route = provider_name(provider), model_name(model)
-            except (ValueError, TypeError):
-                pass
+            self.route = self._selected_model(options)
             # The runner bounds the whole turn.
             result = await self.client.request(
                 "session/prompt", {"sessionId": session_id, "prompt": self.command.prompt_blocks}, None,
             )
+            if isinstance(result.get("usage"), dict):
+                self.usage = result["usage"]
+                self.emit("usage")
             stop = result.get("stopReason")
             if stop == "end_turn":
                 self.outcome = ("completed", None)
@@ -279,7 +297,7 @@ class AcpTurn:
             failure = classify_failure(str(exc))
             self.outcome = ("provider_error", f"cli_{failure.kind}") if failure else ("cli_error", "cli_failed")
         finally:
-            await self.client.close(session_id)
+            await self.client.close(self.session_id)
         return 0, ""
 
     def finish(self, _code: int | None, _stderr: str = "", *, status: str = "", error: str | None = None) -> Invocation:
@@ -289,11 +307,17 @@ class AcpTurn:
             if status == "completed" and not answer.strip():
                 status, error = "cli_error", "incomplete_protocol"
         provider, model = self.route
+        # Only Antigravity reports it.
+        tokens = {name: number(self.usage.get(key)) for name, key in (
+            ("input_tokens", "inputTokens"), ("output_tokens", "outputTokens"),
+            ("cached_input_tokens", "cachedReadTokens"), ("reasoning_tokens", "thoughtTokens"),
+        )}
         self.emit("completed" if status == "completed" else "cancelled" if status == "cancelled" else "failed")
         return Invocation(status, answer, AttemptMetrics(
             first_response_at=self.first_response, duration_ms=int((time.monotonic() - self.start) * 1000),
             tool_count=len(self.tools), tool_categories=("tool_call",) if self.tools else (),
-            tool_policy_status="observed", error_code=error,
+            tool_policy_status="observed", error_code=error, **tokens,
+            usage_complete=tokens["input_tokens"] is not None and tokens["output_tokens"] is not None,
             output_truncated=error in {"model_token_limit", "benchmark_output_limit"},
             reported_model=model, reported_provider=provider,
             identity_mismatch=identity_mismatch(self.target, provider, model),

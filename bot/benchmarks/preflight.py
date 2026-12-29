@@ -21,6 +21,7 @@ from bot.codex_server.client import CodexServerClient, CodexServerError
 from bot.platform.executables import build_executable_invocation
 from bot.runtime_paths import get_benchmark_root
 
+from .adapters.antigravity import check_start, forget_call
 from .adapters.commands import build_command
 from .adapters.process import environment, inspect_cli
 from .bank import QuestionBank
@@ -38,7 +39,8 @@ MAX_TARGETS = 8
 MIN_FREE_BYTES = 512 * 1024 * 1024
 _ACCOUNT_SECONDS = 15
 
-_NAMES = {"codex": "Codex", "claude": "Claude Code", "deepseek": "DeepSeek Harness"}
+_NAMES = {"codex": "Codex", "claude": "Claude Code", "deepseek": "DeepSeek Harness",
+          "antigravity": "Antigravity"}
 REQUIREMENTS = {
     "native_image": "所选模型不能读取图片，或未能确认",
     "isolated_python": "评分需要运行模型编写的程序，隔离执行环境尚未提供",
@@ -218,13 +220,32 @@ async def _check_cli(kind: str, reports: list[TargetReport], profile: str, polic
     for report in reports:
         try:
             report.target = await resolve_target(report.choice, profile, probe)
-            options = await _check_options(report, options, policies)
             if report.target.official and kind != "deepseek":
                 account = account or await _read_account(report.target)
                 _check_account(report, account)
+            if kind != "antigravity":
+                options = await _check_options(report, options, policies)
+            elif not report.problems:  # It starts for nobody who is signed out.
+                await _check_launch(report.target, policies)
             await asyncio.to_thread(_check_service, report, account, probe)
         except BenchmarkError as exc:
             report.problems.append(Issue(exc.code, exc.message))
+
+
+def _servers(policies: set[str]) -> set[ToolServer | None]:
+    """Questions with tools are launched with other options than the rest."""
+    return {ToolServer("orbit", ()) if policy in (PROJECT_TOOLS, FILE_TOOLS) else None for policy in policies}
+
+
+async def _check_launch(target: Target, policies: set[str]) -> None:
+    """Start as for a question, but ask nothing. Antigravity then says which agent and model it would use."""
+    for server in _servers(policies):
+        with workspace() as root:
+            argv = build_command(target, QuestionInput("", ()), root, server).argv
+            try:
+                check_start(await inspect_cli(argv, target.kind, root, may_fail=True))
+            finally:
+                await asyncio.to_thread(forget_call, root)
 
 
 async def _check_options(report: TargetReport, listed: str | None, policies: set[str]) -> str | None:
@@ -233,8 +254,7 @@ async def _check_options(report: TargetReport, listed: str | None, policies: set
     if target.kind == "deepseek":
         return None  # Its two profiles have already shown the tools that a launch disables.
     options: set[str] = set()
-    # Questions with tools are launched with other options than the rest.
-    for server in {ToolServer("orbit", ()) if policy in (PROJECT_TOOLS, FILE_TOOLS) else None for policy in policies}:
+    for server in _servers(policies):
         with workspace() as root:
             argv = build_command(target, QuestionInput("", ()), root, server).argv
             options.update(item for item in argv if item.startswith("--"))
@@ -259,8 +279,8 @@ async def _check_options(report: TargetReport, listed: str | None, policies: set
 
 
 async def _read_account(target: Target) -> _Account:
-    if target.kind == "claude":
-        return _Account((await accounts.read_account("claude")).state)
+    if target.kind != "codex":
+        return _Account((await accounts.read_account(target.kind)).state)
     argv = [*build_executable_invocation(target.executable), "app-server", "--stdio", "-c", 'model_provider="openai"']
     try:
         with workspace() as root:
@@ -327,6 +347,8 @@ def _offered(target: Target, account: _Account | None, probe: CliProbe) -> dict[
         provider = next((item for item in probe.catalog.get("providers", ()) if item["id"] == service), {})
         options = probe.catalog.get("modelOptionsByProvider", {}).get(service) or provider.get("modelOptions", ())
         return {item["id"]: item.get("reasoningEfforts", ()) for item in options}
+    if kind == "antigravity":
+        return probe.catalog["models"]
     if target.official and kind == "codex":
         return {name: efforts for name, (_, efforts) in account.models.items()} if account else {}
     if target.official:

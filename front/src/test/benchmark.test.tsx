@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { draftOf, newDraft, type Draft } from "../components/benchmark/draft";
+import { changeTarget, draftOf, newDraft, type Draft } from "../components/benchmark/draft";
 import { bestOf, climb, moveEdge, pointsOf, runsBefore, shortfall, shownPoints, weightsOf } from "../components/benchmark/ladder";
 import { buildSheet, columnResults, halvesOf, isSplit, totalsOf } from "../components/benchmark/results";
 import { BenchmarkScreen } from "../screens/BenchmarkScreen";
@@ -92,7 +92,17 @@ test("a new evaluation starts with the models of the last run, or else with ever
   ] } as unknown as BenchmarkRunSummary;
 
   expect(newDraft(suite, options, last).targets).toMatchObject([{ cliType: "claude", model: "sonnet", effort: "low" }]);
+  // Antigravity is missing because the host is an older one.
   expect(newDraft(suite, options).targets.map((target) => target.model)).toEqual(["gpt", "opus"]);
+});
+
+test("another Antigravity model drops a depth that it does not have", () => {
+  const target = { key: 1, cliType: "antigravity" as const, provider: "official", model: "neon", effort: "xhigh" };
+  const models = { official: [{ id: "neon", label: "neon", reasoningEfforts: ["high", "xhigh"] }, { id: "pro", label: "pro", reasoningEfforts: ["high"] }] };
+  const options = { antigravity: { params: {}, schema: {}, modelOptionsByProvider: models } as unknown as CliParamsPayload };
+
+  expect(changeTarget(target, { model: "pro" }, options)).toMatchObject({ model: "pro", effort: "" });
+  expect(changeTarget({ ...target, effort: "high" }, { model: "pro" }, options).effort).toBe("high");
 });
 
 test("errors have no grade, and most repetitions decide whether a question was solved", () => {

@@ -47,6 +47,13 @@ NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
     ('llm-pi-ai: no credential for provider route "g"; its profile resolves G_KEY, which is not set', "auth", None),
     ('no adapter registered for provider "gone"', "model", None),
     ('402: {"message":"Insufficient Balance","type":"insufficient_balance"}\ndsh: QUOTA: 402', "balance", None),
+    # Antigravity
+    ("generating and executing: Error 403, Message: no access, Status: PERMISSION_DENIED, Details: []", "auth", None),
+    ("Error 400, Message: API key not valid. Please pass a valid API key., Status: INVALID_ARGUMENT", "auth", None),
+    ("Error 404, Message: models/gemini-9 is not found for API version v1beta, Status: NOT_FOUND", "model", None),
+    ("Error 429, Message: Resource has been exhausted (e.g. check quota)., Status: RESOURCE_EXHAUSTED", "usage_limit", None),
+    ("You have exhausted your quota on this model.", "usage_limit", None),
+    ("Error 503, Message: Try later., Status: UNAVAILABLE, Details: []", "busy", None),
     # GLM states Beijing time.
     ("已达到 5 小时的使用上限。您的限额将在 2026-12-09 22:30:00 重置。", "usage_limit", "2026-12-09T14:30"),
     ("已达到 5 小时的使用上限。您的限额将在 2026-02-31 22:30:00 重置。", "usage_limit", None),
@@ -68,6 +75,7 @@ def test_the_reason_and_the_end_of_a_limit_are_recognised(text, kind, resets_at)
     "You are not logged into any GitHub hosts.",
     "SyntaxError: invalid token '}' (main.py, line 3)",
     "error: call of overloaded 'f(int)' is ambiguous",
+    "cp: error writing 'x': Disk quota exceeded",
     # The task quotes such a message; what ended the turn stands at its start or its end.
     f"{'x' * 900} insufficient balance {'y' * 900}",
 ])

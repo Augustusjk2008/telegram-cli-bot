@@ -28,7 +28,9 @@ const SUITE_NAMES: Record<string, string> = {
   core: "旧版 12 题", challenge: "挑战 41 题", "challenge@1.0": "挑战 27 题", "legacy-24": "旧版 24 题", "legacy-96": "旧版 96 题", "legacy-long": "长日志",
 };
 
-const CLI_NAMES: Record<BenchmarkCli, string> = { codex: "Codex", claude: "Claude Code", deepseek: "DeepSeek Harness" };
+const CLI_NAMES: Record<BenchmarkCli, string> = {
+  codex: "Codex", claude: "Claude Code", deepseek: "DeepSeek Harness", antigravity: "Antigravity",
+};
 
 export const suiteName = (suiteId: string) => SUITE_NAMES[suiteId] || SUITE_NAMES[suiteId.split("@")[0]] || suiteId;
 export const cliName = (cliType: BenchmarkCli) => CLI_NAMES[cliType] || cliType;

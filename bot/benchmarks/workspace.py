@@ -12,6 +12,7 @@ from typing import Iterator
 from bot.agent_providers.agents import dsh_home
 from bot.runtime_paths import get_benchmark_root
 
+from .adapters.antigravity import find_conversations, forget_conversations, forget_folders
 from .errors import BenchmarkError
 
 _PREFIX = "orbit-benchmark-"
@@ -69,3 +70,6 @@ def clear_leftovers() -> None:
                     remove(path)
             except OSError:
                 continue
+    forget_conversations(find_conversations(_PREFIX, before=oldest))
+    forget_folders(_PREFIX)
+

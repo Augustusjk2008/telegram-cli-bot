@@ -2424,7 +2424,7 @@ def _apply_cli_model_options(
     return next_schema
 
 
-def _get_antigravity_model_options(profile: BotProfile) -> list[str]:
+def get_antigravity_model_options(profile: BotProfile) -> list[str]:
     current_model = ""
     try:
         current_model = str(profile.cli_params.get_params("antigravity").get("model") or "").strip()
@@ -2494,7 +2494,7 @@ def _cli_selection_schema(
             else None
         )
         if configured_options is None:
-            configured_options = _get_antigravity_model_options(profile)
+            configured_options = get_antigravity_model_options(profile)
         else:
             configured_options = [
                 *configured_options,

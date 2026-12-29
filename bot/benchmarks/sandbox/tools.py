@@ -56,6 +56,7 @@ _COMMAND_TOOL = (
         "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": _MAX_SECONDS},
     },
 )
+TOOL_NAMES = tuple(name for name, *_ in (_COMMAND_TOOL, *_FILE_TOOLS))
 
 
 class ToolError(Exception):

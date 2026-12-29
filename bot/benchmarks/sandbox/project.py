@@ -26,6 +26,8 @@ from . import docker
 PROJECT_TOOLS, FILE_TOOLS = "project_tools", "file_tools"
 # The name of the tool server for every CLI. Claude Code keeps "workspace" for itself.
 SERVER = "project"
+# A call of a tool can take as long as its longest command, with some room.
+TOOL_SECONDS = 900
 # The one file of a work that is judged by eye.
 PAGE = "index.html"
 # The container outlives the time for the project, so that the result can still be read.

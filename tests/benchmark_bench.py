@@ -27,7 +27,7 @@ MODELS = [
 
 @pytest.fixture
 def bench(host, tmp_path, monkeypatch):  # noqa: F811
-    """A benchmark host whose Codex and Claude are fakes. DeepSeek is not installed."""
+    """A benchmark host whose Codex and Claude are fakes. The others are not installed."""
     seed(host.home, {".codex/config.toml": 'model = "gpt-6.3-astra"\n', ".claude/settings.json": '{"model": "opus"}'})
     access = permissions(tmp_path)
     folder = tmp_path / "bin"
@@ -47,7 +47,8 @@ def bench(host, tmp_path, monkeypatch):  # noqa: F811
         return [json.loads(line) for log in logs if log.exists() for line in log.read_text(encoding="utf-8").splitlines()]
 
     monkeypatch.setattr(targets, "_locate", locate)
-    monkeypatch.setitem(targets.config.CLI_COMMANDS, "deepseek", str(folder / "dsh"))
+    for kind in ("deepseek", "antigravity"):
+        monkeypatch.setitem(targets.config.CLI_COMMANDS, kind, str(folder / kind))
     install("codex", account=ACCOUNT, models=MODELS)
     install("claude", help_text=CLAUDE_HELP)
 

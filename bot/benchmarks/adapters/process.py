@@ -26,11 +26,12 @@ def environment(root: Path) -> dict[str, str]:
     for name in list(env):
         if name.upper().startswith((
             "TCB_", "CLI_BRIDGE_", "TELEGRAM_", "WEIXIN_", "PUSHPLUS_", "WEB_", "GITHUB_TOKEN",
-            "CODEX_THREAD_", "CODEX_SANDBOX", "CLAUDE_CODE_SESSION", "DSH_SESSION",
+            "CODEX_THREAD_", "CODEX_SANDBOX", "CLAUDE_CODE_SESSION", "DSH_SESSION", "ANTIGRAVITY_CONVERSATION",
         )):
             del env[name]
     env.update(TMPDIR=str(root), TEMP=str(root), TMP=str(root), PWD=str(root / "work"),
-               PYTHONUTF8="1", PYTHONIOENCODING="utf-8", DSH_TELEMETRY_DISABLED="1")
+               PYTHONUTF8="1", PYTHONIOENCODING="utf-8", DSH_TELEMETRY_DISABLED="1",
+               AGY_CLI_DISABLE_AUTO_UPDATE="true")
     return env
 
 
@@ -92,8 +93,11 @@ async def run_process(
             await asyncio.to_thread(process.wait, timeout=3)
 
 
-async def inspect_cli(command: list[str], kind: str, root: Path) -> str:
-    """Read version or a configuration projection without ever opening the model input pipe."""
+async def inspect_cli(command: list[str], kind: str, root: Path, *, may_fail: bool = False) -> str:
+    """Read version or a configuration projection without ever opening the model input pipe.
+
+    With ``may_fail``, the output tells why the program ended.
+    """
     output = []
     try:
         code, _ = await asyncio.wait_for(run_process(
@@ -102,6 +106,6 @@ async def inspect_cli(command: list[str], kind: str, root: Path) -> str:
         ), timeout=15)
     except (OSError, RuntimeError, asyncio.TimeoutError, subprocess.SubprocessError) as exc:
         raise BenchmarkError("benchmark_probe_failed", "无法检查评测工具") from exc
-    if code:
+    if code and not may_fail:
         raise BenchmarkError("benchmark_probe_failed", "无法检查评测工具")
     return "".join(output)

@@ -3,7 +3,7 @@ import { buildApiUrl } from "../utils/publicBase";
 import type { CliParamsPayload } from "./types";
 
 /** The CLIs an evaluation can run on. */
-export const BENCHMARK_CLIS = ["codex", "claude", "deepseek"] as const;
+export const BENCHMARK_CLIS = ["codex", "claude", "deepseek", "antigravity"] as const;
 export type BenchmarkCli = (typeof BENCHMARK_CLIS)[number];
 
 export const MAX_BENCHMARK_TARGETS = 8;
@@ -31,7 +31,8 @@ export type BenchmarkSuite = {
 export type BenchmarkChoice = { cliType: BenchmarkCli; provider: string; model: string; effort: string };
 
 /** What the CLIs on the computer of the host offer. Null when one could not tell. */
-export type CliOptions = Record<BenchmarkCli, CliParamsPayload | null>;
+/** Without the CLIs that an older host does not know. */
+export type CliOptions = Partial<Record<BenchmarkCli, CliParamsPayload | null>>;
 
 export type BenchmarkProfile = "standardized" | "existing";
 
@@ -302,8 +303,8 @@ export function createBenchmarkClient(
       return suites.map(({ ladder, ...suite }) => ({ ...suite, points: suite.points ?? (ladder ? FULL_POINTS : 0) }));
     },
     options: async () => {
-      const known = await request("/api/benchmarks/clis") as Record<BenchmarkCli, object | null>;
-      return Object.fromEntries(BENCHMARK_CLIS.map((cliType) => [cliType, known[cliType] && readOptions(known[cliType])])) as CliOptions;
+      const known = await request("/api/benchmarks/clis") as Partial<Record<BenchmarkCli, object | null>>;
+      return Object.fromEntries(BENCHMARK_CLIS.map((cliType) => [cliType, known[cliType] && readOptions(known[cliType])]));
     },
     check: (plan) => ask("/api/benchmarks/preflight", "POST", serializePlan(plan)),
     start: async (revision) => (await ask<{ id: string }>("/api/benchmarks/runs", "POST", { revision })).id,

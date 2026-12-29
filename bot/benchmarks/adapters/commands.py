@@ -14,12 +14,11 @@ from bot.platform.executables import build_executable_invocation
 
 from ..contracts import QuestionInput
 from ..errors import BenchmarkError
-from ..sandbox.project import SERVER, ToolServer
+from ..sandbox.project import SERVER, TOOL_SECONDS, ToolServer
 from ..targets import Target
+from .antigravity import define_agent, headless_command
 from .process import environment
 
-# A call of a tool can take as long as its longest command, with some room.
-_TOOL_SECONDS = 900
 _START_SECONDS = 60
 
 
@@ -28,7 +27,7 @@ class Command:
     argv: list[str] = field(repr=False)
     env: dict[str, str] = field(repr=False)
     payload: str = field(repr=False)
-    # Native content blocks for the Harness ACP transport, which is used for images only.
+    # Native content blocks for ACP, which is used for images only.
     prompt_blocks: list[dict] | None = field(default=None, repr=False)
     # The model works with tools, for up to hours. Its last words may be empty, because the result lies elsewhere.
     works: bool = False
@@ -58,7 +57,7 @@ def _codex(target: Target, inputs: QuestionInput, root: Path, server: ToolServer
     if server:
         overrides.extend(f"mcp_servers.{SERVER}.{key}={_quoted(value)}" for key, value in {
             "command": server.command, "args": server.arguments, "default_tools_approval_mode": "approve",
-            "required": True, "startup_timeout_sec": _START_SECONDS, "tool_timeout_sec": _TOOL_SECONDS,
+            "required": True, "startup_timeout_sec": _START_SECONDS, "tool_timeout_sec": TOOL_SECONDS,
         }.items())
         overrides.append("skills.include_instructions=false")
     for option in overrides:
@@ -99,6 +98,9 @@ def _patch(target: Target, root: Path, *rows: dict) -> str:
 
 
 def acp_command(target: Target, root: Path, blocks: list[dict]) -> Command:
+    if target.kind == "antigravity":
+        argv = [*build_executable_invocation(target.executable), "acp", *define_agent(target, root)]
+        return Command(argv, environment(root), "", prompt_blocks=blocks)
     config = {}
     if target.route:
         config["provider"], config["model"] = target.route
@@ -115,7 +117,7 @@ def acp_command(target: Target, root: Path, blocks: list[dict]) -> Command:
 def _harness_tools(server: ToolServer) -> dict:
     row, = build_deepseek_mcp_patch("orbit-project", {
         "serverName": SERVER, "transport": "stdio", "command": server.command, "args": server.arguments,
-        "startupTimeoutMs": _START_SECONDS * 1000, "toolCallTimeoutMs": _TOOL_SECONDS * 1000, "failOnStartupError": True,
+        "startupTimeoutMs": _START_SECONDS * 1000, "toolCallTimeoutMs": TOOL_SECONDS * 1000, "failOnStartupError": True,
     })
     return row
 
@@ -136,8 +138,8 @@ def build_command(target: Target, inputs: QuestionInput, root: Path, server: Too
     elif target.kind == "claude":
         args, payload = _claude(target, inputs, root, server)
         if server:
-            env.update(MCP_TIMEOUT=str(_START_SECONDS * 1000), MCP_TOOL_TIMEOUT=str(_TOOL_SECONDS * 1000))
-    elif target.kind == "deepseek" and inputs.attachments:
+            env.update(MCP_TIMEOUT=str(_START_SECONDS * 1000), MCP_TOOL_TIMEOUT=str(TOOL_SECONDS * 1000))
+    elif target.kind in ("deepseek", "antigravity") and inputs.attachments:
         return acp_command(target, root, [{"type": "text", "text": inputs.prompt}, *(
             {"type": "image", "data": base64.b64encode(data).decode("ascii"), "mimeType": "image/png"}
             for _, data in inputs.attachments
@@ -145,6 +147,11 @@ def build_command(target: Target, inputs: QuestionInput, root: Path, server: Too
     elif target.kind == "deepseek":
         # Only the headless events report usage, the model used and how the turn ended.
         args = ["--patch", _patch(target, root, *([_harness_tools(server)] if server else ()))]
+    elif target.kind == "antigravity":
+        # A chat turn has its prompt among the arguments, where Windows allows only 32,767 characters.
+        message = {"event": "user", "message": {"content": inputs.prompt}}
+        return Command(headless_command(target, root, server), env, json.dumps(message, ensure_ascii=False) + "\n",
+                       works=server is not None)
     else:
         raise BenchmarkError("benchmark_cli_unsupported", "此工具尚不支持评测")
     config.set_param(target.kind, "extra_args", args)

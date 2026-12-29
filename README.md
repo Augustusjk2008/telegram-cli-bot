@@ -418,7 +418,7 @@ CLI 选择和默认命令如下；`CLI_PATH` / `cli_path` 也可填写对应可�
 | `codex` | `codex` | `codex exec`，JSON 事件流 |
 | `codex_server` | `codex` | 常驻 `codex app-server --stdio`，执行模式为 `cli` |
 | `claude` | `claude` | Claude CLI |
-| `antigravity` | `agy` | Antigravity print / stream-json |
+| `antigravity` | `agy` | Antigravity print / stream-json，评测中的图片题使用 ACP |
 | `deepseek` | `dsh` | DeepSeek Harness headless / JSONL，评测中的图片题使用 ACP |
 | `opencode` | `opencode` | OpenCode V2 `opencode run` / JSONL |
 

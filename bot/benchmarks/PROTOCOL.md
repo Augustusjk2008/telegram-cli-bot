@@ -200,9 +200,9 @@ administrator curator.
 
 ## Execution
 
-An evaluation runs on Codex exec (`codex`), Claude Code (`claude`) and the
-DeepSeek Harness (`deepseek`). Codex app-server, OpenCode and Antigravity are
-left out for now.
+An evaluation runs on Codex exec (`codex`), Claude Code (`claude`), the
+DeepSeek Harness (`deepseek`) and Antigravity (`antigravity`). Codex app-server
+and OpenCode are left out for now.
 
 ### Targets
 
@@ -235,10 +235,28 @@ anyway is recorded and breaks the rules of a tool-free question.
 | Codex | Disabled shell, web search, agents and MCP servers | `--image` |
 | Claude | Empty tool list, strict MCP settings, no slash commands | Content block on stdin |
 | DeepSeek | A patch that disables the tool rows of its profile, and the session title, which would cost another model call | ACP content block |
+| Antigravity | An [agent of its own](adapters/antigravity.py) that names no tools | ACP content block |
 
-DeepSeek text questions use the headless JSON CLI, as chats do. Only questions
-with an image use [ACP](adapters/deepseek_acp.py), which reports no token usage.
-Whether the chosen model reads images is asked in an ACP `initialize`.
+DeepSeek and Antigravity text questions use the headless JSON CLI. Only questions
+with an image use [ACP](adapters/acp.py). There the Harness reports no token usage,
+and whether its chosen model reads images is asked in an ACP `initialize`.
+
+Antigravity has no switch for its tools, so every call gets the definition of an
+agent in its folder:
+
+- **Tools:** the agent has none except `manage_task`, which every agent has. It
+  finds nothing here, so a call of it does not count.
+- **What the user has added:** a disabled server keeps the user's MCP servers from
+  the model, although Antigravity still starts them. `standardized` also turns off
+  the user's hooks and leaves out Antigravity's own instructions and the user's.
+- **The right agent:** over ACP, Antigravity silently answers with all its tools
+  if it does not find the agent. So an image question first starts the headless
+  CLI, which names its agent and ends without a question.
+- **Model and depth:** `gemini-4-neon-high` is the model `gemini-4-neon` at the
+  depth `high`. A call always names a depth if the model has any, because the two
+  protocols have different defaults.
+- **Title:** over ACP, Antigravity asks a small model for a title. This cannot be
+  turned off, and the reported usage leaves it out.
 
 ### Projects and pages
 
@@ -266,8 +284,8 @@ lists files. What else the server can do depends on the question's `tool_policy`
 - **Time:** every command says how much is left. When the time is over, or the model's own output limit
   ends the turn, the project or page counts as it is. A call that never reached the tools is `cli_error` with
   `tools_unavailable`. If Docker fails, the question is `sandbox_error` after three tries of the checks.
-- **Launch:** Codex gets the server through `-c mcp_servers.project.*`, Claude through `--mcp-config`
-  and the Harness through a row of its patch. Claude's `--safe-mode` would leave the server out, so
+- **Launch:** Codex gets the server through `-c mcp_servers.project.*`, Claude through `--mcp-config`,
+  the Harness through a row of its patch and Antigravity through its agent. Claude's `--safe-mode` would leave the server out, so
   `--restricted` takes its place.
 - **Pages:** only the account can judge them. The gallery 作品 shows the pages of one run side by side
   and hides the models until all of them have a score from 0 to 100. A score can be changed or taken
@@ -282,9 +300,13 @@ root when that directory lies inside the program. It is removed as soon as the c
 ends, however it ends. Codex and
 Claude file no session. The Harness does, with a summary next to it, and Orbit
 deletes both. It leaves the Harness's copies of the pictures, which are stored once per
-picture and shared with other sessions. After each run, Orbit also removes
-folders and Harness sessions of evaluations that are older than two days, which
-only a crash or a locked file can leave behind. A container is removed after its use. One that
+picture and shared with other sessions. Antigravity files every conversation, also
+one that was asked nothing. Orbit deletes its files and its row in Antigravity's index, found by its ID or
+its folder. What stays is one file of about 300 bytes per
+start in `~/.gemini/antigravity-cli/implicit`, which nothing connects to a call.
+After each run, Orbit also removes
+folders, Harness sessions and Antigravity conversations of evaluations that are older than two days, which
+only a crash or a locked file can leave behind, and the entries of deleted folders in Antigravity's list. A container is removed after its use. One that
 outlives a crash of the host goes with the next start, or ends by itself soon after the time for its project.
 
 ### Preflight
@@ -318,9 +340,11 @@ Claude Code's help does not list.
 | Codex | `--help` after the real options, which fails on an unknown one. For the official service also the account and its models with image input and efforts, from the app-server |
 | Claude | `--help` as a list of options, and `claude auth status` for the official service |
 | DeepSeek | The tool rows of both profiles, the catalog and an ACP `initialize` for each model |
+| Antigravity | `agy models` and `agy login --status`, then a start with the real options that is asked nothing. A model or depth that it does not have blocks the target |
 
 Each program starts once for all of its targets, except for the checks of one
 launch. Whether a DeepSeek key works and how much quota is left stay unknown.
+Orbit reads no quota of Antigravity either.
 Continuing a conversation is not checked, because no question needs it yet.
 
 A plan that is ready gets a `revision` for ten minutes, bound to the account and
@@ -472,7 +496,7 @@ statistics, under the same switches and rules:
   under the account that owns the run. Their rows have the Bot name `@benchmark`,
   which no Bot can have, the run as their conversation and the attempt as their
   turn. Rows from before 2026-12-29 stay with the Bot they were recorded for.
-  Third-party services and DeepSeek have no rows, as in chats. The evaluation
+  Third-party services, DeepSeek and Antigravity have no rows, as in chats. The evaluation
   still keeps an estimate for DeepSeek's official service.
 - Calls that may spend the account's quota add a sample to the remaining-quota
   curve, except while the host closes.

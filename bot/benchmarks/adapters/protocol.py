@@ -1,4 +1,4 @@
-"""Benchmark-specific terminal checks on top of Orbit's three existing JSON parsers."""
+"""Benchmark-specific terminal checks on top of Orbit's existing JSON parsers."""
 
 from __future__ import annotations
 
@@ -11,16 +11,18 @@ from decimal import Decimal
 from typing import Any
 
 from bot.agent_providers.failures import classify_failure
-from bot.cli import ClaudeJsonStreamParser, CodexJsonStreamParser, DeepSeekJsonStreamParser
+from bot.cli import AntigravityJsonStreamParser, ClaudeJsonStreamParser, CodexJsonStreamParser, DeepSeekJsonStreamParser
 from bot.model_pricing import estimate_usage_cost
 from bot.web.cli_turn_cost import CliTurnCost
 
 from ..errors import BenchmarkError
 from ..records import AttemptMetrics
 from ..targets import Target
+from .antigravity import AGENT, IDLE_TOOLS
 from .process import MAX_STREAM
 
-_PARSERS = {"codex": CodexJsonStreamParser, "claude": ClaudeJsonStreamParser, "deepseek": DeepSeekJsonStreamParser}
+_PARSERS = {"codex": CodexJsonStreamParser, "claude": ClaudeJsonStreamParser, "deepseek": DeepSeekJsonStreamParser,
+            "antigravity": AntigravityJsonStreamParser}
 _ASSISTANT = {"agent_message", "assistant_message", "reasoning", "todo_list", "message", "error"}
 _TOOL_TYPES = {"tool_use", "server_tool_use", "mcp_tool_use"}
 # For an answer, and for hours of work with tools.
@@ -37,7 +39,7 @@ class Invocation:
     parsed: Any = field(default=None, repr=False)
 
 
-def _number(value) -> int | None:
+def number(value) -> int | None:
     return value if type(value) is int and 0 <= value < 2**63 else None
 
 
@@ -84,6 +86,10 @@ class Stream:
         self.reasoning = None
         self.segments: dict[int, dict] = {}
 
+    @property
+    def session_id(self) -> str:
+        return self.parser.session_id or ""
+
     def _tool(self, identity, category: str) -> None:
         key = str(identity or self.count)
         if key not in self.tools:
@@ -105,7 +111,7 @@ class Stream:
         if kind in {"turn.completed", "turn.failed"}:
             self.terminal = True
             self.failed |= kind == "turn.failed"
-            self.reasoning = _number((event.get("usage") or {}).get("reasoning_output_tokens"))
+            self.reasoning = number((event.get("usage") or {}).get("reasoning_output_tokens"))
         self.model = model_name(event.get("model")) or self.model
 
     def _claude(self, event: dict) -> None:
@@ -129,7 +135,7 @@ class Stream:
             self.terminal = True
             self.limited = event.get("stop_reason") == "max_tokens"
             self.failed |= bool(event.get("is_error")) or str(event.get("subtype", "")).startswith("error")
-            index = _number(event.get("result_index"))
+            index = number(event.get("result_index"))
             # result.usage describes only this segment. Do not count a replayed index twice.
             self.segments[index if index is not None else -self.count] = (
                 self.parser.terminal_usage if isinstance(event.get("usage"), dict) else {}
@@ -140,6 +146,26 @@ class Stream:
         elif kind == "system":
             self.model = model_name(event.get("model")) or self.model
 
+    def _antigravity(self, event: dict) -> None:
+        kind = event["event"]
+        step = event.get("step_update") or {}
+        if kind == "init":
+            if event["init"].get("agent") != AGENT:
+                raise BenchmarkError("benchmark_policy_unavailable", "Antigravity 没有以无工具的智能体启动")
+            self.model = model_name(event["init"].get("model"))
+        elif step.get("step_type") == "tool" and step.get("tool_name") not in IDLE_TOOLS:
+            name = str(step.get("tool_name"))
+            self._tool(step.get("step_index"), "mcp_tool_call" if name.startswith("mcp_") else "tool_call")
+            if step.get("state") != "ACTIVE":
+                self.emit("tool_completed")
+        elif kind == "result":
+            self.terminal = True
+            result = event["result"]
+            self.failed |= result.get("status") != "SUCCESS"
+            self.reasoning = number((result.get("usage") or {}).get("thinking_tokens"))
+            # It has asked the model four times by then.
+            self.limited = "exceeded the output token limit" in str(result.get("error") or "")
+
     def consume(self, line: str) -> None:
         if not line.strip():
             return
@@ -148,9 +174,9 @@ class Stream:
             raise BenchmarkError("benchmark_output_limit", "评测事件过多")
         try:
             event = json.loads(line)
-            if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+            kind = event.get("event" if self.target.kind == "antigravity" else "type") if isinstance(event, dict) else None
+            if not isinstance(kind, str):
                 raise ValueError
-            kind = event["type"]
             session = self.parser.session_id
             parsed = self.parser.consume_line(line, parsed_event=event)
             if self.parser.session_id and not session:
@@ -164,6 +190,8 @@ class Stream:
             elif self.target.kind == "claude":
                 self._claude(event)
                 self.turn_cost.observe(line, parsed_event=event)
+            elif self.target.kind == "antigravity":
+                self._antigravity(event)
             elif kind == "tool_call":
                 self._tool(event.get("callId"), "tool_call")
             elif kind == "tool_result":
@@ -222,7 +250,7 @@ class Stream:
             usage = {k: sum(x[k] for x in segments) for k in common if k != "cache_creation"}
         model = model_name(result.model) or self.model
         provider = provider_name(result.provider)
-        counts = {key: _number(value) for key, value in usage.items()}
+        counts = {key: number(value) for key, value in usage.items()}
         complete = (result.terminal_usage_complete and counts.get("input_tokens") is not None
                     and counts.get("output_tokens") is not None)
         cost = self._cost(result, usage, complete, model) if self.target.priced else None
@@ -234,7 +262,8 @@ class Stream:
         return Invocation(status, answer, AttemptMetrics(
             first_response_at=self.first_response, duration_ms=int((time.monotonic() - self.start) * 1000),
             input_tokens=counts.get("input_tokens"), output_tokens=counts.get("output_tokens"),
-            cached_input_tokens=counts.get("cached_input_tokens", counts.get("cache_read_input_tokens")),
+            cached_input_tokens=next((counts[key] for key in (
+                "cached_input_tokens", "cache_read_input_tokens", "cache_read_tokens") if key in counts), None),
             reasoning_tokens=self.reasoning, usage_complete=complete, tool_count=len(self.tools),
             tool_categories=tuple(sorted(set(self.tools.values()))), tool_policy_status="observed",
             error_code=error, output_truncated=self.truncated or self.limited, reported_model=model, reported_provider=provider,

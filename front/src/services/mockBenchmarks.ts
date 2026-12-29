@@ -87,6 +87,8 @@ const SKILLS: Record<string, number> = {
 /** Two older runs were made with this one, which is no longer offered. */
 const OLDER: BenchmarkSuite = { id: "legacy-24@1.0", points: 0, families: families(FAMILIES, 3) };
 
+/** Orbit knows no price of theirs. */
+const UNPRICED = new Set<BenchmarkCli>(["deepseek", "antigravity"]);
 const readsImages = (choice: BenchmarkChoice) => choice.cliType !== "deepseek";
 const familyOf = (questionId: string) => [...SUITES, OLDER].flatMap((suite) => suite.families).find((family) => family.questionIds.includes(questionId))!;
 
@@ -224,8 +226,8 @@ export class MockBenchmarks implements BenchmarkClient {
       score: status === "passed" ? 100 : status === "partial" ? 25 + 25 * Math.floor(chance(`${text}s`) * 3) : status === "incorrect" ? 0 : null,
       durationMs: (WORTH[result.family] ? 20 : 1) * (6_000 + Math.round(chance(`${text}t`) * 50_000)),
       outputTokens: 400 + Math.round(chance(`${text}o`) * 4_000),
-      costAmount: target.cliType === "deepseek" ? null : (0.02 + chance(`${text}c`) * 0.12).toFixed(6),
-      costCurrency: target.cliType === "deepseek" ? null : "USD",
+      costAmount: UNPRICED.has(target.cliType) ? null : (0.02 + chance(`${text}c`) * 0.12).toFixed(6),
+      costCurrency: UNPRICED.has(target.cliType) ? null : "USD",
       errorCode: status === "cli_error" ? "model_token_limit" : null,
     });
   }

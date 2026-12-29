@@ -264,7 +264,8 @@ function TargetRow({ letter, target, options, check, onChange, onCopy, onRemove 
       <div className="bench-draft-fields">
         <select className="bench-control" aria-label={`${letter} 工具`} value={target.cliType} disabled={!options}
           onChange={(event) => update({ cliType: event.target.value as BenchmarkCli })}>
-          {BENCHMARK_CLIS.map((cliType) => <option key={cliType} value={cliType}>{cliName(cliType)}</option>)}
+          {BENCHMARK_CLIS.filter((cliType) => cliType === target.cliType || options?.[cliType] !== undefined)
+            .map((cliType) => <option key={cliType} value={cliType}>{cliName(cliType)}</option>)}
         </select>
         {services.length ? (
           <select className="bench-control" aria-label={`${letter} 供应商`} value={target.provider}

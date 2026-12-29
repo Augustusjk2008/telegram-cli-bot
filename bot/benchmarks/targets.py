@@ -17,21 +17,23 @@ from bot.agent_providers.agents import dsh_home
 from bot.agent_providers.catalog import AGENT_BY_CLI_TYPE, OFFICIAL
 from bot.agent_providers.store import ProviderError, get_provider_store
 from bot.agent_providers.turns import find_turn_service
-from bot.cli_params import CliParamsConfig, coerce_param_value, normalize_deepseek_value
+from bot.cli import parse_antigravity_model_options
+from bot.cli_params import MODEL_OPTION_NONE, CliParamsConfig, coerce_param_value, normalize_deepseek_value
 from bot.codex_usage.claude_rate_limits import claude_config_dir
 from bot.deepseek_cli import discover_deepseek_catalog
 from bot.models import BotProfile
 from bot.platform.executables import build_executable_invocation
 from bot.web.api_common import WebApiError
-from bot.web.api_service import cli_params_payload, selectable_cli_params
+from bot.web.api_service import cli_params_payload, get_antigravity_model_options, selectable_cli_params
 
+from .adapters import antigravity
 from .adapters.process import inspect_cli
 from .contracts import digest
 from .errors import BenchmarkError
 from .records import TargetSnapshot
 from .workspace import workspace
 
-SUPPORTED = ("codex", "claude", "deepseek")
+SUPPORTED = ("codex", "claude", "deepseek", "antigravity")
 # The most that a target can have. A question that needs more is not asked yet.
 CAPABILITIES = ("text", "observed_tools", "native_image", "project_tools")
 
@@ -100,6 +102,9 @@ def _config_revision(kind: str) -> list[str | None]:
         return [digest(repr({key: value for key, value in document.items() if key != "projects"}))]
     if kind == "claude":
         paths = [claude_config_dir(None) / "settings.json"]
+    elif kind == "antigravity":
+        paths = [antigravity.agent_home() / name for name in (
+            "antigravity-cli/settings.json", "config/hooks.json", "config/AGENTS.md", "config/GEMINI.md", "GEMINI.md")]
     else:
         home = dsh_home()
         paths = [home / "cordis.patch.yml", home / ".env", *(
@@ -134,6 +139,10 @@ def _params(choice: TargetChoice, catalog: dict) -> tuple[dict, str, str | None,
         if provider and not model:
             raise BenchmarkError("benchmark_model_required", "请为该 Harness 供应商指定模型")
         return {"provider": route, "model": model, key: effort}, route or launch.FOLLOW, model, effort
+    if kind == "antigravity":
+        # Its one service has nothing to choose. The same model at another depth has another name there.
+        model, effort = antigravity.choose(model, effort, catalog)
+        return {"model": model, key: effort}, OFFICIAL, model, effort
 
     params = {"provider": None, "model": None, key: None}
     for name, value in (("provider", choice.provider), ("model", model), (key, coerce_param_value(kind, key, effort))):
@@ -161,7 +170,9 @@ def _bind(choice: TargetChoice, profile: str, version: str, catalog: dict,
         route = (provider, model) if model and provider != launch.FOLLOW else None
     else:
         turn = find_turn_service(kind, params)
-        official, priced, uses_account, route = provider == OFFICIAL, not turn.third_party, turn.uses_account, None
+        official, route = provider == OFFICIAL, None
+        # Orbit knows neither the prices nor the quota of Antigravity.
+        priced, uses_account = kind != "antigravity" and not turn.third_party, kind != "antigravity" and turn.uses_account
     config = CliParamsConfig.from_dict({kind: params})
     config.set_param(kind, "yolo", False)
     config.set_param(kind, "extra_args", [])
@@ -286,6 +297,12 @@ async def probe_cli(kind: str, profile: str) -> CliProbe:
             raise BenchmarkError("benchmark_version_unknown", "无法确认评测工具版本")
         if kind == "codex":
             return CliProbe(match[0], await asyncio.to_thread(_codex_servers))
+        if kind == "antigravity":
+            hooks = await asyncio.to_thread(antigravity.hook_names) if profile == "standardized" else ()
+            # Without a sign-in it lists nothing, which the check of the account explains.
+            listed = await inspect_cli([*command, "models"], kind, root, may_fail=True)
+            return CliProbe(match[0], hooks, await asyncio.to_thread(
+                antigravity.catalog, parse_antigravity_model_options(listed)))
         if kind != "deepseek":
             return CliProbe(match[0])
         dumps = [await inspect_cli([*command, "--profile", name, "--dump-config"], kind, root)
@@ -303,9 +320,24 @@ def cli_options(kind: str) -> dict | None:
         path = config.CLI_COMMANDS[kind]
     try:
         # A Bot that nobody has changed, and that exists only for this question.
-        return selectable_cli_params(cli_params_payload(BotProfile(alias="", cli_type=kind, cli_path=path)))
+        profile = BotProfile(alias="", cli_type=kind, cli_path=path)
+        payload = selectable_cli_params(cli_params_payload(profile))
+        return _split_depths(payload, get_antigravity_model_options(profile)) if kind == "antigravity" else payload
     except (WebApiError, ValueError, OSError):
         return None
+
+
+def _split_depths(payload: dict, offered: list[str]) -> dict:
+    """Antigravity offers every depth of a model as a model. An evaluation tells the two apart."""
+    listed = antigravity.catalog(name for name in offered if name != MODEL_OPTION_NONE)
+    model, effort = listed["default"]
+    payload["params"].update(model=model, effort=effort)
+    payload["schema"]["model"]["enum"] = list(listed["models"])
+    payload["selected_provider"] = OFFICIAL
+    payload["model_options_by_provider"] = {OFFICIAL: [
+        {"id": name, "reasoning_efforts": efforts} for name, efforts in listed["models"].items()
+    ]}
+    return payload
 
 
 def without_images(target: Target) -> Target:
@@ -321,7 +353,7 @@ async def resolve_target(choice: TargetChoice, profile: str, probe: CliProbe | N
             _bind, choice, profile, probe.version, probe.catalog, probe.disabled_rows, CAPABILITIES,
         )
         if kind == "deepseek":
-            from .adapters.deepseek_acp import supports_images
+            from .adapters.acp import supports_images
 
             # The Harness knows which of its models read images.
             with workspace() as root:
