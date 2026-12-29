@@ -2,45 +2,48 @@
   "schemaVersion": 2,
   "id": "dragon-imagegen",
   "name": "Dragon 生图",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "面向 RNN Code New-API Dragon 系列模型的 Codex 生图与改图插件，安装即自动复用 Codex 密钥。",
   "enabled": true,
   "icon": "assets/icon.svg",
   "config": {
     "model": "dragon-6.3a",
-    "defaultQuality": "high",
     "defaultSize": "auto",
+    "defaultQuality": "high",
     "defaultOutputFormat": "png",
-    "outputDir": "",
-    "baseUrl": "",
-    "apiKey": ""
+    "defaultBackground": "auto",
+    "overwriteExisting": false,
+    "outputDir": ""
   },
   "configSchema": {
     "title": "Dragon 生图设置",
     "sections": [
       {
         "id": "generation",
-        "title": "生成设置",
-        "description": "默认调用 RNN Code New-API Dragon 系列模型，并保存到当前工作区。",
+        "title": "生成默认偏好",
+        "description": "留作日常默认值；在对话中提出具体要求时，Codex 会自动覆盖。",
         "fields": [
           {
-            "key": "model",
-            "label": "默认模型",
+            "key": "defaultSize",
+            "label": "默认尺寸",
             "type": "select",
-            "default": "dragon-6.3a",
-            "description": "Codex 调用 /v1/responses 生图时默认使用的 Dragon 模型。",
+            "default": "auto",
             "options": [
               {
-                "value": "dragon-6.3a",
-                "label": "dragon-6.3a（推荐）"
+                "value": "auto",
+                "label": "自动构图 (auto)"
               },
               {
-                "value": "dragon-6.2s",
-                "label": "dragon-6.2s"
+                "value": "1024x1024",
+                "label": "方形 (1024x1024)"
               },
               {
-                "value": "dragon-6.1t",
-                "label": "dragon-6.1t"
+                "value": "1536x1024",
+                "label": "横版 (1536x1024)"
+              },
+              {
+                "value": "1024x1536",
+                "label": "竖版 (1024x1536)"
               }
             ]
           },
@@ -51,50 +54,26 @@
             "default": "high",
             "options": [
               {
-                "value": "high",
-                "label": "高 (high)"
-              },
-              {
-                "value": "medium",
-                "label": "中 (medium)"
+                "value": "auto",
+                "label": "自动 (auto)"
               },
               {
                 "value": "low",
-                "label": "低 (low)"
+                "label": "草图 (low)"
               },
               {
-                "value": "auto",
-                "label": "自动 (auto)"
-              }
-            ]
-          },
-          {
-            "key": "defaultSize",
-            "label": "默认尺寸",
-            "type": "select",
-            "default": "auto",
-            "options": [
-              {
-                "value": "auto",
-                "label": "自动 (auto)"
+                "value": "medium",
+                "label": "标准 (medium)"
               },
               {
-                "value": "1024x1024",
-                "label": "方形 (1024x1024)"
-              },
-              {
-                "value": "1024x1536",
-                "label": "竖版 (1024x1536)"
-              },
-              {
-                "value": "1536x1024",
-                "label": "横版 (1536x1024)"
+                "value": "high",
+                "label": "高画质 (high)"
               }
             ]
           },
           {
             "key": "defaultOutputFormat",
-            "label": "默认输出格式",
+            "label": "默认格式",
             "type": "select",
             "default": "png",
             "options": [
@@ -113,33 +92,66 @@
             ]
           },
           {
+            "key": "defaultBackground",
+            "label": "默认背景",
+            "type": "select",
+            "default": "auto",
+            "options": [
+              {
+                "value": "auto",
+                "label": "自动 (auto)"
+              },
+              {
+                "value": "opaque",
+                "label": "不透明 (opaque)"
+              },
+              {
+                "value": "transparent",
+                "label": "透明背景（仅 PNG/WebP）"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "routing",
+        "title": "模型与保存",
+        "description": "自动复用当前 Codex 配置中的 RNN Code（rnncode）接口与密钥，无需填写 API Key。",
+        "fields": [
+          {
+            "key": "model",
+            "label": "Dragon 模型",
+            "type": "select",
+            "default": "dragon-6.3a",
+            "options": [
+              {
+                "value": "dragon-6.3a",
+                "label": "dragon-6.3a（推荐）"
+              },
+              {
+                "value": "dragon-6.2s",
+                "label": "dragon-6.2s"
+              },
+              {
+                "value": "dragon-6.1t",
+                "label": "dragon-6.1t"
+              }
+            ]
+          },
+          {
+            "key": "overwriteExisting",
+            "label": "同名直接覆盖",
+            "type": "boolean",
+            "default": false,
+            "description": "关闭时同名文件自动保存为 -v2、-v3，避免改图误覆盖原图。"
+          },
+          {
             "key": "outputDir",
             "label": "默认输出目录",
             "type": "string",
             "default": "",
             "description": "留空时保存到当前工作区的 generated_images/ 目录。",
             "placeholder": "generated_images"
-          }
-        ]
-      },
-      {
-        "id": "connection",
-        "title": "连接覆盖（可选）",
-        "description": "留空时自动读取当前 Codex 配置中的 RNN Code（rnncode）接口与密钥。",
-        "fields": [
-          {
-            "key": "baseUrl",
-            "label": "接口地址",
-            "type": "string",
-            "default": "",
-            "placeholder": "https://www.rnncode.cn/v1（留空自动读取 Codex 配置）"
-          },
-          {
-            "key": "apiKey",
-            "label": "API Key",
-            "type": "string",
-            "default": "",
-            "placeholder": "留空自动读取 Codex 的 rnncode 密钥"
           }
         ]
       }

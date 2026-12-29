@@ -239,7 +239,7 @@ def test_dragon_imagegen_package_pack_verify_extract(tmp_path: Path) -> None:
     )
     verified = verify_package(pkg_path)
     assert verified["pluginId"] == "dragon-imagegen"
-    assert verified["version"] == "0.1.0"
+    assert verified["version"] == "0.2.0"
     assert verified["requires"]["orbit"] == ">=3.2.6"
     assert metadata.platform == "any"
 
@@ -247,6 +247,26 @@ def test_dragon_imagegen_package_pack_verify_extract(tmp_path: Path) -> None:
     assert extracted.manifest.plugin_id == "dragon-imagegen"
     assert len(extracted.manifest.mcp_servers) == 1
     assert extracted.manifest.mcp_servers[0].id == "dragon_imagegen"
+    assert extracted.manifest.config_schema is not None
+    assert [s.id for s in extracted.manifest.config_schema.sections] == ["generation", "routing"]
+    field_keys = {
+        field.key
+        for section in extracted.manifest.config_schema.sections
+        for field in section.fields
+    }
+    assert field_keys == {
+        "defaultSize",
+        "defaultQuality",
+        "defaultOutputFormat",
+        "defaultBackground",
+        "model",
+        "overwriteExisting",
+        "outputDir",
+    }
+    assert "apiKey" not in extracted.manifest.config
+    assert "baseUrl" not in extracted.manifest.config
+    assert extracted.manifest.config["defaultBackground"] == "auto"
+    assert extracted.manifest.config["overwriteExisting"] is False
     assert (extracted.root / "backend" / "mcp_server.py").is_file()
     assert (extracted.root / "assets" / "icon.svg").is_file()
 
@@ -314,9 +334,9 @@ experimental_bearer_token = "sk-rnncode-only"
     key, url = mod.resolve_credentials({})
     assert (key, url) == ("sk-from-env", "https://www.rnncode.cn/v1")
 
-    # Plugin config override beats everything
-    key, url = mod.resolve_credentials({"apiKey": "sk-from-plugin", "baseUrl": "https://custom.rnncode.cn/v1/"})
-    assert (key, url) == ("sk-from-plugin", "https://custom.rnncode.cn/v1")
+    # Legacy plugin.json apiKey/baseUrl are ignored in 0.2.0
+    key, url = mod.resolve_credentials({"apiKey": "sk-legacy-ignored", "baseUrl": "https://legacy.example.com/v1/"})
+    assert (key, url) == ("sk-from-env", "https://www.rnncode.cn/v1")
 
 
 def test_dragon_mcp_stdio_sse_and_secret_redaction(tmp_path: Path) -> None:
@@ -438,3 +458,73 @@ experimental_bearer_token = "{secret_key}"
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_dragon_mcp_v02_defaults_and_extended_parameters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _load_dragon_mcp()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NEWAPI_API_KEY", "sk-test-v02")
+    monkeypatch.setenv("NEWAPI_BASE_URL", "https://example.invalid/v1")
+
+    # Size validation: allows presets and valid WIDTHxHEIGHT, rejects invalid specs
+    assert mod._validate_size("auto") == "auto"
+    assert mod._validate_size("2048x1152") == "2048x1152"
+    for bad_size in ("1000x1000", "4096x2048", "3200x800", "512x512", "wide"):
+        with pytest.raises(ValueError):
+            mod._validate_size(bad_size)
+
+    # Validation guards for output_compression, action, moderation
+    with pytest.raises(ValueError):
+        mod.handle_generate_image({"prompt": "x", "output_format": "png", "output_compression": 80}, plugin_config={})
+    with pytest.raises(ValueError):
+        mod.handle_generate_image({"prompt": "x", "output_format": "webp", "output_compression": 101}, plugin_config={})
+    with pytest.raises(ValueError):
+        mod.handle_generate_image({"prompt": "x", "output_format": "webp", "output_compression": True}, plugin_config={})
+    with pytest.raises(ValueError):
+        mod.handle_generate_image({"prompt": "x", "action": "invalid"}, plugin_config={})
+    with pytest.raises(ValueError):
+        mod.handle_generate_image({"prompt": "x", "moderation": "none"}, plugin_config={})
+
+    # Verify payload forwarding + defaultBackground + overwriteExisting=false (-v2 naming)
+    captured_payloads: list[dict] = []
+
+    def fake_call(payload: dict, _base_url: str, _api_key: str):
+        captured_payloads.append(payload)
+        return base64.b64encode(TINY_PNG).decode("ascii"), "done"
+
+    monkeypatch.setattr(mod, "call_newapi_responses", fake_call)
+
+    mask_file = tmp_path / "mask.png"
+    mask_file.write_bytes(TINY_PNG)
+    existing = tmp_path / "out.webp"
+    existing.write_bytes(b"original")
+
+    meta = mod.handle_generate_image(
+        {
+            "prompt": "edit area",
+            "output_path": "out.webp",
+            "size": "2048x1152",
+            "output_format": "webp",
+            "output_compression": 80,
+            "moderation": "low",
+            "action": "edit",
+            "mask_image_path": "mask.png",
+        },
+        plugin_config={
+            "defaultBackground": "transparent",
+            "overwriteExisting": False,
+        },
+    )
+    assert meta["used_mask"] is True
+    assert Path(meta["saved_path"]).name == "out-v2.webp"
+    assert existing.read_bytes() == b"original"
+
+    tool_spec = captured_payloads[0]["tools"][0]
+    assert tool_spec["size"] == "2048x1152"
+    assert tool_spec["background"] == "transparent"
+    assert tool_spec["output_format"] == "webp"
+    assert tool_spec["output_compression"] == 80
+    assert tool_spec["moderation"] == "low"
+    assert tool_spec["action"] == "edit"
+    assert tool_spec["input_image_mask"]["image_url"].startswith("data:image/png;base64,")
+    assert "input_fidelity" not in tool_spec

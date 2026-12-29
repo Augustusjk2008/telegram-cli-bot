@@ -11,6 +11,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import re
 import struct
 import sys
 import threading
@@ -29,20 +30,27 @@ except ImportError:  # Python 3.10
         tomllib = None  # type: ignore[assignment]
 
 SERVER_NAME = "dragon_imagegen"
-SERVER_VERSION = "0.1.0"
+SERVER_VERSION = "0.2.0"
 DEFAULT_BASE_URL = "https://www.rnncode.cn/v1"
 DEFAULT_MODEL = "dragon-6.3a"
 DEFAULT_QUALITY = "high"
 DEFAULT_SIZE = "auto"
+DEFAULT_BACKGROUND = "auto"
 DEFAULT_OUTPUT_FORMAT = "png"
+DEFAULT_OVERWRITE = False
 DEFAULT_OUTPUT_DIR = "generated_images"
 REQUEST_TIMEOUT_SEC = 270
 MAX_REFERENCE_IMAGES = 16
+MAX_SIZE_EDGE = 3840
+MIN_SIZE_PIXELS = 655_360
+MAX_SIZE_PIXELS = 8_294_400
 
 ALLOWED_SIZES = {"auto", "1024x1024", "1024x1536", "1536x1024"}
 ALLOWED_QUALITIES = {"auto", "low", "medium", "high"}
 ALLOWED_BACKGROUNDS = {"auto", "opaque", "transparent"}
 ALLOWED_FORMATS = {"png", "webp", "jpeg"}
+ALLOWED_ACTIONS = {"auto", "generate", "edit"}
+ALLOWED_MODERATIONS = {"auto", "low"}
 
 _WRITE_LOCK = threading.Lock()
 _MANIFEST_PATH: Path | None = None
@@ -390,11 +398,8 @@ def _load_codex_config() -> dict[str, Any]:
         return {}
 
 
-def resolve_credentials(plugin_config: dict[str, Any] | None = None) -> tuple[str, str]:
-    """Return (api_key, base_url) with matched source priority."""
-    cfg = plugin_config if plugin_config is not None else load_plugin_config()
-    cfg_base_url = _normalize_base_url(cfg.get("baseUrl"))
-    cfg_api_key = _clean_text(cfg.get("apiKey"))
+def resolve_credentials(_plugin_config: dict[str, Any] | None = None) -> tuple[str, str]:
+    """Return (api_key, base_url) from env or Codex config (never from plugin.json)."""
     env_base_url = _normalize_base_url(
         os.environ.get("DRAGON_IMAGEGEN_BASE_URL") or os.environ.get("NEWAPI_BASE_URL")
     )
@@ -419,29 +424,25 @@ def resolve_credentials(plugin_config: dict[str, Any] | None = None) -> tuple[st
     rnncode_url = _normalize_base_url(rnncode_table.get("base_url")) if isinstance(rnncode_table, dict) else ""
 
     def fallback_base_url() -> str:
-        return cfg_base_url or env_base_url or active_url or rnncode_url or DEFAULT_BASE_URL
+        return env_base_url or active_url or rnncode_url or DEFAULT_BASE_URL
 
-    # 1. Explicit plugin config override
-    if cfg_api_key:
-        return cfg_api_key, fallback_base_url()
-
-    # 2. Environment variables
+    # 1. Environment variables
     for var in ("DRAGON_IMAGEGEN_API_KEY", "NEWAPI_API_KEY", "OPENAI_API_KEY"):
         env_key = _clean_text(os.environ.get(var))
         if env_key:
             return env_key, fallback_base_url()
 
-    # 3. Codex active provider (respecting profile override)
+    # 2. Codex active provider (respecting profile override)
     active_key = _provider_api_key(active_table)
     if active_key:
-        return active_key, cfg_base_url or env_base_url or active_url or DEFAULT_BASE_URL
+        return active_key, env_base_url or active_url or DEFAULT_BASE_URL
 
-    # 4. Codex [model_providers.rnncode]
+    # 3. Codex [model_providers.rnncode]
     rnncode_key = _provider_api_key(rnncode_table)
     if rnncode_key:
-        return rnncode_key, cfg_base_url or env_base_url or rnncode_url or DEFAULT_BASE_URL
+        return rnncode_key, env_base_url or rnncode_url or DEFAULT_BASE_URL
 
-    # 5. Fallback to ~/.codex/auth.json
+    # 4. Fallback to ~/.codex/auth.json
     auth_file = codex_home() / "auth.json"
     if auth_file.is_file():
         try:
@@ -453,8 +454,8 @@ def resolve_credentials(plugin_config: dict[str, Any] | None = None) -> tuple[st
             return auth_key, fallback_base_url()
 
     raise RuntimeError(
-        "未找到可用的 RNN Code / New-API 密钥。请在 Orbit 中绑定 RNN Code（rnncode）供应商，"
-        "或在「Dragon 生图」插件设置中填写 API Key（也可设置 DRAGON_IMAGEGEN_API_KEY / NEWAPI_API_KEY / OPENAI_API_KEY）。"
+        "未找到可用的 RNN Code / New-API 密钥。请在 Orbit 中绑定 RNN Code（rnncode）供应商"
+        "（也可设置环境变量 DRAGON_IMAGEGEN_API_KEY / NEWAPI_API_KEY / OPENAI_API_KEY）。"
         " No API key found."
     )
 
@@ -686,25 +687,58 @@ def call_newapi_responses(payload: dict[str, Any], base_url: str, api_key: str) 
     raise RuntimeError(f"New-API request failed: {_redact_secret(str(last_err), api_key)}")
 
 
-def _effective_defaults(plugin_config: dict[str, Any]) -> dict[str, str]:
+def _validate_size(size: str) -> str:
+    if size in ALLOWED_SIZES:
+        return size
+    match = re.fullmatch(r"(\d+)x(\d+)", size)
+    if not match:
+        raise ValueError(
+            f"Invalid 'size': {size}. Allowed: {sorted(ALLOWED_SIZES)} or WIDTHxHEIGHT "
+            "(multiples of 16, max edge 3840, ratio <= 3:1, 655360..8294400 pixels)."
+        )
+    w, h = int(match.group(1)), int(match.group(2))
+    if w <= 0 or h <= 0:
+        raise ValueError(f"Invalid 'size': {size}. Dimensions must be positive.")
+    if max(w, h) > MAX_SIZE_EDGE:
+        raise ValueError(f"Invalid 'size': {size}. Max edge length is {MAX_SIZE_EDGE}px.")
+    if w % 16 != 0 or h % 16 != 0:
+        raise ValueError(f"Invalid 'size': {size}. Both edges must be multiples of 16px.")
+    if max(w, h) > 3 * min(w, h):
+        raise ValueError(f"Invalid 'size': {size}. Aspect ratio must not exceed 3:1.")
+    pixels = w * h
+    if pixels < MIN_SIZE_PIXELS or pixels > MAX_SIZE_PIXELS:
+        raise ValueError(f"Invalid 'size': {size}. Total pixels must be between {MIN_SIZE_PIXELS} and {MAX_SIZE_PIXELS}.")
+    return size
+
+
+def _effective_defaults(plugin_config: dict[str, Any]) -> dict[str, Any]:
     model = _clean_text(plugin_config.get("model")) or DEFAULT_MODEL
     quality = _clean_text(plugin_config.get("defaultQuality")) or DEFAULT_QUALITY
     if quality not in ALLOWED_QUALITIES:
         quality = DEFAULT_QUALITY
     size = _clean_text(plugin_config.get("defaultSize")) or DEFAULT_SIZE
-    if size not in ALLOWED_SIZES:
+    try:
+        size = _validate_size(size)
+    except ValueError:
         size = DEFAULT_SIZE
+    background = _clean_text(plugin_config.get("defaultBackground")) or DEFAULT_BACKGROUND
+    if background not in ALLOWED_BACKGROUNDS:
+        background = DEFAULT_BACKGROUND
     output_format = (_clean_text(plugin_config.get("defaultOutputFormat")) or DEFAULT_OUTPUT_FORMAT).lower()
     if output_format == "jpg":
         output_format = "jpeg"
     if output_format not in ALLOWED_FORMATS:
         output_format = DEFAULT_OUTPUT_FORMAT
+    raw_overwrite = plugin_config.get("overwriteExisting")
+    overwrite = raw_overwrite if isinstance(raw_overwrite, bool) else DEFAULT_OVERWRITE
     output_dir = _clean_text(plugin_config.get("outputDir"))
     return {
         "model": model,
         "quality": quality,
         "size": size,
+        "background": background,
         "output_format": output_format,
+        "overwrite": overwrite,
         "output_dir": output_dir,
     }
 
@@ -720,15 +754,13 @@ def handle_generate_image(args: dict[str, Any], *, plugin_config: dict[str, Any]
     if not prompt:
         raise ValueError("'prompt' is required and must be a non-empty string.")
 
-    size = _clean_text(args.get("size")) or defaults["size"]
-    if size not in ALLOWED_SIZES:
-        raise ValueError(f"Invalid 'size': {size}. Allowed: {sorted(ALLOWED_SIZES)}")
+    size = _validate_size(_clean_text(args.get("size")) or defaults["size"])
 
     quality = _clean_text(args.get("quality")) or defaults["quality"]
     if quality not in ALLOWED_QUALITIES:
         raise ValueError(f"Invalid 'quality': {quality}. Allowed: {sorted(ALLOWED_QUALITIES)}")
 
-    background = _clean_text(args.get("background")) or "auto"
+    background = _clean_text(args.get("background")) or defaults["background"]
     if background not in ALLOWED_BACKGROUNDS:
         raise ValueError(f"Invalid 'background': {background}. Allowed: {sorted(ALLOWED_BACKGROUNDS)}")
 
@@ -741,7 +773,25 @@ def handle_generate_image(args: dict[str, Any], *, plugin_config: dict[str, Any]
     if background == "transparent" and output_format == "jpeg":
         raise ValueError("background='transparent' requires output_format='png' or 'webp'.")
 
-    overwrite = args.get("overwrite", True)
+    action = _clean_text(args.get("action"))
+    if action and action not in ALLOWED_ACTIONS:
+        raise ValueError(f"Invalid 'action': {action}. Allowed: {sorted(ALLOWED_ACTIONS)}")
+
+    moderation = _clean_text(args.get("moderation"))
+    if moderation and moderation not in ALLOWED_MODERATIONS:
+        raise ValueError(f"Invalid 'moderation': {moderation}. Allowed: {sorted(ALLOWED_MODERATIONS)}")
+
+    output_compression = args.get("output_compression")
+    if output_compression is not None:
+        if isinstance(output_compression, bool) or not isinstance(output_compression, int):
+            raise ValueError("'output_compression' must be an integer between 0 and 100.")
+        if output_compression < 0 or output_compression > 100:
+            raise ValueError("'output_compression' must be between 0 and 100.")
+        if output_format not in {"webp", "jpeg"}:
+            raise ValueError("'output_compression' is only supported when output_format is 'webp' or 'jpeg'.")
+
+    raw_overwrite = args.get("overwrite")
+    overwrite = defaults["overwrite"] if raw_overwrite is None else raw_overwrite
     if not isinstance(overwrite, bool):
         raise ValueError("'overwrite' must be a boolean.")
 
@@ -771,13 +821,33 @@ def handle_generate_image(args: dict[str, Any], *, plugin_config: dict[str, Any]
     content.append({"type": "input_text", "text": prompt})
 
     # Upstream Codex image generation rejects explicit `input_fidelity` with HTTP 400.
-    tool_spec = {
+    tool_spec: dict[str, Any] = {
         "type": "image_generation",
         "size": size,
         "quality": quality,
         "background": background,
         "output_format": output_format,
     }
+    if action:
+        tool_spec["action"] = action
+    if moderation:
+        tool_spec["moderation"] = moderation
+    if output_compression is not None:
+        tool_spec["output_compression"] = output_compression
+
+    mask_path_raw = _clean_text(args.get("mask_image_path"))
+    used_mask = False
+    if mask_path_raw:
+        mask_path = Path(mask_path_raw).expanduser()
+        if not mask_path.is_absolute():
+            mask_path = Path.cwd() / mask_path
+        if not mask_path.is_file():
+            raise ValueError(f"Mask image not found: {mask_path}")
+        mask_bytes = mask_path.read_bytes()
+        mask_mime = detect_mime(mask_path, mask_bytes)
+        mask_b64 = base64.b64encode(mask_bytes).decode("ascii")
+        tool_spec["input_image_mask"] = {"image_url": f"data:{mask_mime};base64,{mask_b64}"}
+        used_mask = True
 
     payload: dict[str, Any] = {
         "model": model,
@@ -824,6 +894,8 @@ def handle_generate_image(args: dict[str, Any], *, plugin_config: dict[str, Any]
         "model": model,
         "reference_count": len(ref_paths_raw),
     }
+    if used_mask:
+        result_meta["used_mask"] = True
     if revised_prompt:
         result_meta["revised_prompt"] = revised_prompt
     return result_meta
@@ -837,9 +909,9 @@ def build_tool_def(plugin_config: dict[str, Any] | None = None) -> dict[str, Any
         "description": (
             "Generate or edit raster images using RNN Code New-API Dragon models (default: "
             f"{defaults['model']}) through /v1/responses. Supports multi-image references via "
-            "reference_image_paths, portrait (1024x1536), landscape (1536x1024), square (1024x1024), "
-            f"transparent backgrounds, and saves the generated image into the current workspace ({default_dir_desc}/ "
-            "when output_path is omitted)."
+            "reference_image_paths, optional mask inpainting via mask_image_path, action (auto/generate/edit), "
+            "output_compression (webp/jpeg), moderation (auto/low), transparent backgrounds, "
+            f"and saves the generated image into the current workspace ({default_dir_desc}/ when output_path is omitted)."
         ),
         "inputSchema": {
             "type": "object",
@@ -865,11 +937,26 @@ def build_tool_def(plugin_config: dict[str, Any] | None = None) -> dict[str, Any
                         "to edit; up to 16 images; relative paths resolve from cwd)."
                     ),
                 },
+                "mask_image_path": {
+                    "type": "string",
+                    "description": (
+                        "Optional local PNG mask image path with alpha channel for targeted inpainting/edits "
+                        "(relative paths resolve from cwd)."
+                    ),
+                },
+                "action": {
+                    "type": "string",
+                    "enum": ["auto", "generate", "edit"],
+                    "description": "Optional explicit action: 'generate', 'edit', or 'auto'.",
+                },
                 "size": {
                     "type": "string",
-                    "enum": ["auto", "1024x1024", "1024x1536", "1536x1024"],
                     "default": defaults["size"],
-                    "description": "Output dimensions: 1024x1536 (portrait), 1536x1024 (landscape), 1024x1024 (square), or auto.",
+                    "description": (
+                        "Output dimensions: 'auto', '1024x1024', '1024x1536', '1536x1024', or valid WIDTHxHEIGHT "
+                        "(multiples of 16, max edge 3840, ratio <= 3:1, 655360..8294400 pixels). "
+                        "Note: upstream ChatGPT Codex /responses currently clamps rendered output around 1536px max edge."
+                    ),
                 },
                 "quality": {
                     "type": "string",
@@ -880,7 +967,7 @@ def build_tool_def(plugin_config: dict[str, Any] | None = None) -> dict[str, Any
                 "background": {
                     "type": "string",
                     "enum": ["auto", "opaque", "transparent"],
-                    "default": "auto",
+                    "default": defaults["background"],
                     "description": "Background mode; use 'transparent' for transparent PNG/WebP assets.",
                 },
                 "output_format": {
@@ -889,9 +976,20 @@ def build_tool_def(plugin_config: dict[str, Any] | None = None) -> dict[str, Any
                     "default": defaults["output_format"],
                     "description": "Output image file format.",
                 },
+                "output_compression": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "Optional compression quality (0-100) for 'webp' or 'jpeg' output only.",
+                },
+                "moderation": {
+                    "type": "string",
+                    "enum": ["auto", "low"],
+                    "description": "Optional content moderation strictness: 'auto' (default) or 'low'.",
+                },
                 "overwrite": {
                     "type": "boolean",
-                    "default": True,
+                    "default": defaults["overwrite"],
                     "description": "Whether to overwrite output_path if it already exists; if false, appends -v2/-v3.",
                 },
                 "model": {
