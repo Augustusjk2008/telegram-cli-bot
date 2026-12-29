@@ -11,6 +11,7 @@ import logging
 import os
 import threading
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -123,6 +124,8 @@ class CodexServerRuntime:
         self._mapper: CodexServerEventMapper | None = None
         self._reader: asyncio.Task | None = None
         self._streaming = False
+        # Handed to a turn that has not started streaming yet.
+        self.turn_pending = False
         self._closed = False
         self._turn_id = ""
         self._previous_turns: deque[str] = deque(maxlen=256)
@@ -380,6 +383,7 @@ class CodexServerRuntime:
         if not self.alive:
             raise self._failure or CodexServerError("codex server 运行时已关闭，请重新 open_or_create")
         self._streaming = True
+        self.turn_pending = False
         self.returncode = None
         self._turn_id = ""
         self._terminal = None
@@ -576,6 +580,7 @@ class CodexServerRegistry:
                 if existing.alive and same_conversation and same_thread and same_api and existing.fingerprint == fingerprint:
                     existing.params = params
                     existing.request = request
+                    existing.turn_pending = True
                     return existing
                 if same_conversation and same_thread and not request.thread_id:
                     request = replace(request, thread_id=existing.thread_id)
@@ -588,6 +593,7 @@ class CodexServerRegistry:
             if released:
                 await runtime.close()
                 raise CodexServerError("codex server owner 在初始化期间已释放")
+            runtime.turn_pending = True
             return runtime
         finally:
             with self._lock:
@@ -651,6 +657,22 @@ class CodexServerRegistry:
         future = self.release_owner(owner_key)
         if future:
             await asyncio.shield(asyncio.wrap_future(future))
+
+    async def close_idle(self, matches: Callable[[list[str]], bool]) -> None:
+        """Close the matching app-servers that no turn uses; the next turn resumes their thread.
+
+        A voice process is left alone, because its lease manages its lifetime.
+        """
+        with self._lock:
+            futures = [
+                self.release_owner(owner)
+                for owner, runtime in list(self._runtimes.items())
+                if owner not in self._opening and not runtime.turn_pending and not runtime.active
+                and not runtime.request.experimental_api and matches(runtime.params.argv)
+            ]
+        for future in futures:
+            if future:
+                await asyncio.shield(asyncio.wrap_future(future))
 
     async def steer_owner(self, owner_key: tuple[int, int, str], turn_id: str, prompt: str) -> None:
         with self._lock:

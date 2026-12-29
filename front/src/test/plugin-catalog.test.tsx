@@ -46,3 +46,20 @@ test("uses the manifest icon when provided and a generated icon otherwise, and f
   expect(screen.queryByTestId("plugin-catalog-item-branded")).toBeNull();
   expect(screen.getByTestId("plugin-catalog-item-csv-preview")).toBeTruthy();
 });
+
+test("names the chats that get a plugin's tools and whether a call needs approval", () => {
+  render(
+    <PluginCatalog
+      plugins={[plugin({
+        views: [],
+        mcpServers: [
+          { id: "pictures", cliTypes: ["codex", "codex_server"], approvalMode: "approve" },
+          { id: "cleanup", cliTypes: ["codex"], approvalMode: "prompt" },
+        ],
+      })]}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "展开 Sample" }));
+
+  expect(screen.getByText("pictures（codex、codex server，免确认）、cleanup（codex，需绕过审批）")).toBeTruthy();
+});

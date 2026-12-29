@@ -173,6 +173,7 @@ from bot.platform.processes import (
     terminate_process_tree_sync,
 )
 from bot.platform.subprocess_streams import close_process_streams
+from bot.plugins.mcp_injection import has_plugin_mcp_servers, with_plugin_mcp_servers
 from bot.remote_workspace import get_remote_workspace_service
 from bot.sessions import (
     align_session_paths,
@@ -4854,6 +4855,7 @@ def _effective_cli_params(
     *,
     allow_unsafe_cli: bool = False,
     cluster_child: bool = False,
+    plugin_service: Any = None,
 ) -> CliParamsConfig:
     cli_type = normalize_cli_type(profile.cli_type)
     if cluster_run_id and getattr(profile, "remote_workspace", None) and cli_type == "antigravity":
@@ -4877,8 +4879,8 @@ def _effective_cli_params(
         else:
             extra_args.extend(injection)
         cli_values["extra_args"] = extra_args
-        params = CliParamsConfig.from_dict(values)
-    return params
+        return CliParamsConfig.from_dict(values)
+    return with_plugin_mcp_servers(params, cli_type, plugin_service, allow_unsafe_cli=allow_unsafe_cli)
 
 
 def _move_cluster_run_control(previous_run_id: str, next_run_id: str) -> None:
@@ -7754,6 +7756,7 @@ async def _stream_cli_chat(
                 cluster_run_id,
                 allow_unsafe_cli=allow_unsafe_cli,
                 cluster_child=cluster_child,
+                plugin_service=getattr(manager, "plugin_service", None),
             )
             turn_model = str(params_for_attempt.get_param(cli_type, "model") or "").strip()
             if turn_service.launch is not None:
@@ -7782,11 +7785,12 @@ async def _stream_cli_chat(
             if cli_type == "codex_server":
                 from bot.codex_server.runtime import CodexServerRuntimeRequest, get_codex_server_registry
                 # Compare the configured flags before adding the host's own MCP arguments.
-                requires_unsafe = False
+                # Plugin tools run outside the sandbox, so steering a turn that has them needs the right too.
+                requires_unsafe = has_plugin_mcp_servers(params_for_attempt, cli_type)
                 if allow_unsafe_cli:
                     configured = with_global_extra_args(profile.cli_params, config.CLI_GLOBAL_EXTRA_ARGS)
                     restricted = clamp_unsafe_cli_params(configured, allow_unsafe_cli=False)
-                    requires_unsafe = configured.codex_server != restricted.codex_server
+                    requires_unsafe = requires_unsafe or configured.codex_server != restricted.codex_server
                 with session._lock:
                     session._steer_requires_unsafe_cli = requires_unsafe
                 server_env = dict(env)

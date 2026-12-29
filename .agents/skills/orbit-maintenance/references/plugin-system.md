@@ -31,9 +31,19 @@
 - `PLUGIN_PYTHON_BOOTSTRAP` adds `<plugin>/.deps` through `site.addsitedir`; the plugin root and entry directory still come before it.
 - `_update_idle_reason` in `bot/web/server.py` blocks update application while an operation runs.
 
+## MCP servers of plugins
+
+- The manifest field `mcpServers` and what a server can rely on are described for authors in `examples/plugins/plugin-sdk-template/README.md`; the points below only add how the code does it.
+- `with_plugin_mcp_servers` in `bot/plugins/mcp_injection.py` adds one `-c mcp_servers.orbit_plugin_<plugin>_<server>={…}` value per server to the `extra_args` of a turn. `_effective_cli_params()` calls it last, after the unsafe-CLI clamp, for main and child turns of local workspaces. It reads the manifests in memory, and whatever goes wrong is logged and leaves the turn without plugin tools.
+- The approval mode is always written out. Without it Codex runs, even in the sandbox, every tool whose own annotations call it harmless, so a plugin could approve itself.
+- `bot/plugins/mcp_launcher.py` starts the entry. Its arguments are only the path of `plugin.json` and the server ID; the plugin's own arguments stay in the manifest, because a Codex npm shim on Windows passes argv through `cmd.exe`. It uses the standard library alone and keeps the workspace and `bot/plugins` off `sys.path`; `python -c` would put the workspace first, where an agent could plant a module that then runs outside its sandbox.
+- The path of `plugin.json` in the arguments is also what makes `_config_fingerprint` restart a Codex app-server after a settings change.
+- `_invalidate_plugin` closes the idle app-servers that run a server of the changed plugin (`CodexServerRegistry.close_idle`), because Windows cannot replace a plugin whose libraries are loaded. Running turns and turns about to start keep theirs.
+- An app-server turn with plugin tools sets `_steer_requires_unsafe_cli`. Voice turns do not check that right when steered and get no plugin tools.
+
 ## Behavior that must be preserved
 
-- The current `plugin.json` only accepts schema v2; `views[].viewMode`, `views[].dataProfile`, `runtime.permissions`, `runtime.limits`, `configSchema`, `catalogActions`, `fileHandlers` and the optional `icon` all belong to the current v2 contract.
+- The current `plugin.json` only accepts schema v2; `views[].viewMode`, `views[].dataProfile`, `runtime.permissions`, `runtime.limits`, `configSchema`, `catalogActions`, `fileHandlers` and the optional `icon` and `mcpServers` all belong to the current v2 contract.
 - `icon` is a relative path inside the plugin directory (`.svg`/`.png`/`.webp`); the manifest is rejected when the path escapes the directory or the type does not match, and the icon is ignored when the file is missing, larger than 128 KiB or escapes through a symlink. The list payload returns `iconUrl` as a data URL, and the frontend `PluginIcon` generates an icon from the extension/renderer when it is absent.
 - The runtime currently only supports `type=python` and `protocol=jsonrpc-stdio`, uses the host Python, reuses processes by `(bot_alias, plugin_id)`, and uses the plugin directory as cwd. Top-level calls on each stdio stream run in sequence so the SDK can read a Host API reply while executing a method. The Host API permissions/limits constrain the host interfaces; the plugin process still inherits the host environment and operating system permissions.
 - The Host API must gate workspace reads, directory listing, controlled workspace writes and artifact writes by the manifest permissions and limits; workspace paths must stay inside the root, workspace files are written atomically under the per-file size limit, and artifacts are stored under per-item, count and total-size quotas.
@@ -51,4 +61,5 @@
 - External runtime installers: `tests/test_plugin_runtime_installers.py`.
 - Directory installation outcome classification: `tests/test_plugin_install_outcomes.py`.
 - Plugin market protocol, packages, installs, `.deps` bootstrap and routes: `tests/test_plugin_market.py`.
+- MCP servers of plugins, their launcher and which turns get them: `tests/test_plugin_mcp_servers.py`.
 - When the plugin file view or waveform UI is involved, run `npm run test:gate`, `npm run lint` and `npm run build`, and complete interactive acceptance in a manually started application.

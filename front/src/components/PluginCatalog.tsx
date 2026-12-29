@@ -3,6 +3,7 @@ import { FolderOpen, SquareArrowOutUpRight, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { HostEffect, PluginAction, PluginSummary, PluginUpdateInput } from "../services/types";
 import type { WebBotClient } from "../services/webBotClient";
+import { cliTypeLabel } from "../utils/cliType";
 import { DirectoryPickerDialog } from "./DirectoryPickerDialog";
 import { SettingsSwitch } from "./SettingsSection";
 import { PluginConfigForm } from "./plugins/PluginConfigForm";
@@ -75,6 +76,15 @@ function describePermissions(plugin: PluginSummary) {
     permissions.tempArtifacts ? "临时产物" : "",
   ].filter(Boolean);
   return labels.join("、");
+}
+
+function describeChatTools(plugin: PluginSummary) {
+  return (plugin.mcpServers || [])
+    .map((server) => {
+      const chats = server.cliTypes.map(cliTypeLabel).join("、");
+      return `${server.id}（${chats}，${server.approvalMode === "approve" ? "免确认" : "需绕过审批"}）`;
+    })
+    .join("、");
 }
 
 function matchesQuery(plugin: PluginSummary, query: string) {
@@ -319,6 +329,7 @@ export function PluginCatalog({
             { label: "视图", value: describeViews(plugin) },
             { label: "文件类型", value: pluginExtensions(plugin).length > 0 ? <span className="font-mono">{pluginExtensions(plugin).join(" ")}</span> : null },
             { label: "权限", value: describePermissions(plugin) },
+            { label: "对话工具", value: describeChatTools(plugin) },
           ]}
         />
         {hasSettings && onUpdatePlugin ? (

@@ -151,9 +151,10 @@ When a package contains `requirements.txt`, the host runs
 fingerprint: the SHA-256 of `requirements.txt`, the Python tag (`cp312`) and the
 platform. An update with the same fingerprint copies the existing `.deps`
 instead of running pip again. When the host Python or platform changes, the
-catalog reports `dependenciesStale` and a reinstall rebuilds `.deps`. The plugin
-bootstrap puts `.deps` (and its `.pth` entries) after the standard library and
-ahead of the host site-packages, so a plugin never changes the host environment.
+catalog reports `dependenciesStale` and a reinstall rebuilds `.deps`. For views
+and for the plugin's MCP servers, `.deps` (with its `.pth` entries) comes after
+the standard library and ahead of the host site-packages, so a plugin never
+changes the host environment.
 
 ## Installation on the host
 
@@ -169,7 +170,8 @@ ahead of the host site-packages, so a plugin never changes the host environment.
    `vendor/graphviz/win-x64`) when the new package does not ship them.
 6. Write the install record, stop the plugin's processes and view sessions, and
    swap the directory into `plugins/<id>`. No process of the plugin starts during
-   the swap.
+   the swap. An MCP server that a running Codex turn uses keeps running until the
+   turn ends.
    - If the swap fails, the old directory is restored.
    - A journal in `.plugin-backups/<id>.swap.json` lets the next host start
      restore it after a crash.

@@ -396,10 +396,17 @@ async def test_pinned_antigravity_reads_each_chats_own_statusline(chat_bot, tmp_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("unsafe_turn", [False, True], ids=["safe-turn", "unsafe-turn"])
-async def test_pinned_app_server_steer_permissions_follow_the_running_turn(chat_bot, monkeypatch, unsafe_turn):
+@pytest.mark.parametrize(
+    ("unsafe_turn", "plugin_tools"), [(False, False), (True, False), (False, True)],
+    ids=["safe-turn", "unsafe-turn", "plugin-tools-turn"],
+)
+async def test_pinned_app_server_steer_permissions_follow_the_running_turn(
+    chat_bot, monkeypatch, tmp_path, unsafe_turn, plugin_tools,
+):
     from bot.codex_server import runtime
+    from bot.plugins.service import PluginService
     from tests.test_codex_server_runtime import FakeClient
+    from tests.test_plugin_mcp_servers import write_mcp_plugin
 
     class ManualClient(FakeClient):
         instances = []
@@ -413,6 +420,10 @@ async def test_pinned_app_server_steer_permissions_follow_the_running_turn(chat_
     monkeypatch.setattr(runtime, "get_codex_server_registry", lambda: registry)
     # A named app-server chat inherits the default chat's (Codex) approval bypass.
     chat_bot.main_profile.cli_params.codex["yolo"] = unsafe_turn
+    if plugin_tools:
+        write_mcp_plugin(tmp_path / "plugins", approvalMode="approve")
+        chat_bot.plugin_service = PluginService(tmp_path, plugins_root=tmp_path / "plugins")
+    needs_right = unsafe_turn or plugin_tools
     chat = _create(chat_bot, "Server", "codex_server")
     owner = (chat.session.bot_id, chat.session.user_id, chat.session.storage_scope)
 
@@ -427,7 +438,7 @@ async def test_pinned_app_server_steer_permissions_follow_the_running_turn(chat_
                 calls = ManualClient.instances[0].calls
                 thread = next(params for method, params in calls if method == "thread/start")
                 assert (thread.get("sandbox") == "danger-full-access") == unsafe_turn
-                if unsafe_turn:
+                if needs_right:
                     with pytest.raises(WebApiError) as denied:
                         await api.steer_chat(
                             chat_bot, "main", 2, "denied", target=member,
@@ -435,7 +446,7 @@ async def test_pinned_app_server_steer_permissions_follow_the_running_turn(chat_
                         )
                     assert (denied.value.status, denied.value.code) == (403, "unsafe_steering_forbidden")
                     assert all(method != "turn/steer" for method, _ in calls)
-                writer = 1 if unsafe_turn else 2
+                writer = 1 if needs_right else 2
                 target = resolve_named_chat_target(chat_bot, "main", writer, chat.session.web_session_id)
                 steer = await api.steer_chat(
                     chat_bot, "main", writer, "follow-up", target=target,

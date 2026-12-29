@@ -46,6 +46,7 @@ from .manifest_payloads import (
     serialize_permissions,
     stable_config_fingerprint,
 )
+from .mcp_injection import close_idle_plugin_mcp_servers
 from .paths import default_plugins_root
 from .registry import PluginRegistry
 from .runtime_installers import GRAPHVIZ_RUNTIME_KEY, PluginRuntimeInstaller, RuntimeInstallerError
@@ -274,6 +275,7 @@ class PluginService:
         self._snapshot_cache_clear_plugin(plugin_id)
         self._session_inflight.clear()
         await self.runtime.stop_plugin_instances(plugin_id)
+        await close_idle_plugin_mcp_servers(plugin_id)
 
     def _read_manifest_json(self, path: Path) -> dict[str, Any] | None:
         return read_manifest_json(path)

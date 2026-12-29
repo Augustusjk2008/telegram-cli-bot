@@ -99,6 +99,20 @@ class PluginActionSpec:
 
 
 @dataclass(frozen=True)
+class PluginMcpServerSpec:
+    """A Python stdio MCP server that the plugin adds to agent chats."""
+
+    id: str
+    entry: str
+    args: tuple[str, ...] = ()
+    cli_types: tuple[str, ...] = ("codex", "codex_server")
+    approval_mode: str = "prompt"
+    env_vars: tuple[str, ...] = ()
+    startup_timeout_sec: int = 15
+    tool_timeout_sec: int = 300
+
+
+@dataclass(frozen=True)
 class PluginManifest:
     root: Path
     plugin_id: str
@@ -114,6 +128,7 @@ class PluginManifest:
     config_schema: PluginConfigSchemaSpec | None = None
     catalog_actions: tuple[PluginActionSpec, ...] = ()
     icon: str = ""
+    mcp_servers: tuple[PluginMcpServerSpec, ...] = ()
 
 
 @dataclass(frozen=True)

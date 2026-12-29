@@ -356,8 +356,11 @@ class PluginRuntime:
     def unblock_plugin(self, plugin_id: str) -> None:
         self._blocked_plugins.discard(plugin_id)
 
+    def is_blocked(self, plugin_id: str) -> bool:
+        return plugin_id in self._blocked_plugins
+
     async def _call(self, bot_alias: str, manifest: PluginManifest, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        if manifest.plugin_id in self._blocked_plugins:
+        if self.is_blocked(manifest.plugin_id):
             raise RuntimeError(f"插件正在更新，请稍后重试: {manifest.plugin_id}")
         key = (bot_alias, manifest.plugin_id)
         async with self._process_locks.setdefault(key, asyncio.Lock()):

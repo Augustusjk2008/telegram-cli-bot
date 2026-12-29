@@ -2106,6 +2106,14 @@ export type PluginRuntimePermissions = {
   tempArtifacts: boolean;
 };
 
+/** An MCP server whose tools the plugin adds to local chats of these CLIs. */
+export type PluginMcpServer = {
+  id: string;
+  cliTypes: string[];
+  /** Tools of a `prompt` server only reach chats that bypass approvals. */
+  approvalMode: "approve" | "prompt";
+};
+
 export type PluginSummary = {
   id: string;
   schemaVersion: 2;
@@ -2126,6 +2134,7 @@ export type PluginSummary = {
   fileHandlers: Array<{ id: string; label: string; extensions: string[]; viewId: string }>;
   configSchema?: PluginConfigSchema;
   catalogActions: PluginAction[];
+  mcpServers?: PluginMcpServer[];
   runtime: {
     type: string;
     entry: string;
