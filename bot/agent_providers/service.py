@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 from bot.cluster.config import MODEL_TIER_KEYS, ClusterTierConfig, configured_cluster_tier
 from bot.manager import MultiBotManager
+from bot.model_pricing import prompt_price
 from bot.models import BotProfile
 
 from .accounts import (
@@ -34,7 +35,7 @@ from .choices import names_provider, runs_at
 from .documents import (
     ConfigDocument, JournalEntry, apply_change, before_change, forget_secret, lost_documents, open_journal, seal_journal,
 )
-from .failures import classify_failure, error_text
+from .failures import KIND_MODEL, classify_failure, error_text
 from .health import get_provider_health
 from .installs import AgentInstalls
 from .launch import (
@@ -43,7 +44,7 @@ from .launch import (
 )
 from .probe import ServiceOffer, check_service, normalize_address
 from .store import (
-    Provider, ProviderError, StoreDraft, StoreState, fingerprint, get_provider_store, key_hint, model_to_dict,
+    Provider, ProviderError, ProviderModel, StoreDraft, StoreState, fingerprint, get_provider_store, key_hint, model_to_dict,
     normalize_api_key, normalize_models, suggest_provider_id, utc_now,
 )
 
@@ -61,6 +62,17 @@ _KNOWN_ACCOUNT_SECONDS = 300.0
 _MAX_NAME = 40
 # A model on the own network often needs no key; the agents still want to send one.
 _NO_KEY = "none"
+
+
+def _cheapest_model(provider: Provider, usual: ProviderModel | None) -> ProviderModel | None:
+    """The model of a service with the lowest known price, or ``usual`` when none is known to be cheaper."""
+    price = prompt_price(usual.id) if usual is not None else None
+    if price is None:
+        return usual
+    priced = [(prompt_price(model.id), model) for model in provider.models]
+    # Prices in another currency cannot be compared.
+    cheaper = [(known[1], model) for known, model in priced if known and known[0] == price[0] and known[1] < price[1]]
+    return min(cheaper, key=lambda item: item[0])[1] if cheaper else usual
 
 
 @dataclass
@@ -809,10 +821,22 @@ class AgentProviderService:
                 del self._tests[(agent_id, provider.id)]
 
     async def _ask_agent(self, agent_id: str, provider: Provider) -> tuple[bool, str]:
+        """Ask the cheapest model, because the agent's own long prompt is paid for as well."""
+        usual = provider.model(provider.default_model_for(agent_id))
+        cheapest = _cheapest_model(provider, usual)
+        succeeded, text = await self._ask_model(agent_id, provider, cheapest)
+        if succeeded or cheapest == usual:
+            return succeeded, text
+        failure = classify_failure(text)
+        if failure is not None and failure.kind != KIND_MODEL:
+            return succeeded, text
+        # Only this model may be out of order, or not on offer for this agent.
+        return await self._ask_model(agent_id, provider, usual)
+
+    async def _ask_model(self, agent_id: str, provider: Provider, model: ProviderModel | None) -> tuple[bool, str]:
         from bot.web.cli_prompt import parse_cli_prompt_output, run_cli_prompt_raw
 
         cli_type = AGENTS[agent_id].cli_types[0]
-        model = provider.model(provider.default_model_for(agent_id))
         efforts = model.efforts if model is not None else ()
         effort = "low" if not efforts or "low" in efforts else efforts[0]
         adapter = get_adapter(agent_id)

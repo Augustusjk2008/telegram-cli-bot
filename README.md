@@ -191,7 +191,7 @@ bash install.sh
 
 - **安装**：本机没有的智能体显示为「未安装」，点击「安装」后选择来源。Claude Code、Codex、OpenCode 和 DeepSeek Harness 可选官方源或国内镜像（registry.npmmirror.com）；Antigravity 没有国内镜像，可选官方源或 GitHub。窗口显示每个来源从本机测得的下载速度，并默认选中明显更快的一个。智能体能够启动才算安装成功，取消或失败后不会留下装到一半的程序。Codex 和 DeepSeek Harness 需要本机有 Node.js，在 Windows 上 Claude Code 和 OpenCode 也需要；绿色版已内置。程序放在厂商安装器使用的位置或 npm 的全局目录，普通终端中同样可用；Linux 和 macOS 上需要 `~/.local/bin` 在 `PATH` 中。绿色版内置的 Node.js 只供 Orbit 使用，要在普通终端中运行上述需要它的智能体，请自行安装 Node.js。
 - **官方账号**：Codex 用链接和验证码登录，在手机上也能完成；Claude 和 Antigravity 在页面内的终端运行各自的官方登录命令。
-- **第三方供应商**：RNN Code、DeepSeek、智谱 GLM、Kimi、OpenRouter、OpenAI API 和 Anthropic API 只需填写 API Key，其他服务填写接口地址和 Key。Orbit 会查出它的接口、模型和能使用它的智能体，再通过真实的智能体发一个短问题测试。Codex 需要 Responses 接口，Claude 需要 Anthropic 接口，OpenCode 和 DeepSeek Harness 还支持 Chat Completions 接口，Antigravity 只能使用 Google 账号。OpenCode 自己登录过同一服务，或环境变量里有它的 Key 时，会优先使用那个 Key；保存供应商时页面会说明怎样改用这里填写的。
+- **第三方供应商**：RNN Code、DeepSeek、智谱 GLM、Kimi、OpenRouter、OpenAI API 和 Anthropic API 只需填写 API Key，其他服务填写接口地址和 Key。Orbit 会查出它的接口、模型和能使用它的智能体，再通过真实的智能体，用价格表中最便宜的可用模型发一个短问题测试。Codex 需要 Responses 接口，Claude 需要 Anthropic 接口，OpenCode 和 DeepSeek Harness 还支持 Chat Completions 接口，Antigravity 只能使用 Google 账号。OpenCode 自己登录过同一服务，或环境变量里有它的 Key 时，会优先使用那个 Key；保存供应商时页面会说明怎样改用这里填写的。
 - **默认供应商**：写入智能体自己的配置文件，因此在普通终端里启动的智能体同样使用它。没有单独选择的 Bot 随默认一起改变，OpenCode 项目自己的模型设置优先于默认。新添加的供应商只会自动成为还不能工作的智能体的默认，例如尚未登录的智能体。OpenCode 自己的配置里没有设置模型时由它自行选择：先用最近一次指定过的模型，否则通常是所有供应商里最新的模型，也可能选中刚接入的供应商；选定默认供应商后即固定。
 - **单独选择**：每个 Bot 可在聊天输入框下方选择「供应商」，集群的每个档位也可以单独选择，只影响由 Orbit 启动的任务。
 - **出错时**：回答因额度、余额、登录、Key 或模型失败时，消息下方给出处理按钮，例如重新登录、更换 Key 或改用另一个供应商继续。Orbit 不会自动切换供应商。

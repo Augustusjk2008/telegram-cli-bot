@@ -54,7 +54,7 @@ The contract is the agent services rule in the root `AGENTS.md`; this reference 
 
 - `must_move` compares the `model_provider` in the thread's session file with the next launch. `start_thread` creates the new thread through app-server (`thread/start`, `thread/inject_items`) from the stored messages, at most about a third of the model's context, plus an `<earlier_steps>` note for the last three answers. The old thread stays untouched. While nobody has ever used the page, no thread is examined.
 - `classify_failure` gets the CLI's own terminal error, never the answer or stderr, which may quote such a message or belong to another program. Only a CLI that failed without opening a session is judged by what it printed, and not when a signal ended it (exit codes of 128 and more, or negative). Of a long text it reads the start and the end. Lines that Git, npm or a log printed do not count. History takes the kind from `error_code` alone. A turn that failed with `busy` or `model` does not mark its service as broken; a usage limit expires at its reset time, or after 24 hours when the notice names none.
-- After linking, a new key or a changed address, `_test` sends one short question through the real CLI in `agent_providers/test/`.
+- After linking, a new key or a changed address, `_test` sends one short question through the real CLI in `agent_providers/test/`. The CLI adds its own prompt of some 10,000 tokens, so `_ask_agent` takes the cheapest model that the price table knows in the currency of the usual one. When that model fails for a reason that is not the key, the balance, a limit or the load, the usual model is asked before the service counts as failing.
 
 ## Sign-in
 

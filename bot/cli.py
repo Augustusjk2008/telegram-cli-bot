@@ -346,6 +346,9 @@ class OpenCodeJsonStreamParser:
         except (TypeError, ValueError):
             return
 
+        # OpenCode reports the thinking apart from the visible output. The service bills both as
+        # output, and everywhere else in Orbit the output includes the thinking.
+        out += reasoning
         step_total = inp + out + c_read + c_write
         self._max_step_context_tokens = max(self._max_step_context_tokens, step_total)
         self._step_usage[step_key] = {

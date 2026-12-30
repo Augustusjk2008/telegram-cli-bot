@@ -414,8 +414,9 @@ def test_stream_parser_and_live_trace_adapter_handle_multistep_reasoning_and_too
     assert res.reported_cost == {"models": [], "total": 0.02, "currency": "USD"}
     assert res.terminal_usage is not None
     assert res.terminal_usage["input_tokens"] == 18150
-    assert res.terminal_usage["output_tokens"] == 100
-    assert res.terminal_usage["context_occupancy_tokens"] == 20080
+    # OpenCode states the thinking apart, but it is billed as output.
+    assert res.terminal_usage["output_tokens"] == 130
+    assert res.terminal_usage["context_occupancy_tokens"] == 20105
     assert parse_cli_prompt_output(raw_stream, "opencode") == "默认端口为 8765。"
     assert parse_opencode_json_output(raw_stream).final_text == "默认端口为 8765。"
 

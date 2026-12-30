@@ -58,6 +58,15 @@ def _model_price(model: str) -> tuple[str, dict[str, Any]] | None:
     return None
 
 
+def prompt_price(model: str) -> tuple[str, Decimal] | None:
+    """币种和发送一段新提示词的每百万 token 单价（可能按缓存写入计费）；价格表没有该模型时为 None。"""
+    matched = _model_price(model)
+    if matched is None:
+        return None
+    price = matched[1]
+    return price["currency"], max(price["input"], price["cache_write"])
+
+
 def _token_count(usage: Mapping[str, Any], key: str, *, default: int | None = None) -> int:
     value = usage.get(key, default)
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:

@@ -470,6 +470,40 @@ async def test_a_signed_out_agent_uses_the_first_service_and_then_the_next_one(h
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("usual", "refusal", "asked"), [
+    # The cheapest in the currency of the usual model; an unknown price says nothing.
+    ("big", "", ["small"]),
+    ("unpriced", "", ["unpriced"]),
+    ("small", "Model not found", ["small"]),
+    # Only the cheap one may be out of order, but a refused key counts for all.
+    ("big", "Model not found", ["small", "big"]),
+    ("big", "Segmentation fault", ["small", "big"]),
+    ("big", "API Error: 401 Invalid API key", ["small"]),
+])
+async def test_a_test_asks_the_cheapest_model_first(host, service, monkeypatch, tmp_path, usual, refusal, asked):
+    prices = tmp_path / "prices.csv"
+    prices.write_text(
+        "model,currency,input_per_million,cache_read_per_million,cache_write_per_million,output_per_million\n"
+        # Agents write their long prompt to the cache, which can make a lower input price the higher one.
+        "big,USD,4,0,5,20\nmiddle,USD,0.5,0,3,1\nsmall,USD,1,0,1,5\nforeign,CNY,0.1,0,0,1\n", encoding="utf-8",
+    )
+    monkeypatch.setattr("bot.config.MODEL_PRICES_FILE", str(prices))
+    names, seen = ("big", "middle", "small", "foreign", "unpriced"), []
+
+    async def answer(**question):
+        seen.append(question["cli_params"]["claude"]["model"])
+        failed = bool(refusal) and seen[-1] == "small"
+        return refusal if failed else json.dumps({"type": "result", "result": "OK"}), int(failed)
+
+    monkeypatch.setattr("bot.web.cli_prompt.run_cli_prompt_raw", answer)
+    made = await service.create({**GATE, "models": list(names), "agents": ["claude"]})
+    provider = replace(get_provider_store().snapshot().providers[made["provider"]], agent_models={"claude": usual})
+    succeeded, _ = await ASK_AGENT(service, "claude", provider)
+
+    assert (seen, succeeded) == (asked, not refusal or asked[-1] == "big")
+
+
+@pytest.mark.asyncio
 async def test_a_new_key_reaches_the_agents_and_is_tested_again(host, service):
     host.answer = (False, "API Error: 401 Invalid API key")
     created = await service.create({**GATE, "agents": ["codex", "opencode"]})
