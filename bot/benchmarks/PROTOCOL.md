@@ -491,7 +491,10 @@ Only a complete protocol ending is graded: `turn.completed` for Codex, a result
 for Claude, a completed `turn_end` with a final answer for the headless Harness, a last step
 that ends neither at the output limit nor with a tool for OpenCode
 and the stop reason `end_turn` over ACP. An answer cut off by the model's output
-limit is `cli_error` with `model_token_limit`. Service failures come from the
+limit is `cli_error` with `model_token_limit` and leaves the question open, because the settings of a CLI can
+allow less than the model could write. Where the vendor's own maximum is known (`_MOST_OUTPUT` in
+[coordinator.py](coordinator.py), so far for DeepSeek) and the model has used all of it, the question counts as
+`incorrect` with 0 points and the same reason. Service failures come from the
 CLI's own error events, never from an answer. Over ACP Antigravity has no such event: it tells
 every failure, a used up quota as well, in a message of its own that starts with `⚠` and then ends the
 turn normally, so such a message counts as the error and not as the answer. The store keeps the answer, the

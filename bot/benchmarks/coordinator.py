@@ -31,6 +31,8 @@ _TARGET_FAILURES = {"cli_usage_limit", "cli_balance", "cli_auth", "cli_model"}
 _OVERTIME = 2
 # How a model ends its own work on a project early. What it has made by then counts.
 _OWN_ENDS = {"model_token_limit"}
+# The most that a vendor lets its model write for one answer, thinking included. The settings of a CLI can allow less.
+_MOST_OUTPUT = {"deepseek-flash": 393_216, "deepseek-v4.1-flash": 393_216, "deepseek-v4-pro": 393_216}
 # Each container may use two processors and two gigabytes.
 _MAX_CONTAINERS = 2
 # The work of an hour is worth another try when Docker does not answer.
@@ -48,6 +50,13 @@ def _kept(duration_ms: int | None, limit: float) -> float:
 def _failed(invocation: Invocation, status: str, reason: str) -> Invocation:
     """The call has cost what it has cost, but its result says nothing about the model."""
     return replace(invocation, status=status, metrics=replace(invocation.metrics, error_code=reason))
+
+
+def _used_up(target: Target, invocation: Invocation) -> bool:
+    """The model wrote as much as it ever can and still had no answer. A limit that was set lower says nothing about it."""
+    most = _MOST_OUTPUT.get((target.snapshot.effective_model or "").rsplit("/", 1)[-1].lower())
+    metrics = invocation.metrics
+    return metrics.error_code == "model_token_limit" and most is not None and (metrics.output_tokens or 0) >= most
 
 
 async def _enter(limit: asyncio.Semaphore, stopped: asyncio.Event) -> bool:
@@ -255,7 +264,7 @@ class RunCoordinator:
         finally:
             del run.calls[item["id"]]
         await accounting.record_cost(target, invocation, attempt_id=attempt, run_id=run.run_id, user=run.user)
-        result, artifacts = await asyncio.to_thread(self._grade, question, invocation, work, limit)
+        result, artifacts = await asyncio.to_thread(self._grade, target, question, invocation, work, limit)
         await asyncio.to_thread(self.store.finish_attempt, run.owner, attempt, result,
                                 metrics=invocation.metrics, artifacts=artifacts)
         if invocation.metrics.error_code in _TARGET_FAILURES:
@@ -292,7 +301,7 @@ class RunCoordinator:
                 invocation = _failed(invocation, "sandbox_error", code)
         return invocation, capture, files
 
-    def _grade(self, question: Question, invocation: Invocation,
+    def _grade(self, target: Target, question: Question, invocation: Invocation,
                work: dict[str, bytes] | None, limit: float) -> tuple[Grade, list[Artifact]]:
         answer = invocation.answer.encode("utf-8", "replace")
         artifacts = []
@@ -305,7 +314,7 @@ class RunCoordinator:
                     logger.warning("模型评测回答未保存 %s: %s", question.question_id, exc.code)
 
         keep("response.txt", answer)
-        if invocation.status == "model_timeout":
+        if invocation.status == "model_timeout" or not work and _used_up(target, invocation):
             return Grade.failed(question, invocation.metrics.error_code or "question_timeout"), artifacts
         if invocation.status != "completed" and not work:
             return Grade.unscored(question, invocation.status, invocation.metrics.error_code or invocation.status), artifacts

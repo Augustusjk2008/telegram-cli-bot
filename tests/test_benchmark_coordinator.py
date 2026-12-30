@@ -54,14 +54,14 @@ class Adapter:
             self.host.running -= 1
         answer = self.host.answer if status == "completed" else ""
         cost = {"model": "demo", "currency": "USD", "total": 0.5, "is_partial": status != "completed"}
-        return Invocation(status, answer, AttemptMetrics(error_code=error, duration_ms=self.host.took), cost)
+        return Invocation(status, answer, AttemptMetrics(error_code=error, duration_ms=self.host.took, output_tokens=self.host.tokens), cost)
 
 
 @pytest.fixture
 def bench(tmp_path, monkeypatch):
     """A real store and coordinator over fake calls."""
     access = permissions(tmp_path)
-    host = SimpleNamespace(sent=[], timeouts=[], script={}, answer="ANSWER: 1", running=0, peak=0, costs=[], quotas=[], took=None,
+    host = SimpleNamespace(sent=[], timeouts=[], script={}, answer="ANSWER: 1", running=0, peak=0, costs=[], quotas=[], took=None, tokens=None,
                            access=access, blocked=False, store=None, coordinator=None)
     host.store = BenchmarkStore(access, path=tmp_path / "bench" / "benchmark.sqlite3", blocked=lambda: host.blocked)
     host.coordinator = RunCoordinator(host.store)
@@ -113,6 +113,18 @@ def bench(tmp_path, monkeypatch):
 
 def statuses(state):
     return [item["status"] for item in state["instances"]]
+
+
+@pytest.mark.asyncio
+async def test_a_model_that_used_its_own_output_limit_has_failed(bench):
+    bench.script = {"*": ("cli_error", "model_token_limit")}
+    # The Harness allows 128,000 tokens unless it is told more, which says nothing about the model.
+    for tokens, status in ((393_216, "incorrect"), (128_000, "cli_error"), (None, "cli_error")):
+        bench.tokens = tokens
+        run, targets = bench.create(("deepseek-v4.1-flash", "nobody-knows"), QUESTIONS[:1], key=f"run{tokens}")
+        assert statuses(await bench.drain(run, targets)) == [status, "cli_error"]
+        first = reports.run_report(bench.store, OWNER, run)["instances"][0]
+        assert (first["score"], first["error_code"]) == (0 if status == "incorrect" else None, "model_token_limit")
 
 
 @pytest.mark.asyncio
