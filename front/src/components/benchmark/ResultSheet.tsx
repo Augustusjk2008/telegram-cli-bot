@@ -8,8 +8,9 @@ import { Barcode, barPlaces } from "./Barcode";
 import { cliName, letterOf, type SheetBlock } from "./bank";
 import { Elapsed } from "./Elapsed";
 import { formatDuration, formatMoment, formatPoints, formatTokens, targetDetails } from "./format";
+import { Reach } from "./Reach";
 import {
-  boardsOf, columnResults, isActive, isSolved, isSplit, isTask, passRate, RESULT_NAMES, rowCount, totalsOf, worthOf,
+  boardsOf, columnResults, countsByScore, isActive, isSolved, isSplit, lengthsOf, passRate, reachOf, RESULT_NAMES, rowCount, totalsOf, worthOf,
   type Column, type Mark, type MarkKind, type Sheet, type Totals,
 } from "./results";
 import { useReadingLight } from "./useReadingLight";
@@ -76,11 +77,11 @@ export function ResultSheet({ client, suites, sheet: whole, shared, dated, actio
     return mark && { kind: mark.kind, credit: mark.credit, label: describe(mark) };
   }
 
-  /** Counts questions, so a target with repetitions can be compared to one without. A task counts by its score. */
+  /** Counts questions, so a target with repetitions can be compared to one without. Others count by their score. */
   function solved(block: SheetBlock, column: number) {
-    if (isTask(block)) {
-      const mark = columns[column].marks.get(block.rows[0].key);
-      return passRate(mark) === null ? "–" : Math.round(mark!.credit * 100);
+    if (countsByScore(block)) {
+      const { credit } = totalsOf(columnResults({ ...sheet, blocks: [block] }, columns[column]));
+      return credit === null ? "–" : Math.round(credit * 100);
     }
     const rates = block.rows.flatMap((row) => passRate(columns[column].marks.get(row.key)) ?? []);
     const count = rates.reduce((sum, rate) => sum + rate, 0);
@@ -187,6 +188,7 @@ function Reader({ sheet, suites, totals, dated, action, markAt, onOpen }: {
             const total = totals[index];
             const letter = letterOf(index);
             const score = worth ? target.points! : total.passed;
+            const lengths = lengthsOf(sheet, column);
             return (
               <tr key={column.key}>
                 <th scope="row">
@@ -224,6 +226,12 @@ function Reader({ sheet, suites, totals, dated, action, markAt, onOpen }: {
                       {board.name} {board.totals.passed}/{board.totals.graded} · 均分 {Math.round(board.totals.credit! * 100)}
                     </span>
                   ))}
+                  {lengths.some(({ share }) => share !== null) ? (
+                    <span className="bench-half">
+                      {lengths.map(({ tokens, share }) => `${tokens}K ${share === null ? "–" : Math.round(share * 100)}`).join(" · ")}
+                    </span>
+                  ) : null}
+                  <Reach className="bench-half" tokens={reachOf(lengths)} />
                   {total.waiting ? <span className="bench-half">{total.waiting} 件待评分</span> : null}
                   {total.failures.map(([status, count]) => (
                     <span key={status} className="bench-trouble" data-status={status}>{RESULT_NAMES[status]} {count}</span>

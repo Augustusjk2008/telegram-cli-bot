@@ -30,6 +30,10 @@ _PARSERS = {"codex": CodexJsonStreamParser, "claude": ClaudeJsonStreamParser, "d
             "antigravity": AntigravityJsonStreamParser, "opencode": OpenCodeJsonStreamParser}
 _ASSISTANT = {"agent_message", "assistant_message", "reasoning", "todo_list", "message", "error"}
 _TOOL_TYPES = {"tool_use", "server_tool_use", "mcp_tool_use"}
+# How the CLIs say that a text does not fit, in their own words or in those of the service.
+_NO_ROOM = re.compile(
+    r"context[_ ](?:window|length|limit|overflow)|(?:prompt|input|request)\b.{0,60}(?:too long|too large|exceed|longer than)"
+    r"|range of input length", re.IGNORECASE)
 # For an answer, and for hours of work with tools.
 _MAX_EVENTS, _MAX_WORK_EVENTS = 50_000, 5_000_000
 
@@ -74,11 +78,23 @@ def identity_mismatch(target: Target, provider: str | None, model: str | None) -
                 or (provider and target.snapshot.provider_identity not in ("default", provider)))
 
 
+def _input_tokens(kind: str, counts: dict) -> tuple[int | None, int | None]:
+    """All that the model read, and how much of it came from the cache."""
+    cached, written = (next((counts[key] for key in keys if counts.get(key) is not None), None) for keys in (
+        ("cached_input_tokens", "cache_read_input_tokens", "cache_read_tokens"), ("cache_creation_input_tokens",)))
+    whole = counts.get("input_tokens")
+    if whole is not None and kind != "codex":
+        # Only Codex counts what came from the cache, or went into it, with the rest.
+        whole += (cached or 0) + (written or 0)
+    return whole, cached
+
+
 class Stream:
-    def __init__(self, target: Target, emit: Callable[[str], None], *, works: bool = False):
+    def __init__(self, target: Target, emit: Callable[[str], None], *, works: bool = False, least_input: int = 0):
         self.target = target
         self.emit = emit
         self.works = works
+        self.least_input = least_input
         self.parser = _PARSERS[target.kind](raw_tail_max_bytes=MAX_STREAM, final_text_max_bytes=MAX_STREAM)
         self.start = time.monotonic()
         self.first_response = None
@@ -295,6 +311,8 @@ class Stream:
                 reason = failure.kind if failure else FAILURES.get(self.error_type)
                 status = "provider_error" if reason else "cli_error"
                 error = f"cli_{reason}" if reason else "cli_failed" if code or self.failed else "incomplete_protocol"
+                if self.least_input and not reason and _NO_ROOM.search(result.terminal_error or ""):
+                    error = "context_refused"
             elif self.works and self.target.kind == "opencode" and not self.equipped:
                 # It waits two seconds for a tool server and then asks the model without it.
                 status, error = "cli_error", "tools_unavailable"
@@ -308,8 +326,16 @@ class Stream:
         model = model_name(result.model) or self.model
         provider = provider_name(result.provider)
         counts = {key: number(value) for key, value in usage.items()}
-        complete = (result.terminal_usage_complete and counts.get("input_tokens") is not None
-                    and counts.get("output_tokens") is not None)
+        whole, cached = _input_tokens(self.target.kind, counts)
+        if self.least_input and not whole:
+            # A service that counts nothing for a long text does not count at all.
+            whole = None
+        complete = result.terminal_usage_complete and whole is not None and counts.get("output_tokens") is not None
+        # An answer can take several calls. Together they could hide that a part of the text is missing.
+        calls = [_input_tokens(self.target.kind, row)[0] for row in getattr(self.parser, "step_usages", ())]
+        arrived = max(filter(None, calls), default=whole)
+        if status == "completed" and arrived is not None and arrived < self.least_input:
+            status, error = "cli_error", "context_shortened"
         cost = self._cost(result, usage, complete, model) if self.target.priced else None
         if cost is not None and status != "completed":
             cost = {**cost, "is_partial": True}
@@ -318,9 +344,7 @@ class Stream:
         self.emit("completed" if status == "completed" else "cancelled" if status == "cancelled" else "failed")
         return Invocation(status, answer, AttemptMetrics(
             first_response_at=self.first_response, duration_ms=int((time.monotonic() - self.start) * 1000),
-            input_tokens=counts.get("input_tokens"), output_tokens=counts.get("output_tokens"),
-            cached_input_tokens=next((counts[key] for key in (
-                "cached_input_tokens", "cache_read_input_tokens", "cache_read_tokens") if key in counts), None),
+            input_tokens=whole, output_tokens=counts.get("output_tokens"), cached_input_tokens=cached,
             reasoning_tokens=self.reasoning, usage_complete=complete, tool_count=len(self.tools),
             tool_categories=tuple(sorted(set(self.tools.values()))), tool_policy_status="observed",
             error_code=error, output_truncated=self.truncated or self.limited, reported_model=model, reported_provider=provider,

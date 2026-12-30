@@ -1581,6 +1581,58 @@ def facts(prompt, _, reference):
             for (name, value), key in zip(reference["answer"].items(), reference["facts"].values())}
 
 
+def tarn(prompt, _):
+    """Run every function: follow its calls to the end, with the locks held at the time, and note what happens."""
+    text, questions = prompt.split("\nPROGRAM\n")[1].split("\nQUESTIONS\n")
+    units, code = {}, {}
+    for part in re.split(r"^mod ", text, flags=re.M)[1:]:
+        module, _, rest = part.partition("\n")
+        names = {alias: title for title, alias in re.findall(r"^use (\S+) as (\S+)$", rest, re.M)}
+        units |= {f"{module}.{name}": target for name, target in re.findall(r"^type (\S+) = (\S+)$", rest, re.M)}
+        for quiet, name, kind, body in re.findall(r"^(quiet )?fn (\w+)\(h, d: (\w+)\) \{\n(.*?)^\}$", rest, re.M | re.S):
+            steps = [re.fullmatch(r" (?:(read|close) h|(emit) d|(?:hold (\w+) \{ )?(\w+)\(h, d\)(?: \})?)", line).groups()
+                     for line in body.splitlines()]
+            code[f"{module}.{name}"] = (bool(quiet), f"{module}.{kind}", [
+                (own or emits, lock, names[callee] if callee else None) for own, emits, lock, callee in steps])
+
+    def unit(name):
+        return name if name in ("metre", "foot") else unit(units[name])
+
+    seen = {}
+
+    def run(title):
+        """What happens, in order: closed, written, or a lock taken with those that are held around it."""
+        if title not in seen:
+            seen[title] = events = []
+            for own, lock, callee in code[title][2]:
+                if own in ("close", "emit"):
+                    events.append((own, ()))
+                if lock:
+                    events.append((lock, ()))
+                if callee:
+                    # The same thing twice in a row of calls tells nothing new.
+                    events += [(what, (lock, *held) if lock else held) for what, held in dict.fromkeys(run(callee))]
+        return seen[title]
+
+    faults, nested = {}, set()
+    for title, (quiet, kind, steps) in code.items():
+        closed = False
+        for own, _, callee in steps:
+            if closed and own != "emit":
+                faults.setdefault(title, set()).add("closed")
+            closed = closed or own == "close" or bool(callee) and any(what == "close" for what, _ in run(callee))
+            if callee and unit(code[callee][1]) != unit(kind):
+                faults.setdefault(title, set()).add("unit")
+        if quiet and any(what == "emit" for what, _ in run(title)):
+            faults.setdefault(title, set()).add("quiet")
+        nested |= {(outer, what) for what, held in run(title) if what not in ("close", "emit") for outer in held}
+    names = re.findall(r"^  \d+ +(\S+)$", questions, re.M)
+    answer = {str(number): "".join(faults.pop(name, ["ok"])) for number, name in enumerate(names, 1)}
+    if any(len(kinds) > 1 for kinds in faults.values()):
+        raise ValueError("a function has two faults")
+    return {**answer, "faulty": sorted(faults), "deadlocks": sorted([a, b] for a, b in nested if a <= b and (b, a) in nested)}
+
+
 def _agrees(field, found) -> bool:
     accept = field["accept"]
     if field["shape"] == "set":
@@ -1598,7 +1650,7 @@ def main() -> int:
         threads, mutants, alias, policy, records,
         rotor, ricochet, towers, matches, steps, cipher, typeset, circuit, maze, gears, differ,
         draft, twenty, swaps, vigil, strands, guests, flowshop, unlock, network, scribe,
-        twins, links, slices, assembly, snake, turn, part)}
+        twins, links, slices, assembly, snake, turn, part, tarn)}
     # Two of these need the key to look for a second answer, and facts cannot be worked out.
     with_key = {f.__name__: f for f in (shadow, rebuild, facts)}
     checked = set()

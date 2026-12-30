@@ -179,8 +179,34 @@ export function columnResults(sheet: Sheet, column: Column) {
   return sheet.blocks.flatMap((block) => block.rows.flatMap((row) => column.marks.get(row.key)?.results || []));
 }
 
-/** Tasks with a score each, so that whether they were solved says little. */
-export const isTask = (block: SheetBlock) => ["window", "wal", "dunlin", "landing", "pelican"].includes(block.key);
+/** In thousands of tokens. The same programs come in several lengths, with a block for each. 0 for all other questions. */
+const lengthOf = (block: SheetBlock) => Number(/^tarn-(\d+)k$/.exec(block.key)?.[1] ?? 0);
+
+/** What asks for so much at once that whether it was solved says little. */
+export const countsByScore = (block: SheetBlock) => ["window", "wal", "dunlin", "landing", "pelican"].includes(block.key) || lengthOf(block) > 0;
+
+/** What a model scored of all points at one length, from 0 to 1. Null without a grade. */
+export type LengthShare = { tokens: number; share: number | null };
+
+/** From the shortest text to the longest. */
+export const lengthsOf = (sheet: Sheet, column: Column) => sheet.blocks.filter(lengthOf).map((block): LengthShare => ({
+  tokens: lengthOf(block), share: totalsOf(block.rows.flatMap(({ key }) => column.marks.get(key)?.results || [])).credit,
+})).sort((left, right) => left.tokens - right.tokens);
+
+/** What has to be left of the score with the shortest text. */
+export const KEPT = 0.85;
+
+/** The longest text with which a model still scores nearly as much as with the shortest. Null while that is open. */
+export function reachOf([shortest, ...longer]: LengthShare[]) {
+  if (!shortest?.share) return null;
+  let reach = shortest.tokens;
+  for (const { tokens, share } of longer) {
+    if (share === null) return null;
+    if (share < KEPT * shortest.share) break;
+    reach = tokens;
+  }
+  return reach;
+}
 
 /** What a whole board is worth. Null for the other suites, and where the sheet leaves questions out. */
 export function worthOf(sheet: Sheet, suites: BenchmarkSuite[]) {

@@ -8,6 +8,7 @@ import { Digits } from "./Digits";
 import { formatDuration, formatMoment, formatPoints, formatTokens, targetDetails } from "./format";
 import { candidatesOf, LadderPicker } from "./LadderPicker";
 import { climb, OVERALL, shownPoints, topOf, type Rung } from "./ladder";
+import { Reach } from "./Reach";
 import { useClimb } from "./useClimb";
 import { useEntry } from "./useEntry";
 
@@ -153,6 +154,7 @@ function Row({ rung, ladder, board, top, places, open, onToggle, onOpen, onFill,
   const service = targetDetails({ ...model, effort: null });
   const waiting = Object.entries(model.boards).some(([id, standing]) => standing.waiting && (board === OVERALL || id === board));
   const shown = shownPoints(rung.points, top);
+  const lengths = (board !== OVERALL && model.boards[board].lengths) || [];
   const results = board === OVERALL ? model.results : model.results.filter(({ boards }) => boards.includes(board));
   let from = 0;
   const pieces = rung.pieces.map(({ id, points }) => ({ id, points, from, to: from += (points * 100) / top }));
@@ -166,6 +168,7 @@ function Row({ rung, ladder, board, top, places, open, onToggle, onOpen, onFill,
             <span>{cliName(model.cliType)}</span>
             {service ? <span>{service}</span> : null}
             {rung.durationMs === null ? null : <span title="本榜各题作答时间之和">用时 {formatDuration(rung.durationMs)}</span>}
+            <Reach tokens={rung.reach} />
             {waiting ? <span>作品待评分</span> : null}
             {board === OVERALL && rung.gaps.length ? <span>缺{rung.gaps.map(boardName).join("、")}</span> : null}
           </span>
@@ -175,7 +178,7 @@ function Row({ rung, ladder, board, top, places, open, onToggle, onOpen, onFill,
           {pieces.map((piece) => (
             <i key={piece.id} className="bench-piece" data-board={piece.id} data-from={piece.from} data-to={piece.to}
               title={`${boardName(piece.id)} ${formatPoints(piece.points)}`} style={{ left: `${piece.from}%`, width: `${piece.to - piece.from}%` }}>
-              {board === OVERALL && rung.rank === 1 && piece.id !== "efficiency" ? <b>{boardName(piece.id)}</b> : null}
+              {piece.id !== board && rung.rank === 1 && piece.id !== "efficiency" ? <b>{boardName(piece.id)}</b> : null}
             </i>
           ))}
         </span>
@@ -199,6 +202,15 @@ function Row({ rung, ladder, board, top, places, open, onToggle, onOpen, onFill,
                   {model.tokensPerQuestion ? <span>{formatTokens(model.tokensPerQuestion)} token/题</span> : null}
                 </dd>
               </div>
+            </dl>
+          ) : lengths.length ? (
+            <dl>
+              {lengths.map(({ tokens, points, full }) => (
+                <div key={tokens} data-board={`${tokens}K`}>
+                  <dt>{tokens}K</dt>
+                  <dd>{points === null ? "未测" : <><b>{formatPoints(shownPoints(points, full))}</b>/{formatPoints(full)}</>}</dd>
+                </div>
+              ))}
             </dl>
           ) : null}
           <ul aria-label="入榜成绩">

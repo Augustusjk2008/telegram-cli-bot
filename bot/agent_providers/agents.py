@@ -123,6 +123,10 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _size(value: Any) -> int | None:
+    return value if type(value) is int and value > 0 else None
+
+
 class AgentAdapter:
     id = ""
     # Services live side by side in the agent's configuration.
@@ -158,6 +162,10 @@ class AgentAdapter:
     def model_name(self, route: str, model: str) -> str:
         """The name of a model as a Bot's settings keep it, beside its service."""
         return model
+
+    def context_of(self, documents: Documents, route: str, model: str) -> int | None:
+        """The context size that the agent's own configuration gives a model, by ``model_name``."""
+        return None
 
     def depths(self, documents: Documents, route: str) -> dict[str, list[str]]:
         """The depths that the models of a service have by the agent's own configuration, by ``model_name``.
@@ -641,6 +649,11 @@ class OpenCodeAdapter(AgentAdapter):
         # OpenCode adds them to those that it knows there anyway.
         return frozenset() if route in self.built_in else super().named_models(documents, route)
 
+    def context_of(self, documents: Documents, route: str, model: str) -> int | None:
+        models = _table(_table(_table(self._merged(documents, "providers")).get(route)).get("models"))
+        row = next((row for name, row in models.items() if opencode_name(route, name) == model), None)
+        return _size(_table(_table(row).get("limit")).get("context"))
+
     def depths(self, documents: Documents, route: str) -> dict[str, list[str]]:
         entry = _table(_table(self._merged(documents, "providers")).get(route))
         # A list in a model's entry is all the model has; without one OpenCode finds some itself.
@@ -834,6 +847,9 @@ class DeepSeekAdapter(AgentAdapter):
         rows = _table(entry).get("models")
         return {_text(row.get("id")): row for row in rows if isinstance(row, dict)} if isinstance(rows, list) else {}
 
+    def context_of(self, documents: Documents, route: str, model: str) -> int | None:
+        return _size(self._rows(self._entries(documents).get(route)).get(model, {}).get("contextWindow"))
+
     def depths(self, documents: Documents, route: str) -> dict[str, list[str]]:
         result = {}
         for name, row in self._rows(self._entries(documents).get(route)).items():
@@ -842,6 +858,20 @@ class DeepSeekAdapter(AgentAdapter):
                 # It refuses every depth that the row of a model does not name.
                 result[name] = list(_table(levels))
         return result
+
+    def resized(self, route: str, model: str, context: int) -> dict[str, Any] | None:
+        """A patch for a launch that uses only this model, which then has another context size.
+
+        ``None`` for a model that these files do not list.
+        """
+        services = self._effective(self.read(), "llm-pi-ai")
+        entry = _table(_table(services.get("providers")).get(route))
+        rows = self._rows(entry)
+        if model not in rows:
+            return None
+        models = [{**row, "contextWindow": context} if name == model else row for name, row in rows.items()]
+        # A patch replaces the whole entry of a plugin. This launch needs none of the other services.
+        return {"id": "llm-pi-ai", "config": {**services, "providers": {route: {**entry, "models": models}}}}
 
     def depths_of(self, documents: Documents, route: str, model: str) -> Sequence[str] | None:
         """All depths that the Harness takes for a model, or ``None`` when its files do not tell."""

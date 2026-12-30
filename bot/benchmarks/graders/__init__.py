@@ -5,6 +5,7 @@ from __future__ import annotations
 from ..contracts import Grade, GradingMaterial
 from .common import InvalidAnswer, InvalidReference, Result, read_text
 from .definitions import OBJ_LIMIT, PAGE_LIMIT, TEXT_LIMIT, WORKER_LIMIT, corrected_grader
+from .diagnostics import diagnostics
 from .facts import facts
 from .fields import fields
 from .geometry import solid
@@ -18,6 +19,7 @@ _DIRECT = {
     "exact": numbers, "tangle": numbers, "dials": dials,
     "lines": lines, "relevance": relevance, "solid": solid, "fields": fields,
     "pieces": pieces, "chain": chain, "outlines": outlines, "cubes": cubes, "turn": turn, "part": part, "facts": facts,
+    "diagnostics": diagnostics,
 }
 _WORKERS = {"exprlang": check_outputs, "ledger": check_outputs, "project": project}
 _LIMITS = {"solid": OBJ_LIMIT, "page": PAGE_LIMIT}

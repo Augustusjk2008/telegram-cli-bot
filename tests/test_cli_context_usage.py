@@ -142,6 +142,10 @@ def test_antigravity_statusline_cleanup_removes_only_expired_files(tmp_path):
         ("claude-haiku-5-5", 1_000_000),
         ("claude-haiku-4-5-20251001", 200_000),
         ("claude-3-5-sonnet-20241022", 200_000),
+        ("anthropic/claude-opus-4.6", 1_000_000),
+        ("claude-opus-4.5", 200_000),
+        ("claude-4.6-opus", 1_000_000),
+        ("claude-3.7-sonnet", 200_000),
         ("deepseek-chat", 256_000),
     ],
 )

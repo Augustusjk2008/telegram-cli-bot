@@ -187,8 +187,8 @@ async def test_an_answer_is_read_and_its_session_forgotten(cli):
     result = await ask(IMAGE)
     metrics = result.metrics
     assert (result.status, result.answer, metrics.tool_count) == ("completed", "ANSWER: 1", 0)
-    # The service bills what the model thinks as output.
-    assert (metrics.input_tokens, metrics.output_tokens, metrics.cached_input_tokens, metrics.reasoning_tokens) == (3, 6, 1, 2)
+    # The service bills what the model thinks as output. What it had in its cache is a part of the input.
+    assert (metrics.input_tokens, metrics.output_tokens, metrics.cached_input_tokens, metrics.reasoning_tokens) == (4, 6, 1, 2)
     argv, prompt, folder = json.loads(cli.log.read_text())
     assert prompt == IMAGE.prompt and argv[argv.index("--file") + 1].endswith("image.png")
     # Without a title it would ask the model for one, and every folder becomes a project of the user.

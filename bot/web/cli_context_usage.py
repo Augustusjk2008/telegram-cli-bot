@@ -23,9 +23,12 @@ _CLAUDE_LONG_CONTEXT_WINDOW_TOKENS = 1_000_000
 _CLAUDE_LEGACY_CONTEXT_WINDOW_TOKENS = 200_000
 _CLAUDE_FAMILY_MODEL_RE = re.compile(
     r"(?:^|[-_/.])(?P<family>fable|mythos|opus|sonnet|haiku)"
-    r"(?:-(?P<major>\d{1,2})(?:-(?P<minor>\d{1,2}))?)?(?=$|[-_/.@:])"
+    r"(?:-(?P<major>\d{1,2})(?:[-.](?P<minor>\d{1,2}))?)?(?=$|[-_/.@:])"
 )
-_CLAUDE_LEGACY_NAMING_RE = re.compile(r"claude-(?:instant-)?\d(?:[-.]\d)?-(?:opus|sonnet|haiku)(?:$|[-_/.@:])")
+# Older names, and those of some services, have the version before the family.
+_CLAUDE_VERSION_FIRST_RE = re.compile(
+    r"claude-(?P<major>\d{1,2})(?:[-.](?P<minor>\d{1,2}))?-(?P<family>fable|mythos|opus|sonnet|haiku)(?=$|[-_/.@:])"
+)
 # First version of each family whose default window is 1M; Fable/Mythos are always 1M.
 _CLAUDE_LONG_CONTEXT_MIN_VERSION = {
     "opus": (4, 6),
@@ -535,14 +538,17 @@ def _normalize_claude_model_name(model: str | None) -> str:
 
 
 def _lookup_claude_context_window(model: str | None) -> int:
+    return known_claude_context_window(model) or _CLAUDE_DEFAULT_CONTEXT_WINDOW_TOKENS
+
+
+def known_claude_context_window(model: str | None) -> int | None:
+    """What Anthropic publishes about a model, or ``None`` for a name that is not one of its families."""
     normalized = _normalize_claude_model_name(model)
     if not normalized:
-        return _CLAUDE_DEFAULT_CONTEXT_WINDOW_TOKENS
-    if _CLAUDE_LEGACY_NAMING_RE.search(normalized):
-        return _CLAUDE_LEGACY_CONTEXT_WINDOW_TOKENS
-    match = _CLAUDE_FAMILY_MODEL_RE.search(normalized)
+        return None
+    match = _CLAUDE_VERSION_FIRST_RE.search(normalized) or _CLAUDE_FAMILY_MODEL_RE.search(normalized)
     if match is None:
-        return _CLAUDE_DEFAULT_CONTEXT_WINDOW_TOKENS
+        return None
     minimum = _CLAUDE_LONG_CONTEXT_MIN_VERSION.get(match.group("family"))
     major = match.group("major")
     # Unversioned aliases resolve to the current release of the family.

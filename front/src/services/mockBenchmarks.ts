@@ -44,6 +44,15 @@ const PICTURES = ["shapes", "dials", "tangle", "views", "folding", "circuit", "m
 const TASKS: Record<string, [worth: number, minutes: number]> = {
   window: [1_500, 90], wal: [1_500, 90], dunlin: [3_000, 150], landing: [2_000, 45], pelican: [2_000, 45],
 };
+/** The programs, with what all of one length are worth and what the models score. */
+const PROGRAMS: Record<string, [worth: number, scores: Record<string, number>]> = {
+  "tarn-64k": [1_000, { "claude-opus-5-6": 95, "gpt-6.3-astra": 92 }],
+  "tarn-200k": [1_750, { "claude-opus-5-6": 90, "gpt-6.3-astra": 80 }],
+  "tarn-400k": [2_250, { "claude-opus-5-6": 84, "gpt-6.3-astra": 47 }],
+};
+const programOf = (questionId: string) => PROGRAMS[questionId.slice(0, questionId.lastIndexOf("-"))];
+/** What a question is worth, unless it only has its share of the rest. */
+const worthOf = (questionId: string) => TASKS[questionId.split("-")[0]]?.[0] ?? (programOf(questionId) ? programOf(questionId)[0] / 3 : undefined);
 const suiteOf = (id: string, points: number, questionIds: string[]): BenchmarkSuite => ({
   id, points,
   families: [...new Set(questionIds.map((question) => question.split("-")[0]))].map((family) => ({
@@ -71,9 +80,10 @@ const BOARDS: Record<string, string[][]> = {
     "vigil-0", "scribe-0", "scribe-1",
   ]],
   knowledge: [["zh", "en"].flatMap((language) => Array.from({ length: 10 }, (_, index) => `facts-${language}-${index}`))],
+  attention: [Object.keys(PROGRAMS).flatMap((length) => [0, 1, 2].map((index) => `${length}-${index}`))],
   design: [["landing-0", "pelican-0"]],
 };
-const POINTS = (board: string) => (board === "design" ? 4_000 : 10_000);
+const POINTS = (board: string) => ({ design: 4_000, attention: 5_000 }[board] ?? 10_000);
 const EFFICIENCY = 2_000;
 const boardIds = Object.keys(BOARDS);
 const FULL = ["reasoning", "coding", "seeing", "instructions"].flatMap((board) => BOARDS[board][0]);
@@ -83,7 +93,7 @@ const SUITES: BenchmarkSuite[] = [
     "scribe-0",
   ]),
   ...boardIds.map((board) => suiteOf(`${board}@1.0`, POINTS(board), BOARDS[board].flat())),
-  suiteOf("all@1.0", 0, Object.values(BOARDS).flat(2)),
+  suiteOf("all@1.1", 0, Object.values(BOARDS).flat(2)),
 ];
 /** No longer offered, but on the ladder. */
 const FORMER: BenchmarkSuite[] = [
@@ -121,13 +131,16 @@ function measure(target: BenchmarkTarget, { instances }: BenchmarkReport) {
     const results = questionIds.map((id) => own.get(id));
     if (!results.some(Boolean)) return [];
     const all = BOARDS[board].flat();
-    const usual = (POINTS(board) - all.reduce((sum, id) => sum + (TASKS[id.split("-")[0]]?.[0] ?? 0), 0)) / Math.max(1, all.filter((id) => !TASKS[id.split("-")[0]]).length);
-    // Tasks and facts count by their score, everything else once it is solved.
-    const share = (result: BenchmarkResult) => (TASKS[result.family] || result.family === "facts" ? (result.score ?? 0) / 100 : Number(result.status === "passed"));
+    const usual = (POINTS(board) - all.reduce((sum, id) => sum + (worthOf(id) ?? 0), 0)) / Math.max(1, all.filter((id) => !worthOf(id)).length);
+    // Tasks, programs and facts count by their score, everything else once it is solved.
+    const share = (result: BenchmarkResult) => (worthOf(result.questionId) || result.family === "facts" ? (result.score ?? 0) / 100 : Number(result.status === "passed"));
     const text = results.filter((result) => result && ["reasoning", "coding", "instructions"].includes(board) && !TASKS[result.family]) as BenchmarkResult[];
+    const points = (counting: typeof results) => counting.reduce((sum, result) => sum + (result ? share(result) * (worthOf(result.questionId) ?? usual) : 0), 0);
     return [{
-      board, part,
-      points: results.reduce((sum, result) => sum + (result ? share(result) * (TASKS[result.family]?.[0] ?? usual) : 0), 0),
+      board, part, points: points(results),
+      lengths: board !== "attention" ? [] : Object.entries(PROGRAMS).map(([length, [full]]) => ({
+        tokens: parseInt(length.slice(5)), full, points: points(results.filter((result) => result?.questionId.startsWith(length))),
+      })),
       unanswered: results.filter((result) => !result || (result.score === null && result.status !== "submitted")).length,
       waiting: results.some((result) => result?.status === "submitted"),
       durationMs: results.every((result) => result?.durationMs) ? results.reduce((sum, result) => sum + result!.durationMs!, 0) : null,
@@ -160,9 +173,10 @@ export class MockBenchmarks implements BenchmarkClient {
       [4, 0, [{ ...claude, model: "claude-sonnet-5-6" }]],
       [3.5, 1, [opus, codex]],
       [3, 2, [opus, codex, deepseek]],
+      [2.5, 3, [opus, codex, deepseek]],
       [2, 2, [opus, codex, deepseek]],
     ] as [number, number, BenchmarkChoice[]][]) {
-      const { id, families: kinds } = FORMER[suite];
+      const { id, families: kinds } = [...FORMER, SUITES.find((item) => item.id === "attention@1.0")!][suite];
       this.add({ suiteId: id, questionIds: kinds.flatMap((family) => family.questionIds), settings, targets }, Date.now() - days * 86_400_000);
       const { report } = this.held[0];
       this.advance(this.held[0]);
@@ -235,12 +249,14 @@ export class MockBenchmarks implements BenchmarkClient {
     const skill = SKILLS[`${target.model} ${target.effort}`];
     const status: BenchmarkResultStatus = report.suiteId === FORMER[0].id && skill
       ? (chance(`${report.id}|${target.effort}|${text}`) < skill ? "passed" : "incorrect")
-      : work ? "submitted" : TASKS[result.family] ? "partial"
+      : work ? "submitted" : worthOf(result.questionId) ? "partial"
         : luck < 0.68 ? "passed" : luck < 0.8 ? "partial" : luck < 0.96 ? "incorrect" : "cli_error";
+    const usual = programOf(result.questionId)?.[1];
     Object.assign(result, {
       status,
-      score: status === "passed" ? 100 : status === "partial" ? 25 + 25 * Math.floor(chance(`${text}s`) * 3) : status === "incorrect" ? 0 : null,
-      durationMs: (TASKS[result.family] ? 20 : 1) * (6_000 + Math.round(chance(`${text}t`) * 50_000)),
+      score: usual ? (usual[target.model!] ?? 2 * usual["gpt-6.3-astra"] - usual["claude-opus-5-6"]) + Math.round(chance(text) * 8) - 4
+        : status === "passed" ? 100 : status === "partial" ? 25 + 25 * Math.floor(chance(`${text}s`) * 3) : status === "incorrect" ? 0 : null,
+      durationMs: (TASKS[result.family] ? 20 : usual ? 6 : 1) * (6_000 + Math.round(chance(`${text}t`) * 50_000)),
       outputTokens: 400 + Math.round(chance(`${text}o`) * 4_000),
       costAmount: UNPRICED.has(target.cliType) ? null : (0.02 + chance(`${text}c`) * 0.12).toFixed(6),
       costCurrency: UNPRICED.has(target.cliType) ? null : "USD",
@@ -379,7 +395,7 @@ export class MockBenchmarks implements BenchmarkClient {
       }
     }
     return structuredClone({
-      suiteId: "all@1.0", efficiency: EFFICIENCY,
+      suiteId: "all@1.1", efficiency: EFFICIENCY,
       boards: boardIds.map((id) => ({ id, suiteId: `${id}@1.0`, points: POINTS(id) })),
       models: [...models.values()].map((entries): LadderModel => {
         // Of all results, the best one of each part counts as a whole.
@@ -392,6 +408,7 @@ export class MockBenchmarks implements BenchmarkClient {
             points: counting.reduce((sum, { points }) => sum + points, 0), waiting: counting.some(({ waiting }) => waiting),
             durationMs: counting.length < BOARDS[id].length || counting.some(({ durationMs }) => durationMs === null) ? null
               : counting.reduce((sum, { durationMs }) => sum + durationMs!, 0),
+            lengths: counting.flatMap(({ lengths }) => lengths),
             missing: BOARDS[id].flatMap((questionIds, part) => (counting.some((item) => item.part === part) ? [] : questionIds)),
           }];
         }));
@@ -467,6 +484,7 @@ export class MockBenchmarks implements BenchmarkClient {
     const target = report.targets.find((item) => item.id === result.targetId)!;
     const right = Math.round((result.score ?? 0) / 25);
     if (TASKS[result.family]) return this.projectAnswer(report, result);
+    if (programOf(result.questionId)) return this.programAnswer(report, result);
     return {
       ...structuredClone(result),
       inputTokens: result.durationMs === null ? null : 1_240,
@@ -482,6 +500,27 @@ export class MockBenchmarks implements BenchmarkClient {
         : Object.fromEntries([1, 2, 3, 4].map((item) => [String(item), item <= right || (result.family === "facts" && item === 4 ? null : false)])),
       reason: null,
       attempt: result.durationMs === null ? null : { startedAt: report.createdAt, reportedModel: target.model, toolCount: 0, outputTruncated: false },
+    };
+  }
+
+  private programAnswer(report: BenchmarkReport, result: BenchmarkResult): BenchmarkAnswer {
+    const thousands = parseInt(result.questionId.slice(5));
+    const missed = Math.round((100 - (result.score ?? 0)) / 6);
+    const hidden = ["bead.vine.sort", "bell.weir.pack", "hive.salt.sift", "stem.pier.lash", "tide.mast.wind", "vane.dome.scan", "domeyard + fernarch", "fernarch + forkoast"];
+    return {
+      ...structuredClone(result),
+      inputTokens: thousands * 1_000, reasoningTokens: null, identityMismatch: false,
+      question: {
+        prompt: `TARN\n\nA program is a list of modules.\n\n⋯⋯ 省略 ${(thousands * 2_600 - 12_000).toLocaleString("en-US")} 个字符 ⋯⋯\n\nEnd with one line: ANSWER: {…}`,
+        expected: 'ANSWER: {"1":"ok","2":"unit","3":"closed","4":"ok"}', images: [],
+      },
+      answer: 'ANSWER: {"1":"ok","2":"unit","3":"ok","4":"ok"}',
+      checks: Object.fromEntries([
+        ...Array.from({ length: 12 }, (_, index) => [String(index + 1), index < missed / 2 ? false : index === 11 && missed > 4 ? null : true]),
+        ...hidden.map((name, index) => [name, index >= missed / 2]),
+      ]),
+      reason: null, misreported: Math.floor(missed / 4),
+      attempt: { startedAt: report.createdAt, reportedModel: report.targets.find((target) => target.id === result.targetId)!.model, toolCount: 0, outputTruncated: false },
     };
   }
 

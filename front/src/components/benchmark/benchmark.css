@@ -545,7 +545,7 @@ button.bench-number:hover { background: var(--fill-hover); color: var(--text); }
 .bench-lane-names {
   --name-size: 11.5px;
   position: relative;
-  height: clamp(0px, (100cqw - var(--steps) * var(--name-size)) * 99, 66px);
+  height: clamp(0px, (100cqw - var(--steps) * var(--name-size)) * 99, 74px);
   overflow: visible clip;
   color: var(--pencil);
   font-size: var(--name-size);
@@ -746,8 +746,14 @@ button.bench-number:hover { background: var(--fill-hover); color: var(--text); }
 .bench [data-board="seeing"] { --hue: #00b392; }
 .bench [data-board="instructions"] { --hue: #9a85f5; }
 .bench [data-board="knowledge"] { --hue: #cc8c00; }
+.bench [data-board="attention"] { --hue: #1fa7c9; }
 .bench [data-board="design"] { --hue: #e2508f; }
 .bench [data-board="efficiency"] { --hue: color-mix(in srgb, var(--ink) 55%, var(--paper)); }
+
+/* The lengths of the attention board: the longer the text, the stronger its colour. */
+.bench [data-board="64K"] { --hue: color-mix(in srgb, #1fa7c9 34%, var(--ink)); }
+.bench [data-board="200K"] { --hue: color-mix(in srgb, #1fa7c9 66%, var(--ink)); }
+.bench [data-board="400K"] { --hue: #1fa7c9; }
 
 .bench-ladder { padding: 16px 28px 22px; }
 

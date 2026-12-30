@@ -70,7 +70,8 @@ def test_the_boards_add_up_to_the_overall_score(tmp_path):
     empty = ladder.read(store, OWNER)
     assert empty["models"] == [] and store.database.is_empty()
     assert [(board["id"], board["points"]) for board in empty["boards"]] == [
-        ("reasoning", 10_000), ("coding", 10_000), ("seeing", 10_000), ("instructions", 10_000), ("knowledge", 10_000), ("design", 4_000)]
+        ("reasoning", 10_000), ("coding", 10_000), ("seeing", 10_000), ("instructions", 10_000), ("knowledge", 10_000), ("attention", 5_000),
+        ("design", 4_000)]
     target, = finished(store, MODEL, suite="all@1.0", status="incorrect")
     for question, status, score in (
         ("registers-0", "passed", 100), ("repair-0", "passed", 100), ("dunlin-0", "partial", 60), ("window-0", "passed", 100),
@@ -86,12 +87,44 @@ def test_the_boards_add_up_to_the_overall_score(tmp_path):
 
     found = model(store)
     assert points(store) == {
-        "reasoning": 555.56, "coding": 285.71 + 1_800 + 1_500, "seeing": 294.12, "instructions": 0, "knowledge": 650, "design": 1_600}
+        "reasoning": 555.56, "coding": 285.71 + 1_800 + 1_500, "seeing": 294.12, "instructions": 0, "knowledge": 650, "attention": 0,
+        "design": 1_600}
     # Two of the 46 text questions were solved, and the tokens of a project do not matter.
     assert (found["efficiency"], found["tokens_per_question"]) == (86.96, 2_000)
     assert found["points"] == round(sum(points(store).values()) + 86.96, 2)
     assert [name for name, board in found["boards"].items() if board["waiting"]] == ["design"]
-    assert not any(board["missing"] for board in found["boards"].values())
+    # A run from before the long texts were there leaves only these open.
+    assert {name: len(board["missing"]) for name, board in found["boards"].items() if board["missing"]} == {"attention": 9}
+
+
+def test_longer_texts_are_worth_more_and_a_model_that_is_too_small_for_them_gets_nothing(tmp_path):
+    store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
+    target, = finished(store, MODEL, suite="attention@1.0", status="incorrect")
+    for program, scores in enumerate(((100, 80, 40), (90, 60, 0), (80, 70, 20))):
+        for length, score in zip((64, 200, 400), scores, strict=True):
+            grade(store, target, f"tarn-{length}k-{program}", "passed" if score == 100 else "partial", score)
+    ladder.enter(store, OWNER, target)
+    board = model(store)["boards"]["attention"]
+    assert board["points"] == 900 + 1_225 + 450 and not board["missing"]
+    assert board["lengths"] == [{"tokens": 64, "points": 900, "full": 1_000}, {"tokens": 200, "points": 1_225, "full": 1_750},
+                                {"tokens": 400, "points": 450, "full": 2_250}]
+    assert model(store)["boards"]["design"]["lengths"] == []
+    ladder.leave(store, OWNER, target)
+
+    # The vendor says that this one takes 200,000 tokens. Of the other one, only its service says so.
+    short = tuple(name for name in CAPABILITIES if name not in ("context_200k", "context_400k"))
+    small, served = finished(store, *(replace(MODEL, cli_type="claude", effective_model=name, provider_identity=service, capabilities=short)
+                                      for name, service in (("claude-haiku-4-5", "official"), ("deepseek-v4.1-flash", "gate"))),
+                             key="small", suite="attention@1.0")
+    for target in (small, served):
+        for program in range(3):
+            grade(store, target, f"tarn-64k-{program}", "passed", 100)
+    ladder.enter(store, OWNER, small)
+    refused("benchmark_ladder_unanswered", ladder.enter, store, OWNER, served)
+    ladder.enter(store, OWNER, served, accept_unanswered=True)
+    found = {item["model"]: item["boards"]["attention"] for item in ladder.read(store, OWNER)["models"]}
+    assert {name: [row["points"] for row in item["lengths"]] for name, item in found.items()} == {
+        "claude-haiku-4-5": [1_000, 0, 0], "deepseek-v4.1-flash": [1_000, None, None]}
 
 
 def test_every_repetition_counts_for_its_share_and_a_late_solution_for_what_is_left(tmp_path):
@@ -180,11 +213,12 @@ def test_the_best_result_of_each_part_counts_and_what_was_never_asked_is_missing
 
     found = model(store)
     assert points(store) == {
-        "reasoning": 10_000, "coding": 4_000 + 1_500, "seeing": round(10_000 * 14 / 34, 2), "instructions": 10_000, "knowledge": 0, "design": 0}
+        "reasoning": 10_000, "coding": 4_000 + 1_500, "seeing": round(10_000 * 14 / 34, 2), "instructions": 10_000, "knowledge": 0, "attention": 0,
+        "design": 0}
     assert {result["id"]: result["boards"] for result in found["results"]} == {
         full: ["coding", "seeing", "instructions"], projects: ["coding", "design"], better: ["reasoning"], few: []}
     missing = {name: board["missing"] for name, board in found["boards"].items() if board["missing"]}
-    assert {name: len(questions) for name, questions in missing.items()} == {"seeing": 20, "knowledge": 20}
+    assert {name: len(questions) for name, questions in missing.items()} == {"seeing": 20, "knowledge": 20, "attention": 9}
     assert missing["seeing"][0] == "part-0"
     # Another thinking depth is another model.
     finished_low, = finished(store, replace(MODEL, effective_effort="low"), key="low", suite="knowledge@1.0")

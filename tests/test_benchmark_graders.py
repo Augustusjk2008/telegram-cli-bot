@@ -25,14 +25,40 @@ def test_references_and_mutants_across_all_suites():
         "core@1.0": 12, "challenge@1.0": 27, "challenge@1.1": 41, "quick@1.0": 12, "full@1.0": 57,
         "quick@1.1": 12, "full@1.1": 60, "space-facts@1.0": 40, "projects@1.0": 5,
         "reasoning@1.0": 18, "coding@1.0": 17, "seeing@1.0": 34, "instructions@1.0": 14, "knowledge@1.0": 20, "design@1.0": 2,
-        "all@1.0": 105,
+        "attention@1.0": 9, "all@1.0": 105, "all@1.1": 114,
         "legacy-24@1.0": 24, "legacy-96@1.0": 96, "legacy-long@1.0": 16,
     }
 
 
 def test_new_questions_have_exactly_the_stored_answers():
     """Solved again from the text alone, by other means than the generators."""
-    assert solve.main() == 127
+    assert solve.main() == 136
+
+
+def test_neither_guessing_nor_reporting_everything_pays_in_a_program_with_faults(material):
+    named = {str(number): f"a.b.f{number}" for number in range(1, 5)}
+    answer = {"1": "ok", "2": "closed", "3": "unit", "4": "quiet", "faulty": ["c.d.g", "c.d.h", "e.f.g"], "deadlocks": [["k", "l"]]}
+    old = material["registers"]
+    m = replace(old, question=replace(old.question, grader=corrected_grader("diagnostics")),
+                reference=json.dumps({"named": named, "answer": answer}).encode())
+
+    def score(**change):
+        return grade(m, "Some work.\nANSWER: " + json.dumps({**answer, **{key.strip("_"): value for key, value in change.items()}}))
+
+    # The order means nothing, and a function that was to be judged is no further report.
+    whole = score(_1=" OK", faulty=["e.f.g", "C.d.g", "c.d.h", "c.d.h", "a.b.f2"], deadlocks=[["l", "k"], ["k", "l"]])
+    assert whole.passed and whole.details["misreported"] == 0
+    # A wrong verdict costs a point, an open one does not, and the same goes for a report.
+    assert score(_1="closed").score == pytest.approx(70) and score(_1=None).score == score(_1="unknown").score == pytest.approx(85)
+    assert score(faulty=["c.d.g", "c.d.h"]).score == pytest.approx(90)
+    noisy = score(faulty=["c.d.g", "c.d.h", "e.f.g", "x.y.z"])
+    assert (noisy.status, noisy.score, noisy.details["misreported"]) == ("partial", pytest.approx(90), 1)
+    # All sound, or one fault everywhere, and every function of the program.
+    assert score(**{f"_{number}": "ok" for number in named}, faulty=[], deadlocks=[]).score == 0
+    assert score(**{f"_{number}": "unit" for number in named}, faulty=[f"m.n.f{n}" for n in range(9)] + answer["faulty"]).score == 0
+    for change in ({"faulty": "c.d.g"}, {"faulty": None}, {"deadlocks": [["k"]], "faulty": []}, {"faulty": [1, {}, ["a", 2]]}):
+        assert score(**change).status == "partial"
+    assert grade(m, 'ANSWER: {"other": 1}').status == "format_error"
 
 
 def test_named_answers(material):

@@ -27,6 +27,8 @@ class Item:
     checks: bytes | None = field(default=None, repr=False)
     # Without it, the build decides.
     seconds: int | None = None
+    # How long this variant of the question is, in thousands of tokens, if it comes in several lengths.
+    level: int | None = None
 
 
 # The hard version of an older family has the seed after its earlier questions.

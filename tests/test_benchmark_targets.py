@@ -68,7 +68,7 @@ async def test_harness_target_has_no_tools_and_asks_which_input_its_model_reads(
 
 
 @pytest.mark.asyncio
-async def test_target_changes_only_with_what_its_launch_reads(host, service, cli, tmp_path):  # noqa: F811
+async def test_target_changes_only_with_what_its_launch_reads(host, service, cli, tmp_path, monkeypatch):  # noqa: F811
     seed(host.home, {".codex/config.toml": CONFIG})
     config = host.home / ".codex" / "config.toml"
     standardized = await resolve_target(TargetChoice("codex"), "standardized")
@@ -94,6 +94,12 @@ async def test_target_changes_only_with_what_its_launch_reads(host, service, cli
         renewed = await renew(target)
         assert renewed.snapshot.cli_version == "1.1.0" and renewed.snapshot.fingerprint == target.snapshot.fingerprint
         assert (await renew(renewed)).snapshot == renewed.snapshot
+    # A version that knows another window for the model does not stop a run.
+    cli.write_text("1.2.0", encoding="utf-8")
+    monkeypatch.setattr("bot.benchmarks.targets.window_of", lambda *_: 100_000)
+    assert "context_400k" not in (await resolve_target(target.choice, target.profile)).snapshot.capabilities
+    renewed = await renew(renewed)
+    assert (renewed.snapshot.cli_version, renewed.snapshot.capabilities) == ("1.2.0", target.snapshot.capabilities)
     config.write_text('model = "gpt-6.2-sol"\n', encoding="utf-8")
     for target in (standardized, renewed):
         with pytest.raises(BenchmarkError):

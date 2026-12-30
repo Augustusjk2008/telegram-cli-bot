@@ -41,7 +41,7 @@ and all grading material outside the agent's reach.
 [Question and Grade](contracts.py) expose JSON-serializable `payload()` data
 for the host. Legacy difficulty is uncalibrated and remains null. The original
 level, seed, generator version, language-independent capability requirements
-and the timeout (900 seconds, 1800 for the harder Orbit questions, up to 9000 for
+and the timeout (900 seconds, 1800 for the harder Orbit questions, 3600 for a long program, up to 9000 for
 a project) are available separately. The timeout is not part of the question's identity, and
 [overtime costs points](#overtime). A modeling task still
 requires an isolated workspace and Blender to produce the requested file.
@@ -96,6 +96,7 @@ diagnostic score while setting credited points to zero and pass to false.
 | Turn | Three whole angles about fixed axes. The orientation counts, not the angles. It passes up to 8 degrees off, and credit ends at 45 degrees. |
 | Part | Up to 40 boxes, cylinders and prisms in whole millimetres that add or cut material. Only the finished shape counts. Each feature of the part is compared at its faces, which notices a deviation of 1 mm, and the overlap has to reach 0.98. |
 | Facts | Ten answers. Right minus wrong, but not less than zero, at 10 points each. `null`, an empty text or "unknown" is open and costs nothing. Passing requires 60 points. Case, accents and punctuation do not matter, a family name is enough for a person, and the order of atoms in a formula is free. |
+| Faults | The faults of a [long program](README.md#long-programs), as one JSON object. 60 points for the verdicts on named functions, right minus wrong, where `null` or a missing one costs nothing. 40 points for the other faults, found minus falsely reported. Neither part goes below zero, so guessing and reporting everything do not pay. Passing requires all of it. |
 | Programming | Isolated worker required. Each case has equal weight after structural validation. |
 | Project | Isolated worker required. The share of the checks failing at first that pass in the end, minus the checks that passed at first and fail now, but not less than zero. The untouched project has 0 points. Passing requires every check. |
 | Page | A UTF-8 file `index.html` of up to 2 MiB. It gets the status `submitted` and no score, see [Projects and pages](#projects-and-pages). |
@@ -278,6 +279,33 @@ from `OPENCODE_CONFIG_CONTENT`, which wins over the user's:
 - **Images:** OpenCode would put an error in the place of a picture for a model that
   reads none. Such a target is not asked those questions.
 
+### Long texts
+
+The programs of attention@1.0 have 178,000 to 1,040,000 characters. A model gets such a text whole, in one
+message, or not at all ([context.py](context.py)). It is never cut to the size of a window.
+
+- **Length:** every model gets the same characters. 64K, 200K and 400K are rounded token counts. Codex
+  takes 1,048,576 characters in one message, so the longest program has 373,000 tokens with the tokenizer
+  of GPT and 383,000 with that of DeepSeek.
+- **Who is asked:** a model whose window leaves no room for the text and the answer, which takes 96,000,
+  240,000 or 460,000 tokens (`context_64k` to `context_400k`). The size comes from what the vendor publishes, the
+  linked service, the user's configuration of the CLI or the CLI's own list, and the smallest counts. A model of
+  unknown size is asked, and the check before the run says so (`context_unverified`). A run keeps the sizes that it
+  started with.
+- **No summary:** a CLI would shorten a long conversation by itself, or refuse a text that is too long for the
+  size it assumes. For these questions alone, Codex gets a window of a million tokens, which it lowers to what the
+  model has, and Claude, the Harness and OpenCode do not compact. Orbit tells a CLI 200,000 tokens for a linked model whose size nobody
+  states. That assumption is raised for the call, a stated size stays. Antigravity cuts every message after 192,000
+  bytes, so there the text stands in the instructions of its agent, which go whole.
+- **Did all of it arrive:** a service could cut a text without a word. An answer to fewer than 0.28 input tokens
+  per character is `cli_error` with `context_shortened`. Where OpenCode or the Harness needed several calls, the
+  largest one has to reach that. A text that the service or the CLI refuses as too
+  long is `cli_error` with `context_refused`. Both leave the question open. A service that reports no input tokens
+  cannot be checked: its answers are graded, with an incomplete usage.
+
+`input_tokens` is all input of a call, with what came from the cache or went into it. For CLIs other than Codex, rows from before
+2026-12-31 leave the cache out.
+
 ### Projects and pages
 
 The questions of [projects@1.0](README.md#orbit-suites), which coding@1.0 and design@1.0 took over, give the model tools,
@@ -356,7 +384,8 @@ Claude Code has to know `--restricted` (`cli_too_old`). Storage migration, a pen
 missing rights refuse the request.
 
 `warnings` do not block: a model or effort that the service does not list, as
-custom names are allowed, a third-party model whose image input is unknown, an
+custom names are allowed, a third-party model whose image input is unknown, a model
+whose window is unknown with a long text in the plan, an
 unreadable sign-in state, the last failure of the service, and an option that
 the help of Claude Code or OpenCode does not list.
 
@@ -427,7 +456,7 @@ never retries it by itself.
   use at most four, and at most two of them projects. While both containers are
   in use, questions that need none go first.
 - A question that needs a missing capability (`requires_isolated_python`,
-  `requires_native_image`) is stored as `unsupported` when the run is created
+  `requires_native_image`, `requires_context_400k`) is stored as `unsupported` when the run is created
   and never costs a call.
 - A failed call affects its own question. A usage limit, an empty balance, a
   failed sign-in or an unavailable model also stops the rest of that target.
@@ -498,15 +527,16 @@ only when the account says so, one target of a finished run at a time.
 | Seeing and space | seeing@1.0 | 10,000, the same for each question |
 | Instructions | instructions@1.0 | 10,000, the same for each question |
 | Knowledge | knowledge@1.0 | 10,000, the same for each sheet |
+| Attention | attention@1.0 | 5,000: 1,000 for the programs of 64K, 1,750 for 200K and 2,250 for 400K |
 | Design | design@1.0 | 4,000, the same for each page |
 
-The overall score is the sum of the boards and of up to 2,000 points for efficiency, 56,000 in all.
+The overall score is the sum of the boards and of up to 2,000 points for efficiency, 61,000 in all.
 
-- **What counts:** [projects, pages and sheets of facts](points.py) count by their score. Every
+- **What counts:** [projects, pages, long programs and sheets of facts](points.py) count by their score. Every
   other question counts once it is solved, a [late one](#overtime) less, and partial credit adds
   nothing. Each repetition counts for its share of a question.
-- **Which results:** those of the boards' suites, of all@1.0, which has the questions of every board, and
-  of the three suites that the boards were filled from (`RANKED`). A question counts by its
+- **Which results:** those of the boards' suites, of all@1.1, which has the questions of every board, of
+  all@1.0, which lacks attention, and of the three suites that the boards were filled from (`RANKED`). A question counts by its
   `instance_digest`, so it does not matter which of these suites asked it.
 - **Entry:** CLI, service, model and thinking depth together are one model. The questions that a
   board took from the same older suite form a part. Of each part the best entered result counts
@@ -518,6 +548,9 @@ The overall score is the sum of the boards and of up to 2,000 points for efficie
 - **Time:** the answering times of the board's questions added up (`duration_ms`), with the mean of the
   repetitions, so it does not matter what else the run asked or how much at a time. It is
   unknown (`null`) if one of the questions has no result of the model.
+- **Lengths:** the attention board also has the points at each length (`lengths`). The page derives the
+  effective length (有效长度) from them, the longest text up to which a model keeps at least 85 % of its share at 64K.
+  It is only shown and has no points: a model that fails everywhere would keep all of it.
 - **Efficiency:** goes by the mean output tokens of the 46 short questions about reasoning, coding and
   instructions, thinking included. Up to 4,000 earn all of it and every doubling costs a
   quarter, so nothing is left from 64,000 on. The result is multiplied by the share of
@@ -529,7 +562,8 @@ The overall score is the sum of the boards and of up to 2,000 points for efficie
   another model, and pictures that the Harness or a third-party service could not pass on.
   They count as unsolved, and entering such a result needs `accept_unanswered`
   (`benchmark_ladder_unanswered` otherwise). Questions with pictures count as
-  unsolved without asking when the vendor itself says that the model reads none.
+  unsolved without asking when the vendor itself says that the model reads none, and long texts when its
+  published window is too small. If only the service or the CLI is too small, they stay open.
 - **Falling behind:** a finished run is compared with an entered result of the same model, the one that
   counts and shares the most questions with it. The page says so when chance explains the loss in
   5 % of cases at most: were the model as good as ever, the entry would be a random

@@ -7,18 +7,20 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from bot.agent_providers import launch
 from bot.cli import build_cli_command
 from bot.cli_params import CliParamsConfig, deepseek_permission_mode
 from bot.deepseek_cli import build_deepseek_mcp_patch
 from bot.platform.executables import build_executable_invocation
 
+from ..context import WINDOW, is_assumed, least_tokens
 from ..contracts import QuestionInput
 from ..errors import BenchmarkError
 from ..sandbox.project import SERVER, TOOL_SECONDS, ToolServer
 from ..targets import Target
 from ..workspace import shared_folder
 from . import opencode
-from .antigravity import define_agent, headless_command
+from .antigravity import LONG_MESSAGE, define_agent, headless_command
 from .process import environment
 
 _START_SECONDS = 60
@@ -35,6 +37,8 @@ class Command:
     works: bool = False
     # Where to start instead of in the folder of the call.
     folder: Path | None = None
+    # Fewer input tokens mean that a part of a long text got lost.
+    least_input: int = 0
 
 
 def _quoted(value: object) -> str:
@@ -64,6 +68,9 @@ def _codex(target: Target, inputs: QuestionInput, root: Path, server: ToolServer
             "required": True, "startup_timeout_sec": _START_SECONDS, "tool_timeout_sec": TOOL_SECONDS,
         }.items())
         overrides.append("skills.include_instructions=false")
+    if least_tokens(inputs.prompt):
+        # Codex uses a third of what its models take. It lowers a window that is too large for the model.
+        overrides += [f"model_context_window={WINDOW}", f"model_auto_compact_token_limit={WINDOW}"]
     for option in overrides:
         args.extend(["-c", option])
     for name, _ in inputs.attachments:
@@ -126,6 +133,29 @@ def _harness_tools(server: ToolServer) -> dict:
     return row
 
 
+def _uncompacted_harness(target: Target) -> list[dict]:
+    """Would otherwise leave no room for the answer, or put a summary in the place of the text."""
+    rows = [{"id": "compaction-basic", "config": {"auto": False}}]
+    if _size_assumed(target) and (row := launch.get_adapter("deepseek").resized(*target.route, WINDOW)):
+        rows.append(row)
+    return rows
+
+
+def _size_assumed(target: Target) -> bool:
+    return is_assumed(target.kind, target.snapshot.provider_identity, target.snapshot.effective_model)
+
+
+def _enlarge_claude(argv: list[str], root: Path) -> None:
+    """Claude Code refuses a text that is too long for the size in the settings of its service."""
+    place = argv.index("--settings") + 1
+    settings = json.loads(Path(argv[place]).read_text(encoding="utf-8"))
+    settings["env"].update(CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(WINDOW), CLAUDE_CODE_AUTO_COMPACT_WINDOW=str(WINDOW))
+    path = root / "settings.json"
+    path.touch(mode=0o600)
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    argv[place] = str(path)
+
+
 def build_command(target: Target, inputs: QuestionInput, root: Path, server: ToolServer | None = None) -> Command:
     """Only the verified input and a host-created policy reach the fresh working directory.
 
@@ -137,12 +167,16 @@ def build_command(target: Target, inputs: QuestionInput, root: Path, server: Too
     config = CliParamsConfig.from_dict(target.params.to_dict())
     env = environment(root)
     payload, folder, session = inputs.prompt, None, None
+    # A long text has to reach the model as it is, however small a CLI takes the model to be.
+    long = least_tokens(inputs.prompt) > 0
     if target.kind == "codex":
         args = _codex(target, inputs, root, server)
     elif target.kind == "claude":
         args, payload = _claude(target, inputs, root, server)
         if server:
             env.update(MCP_TIMEOUT=str(_START_SECONDS * 1000), MCP_TOOL_TIMEOUT=str(TOOL_SECONDS * 1000))
+        if long:
+            env["DISABLE_COMPACT"] = "1"
     elif target.kind in ("deepseek", "antigravity") and inputs.attachments:
         return acp_command(target, root, [{"type": "text", "text": inputs.prompt}, *(
             {"type": "image", "data": base64.b64encode(data).decode("ascii"), "mimeType": "image/png"}
@@ -150,12 +184,13 @@ def build_command(target: Target, inputs: QuestionInput, root: Path, server: Too
         )])
     elif target.kind == "deepseek":
         # Only the headless events report usage, the model used and how the turn ended.
-        args = ["--patch", _patch(target, root, *([_harness_tools(server)] if server else ()))]
+        args = ["--patch", _patch(target, root, *([_harness_tools(server)] if server else ()),
+                                    *(_uncompacted_harness(target) if long else ()))]
     elif target.kind == "antigravity":
         # A chat turn has its prompt among the arguments, where Windows allows only 32,767 characters.
-        message = {"event": "user", "message": {"content": inputs.prompt}}
-        return Command(headless_command(target, root, server), env, json.dumps(message, ensure_ascii=False) + "\n",
-                       works=server is not None)
+        message = {"event": "user", "message": {"content": LONG_MESSAGE if long else inputs.prompt}}
+        return Command(headless_command(target, root, server, inputs.prompt if long else ""), env, json.dumps(message, ensure_ascii=False) + "\n",
+                       works=server is not None, least_input=least_tokens(inputs.prompt))
     elif target.kind == "opencode":
         folder, session = shared_folder("opencode"), opencode.session_of(root)
         # Without a title of its own, a session would cost another model call.
@@ -174,9 +209,11 @@ def build_command(target: Target, inputs: QuestionInput, root: Path, server: Too
     if target.kind == "claude" and argv[-2:] == ["--", "-"]:
         # Structured stdin carries the entire message without a positional prompt.
         argv = argv[:-2]
+    if target.kind == "claude" and long and _size_assumed(target):
+        _enlarge_claude(argv, root)
     if target.kind == "opencode":
         if target.profile == "standardized":
             env.pop("OPENCODE_CONFIG", None)
         # Instead of the rules of a chat, which leave some tools.
-        env.update(opencode.launch_environment(target, root, server), PWD=str(folder))
-    return Command(argv, env, payload, works=server is not None, folder=folder)
+        env.update(opencode.launch_environment(target, root, server, long=long), PWD=str(folder))
+    return Command(argv, env, payload, works=server is not None, folder=folder, least_input=least_tokens(inputs.prompt))

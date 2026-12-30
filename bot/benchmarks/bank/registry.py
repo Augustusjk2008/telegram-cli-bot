@@ -36,23 +36,25 @@ ORBIT_PINS = {
     "seeing@1.0": "b29e6c4d44d8230a64a43e026d6f1d8c788fc1bb435a549f05ac3d913277668a",
     "instructions@1.0": "c8151b2c1b5a7e935c06ff6250c3e5addb8977d67d44709bb63f8c8e1f8e81bd",
     "knowledge@1.0": "84b40781d0607ac01f3ee396ab0a4fa81e59fb7666a13c6c35eaf021fc643993",
+    "attention@1.0": "b596bc663f6fa20fa63131cb91392dcbd1b3e84c1db278384fecfa43c9b136a8",
     "design@1.0": "7f2f2172a0e633cb35076f77cda1733524128d2e88210c2ef3156f971caf0c7f",
     "all@1.0": "aef8c7382e9b1cf07526cad2884df9eb9f37768ffd21aca43914f0ae401d53fd",
+    "all@1.1": "886425767c095501bb74f9341d36ce71582486d3eaca1f3053a7929c1857c37c",
 }
 # A running host knows every file of an archive and refuses a changed one. New questions therefore come in archives of
 # their own, in a folder below ORBIT, so that an update on disk disturbs no evaluation before the restart.
-ARCHIVES = {"space-facts@1.0": "space-facts", "projects@1.0": "projects"}
+ARCHIVES = {"space-facts@1.0": "space-facts", "projects@1.0": "projects", "attention@1.0": "attention"}
 # The boards of the ladder. Each has a suite of its own and is worth this much.
 BOARDS = {
     "reasoning@1.0": 10_000, "coding@1.0": 10_000, "seeing@1.0": 10_000, "instructions@1.0": 10_000,
-    "knowledge@1.0": 10_000, "design@1.0": 4_000,
+    "knowledge@1.0": 10_000, "attention@1.0": 5_000, "design@1.0": 4_000,
 }
 # The questions of all boards together.
-EVERYTHING = "all@1.0"
+EVERYTHING = "all@1.1"
 # What a new run can choose from. The others stay for older runs and as the source of questions.
 OFFERED = ("quick@1.1", *BOARDS, EVERYTHING)
-# The boards took their questions from these. A run of them can still be resumed and enter the ladder.
-_FORMER = ("full@1.1", "space-facts@1.0", "projects@1.0")
+# The boards took their questions from these, or were fewer then. A run of them can still be resumed and enter the ladder.
+_FORMER = ("full@1.1", "space-facts@1.0", "projects@1.0", "all@1.0")
 RANKED = (*BOARDS, EVERYTHING, *_FORMER)
 RESUMABLE = (*OFFERED, *_FORMER)
 PINS = {
@@ -124,13 +126,14 @@ _DIMENSIONS = {
     "window": ("project", "debugging"),
     "wal": ("project", "concurrency"),
     "dunlin": ("project", "debugging"),
+    "tarn": ("attention", "static_analysis"),
     "landing": ("design", "web"),
     "pelican": ("design", "web"),
 }
 _OUTPUTS = {
     "solid": "out.obj", "exprlang": "python_block", "ledger": "solution.py",
     "lines": "text", "relevance": "json", "fields": "json_fields",
-    **dict.fromkeys(("part", "cubes", "turn", "pieces", "chain", "outlines", "facts"), "json_answer"),
+    **dict.fromkeys(("part", "cubes", "turn", "pieces", "chain", "outlines", "facts", "diagnostics"), "json_answer"),
     "project": "project", "page": "index.html",
 }
 
@@ -176,6 +179,8 @@ def _definition(manifest: dict, row: dict, pin: str, source: Grader | None) -> Q
         requirements.append("isolated_workspace")
     if kind == "solid":
         requirements.append("blender")
+    if family == "tarn":
+        requirements.append(f"context_{row['level']}k")
     return Question(
         suite_id=manifest["suite_id"], suite_digest=pin,
         question_id=row["question_id"], family=family, generator_version=manifest["generator_version"],

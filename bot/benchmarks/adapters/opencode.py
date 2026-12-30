@@ -26,6 +26,7 @@ from bot.opencode_cli import format_opencode_model_spec, normalize_opencode_sele
 from bot.platform.executables import build_executable_invocation
 from bot.platform.processes import build_hidden_process_kwargs
 
+from ..context import WINDOW, is_assumed
 from ..contracts import digest
 from ..errors import BenchmarkError
 from ..sandbox.project import SERVER, TOOL_SECONDS, ToolServer
@@ -111,7 +112,7 @@ def session_of(root: Path) -> str:
     return _SESSION + digest(root.name)[:16]
 
 
-def launch_environment(target: Target, root: Path, server: ToolServer | None = None) -> dict[str, str]:
+def launch_environment(target: Target, root: Path, server: ToolServer | None = None, *, long: bool = False) -> dict[str, str]:
     """The settings of one launch. They win over those of the user."""
     services = _services()
     settings: dict[str, Any] = {
@@ -126,11 +127,18 @@ def launch_environment(target: Target, root: Path, server: ToolServer | None = N
             "timeout": {"startup": _START_MS, "catalog": _START_MS, "execution": TOOL_SECONDS * 1000},
         }}}
         settings["permissions"].append({"action": f"{SERVER}_*", "resource": "*", "effect": "allow"})
+    if long:
+        settings["compaction"] = {"auto": False}
     provider, model = target.route
     if own := _own_entry(services, provider, model):
         name, entry = own
+        limit = {}
         if (entry.get("limit") or {}).get("output") in (None, OPENCODE_OUTPUT_TOKENS):
-            settings["providers"] = {provider: {"models": {name: {"limit": {"output": _OUTPUT_TOKENS}}}}}
+            limit["output"] = _OUTPUT_TOKENS
+        if long and is_assumed("opencode", provider, model):
+            limit["context"] = WINDOW
+        if limit:
+            settings["providers"] = {provider: {"models": {name: {"limit": limit}}}}
     env = {"OPENCODE_CONFIG_CONTENT": json.dumps(settings, ensure_ascii=False), "OPENCODE_DISABLE_PROJECT_CONFIG": "1"}
     if target.profile == "standardized":
         # Another folder leaves out the user's instructions, plugins, agents and servers.

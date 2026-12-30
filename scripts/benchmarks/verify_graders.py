@@ -43,7 +43,7 @@ def _examples(material: GradingMaterial):
         first = next(check["id"] for check in checks if check["broken"])
         return grade_worker_results, json.dumps(good).encode(), json.dumps({**good, first: {"error": "wrong"}}).encode()
 
-    if kind in ("part", "cubes", "outlines", "pieces", "chain", "turn", "facts"):
+    if kind in ("part", "cubes", "outlines", "pieces", "chain", "turn", "facts", "diagnostics"):
         good = model_answer(material.reference)
         answer = json.loads(good.removeprefix("ANSWER: "))
         if kind == "chain":
@@ -53,6 +53,8 @@ def _examples(material: GradingMaterial):
             answer["z"] += 90
         elif kind == "facts":
             answer |= {name: None for name in list(answer)[:5]}
+        elif kind == "diagnostics":
+            answer["faulty"].pop()
         else:
             next(iter(answer.values())).pop()
         return grade, good, "ANSWER: " + json.dumps(answer)

@@ -30,6 +30,8 @@ AGENT = "orbit-benchmark"
 # Every agent has them. They see only the background tasks and servers of the agent itself, and here are none.
 IDLE_TOOLS = frozenset({"manage_task", "list_resources"})
 _PROMPT = "Answer the user's request."
+# The message that goes with a long text, which stands in the instructions of the agent.
+LONG_MESSAGE = "Answer the question in your instructions."
 # An agent that names no server gets those of the user. This one is never started.
 _NO_SERVER = {"name": "none", "command": "none", "disabled": True}
 # How a turn ends whose model reached its own output limit, after four tries.
@@ -88,8 +90,12 @@ def choose(model: str | None, effort: str | None, listed: dict[str, Any]) -> tup
     return name or None, depth
 
 
-def define_agent(target: Target, root: Path, server: ToolServer | None = None) -> list[str]:
-    """Write the agent into the folder of the call. Returns the arguments that select it."""
+def define_agent(target: Target, root: Path, server: ToolServer | None = None, text: str = "") -> list[str]:
+    """Write the agent into the folder of the call. Returns the arguments that select it.
+
+    Antigravity cuts every message after 192,000 bytes and tells only the model. Instructions go whole, so a long
+    ``text`` has its place there.
+    """
     folder = root / "work" / ".agents"
     (folder / "agents").mkdir(parents=True, exist_ok=True)
     standardized = target.profile == "standardized"
@@ -103,18 +109,18 @@ def define_agent(target: Target, root: Path, server: ToolServer | None = None) -
         "name": AGENT, "description": _PROMPT, "mainAgent": True, "subagent": False, "tools": [],
         "mcpServers": [servers], "excludeDefaultComponents": standardized,
     }.items())
-    (folder / "agents" / f"{AGENT}.md").write_text(f"---\n{head}---\n{_PROMPT}\n", encoding="utf-8")
+    (folder / "agents" / f"{AGENT}.md").write_text(f"---\n{head}---\n{_PROMPT}\n" + (f"\n{text}\n" if text else ""), encoding="utf-8")
     if standardized and target.disabled_rows:
         hooks = {name: {"enabled": False} for name in target.disabled_rows}
         (folder / "hooks.json").write_text(json.dumps(hooks), encoding="utf-8")
     return ["--agent", AGENT, "--log-file", str(root / "agy.log")]
 
 
-def headless_command(target: Target, root: Path, server: ToolServer | None = None) -> list[str]:
+def headless_command(target: Target, root: Path, server: ToolServer | None = None, text: str = "") -> list[str]:
     """Ends before any model is called when the agent, the model or the depth does not exist."""
     argv = [
         *build_executable_invocation(target.executable), "--input-format", "stream-json", "--output-format", "stream-json",
-        "--no-server", "--disable-slash-commands", *define_agent(target, root, server),
+        "--no-server", "--disable-slash-commands", *define_agent(target, root, server, text),
     ]
     for flag, value in (("--model", target.snapshot.effective_model), ("--effort", target.snapshot.effective_effort)):
         if value:

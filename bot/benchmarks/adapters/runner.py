@@ -40,7 +40,7 @@ class CliAdapter:
             turn = AcpTurn(self.target, command, root, self.emit, label)
             work = turn.run()
         else:
-            turn = Stream(self.target, self.emit, works=command.works)
+            turn = Stream(self.target, self.emit, works=command.works, least_input=command.least_input)
             work = run_process(command.argv, root, command.env, kind=self.target.kind, label=label,
                                consume=turn.consume, payload=command.payload, folder=command.folder,
                                limit=MAX_WORK_STREAM if command.works else MAX_STREAM)

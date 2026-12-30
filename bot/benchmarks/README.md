@@ -18,14 +18,15 @@ have tried them to say how hard they are, so `difficulty` stays null.
 | seeing@1.0 | 34 | 24 | The pictures of full@1.1, and 20 questions about space |
 | instructions@1.0 | 14 | 0 | The questions of full@1.1 about following instructions |
 | knowledge@1.0 | 20 | 0 | Sheets of facts from memory |
+| attention@1.0 | 9 | 0 | Three programs of 64K, 200K and 400K tokens each, whose faults have to be found by reading |
 | design@1.0 | 2 | 0 | Web pages that the account scores itself |
-| all@1.0 | 105 | 24 | The questions of the six suites above |
+| all@1.1 | 114 | 24 | The questions of the seven suites above |
 
 Each suite but the first and the last fills one board of the [ladder](PROTOCOL.md#ladder).
 
 A new run can choose only these. The suites below, like the Legacy ones, stay
 for older runs and as the source of the questions, which are the same ones and
-therefore stay comparable. Results of the last three still count on the ladder.
+therefore stay comparable. Results of the last four still count on the ladder.
 
 | Older suite | Questions | Contents |
 | --- | ---: | --- |
@@ -37,6 +38,7 @@ therefore stay comparable. Results of the last three still count on the ladder.
 | full@1.1 | 60 | 26 older questions, which weaker models can solve too, 22 harder ones and 12 that go deepest. Contains quick@1.1 |
 | space-facts@1.0 | 40 | 20 questions about space and 20 sheets of facts. No model had tried them when they were finished |
 | projects@1.0 | 5 | Three projects and two web pages. No model had tried them when they were finished |
+| all@1.0 | 105 | The questions of all@1.1 without attention@1.0 |
 
 Which model solved a question before must not decide whether a suite contains it.
 
@@ -90,6 +92,7 @@ Which model solved a question before must not decide whether a suite contains it
 | window | Repair a program that groups a stream of events into sessions |
 | wal | Repair a key-value engine with a write-ahead log and recovery |
 | dunlin | Repair a small SQL database |
+| tarn | Find the faults of a long program that only show when distant modules are put together |
 | landing | Make the home page of a lamp, whose colour and time of day a visitor can change |
 | pelican | Draw a pelican that rides a bicycle, as an animated page |
 
@@ -109,6 +112,35 @@ answers and its sources. They were drawn by lot from public databases such as Wi
 PubMed and MusicBrainz, at four levels of how well known the subject is, and two sources had to agree.
 Nobody's own knowledge decided what is asked. Ten sheets are Chinese and ten are English. A right answer
 gains a point, a wrong one costs a point and an open one counts nothing, so guessing does not pay.
+
+### Long programs
+
+`tarn` is an invented language, so no model knows it, and its rules stand at the top of every question.
+[tarn.py](../../scripts/benchmarks/orbit/tarn.py) works like a compiler run backwards. It builds a program without
+faults, plants 14 of them and lets a checker say what is wrong:
+
+| Fault | What has to be put together |
+| --- | --- |
+| closed | A handle is used after a call that closes it several modules further down |
+| unit | A length goes to a function whose type gets another unit through a chain of modules |
+| quiet | A function that is marked as silent writes something, several calls away |
+| deadlock | Two locks are taken in both orders, at two places that know nothing of each other |
+
+| Length | Characters | Functions |
+| --- | ---: | ---: |
+| 64K | 178,000 | 1,520 |
+| 200K | 556,000 | 4,900 |
+| 400K | 1,040,000 | 9,300 |
+
+The model judges 12 named functions, six of them faulty, and finds eight more faults anywhere. The three programs are the
+same at every length, with the same faults and named functions. Only modules that have nothing to do with them are added, so the task stays the same
+and only the text grows. The builder accepts a program only under these conditions:
+
+- **Exact:** the checker reports the planted faults and nothing else. `solve.py` works them out again from the text alone,
+  by running every function instead of comparing types and marks.
+- **Independent:** without one of the faults, exactly this one is gone.
+- **Far apart:** no planted fault shows to somebody who sees only the fifth of the text before it and the fifth after it.
+- **No giveaway:** the named functions without a fault look like the faulty ones and reach equally deep.
 
 ### Projects and pages
 

@@ -9,6 +9,7 @@ from collections.abc import Iterable
 
 from .bank import QuestionBank
 from .bank.registry import BOARDS, OFFERED, RANKED, RESUMABLE, BankError
+from .context import LONG_TEXT
 from .contracts import Question
 from .errors import BenchmarkError, not_found
 from .graders.fields import model_answer
@@ -21,6 +22,8 @@ from .targets import CAPABILITIES
 _MAX_EXPECTED = 4096
 _MAX_CHANGES = 300_000
 _MAX_WORKS = 200
+# Of a long text, the page shows its beginning and its end with the questions.
+_TEXT_START, _TEXT_END = 8_000, 4_000
 
 
 def _listed(names: Iterable[str]) -> str:
@@ -190,6 +193,8 @@ def instance_report(store: BenchmarkStore, owner: str, instance_id: str) -> dict
         "checks": details.get("checks"), "reason": details.get("reason"),
         # Of a project: how many of its faulty checks are right now, and which of the others are wrong now.
         "repaired": details.get("repaired"), "broken": details.get("broken"), "damaged": details.get("damaged"),
+        # Of a program: how many faults were reported that are none.
+        "misreported": details.get("misreported"),
         "grader_version": grade["grader_version"] if grade else stored["grader_version"],
         "attempt": attempt and {key: attempt[key] for key in (
             "started_at", "finished_at", "first_response_at", "reported_model", "reported_provider", "tool_count",
@@ -206,12 +211,19 @@ def _question(bank: QuestionBank, suite_id: str, stored: dict) -> dict | None:
             return None
         inputs = bank.inputs(question)
         return {
-            "prompt": inputs.prompt, "dimensions": list(question.dimensions), "expected": _expected(bank, question),
+            "prompt": _shortened(inputs.prompt), "dimensions": list(question.dimensions), "expected": _expected(bank, question),
             "tool_policy": question.tool_policy,
             "images": [f"data:image/png;base64,{base64.b64encode(data).decode('ascii')}" for _, data in inputs.attachments],
         }
     except BankError:
         return None
+
+
+def _shortened(prompt: str) -> str:
+    left_out = len(prompt) - _TEXT_START - _TEXT_END
+    if len(prompt) <= LONG_TEXT:
+        return prompt
+    return f"{prompt[:_TEXT_START]}\n\n⋯⋯ 省略 {left_out:,} 个字符 ⋯⋯\n\n{prompt[-_TEXT_END:]}"
 
 
 def _expected(bank: QuestionBank, question: Question) -> str | None:

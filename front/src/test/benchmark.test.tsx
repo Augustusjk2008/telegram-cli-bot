@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { changeTarget, draftOf, leaveOut, newDraft, testedQuestions, type Draft } from "../components/benchmark/draft";
 import { Elapsed } from "../components/benchmark/Elapsed";
 import { climb, OVERALL, runsBefore, shortfall, shownPoints, topOf } from "../components/benchmark/ladder";
-import { boardsOf, buildSheet, columnResults, isSplit, totalsOf } from "../components/benchmark/results";
+import { boardsOf, buildSheet, columnResults, isSplit, reachOf, totalsOf } from "../components/benchmark/results";
 import { BenchmarkScreen } from "../screens/BenchmarkScreen";
 import {
   createBenchmarkClient, type BenchmarkLadder, type BenchmarkReport, type BenchmarkResult, type BenchmarkResultStatus, type BenchmarkRunSummary,
@@ -93,7 +93,7 @@ test("ticked records take their answered questions off the sheet, and give back 
   expect(testedQuestions(run, "a-1")).toEqual(["machine-2"]);
 
   const ids = ["machine-0", "machine-1", "machine-2", "machine-3"];
-  const suite = { id: "all@1.0", points: 0, families: [{ id: "machine", image: false, unavailable: null, questionIds: ids }] };
+  const suite = { id: "all@1.1", points: 0, families: [{ id: "machine", image: false, unavailable: null, questionIds: ids }] };
   // The last question was taken off by hand.
   const start = { suiteId: suite.id, questionIds: ids.slice(0, 3), tested: {}, dropped: [] } as unknown as Draft;
   const one = leaveOut(start, suite, { one: ["machine-0", "machine-1", "machine-3"] });
@@ -221,7 +221,7 @@ test("only a plan that was checked as it stands can be started", async () => {
 test("a new evaluation leaves out what an older record of another suite has answered", async () => {
   const { client, user } = await openPage();
   const calls = () => Number(/(\d+) 次调用/.exec(document.querySelector(".bench-calls")!.textContent!)![1]);
-  await user.click(screen.getByRole("button", { name: "全部 105 题" }));
+  await user.click(screen.getByRole("button", { name: "全部 114 题" }));
   const all = calls();
   await user.click(screen.getByRole("button", { name: "去掉已测题目" }));
   const records = within(screen.getByRole("region", { name: "已测记录" }));
@@ -229,18 +229,18 @@ test("a new evaluation leaves out what an older record of another suite has answ
   await user.click(record);
   await waitFor(() => expect(record).toBeChecked());
   expect(record.closest("label")).toHaveTextContent("本套已测 60 题");
-  expect(calls()).toBe((all / 105) * 45);
+  expect(calls()).toBe((all / 114) * 54);
   expect(screen.getByRole("button", { name: "寄存器推演 1" })).toHaveAttribute("aria-pressed", "false");
 
   // Another suite is chosen with the same records.
   await user.click(screen.getByRole("button", { name: "编程 17 题" }));
-  expect(calls()).toBe((all / 105) * 3);
+  expect(calls()).toBe((all / 114) * 3);
   const check = vi.spyOn(client.benchmarks, "check");
   await user.click(screen.getByRole("button", { name: "检查" }));
   expect(check.mock.calls[0][0].questionIds).toEqual(["window-0", "wal-0", "dunlin-0"]);
   await waitFor(() => expect(record).toBeEnabled());
   await user.click(record);
-  expect(calls()).toBe((all / 105) * 17);
+  expect(calls()).toBe((all / 114) * 17);
 });
 
 test("a start that the host refuses needs a new check", async () => {
@@ -369,13 +369,13 @@ test("an older host is reported instead of an empty page", async () => {
 function ladderOf(...models: [model: string, effort: string, coding: number | null, design: number | null, efficiency?: number][]): BenchmarkLadder {
   const standing = (id: string, points: number | null) => ({ points: points ?? 0, waiting: false, missing: points === null ? [`${id}-0`] : [] });
   return {
-    suiteId: "all@1.0", efficiency: 1_000,
+    suiteId: "all@1.1", efficiency: 1_000,
     boards: [{ id: "coding", suiteId: "coding@1.0", points: 10_000 }, { id: "design", suiteId: "design@1.0", points: 4_000 }],
     models: models.map(([model, effort, coding, design, efficiency = 0], index) => ({
       cliType: "claude", provider: "official", model, effort, points: (coding ?? 0) + (design ?? 0) + efficiency, efficiency, tokensPerQuestion: 1,
       boards: { coding: standing("coding", coding), design: standing("design", design) },
       results: [{
-        id: `t${index}`, runId: `r${index}`, suiteId: "all@1.0", createdAt: index, cliVersion: "1",
+        id: `t${index}`, runId: `r${index}`, suiteId: "all@1.1", createdAt: index, cliVersion: "1",
         boards: [...(coding === null ? [] : ["coding"]), ...(design === null ? [] : ["design"])],
       }],
     })),
@@ -411,6 +411,41 @@ test("equal scores share a place, and the faster model stands first", () => {
   expect(board("coding")).toEqual([[1, "part", 1], [2, "best", 900], [3, "fast", 100], [3, "slow", 200], [3, "unknown", null]]);
   expect(board("design").map(([rank, name]) => [rank, name])).toEqual([[1, "slow"], [1, "fast"], [1, "best"], [1, "unknown"]]);
   expect(board(OVERALL)).toEqual([[1, "best", 1_800], [2, "fast", 250], [2, "slow", 300], [2, "unknown", null], [null, "part", null]]);
+});
+
+test("a board with several lengths shows them, and the longest one at which a model still scores nearly as much", () => {
+  const reach = (...shares: (number | null)[]) => reachOf(shares.map((share, index) => ({ tokens: [64, 200, 400][index], share })));
+  expect([reach(0.8, 0.68, 0.7), reach(0.8, 0.67, 0.8), reach(0.8, 0.9, 0.1)]).toEqual([400, 64, 200]);
+  // Nothing is known about a text that was not asked, unless a shorter one was too long already.
+  expect([reach(0.8, 0.8, null), reach(0.8, 0.1, null), reach(0, 0, 0), reach(null, 0.5, 0.5), reach()]).toEqual([null, 64, null, null, null]);
+
+  const ladder = ladderOf(["opus", "high", 9_000, 3_000]);
+  ladder.boards.push({ id: "attention", suiteId: "attention@1.0", points: 5_000 });
+  ladder.models[0].boards.attention = {
+    points: 2_775, waiting: false, missing: [],
+    lengths: [{ tokens: 64, points: 900, full: 1_000 }, { tokens: 200, points: 1_575, full: 1_750 }, { tokens: 400, points: 300, full: 2_250 }],
+  };
+  expect(climb(ladder, "attention")[0] ?? null).toBeNull();
+  ladder.models[0].results[0].boards.push("attention");
+  expect(climb(ladder, "attention")[0]).toMatchObject({
+    points: 2_775, reach: 200, pieces: [{ id: "64K", points: 900 }, { id: "200K", points: 1_575 }, { id: "400K", points: 300 }],
+  });
+  // The overall board has one piece for each board.
+  expect(climb(ladder, OVERALL)[0]).toMatchObject({ reach: null, pieces: [{ id: "coding" }, { id: "design" }, { id: "attention", points: 2_775 }] });
+});
+
+test("the scores at each length stand beside a result, and a false report beside an answer", async () => {
+  const { user } = await openPage();
+  await user.click(await within(screen.getByRole("navigation", { name: "评测记录" })).findByRole("button", { name: /^注意力 9 题/ }));
+  const result = within(await screen.findByRole("article", { name: "评测结果" }));
+  const row = result.getByRole("row", { name: /gpt-6.3-astra/ });
+  const [, ...scores] = /64K (\d+) · 200K (\d+) · 400K (\d+)/.exec(row.textContent!)!.map(Number);
+  expect(row).toHaveTextContent("有效长度 200K");
+  expect(result.getByRole("region", { name: "长程序 400K" })).toHaveTextContent(String(scores[2]));
+  await user.click(result.getByRole("button", { name: /^B · 长程序 400K 1 ·/ }));
+  const answer = within(screen.getByRole("region", { name: "长程序 400K 1" }));
+  expect((await answer.findByText("误报")).nextSibling).toHaveTextContent(/^[1-9]$/);
+  expect(answer.getByRole("list", { name: "判分项" })).toHaveTextContent("bead.vine.sort错误");
 });
 
 test("a result is behind the ladder only when chance hardly explains it", () => {

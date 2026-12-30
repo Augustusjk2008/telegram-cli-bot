@@ -10,7 +10,7 @@ import sqlite3
 from .bank import QuestionBank
 from .bank.registry import BOARDS, EVERYTHING, RANKED
 from .errors import BenchmarkError, not_found
-from .points import Standing, board_id, is_text, measure
+from .points import BY_LENGTH, Standing, board_id, is_text, measure
 from .reports import RESULT, TARGET, read_row
 from .store import BenchmarkStore
 
@@ -53,6 +53,9 @@ def _model(bank: QuestionBank, entries: list[tuple[dict, list[Standing]]]) -> di
             "waiting": any(item.waiting for item in counting),
             # Orders equal scores. It does not depend on what else the run asked, or on how much of it at a time.
             "duration_ms": round(sum(times)) if whole else None,
+            # Only where the texts have several lengths. Without points, nothing of this length was answered.
+            "lengths": [{"tokens": length, "points": round(item.lengths[length], 2) if length in item.lengths else None, "full": full}
+                        for item in counting if item.lengths for length, full in BY_LENGTH.items()],
             "missing": [question.question_id for index, part in enumerate(bank.parts(suite_id)) if (board, index) not in best
                         for question in part],
         }

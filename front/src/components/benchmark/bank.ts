@@ -18,21 +18,22 @@ const FAMILY_NAMES: Record<string, string> = {
   strands: "缠绕曲线", guests: "最大宾客", flowshop: "五机排程", unlock: "解锁轮取", network: "残缺排序网", scribe: "逐字改稿",
   part: "工程图建模", rebuild: "双视还原", turn: "空间旋转", twins: "旋转配对", assembly: "积木拼装", snake: "折叠链条",
   shadow: "影子造型", links: "闭环相扣", slices: "斜切截面", "facts-zh": "中文知识", "facts-en": "英文知识",
+  "tarn-64k": "长程序 64K", "tarn-200k": "长程序 200K", "tarn-400k": "长程序 400K",
   window: "会话窗口", wal: "预写日志", dunlin: "SQL 数据库", landing: "产品网页", pelican: "骑车的鹈鹕",
 };
 
 const SUITE_NAMES: Record<string, string> = {
   quick: "快速 12 题", reasoning: "推理 18 题", coding: "编程 17 题", seeing: "视觉空间 34 题", instructions: "指令 14 题",
-  knowledge: "知识 20 题", design: "设计 2 题", all: "全部 105 题",
+  knowledge: "知识 20 题", attention: "注意力 9 题", design: "设计 2 题", all: "全部 114 题",
   // Only older runs have these.
-  full: "完整 60 题", "space-facts": "空间与知识 40 题", projects: "项目与网页 5 题",
+  full: "完整 60 题", "space-facts": "空间与知识 40 题", projects: "项目与网页 5 题", "all@1.0": "旧版全部 105 题",
   "quick@1.0": "旧版快速 12 题", "full@1.0": "旧版完整 57 题",
   core: "旧版 12 题", challenge: "挑战 41 题", "challenge@1.0": "挑战 27 题", "legacy-24": "旧版 24 题", "legacy-96": "旧版 96 题", "legacy-long": "长日志",
 };
 
 /** The overall board comes first, and efficiency only counts there. */
 const BOARD_NAMES: Record<string, string> = {
-  overall: "总榜", reasoning: "推理", coding: "编程", seeing: "视觉空间", instructions: "指令", knowledge: "知识", design: "设计", efficiency: "效率",
+  overall: "总榜", reasoning: "推理", coding: "编程", seeing: "视觉空间", instructions: "指令", knowledge: "知识", attention: "注意力", design: "设计", efficiency: "效率",
 };
 
 const CLI_NAMES: Record<BenchmarkCli, string> = {
@@ -108,7 +109,7 @@ const REASONS: Record<string, string> = {
   cli_busy: "服务繁忙", cli_failed: "CLI 异常退出", incomplete_protocol: "回答不完整", model_token_limit: "超过模型的输出上限",
   question_timeout: "超过单题时限", tools_unavailable: "CLI 没有连上题目的工具", sandbox_error: "隔离环境出错",
   docker_failed: "Docker 未能完成操作", docker_missing: "未安装 Docker", docker_unavailable: "Docker 或运行环境不可用",
-  empty_or_invalid_text: "没有交出有效的内容", benchmark_output_limit: "输出超出限制", benchmark_invalid_output: "CLI 输出无法识别", model_timeout: "超过单题时限",
+  empty_or_invalid_text: "没有交出有效的内容", context_shortened: "题目没有完整送达模型", context_refused: "题目超出模型的上下文窗口", benchmark_output_limit: "输出超出限制", benchmark_invalid_output: "CLI 输出无法识别", model_timeout: "超过单题时限",
   host_interrupted: "Orbit 已停止或重启", run_timeout: "超过评测总时限", benchmark_target_changed: "CLI、服务或配置已变更",
   benchmark_bot_changed: "智能体已变更", benchmark_bot_unavailable: "智能体不可用", benchmark_forbidden: "权限已收回",
   bot_forbidden: "权限已收回", expected_single_final_answer: "没有唯一的 ANSWER 行", invalid_number_list: "答案不是要求的数列",

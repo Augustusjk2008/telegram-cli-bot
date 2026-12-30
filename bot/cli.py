@@ -195,8 +195,13 @@ class DeepSeekJsonStreamParser:
         }
 
     @property
+    def step_usages(self) -> list[dict[str, int]]:
+        """What each model call reported."""
+        return list(self._step_usage.values())
+
+    @property
     def terminal_usage(self) -> Optional[Dict[str, Any]]:
-        rows = list(self._step_usage.values())
+        rows = self.step_usages
         if not rows:
             return None
         common = set(rows[0]).intersection(*(set(row) for row in rows[1:]))
@@ -361,8 +366,13 @@ class OpenCodeJsonStreamParser:
         }
 
     @property
+    def step_usages(self) -> list[dict[str, int]]:
+        """What each model call reported."""
+        return list(self._step_usage.values())
+
+    @property
     def terminal_usage(self) -> Optional[Dict[str, Any]]:
-        rows = list(self._step_usage.values())
+        rows = self.step_usages
         if not rows:
             return None
         summed = {

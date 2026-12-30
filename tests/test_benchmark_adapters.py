@@ -48,8 +48,8 @@ async def ask(tmp_path, t: Target, inputs=TEXT, timeout: float = 10, emit=lambda
         return await CliAdapter(t, emit).run_turn(build_command(t, inputs, root), root, "test.benchmark", timeout)
 
 
-def finish(t: Target, events, code: int | None = 0, stderr="", **kwargs):
-    stream = Stream(t, lambda _: None)
+def finish(t: Target, events, code: int | None = 0, stderr="", least_input=0, **kwargs):
+    stream = Stream(t, lambda _: None, least_input=least_input)
     for event in events:
         stream.consume(json.dumps(event))
     return stream.finish(code, stderr, **kwargs)

@@ -1,6 +1,6 @@
 /** The places of the tested models on each board of the ladder. Pure functions. */
 import type { BenchmarkLadder, BenchmarkRun, BenchmarkRunSummary, BenchmarkTarget, LadderModel } from "../../services/benchmarks";
-import { buildSheet, countTotals, isActive, isSolved } from "./results";
+import { buildSheet, countTotals, isActive, isSolved, reachOf } from "./results";
 
 /** The board that adds up all others. */
 export const OVERALL = "overall";
@@ -14,8 +14,10 @@ export type Rung = {
   points: number;
   /** How long the questions of the board took. Null without a place, and where it is not known. */
   durationMs: number | null;
-  /** What the points are made of, in the order of the boards. */
+  /** What the points are made of: the boards in their order, or the lengths of the texts on a board that has several. */
   pieces: { id: string; points: number }[];
+  /** The longest text that the model copes with, in thousands of tokens. Null where there is nothing to say. */
+  reach: number | null;
   /** The boards that miss questions, and these questions. */
   gaps: string[];
   missing: string[];
@@ -37,13 +39,16 @@ export function climb(ladder: BenchmarkLadder, board: string): Rung[] {
   const shown = ladder.boards.filter(({ id }) => board === OVERALL || id === board);
   const rungs = ladder.models.flatMap((model): Rung[] => {
     if (board !== OVERALL && !model.results.some(({ boards }) => boards.includes(board))) return [];
-    const pieces = shown.map(({ id }) => ({ id, points: model.boards[id].points }));
+    const lengths = (board !== OVERALL && model.boards[board].lengths) || [];
+    const pieces = lengths.length ? lengths.map(({ tokens, points }) => ({ id: `${tokens}K`, points: points ?? 0 }))
+      : shown.map(({ id }) => ({ id, points: model.boards[id].points }));
     if (board === OVERALL) pieces.push({ id: "efficiency", points: model.efficiency });
     const gaps = shown.filter(({ id }) => model.boards[id].missing.length).map(({ id }) => id);
     const times = shown.map(({ id }) => model.boards[id].durationMs ?? null);
     const durationMs = gaps.length || times.includes(null) ? null : times.reduce<number>((sum, time) => sum + time!, 0);
     return [{
-      key: identity(model), model, durationMs, rank: gaps.length ? null : 1, points: board === OVERALL ? model.points : pieces[0].points,
+      key: identity(model), model, durationMs, rank: gaps.length ? null : 1, points: board === OVERALL ? model.points : model.boards[board].points,
+      reach: reachOf(lengths.map(({ tokens, points, full }) => ({ tokens, share: points === null ? null : points / full }))),
       pieces: pieces.filter(({ points }) => points > 0), gaps, missing: gaps.flatMap((id) => model.boards[id].missing),
     }];
   });

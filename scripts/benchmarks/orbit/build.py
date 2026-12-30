@@ -19,6 +19,7 @@ from random import Random
 from bot.benchmarks.bank.registry import ARCHIVES, ORBIT
 
 from .item import bundle
+from .tarn import PROGRAMS, SIZES
 
 GENERATOR = "1.0.0"
 CHALLENGE = ("machine", "conflict", "journal", "folding", "circuit", "wiring", "revisions", "repair", "evidence")
@@ -57,6 +58,9 @@ FACT_SHEETS = 20
 
 # The second advanced suite: three projects to repair and two pages that are judged by eye. See projects/.
 PROJECTS = ("window", "wal", "dunlin", "landing", "pelican")
+
+# Long texts: the same programs at every length, all of the shortest one first.
+ATTENTION = [("tarn", seed) for seed in range(PROGRAMS * len(SIZES))]
 
 
 def taken(suite: str, *names: str) -> list[dict]:
@@ -117,7 +121,8 @@ def of_full(ability: str) -> list[dict]:
     return taken("full@1.1", *(f"{family}-{seed}" for family, seed in (*kept(ability), *DEEPER[ability])))
 
 
-# One set for each board of the ladder. Every question is an older one, so earlier results count there as well.
+# One set for each board of the ladder. Except for attention, every question is an older one, so earlier results count
+# there as well.
 BOARDS = {
     "reasoning@1.0": of_full("reasoning"),
     "coding@1.0": [*of_full("coding"), *taken("projects@1.0", "window-0", "wal-0", "dunlin-0")],
@@ -125,8 +130,24 @@ BOARDS = {
                    *taken("space-facts@1.0", *(f"{family}-{seed}" for family, count in SPACE.items() for seed in range(count)))],
     "instructions@1.0": of_full("instructions"),
     "knowledge@1.0": taken("space-facts@1.0", *(f"facts-{language}-{sheet}" for language in ("zh", "en") for sheet in range(FACT_SHEETS // 2))),
+    "attention@1.0": ATTENTION,
     "design@1.0": taken("projects@1.0", "landing-0", "pelican-0"),
 }
+
+
+def named(family: str, seed: int) -> str:
+    if family == "facts":
+        return f"facts-{('zh', 'en')[seed % 2]}-{seed // 2}"
+    if family == "tarn":
+        return f"tarn-{list(SIZES)[seed // PROGRAMS]}k-{seed % PROGRAMS}"
+    return f"{family}-{seed}"
+
+
+def together(*boards: str) -> list[dict]:
+    """The questions of several boards, which a single run then puts a model on."""
+    return [row for board in boards for row in taken(board, *(
+        named(*entry) if isinstance(entry, tuple) else entry["question_id"] for entry in BOARDS[board]))]
+
 
 SUITES = {
     "core@1.0": [
@@ -147,8 +168,8 @@ SUITES = {
                         *(("facts", seed) for first in (0, 1) for seed in range(first, FACT_SHEETS, 2))],
     "projects@1.0": [(name, 0) for name in PROJECTS],
     **BOARDS,
-    # Puts a model on every board at once.
-    "all@1.0": [entry for name, rows in BOARDS.items() for entry in taken(name, *(row["question_id"] for row in rows))],
+    "all@1.0": together(*(board for board in BOARDS if board != "attention@1.0")),
+    "all@1.1": together(*BOARDS),
 }
 
 
@@ -158,10 +179,6 @@ def sha(data: bytes) -> str:
 
 def packed(value) -> bytes:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
-
-
-def named(family: str, seed: int) -> str:
-    return f"facts-{('zh', 'en')[seed % 2]}-{seed // 2}" if family == "facts" else f"{family}-{seed}"
 
 
 def question(entry):
@@ -183,7 +200,7 @@ def question(entry):
     if item.source is not None:
         # What the picture shows, so that a check needs no eyes.
         grading["source.json"] = packed(item.source)
-    return {"tool_policy": item.tool_policy, "grader": item.grader, "seconds": item.seconds}, public, grading
+    return {"tool_policy": item.tool_policy, "grader": item.grader, "seconds": item.seconds, "level": item.level}, public, grading
 
 
 def build() -> dict[str, bytes]:
@@ -205,7 +222,7 @@ def build() -> dict[str, bytes]:
             # The harder questions need more time. The limit is not part of a question's identity.
             seconds = task["seconds"] or (None if (family, seed) in before or family == "facts" else 1800)
             rows[family, seed] = {
-                "question_id": name, "family": family, "level": None, "seed": seed, "tool_policy": task["tool_policy"],
+                "question_id": name, "family": family, "level": task["level"], "seed": seed, "tool_policy": task["tool_policy"],
                 "prompt": store("public", public, "question.txt"),
                 "attachments": [store("public", public, key) for key in public if key == "image.png"],
                 "reference": store("grading", grading, "answer.json"), "grader": task["grader"],

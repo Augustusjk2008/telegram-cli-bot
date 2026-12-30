@@ -86,7 +86,7 @@ elif args[0] == "acp":
                              for index, text in enumerate(CONFIG["later"], 2))):
                 print(json.dumps({"method": "session/update", "params": {"update": update}}), flush=True)
             result = {"stopReason": "end_turn", "usage": {
-                "inputTokens": 3, "outputTokens": 4, "cachedReadTokens": 1, "thoughtTokens": 2, "totalTokens": 7}}
+                "inputTokens": 3, "outputTokens": 4, "cachedReadTokens": 1, "thoughtTokens": 2, "totalTokens": 8}}
         print(json.dumps({"id": message["id"], "result": result}), flush=True)
 else:
     model = f"{value('--model')}-{value('--effort')}"
@@ -194,7 +194,7 @@ async def test_an_answer_is_read_and_its_conversation_forgotten(agy, inputs, sta
     result = await ask(inputs)
     metrics = result.metrics
     assert (result.status, result.answer, metrics.tool_count) == ("completed", "ANSWER: 1", 0)
-    assert (metrics.input_tokens, metrics.output_tokens, metrics.cached_input_tokens, metrics.reasoning_tokens) == (3, 4, 1, 2)
+    assert (metrics.input_tokens, metrics.output_tokens, metrics.cached_input_tokens, metrics.reasoning_tokens) == (4, 4, 1, 2)
     assert metrics.usage_complete and metrics.reported_model == "gemini-4-neon" and not metrics.identity_mismatch
     assert metrics.cost_amount is None
     assert agy.asked_agy()[:len(start)] == start and agy.left() == {CHAT}

@@ -29,6 +29,7 @@ from bot.web.api_service import cli_params_payload, get_antigravity_model_option
 
 from .adapters import antigravity, opencode
 from .adapters.process import inspect_cli
+from .context import ROOM, window_of
 from .contracts import digest
 from .errors import BenchmarkError
 from .records import TargetSnapshot
@@ -36,7 +37,7 @@ from .workspace import shared_folder, workspace
 
 SUPPORTED = ("codex", "claude", "deepseek", "antigravity", "opencode")
 # The most that a target can have. A question that needs more is not asked yet.
-CAPABILITIES = ("text", "observed_tools", "native_image", "project_tools")
+CAPABILITIES = ("text", "observed_tools", "native_image", "project_tools", *ROOM)
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,8 @@ class Target:
     route: tuple[str, str] | None = None
     disabled_rows: tuple[str, ...] = field(default=(), repr=False)
     catalog: dict = field(default_factory=dict, repr=False, compare=False)
+    # Tokens that fit at once, once resolved. None while nobody says so.
+    window: int | None = None
 
     @property
     def kind(self) -> str:
@@ -223,10 +226,12 @@ async def renew(target: Target) -> Target:
     current = await resolve_target(target.choice, target.profile)
     if "native_image" not in target.snapshot.capabilities:
         current = without_images(current)
+    # It can also know the window of the model better. The run goes on with the questions that it has.
     if (current.snapshot.fingerprint != target.snapshot.fingerprint
-            or current.snapshot.capabilities != target.snapshot.capabilities):
+            or not {*current.snapshot.capabilities} ^ {*target.snapshot.capabilities} <= {*ROOM}):
         raise _changed()
-    return current
+    return replace(current, window=target.window, snapshot=replace(
+        current.snapshot, capabilities=target.snapshot.capabilities))
 
 
 def stored_target(row: Mapping) -> tuple[TargetChoice, str]:
@@ -351,9 +356,21 @@ def _split_depths(payload: dict, offered: list[str]) -> dict:
     return payload
 
 
-def without_images(target: Target) -> Target:
-    capabilities = tuple(name for name in target.snapshot.capabilities if name != "native_image")
+def _without(target: Target, *lacking: str) -> Target:
+    capabilities = tuple(name for name in target.snapshot.capabilities if name not in lacking)
     return replace(target, snapshot=replace(target.snapshot, capabilities=capabilities))
+
+
+def without_images(target: Target) -> Target:
+    return _without(target, "native_image")
+
+
+def _with_window(target: Target) -> Target:
+    """Long texts go only to a model that can take them. One that nobody knows is asked all the same."""
+    snapshot = target.snapshot
+    window = window_of(target.kind, snapshot.provider_identity, snapshot.effective_model)
+    lacking = [name for name, room in ROOM.items() if window is not None and window < room]
+    return replace(_without(target, *lacking), window=window)
 
 
 async def resolve_target(choice: TargetChoice, profile: str, probe: CliProbe | None = None) -> Target:
@@ -363,6 +380,7 @@ async def resolve_target(choice: TargetChoice, profile: str, probe: CliProbe | N
         target = await asyncio.to_thread(
             _bind, choice, profile, probe.version, probe.catalog, probe.disabled_rows, CAPABILITIES,
         )
+        target = await asyncio.to_thread(_with_window, target)
         if kind == "deepseek":
             from .adapters.acp import supports_images
 

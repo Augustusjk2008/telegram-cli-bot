@@ -161,6 +161,8 @@ export type BenchmarkAnswer = BenchmarkResult & {
   repaired?: number | null;
   broken?: number | null;
   damaged?: string[] | null;
+  /** Of a program: how many faults the model reported that are none. */
+  misreported?: number | null;
   /** What the model changed in a project, as a diff. */
   changes?: string | null;
   /** There is a page of the model to look at. */
@@ -175,6 +177,8 @@ export type LadderStanding = {
   waiting: boolean;
   /** The answering time of all its questions together. Null if it is not known for one, missing from an older host. */
   durationMs?: number | null;
+  /** By the length of the texts in thousands of tokens, where a board has several. Null points without an answer. Missing from an older host. */
+  lengths?: { tokens: number; points: number | null; full: number }[];
   /** Questions that no entered result has an answer to, because their part of the board was never asked. */
   missing: string[];
 };

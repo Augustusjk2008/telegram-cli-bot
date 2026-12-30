@@ -321,6 +321,9 @@ class AcpTurn:
             ("input_tokens", "inputTokens"), ("output_tokens", "outputTokens"),
             ("cached_input_tokens", "cachedReadTokens"), ("reasoning_tokens", "thoughtTokens"),
         )}
+        if tokens["input_tokens"] is not None:
+            # It counts what came from the cache apart.
+            tokens["input_tokens"] += tokens["cached_input_tokens"] or 0
         self.emit("completed" if status == "completed" else "cancelled" if status == "cancelled" else "failed")
         return Invocation(status, answer, AttemptMetrics(
             first_response_at=self.first_response, duration_ms=int((time.monotonic() - self.start) * 1000),

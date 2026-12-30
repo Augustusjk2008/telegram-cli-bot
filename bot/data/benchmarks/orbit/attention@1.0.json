@@ -1,0 +1,186 @@
+{
+ "suite_id": "attention@1.0",
+ "generator_version": "1.0.0",
+ "questions": [
+  {
+   "question_id": "tarn-64k-0",
+   "family": "tarn",
+   "level": 64,
+   "seed": 0,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 177595,
+    "sha256": "7ed51f688c06434b3f6ba08688e4f02bca2b152e8a2aa3e9bbe47510e2d01d34"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 581,
+    "sha256": "10cc98bc1954f83a281278ceaaa6c62d31edbbb8e600d3a1b70bdad3e877a2ab"
+   },
+   "grader": "diagnostics",
+   "timeout_seconds": 3600
+  },
+  {
+   "question_id": "tarn-64k-1",
+   "family": "tarn",
+   "level": 64,
+   "seed": 1,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 177519,
+    "sha256": "3abc85404d3a21e80c797f944c6c2bdcd889ed445e6dd8a751fb63c252fcb0d4"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 580,
+    "sha256": "43469bc441362c01f2649932e8b8fd6fa84c4f2a95027e72abe6c3b2e3df48a3"
+   },
+   "grader": "diagnostics",
+   "timeout_seconds": 3600
+  },
+  {
+   "question_id": "tarn-64k-2",
+   "family": "tarn",
+   "level": 64,
+   "seed": 2,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 177575,
+    "sha256": "cab17fa23cfa08ef7dabeca907165ca31dcfb7b22e20b1b1f75d641a3d726a8b"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 580,
+    "sha256": "b7f79bc07da253410d648fe05c6d5d9534e167ca4971557f96e3f1c8dc078075"
+   },
+   "grader": "diagnostics",
+   "timeout_seconds": 3600
+  },
+  {
+   "question_id": "tarn-200k-0",
+   "family": "tarn",
+   "level": 200,
+   "seed": 3,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 555754,
+    "sha256": "1e8724754d6254f701b5e3da426bd0f447482988d462a500b3909ef353b28133"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 581,
+    "sha256": "10cc98bc1954f83a281278ceaaa6c62d31edbbb8e600d3a1b70bdad3e877a2ab"
+   },
+   "grader": "diagnostics",
+   "timeout_seconds": 3600
+  },
+  {
+   "question_id": "tarn-200k-1",
+   "family": "tarn",
+   "level": 200,
+   "seed": 4,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 555685,
+    "sha256": "9ace90ee223ba5bb777a23f82eaebe9dfb9d0f71e47f168a4f1c485fd78d9b7a"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 580,
+    "sha256": "43469bc441362c01f2649932e8b8fd6fa84c4f2a95027e72abe6c3b2e3df48a3"
+   },
+   "grader": "diagnostics",
+   "timeout_seconds": 3600
+  },
+  {
+   "question_id": "tarn-200k-2",
+   "family": "tarn",
+   "level": 200,
+   "seed": 5,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 555391,
+    "sha256": "5976d156050e59f71f07de5f2e7eabc4a3494e0ff642025ff9547c134d4c8fee"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 580,
+    "sha256": "b7f79bc07da253410d648fe05c6d5d9534e167ca4971557f96e3f1c8dc078075"
+   },
+   "grader": "diagnostics",
+   "timeout_seconds": 3600
+  },
+  {
+   "question_id": "tarn-400k-0",
+   "family": "tarn",
+   "level": 400,
+   "seed": 6,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 1039507,
+    "sha256": "674e95ab18648edcb6f43620eda88b4545face53641184bc76b43a9db6c4d8e7"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 581,
+    "sha256": "10cc98bc1954f83a281278ceaaa6c62d31edbbb8e600d3a1b70bdad3e877a2ab"
+   },
+   "grader": "diagnostics",
+   "timeout_seconds": 3600
+  },
+  {
+   "question_id": "tarn-400k-1",
+   "family": "tarn",
+   "level": 400,
+   "seed": 7,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 1039665,
+    "sha256": "617df75ab3b6b1b042ee0f7aeb9bb5ee7838ef51487854c06a223d819ef873b2"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 580,
+    "sha256": "43469bc441362c01f2649932e8b8fd6fa84c4f2a95027e72abe6c3b2e3df48a3"
+   },
+   "grader": "diagnostics",
+   "timeout_seconds": 3600
+  },
+  {
+   "question_id": "tarn-400k-2",
+   "family": "tarn",
+   "level": 400,
+   "seed": 8,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 1039570,
+    "sha256": "4730a7e6222ad00ba94cd5ef393ddfb0c412b7cd37da87855553eb9e707cf4c5"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 580,
+    "sha256": "b7f79bc07da253410d648fe05c6d5d9534e167ca4971557f96e3f1c8dc078075"
+   },
+   "grader": "diagnostics",
+   "timeout_seconds": 3600
+  }
+ ]
+}

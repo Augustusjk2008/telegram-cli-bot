@@ -109,6 +109,7 @@ export function AnswerPanel({ client, title, columns, row, column, onColumn, onW
           ) : null}
           {shown?.broken ? <div><dt>修复</dt><dd>{shown.repaired}/{shown.broken}</dd></div> : null}
           {shown?.damaged?.length ? <div data-tone="warn"><dt>弄坏</dt><dd>{shown.damaged.length}</dd></div> : null}
+          {shown?.misreported ? <div data-tone="warn"><dt>误报</dt><dd>{shown.misreported}</dd></div> : null}
           <div><dt>耗时</dt><dd>{formatDuration(result.durationMs)}</dd></div>
           <div><dt>输入 / 输出 tokens</dt><dd>{shown ? formatTokens(shown.inputTokens) : "—"} / {formatTokens(result.outputTokens)}</dd></div>
           {result.costAmount && result.costCurrency ? (

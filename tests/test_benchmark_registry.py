@@ -53,16 +53,31 @@ def test_quick_suite_shares_its_anchors_with_older_runs():
         assert bank.grading(q) == replace(bank.grading(older), question=q)
     # A quick run is a part of the boards.
     quick, *boards, everything = ({q.question_id: q.instance_digest for q in bank.suite(name)} for name in OFFERED)
-    assert [len(board) for board in boards] == [18, 17, 34, 14, 20, 2]
+    assert [len(board) for board in boards] == [18, 17, 34, 14, 20, 9, 2]
     # No question counts twice, and earlier results count on the boards as well.
     asked = {name: digest for board in boards for name, digest in board.items()}
-    assert everything == asked and len(asked) == 105 and quick.items() <= asked.items()
+    assert everything == asked and len(asked) == 114 and quick.items() <= asked.items()
     former = {q.question_id: q.instance_digest for name in ("full@1.1", "space-facts@1.0", "projects@1.0") for q in bank.suite(name)}
-    assert former == asked
-    # Only the projects need more than a model that reads images.
+    # Only the long texts are new since then.
+    assert former == {q.question_id: q.instance_digest for q in bank.suite("all@1.0")}
+    assert set(asked) - set(former) == {f"tarn-{length}k-{program}" for length in (64, 200, 400) for program in range(3)}
+    # Only the projects need more than a model that reads images, and long texts one that they fit into.
     for suite_id in ORBIT_PINS:
-        assert {r for q in bank.suite(suite_id) for r in q.requirements} - {"native_image"} == (
-            {"project_tools"} if suite_id in ("projects@1.0", "coding@1.0", "design@1.0", "all@1.0") else set())
+        assert {r for q in bank.suite(suite_id) for r in q.requirements} - {"native_image"} == {
+            *(["project_tools"] if suite_id in ("projects@1.0", "coding@1.0", "design@1.0", "all@1.0", "all@1.1") else []),
+            *(["context_64k", "context_200k", "context_400k"] if suite_id in ("attention@1.0", "all@1.1") else [])}
+
+
+def test_long_texts_have_the_same_questions_at_every_length_and_fit_into_a_message():
+    bank = QuestionBank()
+    for program in range(3):
+        questions = [bank.question("attention@1.0", f"tarn-{length}k-{program}") for length in (64, 200, 400)]
+        prompts = [bank.inputs(question).prompt for question in questions]
+        assert [len(prompt) for prompt in prompts] == pytest.approx([178_000, 556_000, 1_040_000], rel=0.005)
+        # Codex takes no longer one.
+        assert len(prompts[-1]) <= 1_048_576 and all(map(str.isascii, prompts))
+        assert len({bank.grading(question).reference for question in questions}) == 1
+        assert len({prompt[prompt.index("QUESTIONS\n"):] for prompt in prompts}) == 1
 
 
 def test_new_questions_leave_the_archives_of_older_ones_alone():

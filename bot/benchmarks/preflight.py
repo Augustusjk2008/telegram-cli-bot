@@ -27,6 +27,7 @@ from .adapters.commands import build_command
 from .adapters.process import environment, inspect_cli
 from .bank import QuestionBank
 from .bank.registry import BankError
+from .context import ROOM
 from .contracts import Question, QuestionInput
 from .errors import BenchmarkError
 from .records import RunSettings
@@ -50,6 +51,7 @@ REQUIREMENTS = {
     "isolated_workspace": "题目需要可写的隔离工作区，尚未提供",
     "project_tools": "所选工具不能用于项目题",
     "blender": "题目需要 Blender 建模环境，尚未提供",
+    **{name: f"所选模型的上下文窗口放不下 {name.removeprefix('context_').upper()} 长文" for name in ROOM},
 }
 _DOCKER = {
     "missing": "项目题需要 Docker，本机尚未安装",
@@ -197,10 +199,12 @@ def _count(report: TargetReport, questions: Sequence[Question], repetitions: int
             report.unsupported.setdefault(lacking, []).append(question.question_id)
         else:
             report.calls += repetitions
+            issues = []
             if question.attachments and _images_unknown(report.target):
-                issue = Issue("image_unverified", "无法确认该模型能否读取图片，图片题的结果可能不反映模型能力")
-                if issue not in report.warnings:
-                    report.warnings.append(issue)
+                issues.append(Issue("image_unverified", "无法确认该模型能否读取图片，图片题的结果可能不反映模型能力"))
+            if report.target.window is None and not ROOM.keys().isdisjoint(question.requirements):
+                issues.append(Issue("context_unverified", "无法确认该模型的上下文窗口，长文题可能超出"))
+            report.warnings += [issue for issue in issues if issue not in report.warnings]
     if not report.calls:
         report.problems.append(Issue("benchmark_unsupported", "所选工具无法完成所选的任何题目"))
 
