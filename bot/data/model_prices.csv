@@ -4,6 +4,7 @@ gpt-6.2-astra,USD,8,0.4,10,40,,https://developers.openai.com/api/docs/models/gpt
 gpt-6.2-sol,USD,2,0.1,2.5,10,,https://developers.openai.com/api/docs/models/gpt-6.2-sol
 gpt-6-astra,USD,10,1,12.5,50,,https://developers.openai.com/api/docs/models/gpt-6-astra
 gpt-6.1-sol,USD,2,0.1,2.5,10,,https://developers.openai.com/api/docs/models/gpt-6.1-sol
+gpt-6.1-terra,USD,1,0.05,1.25,5,,https://developers.openai.com/api/docs/models/gpt-6.1-terra
 gpt-6-sol,USD,2,0.2,2.5,10,,https://developers.openai.com/api/docs/models/gpt-6-sol
 gpt-6-luna,USD,0.1,0.01,0.125,0.5,,https://developers.openai.com/api/docs/models/gpt-6-luna
 gpt-5.6-sol,USD,4,0.4,5,20,,https://developers.openai.com/api/docs/models/gpt-5.6-sol
@@ -25,4 +26,14 @@ claude-sonnet-5,USD,2,0.2,2.5,10,4,https://platform.claude.com/docs/en/about-cla
 claude-sonnet-4-6,USD,3,0.3,3.75,15,6,https://platform.claude.com/docs/en/about-claude/pricing
 claude-haiku-4-5,USD,1,0.1,1.25,5,2,https://platform.claude.com/docs/en/about-claude/pricing
 deepseek-flash,CNY,2,0.04,0,8,,https://api-docs.deepseek.com/zh-cn/quick_start/pricing/
+deepseek-v4.1-flash,CNY,2,0.04,0,8,,https://api-docs.deepseek.com/zh-cn/quick_start/pricing/
 deepseek-v4-pro,CNY,9,0.30,0,27,,https://api-docs.deepseek.com/zh-cn/quick_start/pricing/
+glm-5.4,CNY,8,2,0,28,,https://docs.bigmodel.cn/cn/guide/start/pricing
+kimi-k3.1-pro,CNY,13,1.3,13,68,26,https://www.kimi.com/zh-cn/resources/kimi-k3-1-pro-pricing
+kimi-k3.2-flash,CNY,2,0.04,2,8,4,https://www.kimi.com/zh-cn/resources/kimi-k3-2-flash-pricing
+minimax-m4,CNY,5,0.3,0,20,,https://platform.minimax.cn/docs/pricing/overview
+qwen4-max,CNY,10,0.5,12.5,30,,https://help.aliyun.com/zh/model-studio/model-pricing
+hy4,CNY,6,0.3,0,18,,https://cloud.tencent.com/document/product/1823/130055
+hy4-flash,CNY,0.5,0.02,0,2,,https://cloud.tencent.com/document/product/1823/130055
+step-5,CNY,7,0.7,0,20,,https://platform.stepfun.com/docs/zh/guides/pricing/details
+gemini-3.8-flash,USD,0.75,0.075,0,3.75,,https://ai.google.dev/gemini-api/docs/pricing

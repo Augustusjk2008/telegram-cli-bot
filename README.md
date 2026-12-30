@@ -535,13 +535,13 @@ python -m scripts.archive_pytest_history report --batch-dir $batch
 
 ### 模型费用估算
 
-上下文详情弹窗显示按 `bot/data/model_prices.csv` 计算的费用总额。CSV 单价单位为每百万 token，`currency` 为币种代码（DeepSeek 使用人民币 CNY，其余默认模型使用 USD）；普通输入、缓存读取、缓存写入和输出分别计价，reasoning 不重复计入输出。Claude 的 `cache_write_per_million` 对应 5 分钟缓存写入，可选 `cache_write_1h_per_million` 对应 1 小时；上游未区分缓存时长时使用普通缓存写入单价。
+上下文详情弹窗显示按 `bot/data/model_prices.csv` 计算的费用总额。CSV 单价单位为每百万 token，`currency` 为币种代码（DeepSeek、GLM、Kimi、MiniMax、千问、混元和阶跃使用人民币 CNY，其余默认模型使用 USD）；普通输入、缓存读取、缓存写入和输出分别计价，reasoning 不重复计入输出。Claude 和 Kimi 的 `cache_write_per_million` 对应 5 分钟缓存写入，可选 `cache_write_1h_per_million` 对应 1 小时；上游未区分缓存时长时使用普通缓存写入单价。
 
 模型按 CSV 的 `model` 精确匹配。新模型、别名或带日期的模型 ID 可直接新增一行。未匹配、价格表无效或用量不完整时不显示费用；在[智能体接入](#智能体接入)中选用第三方供应商的 Codex 和 Claude 轮次也不显示费用，不计入 Cost 页面。也可通过 `.env` 的 `MODEL_PRICES_FILE` 指定自己的 CSV 路径；修改 CSV 后下一次计价自动读取，已保存消息保留当时的费用快照。
 
 Codex exec 每轮费用按该轮自身的 token 计价：读取本机 Codex 会话日志中本轮开始前后累计 token 计数的增量，并按本轮模型的单价计算，因此被手动停止的轮次只计其已完成的模型响应（停在首个响应之前则没有费用记录），也不会影响下一轮；中途切换模型时各轮按各自模型计价。读取不到会话日志（例如远程工作区）时退回旧算法：按 `turn.completed` 上报的会话累计用量计价，消息详情显示相对同一会话上一笔累计金额的差值，跳过没有费用的轮次，并扣除其间已单独显示的每轮金额；金额回落时显示当前值。app-server 模式本来就按每轮用量计价。Claude 直接采用 Claude Code 自报的费用（USD），不读取价格表：累加同一次 CLI 调用内每个 `result` 事件的增量金额，因此包含后台任务通知后的续跑、子代理和所用的全部模型；旧版 Claude Code 不提供该金额时退回按价格表对终态用量计价，中断且未收到任何 `result` 时保留按价格表得出的部分估算。DeepSeek Harness 在每轮结束时按去重后的步骤用量计价，普通输入与缓存读取分别计费，支持显式选择或继承 Harness 默认模型；中断或失败时保留可计价的已上报用量并标记为部分估算。OpenCode 累加本轮各步骤自报的费用（USD）；没有自报金额时按 OpenCode 模型目录中的单价计价，目录中没有单价再使用价格表。Antigravity 不提供费用估算。集群子 agent 的费用保存在各自回复里，不额外汇入主回复。
 
-DeepSeek 单价按 2026-10-22 的[官方人民币高峰价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)填写：`deepseek-flash` 每百万 token 的普通输入 / 缓存读取 / 输出为 2 / 0.04 / 8 元，`deepseek-v4-pro` 为 9 / 0.30 / 27 元，均无单独缓存写入费用。官方空闲时段价格减半；本项目使用 CSV 固定单价估算，不自动切换时段。其余默认模型采用录入该行时核对的官方标准单价，来源保存在 `source_url` 列。订阅套餐实际扣款以及长上下文、加速模式、地区和工具调用等额外计费规则不自动套用，使用渠道价格时请自行调整 CSV。
+DeepSeek 单价按 2026-12-30 核对的[官方人民币高峰价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)填写：`deepseek-flash`（`deepseek-v4.1-flash` 同价）每百万 token 的普通输入 / 缓存读取 / 输出为 2 / 0.04 / 8 元，`deepseek-v4-pro` 为 9 / 0.30 / 27 元，均无单独缓存写入费用。官方空闲时段价格减半；本项目使用 CSV 固定单价估算，不自动切换时段。其余默认模型采用录入该行时核对的官方标准单价，来源保存在 `source_url` 列。订阅套餐实际扣款以及长上下文、加速模式、地区和工具调用等额外计费规则不自动套用，使用渠道价格时请自行调整 CSV。
 
 ### Git 命令超时
 
