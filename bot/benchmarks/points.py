@@ -16,7 +16,7 @@ _ANSWERED = {"passed", "partial", "incorrect", "format_error", "rule_violation",
 # The projects take the most work. The other questions of their board share the rest evenly.
 _WORTH = {"dunlin": 3_000, "window": 1_500, "wal": 1_500}
 # The same programs at every length, in thousands of tokens. The longer the text, the more its programs are worth.
-BY_LENGTH = {64: 1_000, 200: 1_750, 400: 2_250}
+BY_LENGTH = {64: 2_000, 200: 3_500, 400: 4_500}
 # By first dimension. These count by their score, every other question only once it is solved.
 _BY_SCORE = {"project", "knowledge", "design", "attention"}
 _TEXT = {"reasoning", "coding", "instructions"}

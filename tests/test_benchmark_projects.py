@@ -334,8 +334,8 @@ async def test_a_late_page_keeps_its_score_and_loses_points(bench):
         bench.store.rate(OWNER, page["id"], value)
         whole = reports.run_report(bench.store, OWNER, run["id"])
         assert (whole["instances"][0]["status"], whole["instances"][0]["score"]) == (status, score)
-        # Of the 2,000 points that each page is worth on its board.
-        assert whole["targets"][0]["points"] == round(20 * score, 2)
+        # Of the 2,500 points that each page is worth on its board.
+        assert whole["targets"][0]["points"] == round(25 * score, 2)
         report, = reports.list_runs(bench.store, OWNER)["runs"]
         assert report["targets"][0]["results"] == [[status, 1], ["submitted", 1]] and report["targets"][0]["points"] == whole["targets"][0]["points"]
         assert reports.works(bench.store, OWNER)["works"][0]["score"] == value

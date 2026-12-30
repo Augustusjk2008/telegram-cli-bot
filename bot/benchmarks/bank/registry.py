@@ -47,7 +47,7 @@ ARCHIVES = {"space-facts@1.0": "space-facts", "projects@1.0": "projects", "atten
 # The boards of the ladder. Each has a suite of its own and is worth this much.
 BOARDS = {
     "reasoning@1.0": 10_000, "coding@1.0": 10_000, "seeing@1.0": 10_000, "instructions@1.0": 10_000,
-    "knowledge@1.0": 10_000, "attention@1.0": 5_000, "design@1.0": 4_000,
+    "knowledge@1.0": 10_000, "attention@1.0": 10_000, "design@1.0": 5_000,
 }
 # The questions of all boards together.
 EVERYTHING = "all@1.1"

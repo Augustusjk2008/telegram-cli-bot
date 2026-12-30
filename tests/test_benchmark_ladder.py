@@ -70,8 +70,8 @@ def test_the_boards_add_up_to_the_overall_score(tmp_path):
     empty = ladder.read(store, OWNER)
     assert empty["models"] == [] and store.database.is_empty()
     assert [(board["id"], board["points"]) for board in empty["boards"]] == [
-        ("reasoning", 10_000), ("coding", 10_000), ("seeing", 10_000), ("instructions", 10_000), ("knowledge", 10_000), ("attention", 5_000),
-        ("design", 4_000)]
+        ("reasoning", 10_000), ("coding", 10_000), ("seeing", 10_000), ("instructions", 10_000), ("knowledge", 10_000), ("attention", 10_000),
+        ("design", 5_000)]
     target, = finished(store, MODEL, suite="all@1.0", status="incorrect")
     for question, status, score in (
         ("registers-0", "passed", 100), ("repair-0", "passed", 100), ("dunlin-0", "partial", 60), ("window-0", "passed", 100),
@@ -88,10 +88,10 @@ def test_the_boards_add_up_to_the_overall_score(tmp_path):
     found = model(store)
     assert points(store) == {
         "reasoning": 555.56, "coding": 285.71 + 1_800 + 1_500, "seeing": 294.12, "instructions": 0, "knowledge": 650, "attention": 0,
-        "design": 1_600}
+        "design": 2_000}
     # Two of the 46 text questions were solved, and the tokens of a project do not matter.
-    assert (found["efficiency"], found["tokens_per_question"]) == (86.96, 2_000)
-    assert found["points"] == round(sum(points(store).values()) + 86.96, 2)
+    assert (found["efficiency"], found["tokens_per_question"]) == (217.39, 2_000)
+    assert found["points"] == round(sum(points(store).values()) + 217.39, 2)
     assert [name for name, board in found["boards"].items() if board["waiting"]] == ["design"]
     # A run from before the long texts were there leaves only these open.
     assert {name: len(board["missing"]) for name, board in found["boards"].items() if board["missing"]} == {"attention": 9}
@@ -105,9 +105,9 @@ def test_longer_texts_are_worth_more_and_a_model_that_is_too_small_for_them_gets
             grade(store, target, f"tarn-{length}k-{program}", "passed" if score == 100 else "partial", score)
     ladder.enter(store, OWNER, target)
     board = model(store)["boards"]["attention"]
-    assert board["points"] == 900 + 1_225 + 450 and not board["missing"]
-    assert board["lengths"] == [{"tokens": 64, "points": 900, "full": 1_000}, {"tokens": 200, "points": 1_225, "full": 1_750},
-                                {"tokens": 400, "points": 450, "full": 2_250}]
+    assert board["points"] == 1_800 + 2_450 + 900 and not board["missing"]
+    assert board["lengths"] == [{"tokens": 64, "points": 1_800, "full": 2_000}, {"tokens": 200, "points": 2_450, "full": 3_500},
+                                {"tokens": 400, "points": 900, "full": 4_500}]
     assert model(store)["boards"]["design"]["lengths"] == []
     ladder.leave(store, OWNER, target)
 
@@ -124,7 +124,7 @@ def test_longer_texts_are_worth_more_and_a_model_that_is_too_small_for_them_gets
     ladder.enter(store, OWNER, served, accept_unanswered=True)
     found = {item["model"]: item["boards"]["attention"] for item in ladder.read(store, OWNER)["models"]}
     assert {name: [row["points"] for row in item["lengths"]] for name, item in found.items()} == {
-        "claude-haiku-4-5": [1_000, 0, 0], "deepseek-v4.1-flash": [1_000, None, None]}
+        "claude-haiku-4-5": [2_000, 0, 0], "deepseek-v4.1-flash": [2_000, None, None]}
 
 
 def test_every_repetition_counts_for_its_share_and_a_late_solution_for_what_is_left(tmp_path):
@@ -160,7 +160,7 @@ def test_efficiency_is_the_solved_text_questions_at_the_price_of_their_tokens(tm
             db.execute("""UPDATE benchmark_attempts SET output_tokens=CASE (SELECT question_id FROM benchmark_instances WHERE id=instance_id)
                           WHEN 'dials-0' THEN 9000000 WHEN 'machine-0' THEN ?*3 WHEN 'machine-3' THEN NULL ELSE ? END""", (tokens, tokens))
         found = model(store)
-        return round(found["efficiency"] * 46 / 2_000, 2), found["tokens_per_question"]
+        return round(found["efficiency"] * 46 / 5_000, 2), found["tokens_per_question"]
 
     # 45 questions report tokens, so the mean is 47/45 of the usual number. One of the 46 was not solved.
     assert [efficiency(tokens)[1] for tokens in (4500, 45000)] == [4700, 47000]

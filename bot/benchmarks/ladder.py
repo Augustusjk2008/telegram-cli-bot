@@ -15,7 +15,7 @@ from .reports import RESULT, TARGET, read_row
 from .store import BenchmarkStore
 
 # What the overall board adds for solving the text questions with few tokens. No other board knows of it.
-EFFICIENCY = 2_000
+EFFICIENCY = 5_000
 # Output tokens for each question, thinking included. This many or fewer are fully efficient, and every doubling
 # costs a quarter, so nothing is left at 64,000. Set from the first complete runs, which took 4,900 to 23,900.
 _LEAST_TOKENS = 4_000

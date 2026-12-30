@@ -530,10 +530,10 @@ only when the account says so, one target of a finished run at a time.
 | Seeing and space | seeing@1.0 | 10,000, the same for each question |
 | Instructions | instructions@1.0 | 10,000, the same for each question |
 | Knowledge | knowledge@1.0 | 10,000, the same for each sheet |
-| Attention | attention@1.0 | 5,000: 1,000 for the programs of 64K, 1,750 for 200K and 2,250 for 400K |
-| Design | design@1.0 | 4,000, the same for each page |
+| Attention | attention@1.0 | 10,000: 2,000 for the programs of 64K, 3,500 for 200K and 4,500 for 400K |
+| Design | design@1.0 | 5,000, the same for each page |
 
-The overall score is the sum of the boards and of up to 2,000 points for efficiency, 61,000 in all.
+The overall score is the sum of the boards and of up to 5,000 points for efficiency, 70,000 in all.
 
 - **What counts:** [projects, pages, long programs and sheets of facts](points.py) count by their score. Every
   other question counts once it is solved, a [late one](#overtime) less, and partial credit adds

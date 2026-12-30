@@ -42,13 +42,13 @@ function families(kinds: typeof FAMILIES, count: number): BenchmarkFamily[] {
 const PICTURES = ["shapes", "dials", "tangle", "views", "folding", "circuit", "maze", "gears", "differ", "strands", "part", "rebuild", "turn", "twins"];
 /** The tasks, with what they are worth and the minutes for each. */
 const TASKS: Record<string, [worth: number, minutes: number]> = {
-  window: [1_500, 90], wal: [1_500, 90], dunlin: [3_000, 150], landing: [2_000, 45], pelican: [2_000, 45],
+  window: [1_500, 90], wal: [1_500, 90], dunlin: [3_000, 150], landing: [2_500, 45], pelican: [2_500, 45],
 };
 /** The programs, with what all of one length are worth and what the models score. */
 const PROGRAMS: Record<string, [worth: number, scores: Record<string, number>]> = {
-  "tarn-64k": [1_000, { "claude-opus-5-6": 95, "gpt-6.3-astra": 92 }],
-  "tarn-200k": [1_750, { "claude-opus-5-6": 90, "gpt-6.3-astra": 80 }],
-  "tarn-400k": [2_250, { "claude-opus-5-6": 84, "gpt-6.3-astra": 47 }],
+  "tarn-64k": [2_000, { "claude-opus-5-6": 95, "gpt-6.3-astra": 92 }],
+  "tarn-200k": [3_500, { "claude-opus-5-6": 90, "gpt-6.3-astra": 80 }],
+  "tarn-400k": [4_500, { "claude-opus-5-6": 84, "gpt-6.3-astra": 47 }],
 };
 const programOf = (questionId: string) => PROGRAMS[questionId.slice(0, questionId.lastIndexOf("-"))];
 /** What a question is worth, unless it only has its share of the rest. */
@@ -83,8 +83,8 @@ const BOARDS: Record<string, string[][]> = {
   attention: [Object.keys(PROGRAMS).flatMap((length) => [0, 1, 2].map((index) => `${length}-${index}`))],
   design: [["landing-0", "pelican-0"]],
 };
-const POINTS = (board: string) => ({ design: 4_000, attention: 5_000 }[board] ?? 10_000);
-const EFFICIENCY = 2_000;
+const POINTS = (board: string) => ({ design: 5_000 }[board] ?? 10_000);
+const EFFICIENCY = 5_000;
 const boardIds = Object.keys(BOARDS);
 const FULL = ["reasoning", "coding", "seeing", "instructions"].flatMap((board) => BOARDS[board][0]);
 const SUITES: BenchmarkSuite[] = [
