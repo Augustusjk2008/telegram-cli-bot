@@ -9,10 +9,11 @@ from pathlib import Path
 
 from ..errors import BenchmarkError
 from ..targets import Target
-from ..workspace import forget_harness_session
+from ..workspace import forget_harness_session, shared_folder
 from .acp import AcpTurn
 from .antigravity import forget_call
 from .commands import Command
+from .opencode import forget_sessions, session_of
 from .process import MAX_STREAM, MAX_WORK_STREAM, run_process
 from .protocol import Invocation, Stream
 
@@ -41,7 +42,7 @@ class CliAdapter:
         else:
             turn = Stream(self.target, self.emit, works=command.works)
             work = run_process(command.argv, root, command.env, kind=self.target.kind, label=label,
-                               consume=turn.consume, payload=command.payload,
+                               consume=turn.consume, payload=command.payload, folder=command.folder,
                                limit=MAX_WORK_STREAM if command.works else MAX_STREAM)
         if self._stop is not None:
             work.close()
@@ -67,3 +68,5 @@ class CliAdapter:
                 await asyncio.to_thread(forget_harness_session, root)
             elif self.target.kind == "antigravity":
                 await asyncio.to_thread(forget_call, root, turn.session_id)
+            elif self.target.kind == "opencode":
+                await asyncio.to_thread(forget_sessions, [session_of(root)], shared_folder("opencode"), self.target.executable)

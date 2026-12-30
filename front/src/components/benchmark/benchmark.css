@@ -982,7 +982,7 @@ ul[aria-label="未测完"] .bench-piece { background: color-mix(in srgb, var(--h
 }
 
 .bench-picker label:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); }
-.bench-picker input { width: 19px; height: 19px; margin: 0; accent-color: var(--beam); }
+.bench-picker input { width: 19px; height: 19px; margin: 0; accent-color: var(--beam, var(--accent)); }
 .bench-picker .bench-thumb { display: block; height: 20px; transform: var(--lean); }
 .bench-picker .bench-bar-paper { fill: color-mix(in srgb, var(--ink) 15%, transparent); }
 .bench-picker li:not(:has(:checked)) .bench-thumb { opacity: 0.55; }
@@ -1329,6 +1329,11 @@ ul[aria-label="未测完"] .bench-piece { background: color-mix(in srgb, var(--h
 }
 
 .bench-add:hover { background: var(--fill-hover); color: var(--text); }
+/* One line between two of them. */
+.bench-add + .bench-add { margin-top: -21px; }
+/* What a tick does to the sheet below has to stay in sight. */
+.bench-setup .bench-picker ul { max-height: 270px; overflow-y: auto; }
+.bench-setup .bench-picker { container-type: inline-size; }
 
 .bench-setup .bench-block-name {
   align-items: center;

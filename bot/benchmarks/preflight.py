@@ -21,6 +21,7 @@ from bot.codex_server.client import CodexServerClient, CodexServerError
 from bot.platform.executables import build_executable_invocation
 from bot.runtime_paths import get_benchmark_root
 
+from .adapters import opencode
 from .adapters.antigravity import check_start, forget_call
 from .adapters.commands import build_command
 from .adapters.process import environment, inspect_cli
@@ -40,7 +41,9 @@ MIN_FREE_BYTES = 512 * 1024 * 1024
 _ACCOUNT_SECONDS = 15
 
 _NAMES = {"codex": "Codex", "claude": "Claude Code", "deepseek": "DeepSeek Harness",
-          "antigravity": "Antigravity"}
+          "antigravity": "Antigravity", "opencode": "OpenCode"}
+# These print their help whatever else they are given, so only its list can tell which options they take.
+_HELP = {"claude": ("--help",), "opencode": ("run", "--help")}
 REQUIREMENTS = {
     "native_image": "所选模型不能读取图片，或未能确认",
     "isolated_python": "评分需要运行模型编写的程序，隔离执行环境尚未提供",
@@ -203,8 +206,10 @@ def _count(report: TargetReport, questions: Sequence[Question], repetitions: int
 
 
 def _images_unknown(target: Target) -> bool:
-    """Only the vendor's own models are known to read images. The Harness answers for its models itself."""
+    """Only the vendor's own models are known to read images. The Harness and OpenCode answer for theirs themselves."""
     model = target.snapshot.effective_model
+    if target.kind == "opencode":
+        return not opencode.images_known(*target.route)
     return target.kind != "deepseek" and not target.official and not (model and is_own_model(target.kind, model))
 
 
@@ -227,6 +232,8 @@ async def _check_cli(kind: str, reports: list[TargetReport], profile: str, polic
                 options = await _check_options(report, options, policies)
             elif not report.problems:  # It starts for nobody who is signed out.
                 await _check_launch(report.target, policies)
+            if kind == "opencode":
+                await _check_names(report.target)
             await asyncio.to_thread(_check_service, report, account, probe)
         except BenchmarkError as exc:
             report.problems.append(Issue(exc.code, exc.message))
@@ -248,6 +255,14 @@ async def _check_launch(target: Target, policies: set[str]) -> None:
                 await asyncio.to_thread(forget_call, root)
 
 
+async def _check_names(target: Target) -> None:
+    """Whether OpenCode still has the model with the settings of a question."""
+    with workspace() as root:
+        command = build_command(target, QuestionInput("", ()), root)
+        opencode.check_names(target, await inspect_cli(
+            opencode.list_command(target), target.kind, root, env=command.env, folder=command.folder))
+
+
 async def _check_options(report: TargetReport, listed: str | None, policies: set[str]) -> str | None:
     """Whether this version takes the options that restrict it. Asks for its help, so nothing runs."""
     target, name = report.target, _NAMES[report.target.kind]
@@ -258,10 +273,9 @@ async def _check_options(report: TargetReport, listed: str | None, policies: set
         with workspace() as root:
             argv = build_command(target, QuestionInput("", ()), root, server).argv
             options.update(item for item in argv if item.startswith("--"))
-            if target.kind == "claude":
-                # Claude Code prints its help whatever else it is given, so only its list can tell.
+            if target.kind in _HELP:
                 listed = listed or await inspect_cli(
-                    [*build_executable_invocation(target.executable), "--help"], target.kind, root)
+                    [*build_executable_invocation(target.executable), *_HELP[target.kind]], target.kind, root)
                 continue
             try:
                 await inspect_cli([*argv, "--help"], target.kind, root)
@@ -349,6 +363,8 @@ def _offered(target: Target, account: _Account | None, probe: CliProbe) -> dict[
         return {item["id"]: item.get("reasoningEfforts", ()) for item in options}
     if kind == "antigravity":
         return probe.catalog["models"]
+    if kind == "opencode":
+        return {}  # It has just been asked, and what it does not list cannot be chosen.
     if target.official and kind == "codex":
         return {name: efforts for name, (_, efforts) in account.models.items()} if account else {}
     if target.official:

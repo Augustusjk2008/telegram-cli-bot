@@ -53,7 +53,7 @@ _CATALOG_TIMEOUT_SECONDS = 12.0
 _CATALOG_MAX_OUTPUT_BYTES = 6 * 1024 * 1024
 
 _MODEL_META_LOCK = threading.Lock()
-# Keyed by "provider/model" and bare "model" -> {"context_window": int, "cost": list[dict]}
+# Keyed by "provider/model" and bare "model" -> {"context_window": int, "cost_tiers": list[dict], "reads_images": bool}
 _MODEL_META_CACHE: dict[str, dict[str, Any]] = {}
 
 
@@ -432,6 +432,7 @@ def _record_model_metadata(
     *,
     context_window: int | None,
     cost_tiers: list[dict[str, Any]],
+    reads_images: bool | None = None,
 ) -> None:
     if not provider_id or not model_id:
         return
@@ -440,6 +441,8 @@ def _record_model_metadata(
         meta["context_window"] = context_window
     if cost_tiers:
         meta["cost_tiers"] = cost_tiers
+    if reads_images is not None:
+        meta["reads_images"] = reads_images
     if not meta:
         return
     with _MODEL_META_LOCK:
@@ -462,6 +465,12 @@ def get_opencode_model_context_window(model: str | None, provider: str | None = 
         if entry and isinstance(entry.get("context_window"), int):
             return int(entry["context_window"])
     return None
+
+
+def opencode_reads_images(provider: str, model: str) -> bool | None:
+    """Whether OpenCode sends pictures to a model, or ``None`` when no list of it has told yet."""
+    with _MODEL_META_LOCK:
+        return _MODEL_META_CACHE.get(f"{provider}/{model}", {}).get("reads_images")
 
 
 def estimate_opencode_catalog_cost(
@@ -594,6 +603,8 @@ def parse_opencode_model_catalog_json(
                 if vid and vid.lower() != "none" and vid not in efforts:
                     efforts.append(vid)
 
+        capabilities = entry.get("capabilities")
+        inputs = capabilities.get("input") if isinstance(capabilities, dict) else None
         limit_raw = entry.get("limit")
         context_window: int | None = None
         if isinstance(limit_raw, dict):
@@ -608,6 +619,7 @@ def parse_opencode_model_catalog_json(
             model_id,
             context_window=context_window,
             cost_tiers=_sanitize_cost_tiers(entry.get("cost")),
+            reads_images="image" in inputs if isinstance(inputs, list) else None,
         )
 
         if provider_id not in models_by_provider:

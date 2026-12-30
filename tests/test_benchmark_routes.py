@@ -75,7 +75,7 @@ async def test_a_run_from_its_check_to_its_deletion(bench, api):  # noqa: F811
 
     status, offered = await api.call("GET", "/api/benchmarks/clis")
     assert status == 200 and {kind: item["availability"] for kind, item in offered.items()} == {
-        "codex": "available", "claude": "available", "deepseek": "missing", "antigravity": "missing"}
+        "codex": "available", "claude": "available", "deepseek": "missing", "antigravity": "missing", "opencode": "missing"}
     assert set(offered["codex"]["params"]) == {"model", "reasoning_effort"}
     assert str(bench.host.home.parent) not in json.dumps(offered)
 

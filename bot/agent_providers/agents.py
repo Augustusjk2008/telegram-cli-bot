@@ -469,7 +469,8 @@ _OPENCODE_PACKAGES = {
 # These two take the depth of any model by the same setting; the vendors' own packages know their models.
 _OPENCODE_GENERAL_PACKAGES = frozenset({_OPENCODE_PACKAGES[PROTOCOL_CHAT], _OPENCODE_PACKAGES[PROTOCOL_RESPONSES]})
 _OPENCODE_KEY_DIR = "orbit-keys"
-_OPENCODE_OUTPUT_TOKENS = 32_000
+# OpenCode assumes the same for a model that it does not know.
+OPENCODE_OUTPUT_TOKENS = 32_000
 
 
 def opencode_config_dir() -> Path:
@@ -496,6 +497,8 @@ class _KeyFile(ConfigDocument):
 
 
 _OPENCODE_FILES = ("opencode.jsonc", "opencode.json")
+# A path in a reference counts from the folder of the settings that name it.
+_RELATIVE_FILE_RE = re.compile(r"\{file:(?![/~]|[A-Za-z]:)([^{}]+)\}")
 _FRONT_MATTER_RE = re.compile(r"\A---\r?\n(.*?)^---", re.DOTALL | re.MULTILINE)
 _FRONT_MATTER_MODEL_RE = re.compile(r"""^(model|variant):[ \t]*["']?([^\s"']+)""", re.MULTILINE)
 
@@ -605,6 +608,20 @@ class OpenCodeAdapter(AgentAdapter):
             result.setdefault(route, Definition("", tuple(_table(_table(item).get("models")))))
         return result
 
+    def portable_services(self, documents: Documents) -> dict[str, Any]:
+        """The settings that define the services, as they have to stand in another folder."""
+        kept = {name: self._merged(documents, name) for name in ("providers", "provider", "enabled_providers", "disabled_providers")}
+        folder = opencode_config_dir().as_posix()
+
+        def anywhere(value: Any) -> Any:
+            if isinstance(value, dict):
+                return {name: anywhere(item) for name, item in value.items()}
+            if isinstance(value, list):
+                return [anywhere(item) for item in value]
+            return _RELATIVE_FILE_RE.sub(lambda path: f"{{file:{folder}/{path[1]}}}", value) if isinstance(value, str) else value
+
+        return {name: anywhere(value) for name, value in kept.items() if value}
+
     def has_service(self, documents: Documents) -> bool:
         """Whether somebody set up a service in these files; OpenCode's own list of accounts leaves it out.
 
@@ -656,7 +673,7 @@ class OpenCodeAdapter(AgentAdapter):
             model.id: {
                 "name": model.name or model.id,
                 **({"package": package} if package else {}),
-                "limit": {"context": model.context or DEFAULT_CONTEXT_WINDOW, "output": _OPENCODE_OUTPUT_TOKENS},
+                "limit": {"context": model.context or DEFAULT_CONTEXT_WINDOW, "output": OPENCODE_OUTPUT_TOKENS},
                 **({"variants": [
                     {"id": effort, "settings": {"reasoningEffort": effort}} for effort in model.efforts
                 ]} if general and model.efforts else {}),

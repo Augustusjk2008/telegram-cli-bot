@@ -1,6 +1,6 @@
 import { ArrowLeft, ChartBarDecreasing, LoaderCircle, PanelsTopLeft, Plus } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { chooseSuite, draftOf, draftOfMissing, newDraft, type Draft } from "../components/benchmark/draft";
+import { chooseSuite, draftOf, draftOfMissing, leaveOut, newDraft, type Draft } from "../components/benchmark/draft";
 import { ChatConfirmDialog } from "../components/ChatConfirmDialog";
 import { CompareView, type Pick } from "../components/benchmark/CompareView";
 import { suiteName } from "../components/benchmark/bank";
@@ -106,6 +106,10 @@ export function BenchmarkScreen({ client, onClose }: Props) {
     }
     setRuns((known) => known.filter((run) => run.id !== runId));
     setPicks((known) => known.filter((pick) => pick.runId !== runId));
+    // Its row is gone, so nobody could take it back any more.
+    const gone = new Set(runs.find((run) => run.id === runId)?.targets.map(({ id }) => id));
+    setDraft((known) => known && leaveOut(known, suites!.find(({ id }) => id === known.suiteId)!,
+      Object.fromEntries(Object.entries(known.tested).filter(([id]) => !gone.has(id)))));
     // A comparison that shows the run goes with it.
     setView((known) => (known.kind === "run" && known.runId === runId
       || known.kind === "compare" && known.picks.some((pick) => pick.runId === runId) ? { kind: "setup" } : known));
@@ -182,7 +186,7 @@ export function BenchmarkScreen({ client, onClose }: Props) {
     main = <p className="bench-wait" role="status"><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />正在读取题库和 CLI</p>;
   } else {
     main = (
-      <SetupView client={client} suites={suites} options={options} draft={draft} onChange={setDraft}
+      <SetupView client={client} suites={suites} runs={runs} onMore={more ? readOlder : undefined} options={options} draft={draft} onChange={setDraft}
         onStarted={(runId) => { refresh(); openRun(runId); }} />
     );
   }

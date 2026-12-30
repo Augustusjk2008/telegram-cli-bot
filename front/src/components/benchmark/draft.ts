@@ -16,6 +16,7 @@ import {
 import type { CliParamsPayload } from "../../services/types";
 import { effortNames, usedProvider } from "../../utils/cliSelection";
 import { normalizeCustomValue } from "../CustomOptionSelect";
+import { isAnswered } from "./results";
 
 export type DraftTarget = BenchmarkChoice & { key: number };
 export type Draft = {
@@ -24,6 +25,10 @@ export type Draft = {
   questionIds: string[];
   targets: DraftTarget[];
   settings: BenchmarkSettings;
+  /** What earlier results have answered already, by target. */
+  tested: Record<string, string[]>;
+  /** The questions that they took off the sheet. */
+  dropped: string[];
 };
 
 let lastKey = 0;
@@ -39,7 +44,7 @@ export function chooseSuite(draft: Draft, suites: BenchmarkSuite[], suite: Bench
   const { settings } = draft;
   const before = usualConcurrency(suites.find((item) => item.id === draft.suiteId));
   return {
-    ...draft, suiteId: suite.id, questionIds: gradedQuestions(suite),
+    ...draft, suiteId: suite.id, questionIds: gradedQuestions(suite), tested: {}, dropped: [],
     settings: settings.concurrency === before ? { ...settings, concurrency: usualConcurrency(suite) } : settings,
   };
 }
@@ -69,6 +74,8 @@ export function newDraft(suite: BenchmarkSuite, options: CliOptions, last?: Benc
     targets: before.length ? before.map(asBefore)
       : (installed.length ? installed : BENCHMARK_CLIS.slice(0, 1)).map((cliType) => withKey(usualChoice(cliType, options[cliType]))),
     settings: { executionProfile: "standardized", repetitions: 1, concurrency: 1 },
+    tested: {},
+    dropped: [],
   };
 }
 
@@ -85,7 +92,27 @@ export function draftOf(run: BenchmarkReport, suites: BenchmarkSuite[], fallback
     ...(questionIds.length ? { suiteId: suite.id, questionIds } : {}),
     targets: run.targets.map(asBefore),
     settings: run.settings,
+    tested: {},
+    dropped: [],
   };
+}
+
+/** Every question that a target of the run has answered. IDs mean the same question in every suite. */
+export function testedQuestions(run: BenchmarkReport, targetId: string) {
+  return [...new Set(run.instances.filter((result) => result.targetId === targetId && isAnswered(result.status)).map((result) => result.questionId))];
+}
+
+/** Takes off what other results have answered now, and brings back what only the former ones had. Every other choice stays. */
+export function leaveOut(draft: Draft, suite: BenchmarkSuite, tested: Draft["tested"]): Draft {
+  const before = new Set(Object.values(draft.tested).flat());
+  const now = new Set(Object.values(tested).flat());
+  const selected = new Set(draft.questionIds);
+  const dropped = new Set(draft.dropped);
+  for (const id of gradedQuestions(suite)) {
+    if (now.has(id) && !before.has(id) && selected.delete(id)) dropped.add(id);
+    else if (!now.has(id) && dropped.delete(id)) selected.add(id);
+  }
+  return { ...draft, questionIds: gradedQuestions(suite).filter((id) => selected.has(id)), tested, dropped: [...dropped] };
 }
 
 /** What a model on the ladder has not been asked yet. */
@@ -114,12 +141,15 @@ export function changeTarget(target: DraftTarget, change: Partial<BenchmarkChoic
   if (next.provider !== target.provider) {
     const provider = params.providerOptions?.find((item) => item.id === next.provider);
     const first = params.modelOptionsByProvider?.[next.provider]?.[0]?.id;
-    next.model = provider?.defaultModel || (next.cliType === "deepseek" && first) || "";
-    next.effort = provider?.defaultReasoningEffort || (next.cliType === "deepseek" ? target.effort : "");
+    // These know a model only at its service, so there always is one.
+    const bound = next.cliType === "deepseek" || next.cliType === "opencode";
+    next.model = provider?.defaultModel || (bound && first) || "";
+    next.effort = provider?.defaultReasoningEffort || (bound ? target.effort : "");
   }
-  if ((next.cliType === "deepseek" || next.cliType === "antigravity") && next.model !== target.model && change.effort === undefined) {
+  if (["deepseek", "antigravity", "opencode"].includes(next.cliType) && next.model !== target.model && change.effort === undefined) {
     const efforts = effortNames(params, next.model, next.provider);
-    if (efforts.length && !efforts.includes(next.effort)) next.effort = "";
+    // OpenCode refuses a depth that it does not list, also where it lists none.
+    if ((efforts.length || next.cliType === "opencode") && !efforts.includes(next.effort)) next.effort = "";
   }
   return next;
 }

@@ -22,18 +22,19 @@ from bot.cli_params import MODEL_OPTION_NONE, CliParamsConfig, coerce_param_valu
 from bot.codex_usage.claude_rate_limits import claude_config_dir
 from bot.deepseek_cli import discover_deepseek_catalog
 from bot.models import BotProfile
+from bot.opencode_cli import discover_opencode_catalog, opencode_reads_images
 from bot.platform.executables import build_executable_invocation
 from bot.web.api_common import WebApiError
 from bot.web.api_service import cli_params_payload, get_antigravity_model_options, selectable_cli_params
 
-from .adapters import antigravity
+from .adapters import antigravity, opencode
 from .adapters.process import inspect_cli
 from .contracts import digest
 from .errors import BenchmarkError
 from .records import TargetSnapshot
-from .workspace import workspace
+from .workspace import shared_folder, workspace
 
-SUPPORTED = ("codex", "claude", "deepseek", "antigravity")
+SUPPORTED = ("codex", "claude", "deepseek", "antigravity", "opencode")
 # The most that a target can have. A question that needs more is not asked yet.
 CAPABILITIES = ("text", "observed_tools", "native_image", "project_tools")
 
@@ -66,7 +67,7 @@ class Target:
     # The same rules as a chat turn: the vendor's prices apply, and the call spends the account's quota.
     priced: bool = False
     uses_account: bool = False
-    # Provider and model of a Harness launch, when both are known.
+    # Provider and model of a launch by the Harness, when both are known, or by OpenCode.
     route: tuple[str, str] | None = None
     disabled_rows: tuple[str, ...] = field(default=(), repr=False)
     catalog: dict = field(default_factory=dict, repr=False, compare=False)
@@ -94,12 +95,14 @@ def _executable_digest(executable: str) -> str:
                    for item in files for info in (item.stat(),)])
 
 
-def _config_revision(kind: str) -> list[str | None]:
+def _config_revision(kind: str, profile: str) -> list[str | None]:
     """Digests of the configuration that a launch reads. Rewriting the same content changes nothing."""
     if kind == "codex":
         # Codex adds every folder it is opened in, which says nothing about a launch elsewhere.
         document = launch.get_adapter("codex").read()["config"]
         return [digest(repr({key: value for key, value in document.items() if key != "projects"}))]
+    if kind == "opencode":
+        return opencode.revision(profile == "standardized")
     if kind == "claude":
         paths = [claude_config_dir(None) / "settings.json"]
     elif kind == "antigravity":
@@ -143,6 +146,9 @@ def _params(choice: TargetChoice, catalog: dict) -> tuple[dict, str, str | None,
         # Its one service has nothing to choose. The same model at another depth has another name there.
         model, effort = antigravity.choose(model, effort, catalog)
         return {"model": model, key: effort}, OFFICIAL, model, effort
+    if kind == "opencode":
+        route, model, effort = opencode.choose(choice.provider, model, effort, catalog)
+        return {"provider": route, "model": model, key: effort}, route, model, effort
 
     params = {"provider": None, "model": None, key: None}
     for name, value in (("provider", choice.provider), ("model", model), (key, coerce_param_value(kind, key, effort))):
@@ -170,9 +176,9 @@ def _bind(choice: TargetChoice, profile: str, version: str, catalog: dict,
         route = (provider, model) if model and provider != launch.FOLLOW else None
     else:
         turn = find_turn_service(kind, params)
-        official, route = provider == OFFICIAL, None
-        # Orbit knows neither the prices nor the quota of Antigravity.
-        priced, uses_account = kind != "antigravity" and not turn.third_party, kind != "antigravity" and turn.uses_account
+        official, route = provider == OFFICIAL, (provider, model) if kind == "opencode" else None
+        # Orbit does not know the prices of Antigravity, and the quota only of these two.
+        priced, uses_account = kind != "antigravity" and not turn.third_party, kind in ("codex", "claude") and turn.uses_account
     config = CliParamsConfig.from_dict({kind: params})
     config.set_param(kind, "yolo", False)
     config.set_param(kind, "extra_args", [])
@@ -180,7 +186,7 @@ def _bind(choice: TargetChoice, profile: str, version: str, catalog: dict,
     service = services.providers.get(provider)
     isolated = kind != "deepseek" and official and profile == "standardized"
     configuration = digest([
-        service.to_dict() if service else None, None if isolated else _config_revision(kind),
+        service.to_dict() if service else None, None if isolated else _config_revision(kind, profile),
         provider, model, effort, profile, disabled, "benchmark-cli-v2",
     ])
     if services.revision != get_provider_store().snapshot().revision:
@@ -292,24 +298,29 @@ async def probe_cli(kind: str, profile: str) -> CliProbe:
         path = await asyncio.to_thread(_locate, kind)
         command = build_executable_invocation(path)
         raw = await inspect_cli([*command, "--version"], kind, root)
-        match = re.search(r"\b\d+\.\d+(?:\.\d+)?(?:-[a-zA-Z0-9.-]+)?", raw)
+        match = re.search(r"(?<![\w.])v?(\d+\.\d+(?:\.\d+)?(?:-[a-zA-Z0-9.-]+)?)", raw)
         if not match:
             raise BenchmarkError("benchmark_version_unknown", "无法确认评测工具版本")
         if kind == "codex":
-            return CliProbe(match[0], await asyncio.to_thread(_codex_servers))
+            return CliProbe(match[1], await asyncio.to_thread(_codex_servers))
         if kind == "antigravity":
             hooks = await asyncio.to_thread(antigravity.hook_names) if profile == "standardized" else ()
             # Without a sign-in it lists nothing, which the check of the account explains.
             listed = await inspect_cli([*command, "models"], kind, root, may_fail=True)
-            return CliProbe(match[0], hooks, await asyncio.to_thread(
+            return CliProbe(match[1], hooks, await asyncio.to_thread(
                 antigravity.catalog, parse_antigravity_model_options(listed)))
+        if kind == "opencode":
+            if int(match[1].partition(".")[0]) < 2:
+                raise BenchmarkError("benchmark_cli_unsupported", "评测需要 OpenCode 2.0 或更高版本")
+            return CliProbe(match[1], (), await asyncio.to_thread(
+                discover_opencode_catalog, path, str(shared_folder("opencode"))))
         if kind != "deepseek":
-            return CliProbe(match[0])
+            return CliProbe(match[1])
         dumps = [await inspect_cli([*command, "--profile", name, "--dump-config"], kind, root)
                  for name in ("headless", "acp")]
         disabled = {row for dump in dumps for row in _harness_rows(dump, profile == "standardized")}
         catalog = await asyncio.to_thread(discover_deepseek_catalog, path, str(root / "work"), force=True)
-        return CliProbe(match[0], tuple(sorted(disabled)), catalog if catalog.get("status") == "ready" else {})
+        return CliProbe(match[1], tuple(sorted(disabled)), catalog if catalog.get("status") == "ready" else {})
 
 
 def cli_options(kind: str) -> dict | None:
@@ -359,4 +370,7 @@ async def resolve_target(choice: TargetChoice, profile: str, probe: CliProbe | N
             with workspace() as root:
                 if not await supports_images(target, root):
                     target = without_images(target)
+        elif kind == "opencode" and opencode_reads_images(*target.route) is False:
+            # It would put an error in the place of the picture and ask all the same.
+            target = without_images(target)
         return target

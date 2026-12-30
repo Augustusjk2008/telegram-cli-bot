@@ -36,7 +36,7 @@ const BOARD_NAMES: Record<string, string> = {
 };
 
 const CLI_NAMES: Record<BenchmarkCli, string> = {
-  codex: "Codex", claude: "Claude Code", deepseek: "DeepSeek Harness", antigravity: "Antigravity",
+  codex: "Codex", claude: "Claude Code", deepseek: "DeepSeek Harness", antigravity: "Antigravity", opencode: "OpenCode",
 };
 
 export const suiteName = (suiteId: string) => SUITE_NAMES[suiteId] || SUITE_NAMES[suiteId.split("@")[0]] || suiteId;

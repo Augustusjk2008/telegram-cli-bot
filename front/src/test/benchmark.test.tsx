@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { changeTarget, draftOf, newDraft, type Draft } from "../components/benchmark/draft";
+import { changeTarget, draftOf, leaveOut, newDraft, testedQuestions, type Draft } from "../components/benchmark/draft";
 import { Elapsed } from "../components/benchmark/Elapsed";
 import { climb, OVERALL, runsBefore, shortfall, shownPoints, topOf } from "../components/benchmark/ladder";
 import { boardsOf, buildSheet, columnResults, isSplit, totalsOf } from "../components/benchmark/results";
@@ -86,6 +86,26 @@ test("a run of an older suite is asked again with the questions that are left of
   expect(draftOf(run, suites, {} as Draft)).toMatchObject({ suiteId: "full@1.0", questionIds: ["machine-0", "machine-1"] });
 });
 
+test("ticked records take their answered questions off the sheet, and give back only what they took", () => {
+  const run = report("a", [{ "machine-0": ["passed"], "machine-1": ["cli_error", "incorrect"], "machine-2": ["provider_error"], "machine-3": ["model_timeout"], "machine-4": ["unsupported"] },
+    { "machine-2": ["submitted"] }]);
+  expect(testedQuestions(run, "a-0")).toEqual(["machine-0", "machine-1", "machine-3"]);
+  expect(testedQuestions(run, "a-1")).toEqual(["machine-2"]);
+
+  const ids = ["machine-0", "machine-1", "machine-2", "machine-3"];
+  const suite = { id: "all@1.0", points: 0, families: [{ id: "machine", image: false, unavailable: null, questionIds: ids }] };
+  // The last question was taken off by hand.
+  const start = { suiteId: suite.id, questionIds: ids.slice(0, 3), tested: {}, dropped: [] } as unknown as Draft;
+  const one = leaveOut(start, suite, { one: ["machine-0", "machine-1", "machine-3"] });
+  expect(one.questionIds).toEqual(["machine-2"]);
+  // Put back by hand, and another record changes nothing about it.
+  const both = leaveOut({ ...one, questionIds: ["machine-0", "machine-2"] }, suite, { ...one.tested, two: ["machine-0", "machine-1", "machine-2"] });
+  expect(both.questionIds).toEqual(["machine-0"]);
+  const two = leaveOut(both, suite, { two: both.tested.two });
+  expect(two.questionIds).toEqual(["machine-0"]);
+  expect(leaveOut(two, suite, {}).questionIds).toEqual(["machine-0", "machine-1", "machine-2"]);
+});
+
 test("a new evaluation starts with the models of the last run, or else with every installed CLI", () => {
   const cli = (model: string, availability = "available") => ({ params: { model }, availability }) as unknown as CliParamsPayload;
   const options = { codex: cli("gpt"), claude: cli("opus"), deepseek: cli("", "missing") };
@@ -106,6 +126,18 @@ test("another Antigravity model drops a depth that it does not have", () => {
 
   expect(changeTarget(target, { model: "pro" }, options)).toMatchObject({ model: "pro", effort: "" });
   expect(changeTarget({ ...target, effort: "high" }, { model: "pro" }, options).effort).toBe("high");
+});
+
+test("another OpenCode service brings a model of its own, and a depth only stays where it is listed", () => {
+  const target = { key: 1, cliType: "opencode" as const, provider: "gate", model: "flash", effort: "high" };
+  const models = {
+    gate: [{ id: "flash", label: "flash", reasoningEfforts: ["high"] }, { id: "plain", label: "plain", reasoningEfforts: [] }],
+    other: [{ id: "deep", label: "deep", reasoningEfforts: ["high", "max"] }],
+  };
+  const options = { opencode: { params: {}, schema: {}, modelOptionsByProvider: models } as unknown as CliParamsPayload };
+
+  expect(changeTarget(target, { provider: "other" }, options)).toMatchObject({ model: "deep", effort: "high" });
+  expect(changeTarget(target, { model: "plain" }, options)).toMatchObject({ model: "plain", effort: "" });
 });
 
 test("errors have no grade, and most repetitions decide whether a question was solved", () => {
@@ -184,6 +216,31 @@ test("only a plan that was checked as it stands can be started", async () => {
   await user.dblClick(await screen.findByRole("button", { name: "开始评测" }));
   expect(await screen.findByRole("article", { name: "评测结果" })).toHaveTextContent("评测中");
   expect(start.mock.calls).toEqual([[revision]]);
+});
+
+test("a new evaluation leaves out what an older record of another suite has answered", async () => {
+  const { client, user } = await openPage();
+  const calls = () => Number(/(\d+) 次调用/.exec(document.querySelector(".bench-calls")!.textContent!)![1]);
+  await user.click(screen.getByRole("button", { name: "全部 105 题" }));
+  const all = calls();
+  await user.click(screen.getByRole("button", { name: "去掉已测题目" }));
+  const records = within(screen.getByRole("region", { name: "已测记录" }));
+  const record = records.getAllByRole("checkbox", { name: /claude-opus-5-6.*完整 60 题/ })[0];
+  await user.click(record);
+  await waitFor(() => expect(record).toBeChecked());
+  expect(record.closest("label")).toHaveTextContent("本套已测 60 题");
+  expect(calls()).toBe((all / 105) * 45);
+  expect(screen.getByRole("button", { name: "寄存器推演 1" })).toHaveAttribute("aria-pressed", "false");
+
+  // Another suite is chosen with the same records.
+  await user.click(screen.getByRole("button", { name: "编程 17 题" }));
+  expect(calls()).toBe((all / 105) * 3);
+  const check = vi.spyOn(client.benchmarks, "check");
+  await user.click(screen.getByRole("button", { name: "检查" }));
+  expect(check.mock.calls[0][0].questionIds).toEqual(["window-0", "wal-0", "dunlin-0"]);
+  await waitFor(() => expect(record).toBeEnabled());
+  await user.click(record);
+  expect(calls()).toBe((all / 105) * 17);
 });
 
 test("a start that the host refuses needs a new check", async () => {

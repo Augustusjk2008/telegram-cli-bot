@@ -1,10 +1,11 @@
-import { Copy, Download, Image, LoaderCircle, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Copy, Download, Image, ListX, LoaderCircle, Plus, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import {
   BENCHMARK_CLIS,
   MAX_BENCHMARK_TARGETS,
   type BenchmarkCheck,
   type BenchmarkCli,
+  type BenchmarkRunSummary,
   type BenchmarkSettings,
   type BenchmarkSuite,
   type BenchmarkTargetCheck,
@@ -17,12 +18,16 @@ import { getErrorMessage } from "../../utils/errorMessage";
 import { CustomOptionSelect } from "../CustomOptionSelect";
 import { AnswerSheet, Bubble } from "./AnswerSheet";
 import { cliName, letterOf, suiteBlocks, suiteName } from "./bank";
-import { addTarget, changeTarget, chooseSuite, gradedQuestions, planOf, usualChoice, type Draft, type DraftTarget } from "./draft";
+import { addTarget, changeTarget, chooseSuite, gradedQuestions, leaveOut, planOf, testedQuestions, usualChoice, type Draft, type DraftTarget } from "./draft";
+import { TestedPicker } from "./TestedPicker";
 import { usePolling } from "./usePolling";
 
 type Props = {
   client: WebBotClient;
   suites: BenchmarkSuite[];
+  runs: BenchmarkRunSummary[];
+  /** Reads older runs. Missing once all are here. */
+  onMore?: () => void;
   /** Undefined while the CLIs are read. */
   options: CliOptions | undefined;
   draft: Draft;
@@ -34,11 +39,17 @@ const REPETITIONS = [1, 2, 3, 5, 10];
 const CONCURRENCY = [1, 2, 3, 4];
 
 /** The blank sheet: who is asked, what, and under which conditions. Nothing is sent before it has been checked. */
-export function SetupView({ client, suites, options, draft, onChange, onStarted }: Props) {
-  const [busy, setBusy] = useState<"check" | "start" | "">("");
+export function SetupView({ client, suites, runs, onMore, options, draft, onChange, onStarted }: Props) {
+  const [busy, setBusy] = useState<"check" | "start" | "read" | "">("");
   const [error, setError] = useState("");
   const [checked, setChecked] = useState<{ plan: string; result: BenchmarkCheck } | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
   const suite = suites.find((item) => item.id === draft.suiteId)!;
   const blocks = suiteBlocks(suite);
   const selected = new Set(draft.questionIds);
@@ -62,7 +73,7 @@ export function SetupView({ client, suites, options, draft, onChange, onStarted 
     change({ questionIds: gradedQuestions(suite).filter((id) => next.has(id)) });
   }
 
-  async function run(kind: "check" | "start", action: () => Promise<void>, fallback: string) {
+  async function run(kind: "check" | "start" | "read", action: () => Promise<void>, fallback: string) {
     setBusy(kind);
     setError("");
     try {
@@ -82,6 +93,16 @@ export function SetupView({ client, suites, options, draft, onChange, onStarted 
   const start = () => run("start", async () => {
     onStarted(await client.benchmarks.start(check!.revision!));
   }, "启动评测失败");
+
+  function tick(runId: string, targetId: string, on: boolean) {
+    const { [targetId]: _, ...others } = draft.tested;
+    if (!on) return change(leaveOut(draft, suite, others));
+    void run("read", async () => {
+      const report = await client.benchmarks.run(runId);
+      // Another draft may have taken the place of this one, once the page has been left.
+      if (report && alive.current) change(leaveOut(draft, suite, { ...others, [targetId]: testedQuestions(report, targetId) }));
+    }, "读取记录失败");
+  }
 
   async function download() {
     setError("");
@@ -111,7 +132,10 @@ export function SetupView({ client, suites, options, draft, onChange, onStarted 
         <legend className="sr-only">评测设置</legend>
         <div className="bench-conditions">
           <Choice label="题集" value={suite.id} options={suites.map((item) => [item.id, suiteName(item.id)])}
-            onChange={(id) => change(chooseSuite(draft, suites, suites.find((item) => item.id === id)!))} />
+            onChange={(id) => {
+              const next = suites.find((item) => item.id === id)!;
+              change(leaveOut(chooseSuite(draft, suites, next), next, draft.tested));
+            }} />
           <Choice label="条件" value={settings.executionProfile} options={[["standardized", "统一条件"], ["existing", "沿用我的配置"]]}
             onChange={(executionProfile) => set({ executionProfile })} />
           <NumberField label="重复" value={settings.repetitions} options={REPETITIONS} onChange={(repetitions) => set({ repetitions })} />
@@ -138,6 +162,13 @@ export function SetupView({ client, suites, options, draft, onChange, onStarted 
             <Plus className="h-4 w-4" aria-hidden="true" />添加对象
           </button>
         ) : null}
+
+        {runs.length ? (
+          <button type="button" className="bench-add" aria-expanded={picking} onClick={() => setPicking(!picking)}>
+            <ListX className="h-4 w-4" aria-hidden="true" />去掉已测题目
+          </button>
+        ) : null}
+        {picking ? <TestedPicker runs={runs} tested={draft.tested} questionIds={gradedQuestions(suite)} onTick={tick} onMore={onMore} /> : null}
 
         <AnswerSheet
           label="题目"

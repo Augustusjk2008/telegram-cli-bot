@@ -88,8 +88,8 @@ def test_the_boards_add_up_to_the_overall_score(tmp_path):
     assert points(store) == {
         "reasoning": 555.56, "coding": 285.71 + 1_800 + 1_500, "seeing": 294.12, "instructions": 0, "knowledge": 650, "design": 1_600}
     # Two of the 46 text questions were solved, and the tokens of a project do not matter.
-    assert (found["efficiency"], found["tokens_per_question"]) == (43.48, 2_000)
-    assert found["points"] == round(sum(points(store).values()) + 43.48, 2)
+    assert (found["efficiency"], found["tokens_per_question"]) == (86.96, 2_000)
+    assert found["points"] == round(sum(points(store).values()) + 86.96, 2)
     assert [name for name, board in found["boards"].items() if board["waiting"]] == ["design"]
     assert not any(board["missing"] for board in found["boards"].values())
 
@@ -127,7 +127,7 @@ def test_efficiency_is_the_solved_text_questions_at_the_price_of_their_tokens(tm
             db.execute("""UPDATE benchmark_attempts SET output_tokens=CASE (SELECT question_id FROM benchmark_instances WHERE id=instance_id)
                           WHEN 'dials-0' THEN 9000000 WHEN 'machine-0' THEN ?*3 WHEN 'machine-3' THEN NULL ELSE ? END""", (tokens, tokens))
         found = model(store)
-        return round(found["efficiency"] * 46 / 1_000, 2), found["tokens_per_question"]
+        return round(found["efficiency"] * 46 / 2_000, 2), found["tokens_per_question"]
 
     # 45 questions report tokens, so the mean is 47/45 of the usual number. One of the 46 was not solved.
     assert [efficiency(tokens)[1] for tokens in (4500, 45000)] == [4700, 47000]

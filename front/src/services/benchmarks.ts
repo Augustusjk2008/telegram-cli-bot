@@ -3,7 +3,7 @@ import { buildApiUrl } from "../utils/publicBase";
 import type { CliParamsPayload } from "./types";
 
 /** The CLIs an evaluation can run on. */
-export const BENCHMARK_CLIS = ["codex", "claude", "deepseek", "antigravity"] as const;
+export const BENCHMARK_CLIS = ["codex", "claude", "deepseek", "antigravity", "opencode"] as const;
 export type BenchmarkCli = (typeof BENCHMARK_CLIS)[number];
 
 export const MAX_BENCHMARK_TARGETS = 8;

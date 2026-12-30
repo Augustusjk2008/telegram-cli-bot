@@ -11,18 +11,23 @@ from decimal import Decimal
 from typing import Any
 
 from bot.agent_providers.failures import classify_failure
-from bot.cli import AntigravityJsonStreamParser, ClaudeJsonStreamParser, CodexJsonStreamParser, DeepSeekJsonStreamParser
+from bot.cli import (
+    AntigravityJsonStreamParser, ClaudeJsonStreamParser, CodexJsonStreamParser, DeepSeekJsonStreamParser, OpenCodeJsonStreamParser,
+)
 from bot.model_pricing import estimate_usage_cost
+from bot.opencode_cli import estimate_opencode_catalog_cost
 from bot.web.cli_turn_cost import CliTurnCost
 
 from ..errors import BenchmarkError
 from ..records import AttemptMetrics
+from ..sandbox.project import SERVER
 from ..targets import Target
 from .antigravity import AGENT, IDLE_TOOLS, OUTPUT_LIMIT
+from .opencode import FAILURES, WAIT_SECONDS
 from .process import MAX_STREAM
 
 _PARSERS = {"codex": CodexJsonStreamParser, "claude": ClaudeJsonStreamParser, "deepseek": DeepSeekJsonStreamParser,
-            "antigravity": AntigravityJsonStreamParser}
+            "antigravity": AntigravityJsonStreamParser, "opencode": OpenCodeJsonStreamParser}
 _ASSISTANT = {"agent_message", "assistant_message", "reasoning", "todo_list", "message", "error"}
 _TOOL_TYPES = {"tool_use", "server_tool_use", "mcp_tool_use"}
 # For an answer, and for hours of work with tools.
@@ -85,6 +90,12 @@ class Stream:
         self.count = 0
         self.reasoning = None
         self.segments: dict[int, dict] = {}
+        # Only OpenCode: what was said in this step and in those that were cut off before it, why it waits for its
+        # service and since when, how its error is called, and whether it had the tools of the question.
+        self.step, self.earlier, self.whole = "", "", ""
+        self.waiting: tuple[float, dict] | None = None
+        self.error_type = ""
+        self.equipped = False
 
     @property
     def session_id(self) -> str:
@@ -165,6 +176,37 @@ class Stream:
             self.reasoning = number((result.get("usage") or {}).get("thinking_tokens"))
             self.limited = OUTPUT_LIMIT in str(result.get("error") or "")
 
+    def _opencode(self, event: dict) -> None:
+        kind, part = event["type"], event.get("part") or {}
+        if kind == "retry":
+            since = self.waiting[0] if self.waiting else time.time()
+            self.waiting = since, event["error"]
+            if event["nextRetryAt"] / 1000 > since + WAIT_SECONDS:
+                raise BenchmarkError("cli_failed", "OpenCode 长时间无法连接服务")
+            return
+        self.waiting = None
+        if kind == "step_start":
+            self.step = ""
+        elif kind == "text":
+            self.step += part["text"]
+        elif kind == "tool_use":
+            served = str(part["tool"]).startswith(f"{SERVER}_")
+            self._tool(part.get("id"), "mcp_tool_call" if served else "tool_call")
+            self.emit("tool_completed")
+            self.equipped |= served and "No tool named" not in str(part["state"].get("error"))
+        elif kind == "step_finish":
+            self.reasoning = number((self.parser.terminal_usage or {}).get("reasoning_tokens"))
+            # OpenCode lets an answer go on that reached the limit, and then the next step has the rest.
+            cut = part["reason"] in ("length", "max_tokens")
+            self.earlier = self.whole = self.earlier + self.step
+            self.terminal = not cut and part["reason"] != "tool-calls"
+            if not cut:
+                self.earlier = ""
+        elif kind == "error":
+            self.failed = True
+            self.error_type = str(event["error"]["type"])
+            self.limited = self.error_type == "output-limit"
+
     def consume(self, line: str) -> None:
         if not line.strip():
             return
@@ -191,6 +233,8 @@ class Stream:
                 self.turn_cost.observe(line, parsed_event=event)
             elif self.target.kind == "antigravity":
                 self._antigravity(event)
+            elif self.target.kind == "opencode":
+                self._opencode(event)
             elif kind == "tool_call":
                 self._tool(event.get("callId"), "tool_call")
             elif kind == "tool_result":
@@ -216,17 +260,27 @@ class Stream:
         if result.reported_cost:
             return {
                 "model": ", ".join(result.reported_cost.get("models") or []) or model, "currency": "USD",
-                "total": result.reported_cost["total"], "source": "claude_reported",
+                "total": result.reported_cost["total"], "source": f"{self.target.kind}_reported",
             }
         if complete:
+            if self.target.kind == "opencode" and (cost := estimate_opencode_catalog_cost(
+                    usage, model=model, provider=self.target.snapshot.provider_identity)):
+                return cost
             # An ephemeral Codex thread has exactly one turn, so its running total is this turn's own usage.
             return estimate_usage_cost(model, usage, protocol=self.target.kind, scope="turn")
         # Codex reports nothing before the end of a turn.
         return self.turn_cost.estimate_partial("") if self.target.kind == "claude" else None
 
     def finish(self, code: int | None, stderr: str = "", *, status: str = "", error: str | None = None) -> Invocation:
+        if self.waiting and status in ("cli_error", "model_timeout"):
+            # Its service could not be reached, as if it had given up itself. The model never got to answer.
+            event = {"type": "error", "error": self.waiting[1]}
+            self.parser.consume_line(json.dumps(event), parsed_event=event)
+            self._opencode(event)
+            status, error = "", None
         result = self.parser.result()
-        answer = result.final_text if self.answered and not self.failed and result.final_text != "(无输出)" else ""
+        answer = result.final_text if self.answered and result.final_text != "(无输出)" else ""
+        answer = "" if self.failed else self.whole.strip() or answer
         self.truncated |= (result.truncated and self.target.kind != "deepseek") or error == "benchmark_output_limit"
         if not status:
             if self.limited:
@@ -238,8 +292,12 @@ class Stream:
                 # Never classify a model's answer, or persist raw CLI diagnostics.
                 startup = stderr if not result.session_id and not answer and code and 0 < code < 128 else ""
                 failure = classify_failure(result.terminal_error, startup)
-                status = "provider_error" if failure else "cli_error"
-                error = f"cli_{failure.kind}" if failure else "cli_failed" if code or self.failed else "incomplete_protocol"
+                reason = failure.kind if failure else FAILURES.get(self.error_type)
+                status = "provider_error" if reason else "cli_error"
+                error = f"cli_{reason}" if reason else "cli_failed" if code or self.failed else "incomplete_protocol"
+            elif self.works and self.target.kind == "opencode" and not self.equipped:
+                # It waits two seconds for a tool server and then asks the model without it.
+                status, error = "cli_error", "tools_unavailable"
             else:
                 status = "completed"
         usage = result.terminal_usage or {}

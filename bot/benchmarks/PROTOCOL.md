@@ -202,8 +202,8 @@ administrator curator.
 ## Execution
 
 An evaluation runs on Codex exec (`codex`), Claude Code (`claude`), the
-DeepSeek Harness (`deepseek`) and Antigravity (`antigravity`). Codex app-server
-and OpenCode are left out for now.
+DeepSeek Harness (`deepseek`), Antigravity (`antigravity`) and OpenCode 2
+(`opencode`). Codex app-server is left out for now.
 
 ### Targets
 
@@ -237,6 +237,7 @@ anyway is recorded and breaks the rules of a tool-free question.
 | Claude | Empty tool list, strict MCP settings, no slash commands | Content block on stdin |
 | DeepSeek | A patch that disables the tool rows of its profile, and the session title, which would cost another model call | ACP content block |
 | Antigravity | An [agent of its own](adapters/antigravity.py) that names no tools | ACP content block |
+| OpenCode | An [agent of its own](adapters/opencode.py) whose rules deny every tool, so that none is offered | `--file` |
 
 DeepSeek and Antigravity text questions use the headless JSON CLI. Only questions
 with an image use [ACP](adapters/acp.py). There the Harness reports no token usage,
@@ -258,6 +259,24 @@ agent in its folder:
   protocols have different defaults.
 - **Title:** over ACP, Antigravity asks a small model for a title. This cannot be
   turned off, and the reported usage leaves it out.
+
+OpenCode answers every question through `opencode run`. Its settings for a call come
+from `OPENCODE_CONFIG_CONTENT`, which wins over the user's:
+
+- **What the user has added:** `standardized` starts with a configuration folder
+  of its own that holds only the user's services. Instructions, plugins, agents
+  and MCP servers stay out. The logins are in OpenCode's database and stay in use.
+  `existing` keeps all of it, and the tools still stay off.
+- **Output limit:** OpenCode caps an answer at 32,000 tokens for a model that Orbit
+  has linked or that it does not know. That is too little for models that think, so
+  a call raises it to 64,000. A limit that the user or OpenCode's own list sets
+  stays. OpenCode lets an answer that reached the limit go on twice, and Orbit joins the parts.
+- **Failing services:** OpenCode tries again on its own, for up to a day when the
+  network is gone. Orbit ends the call after three minutes of waiting. A call that
+  waits for its service when the time is up counts as a failure of the service
+  and not of the model.
+- **Images:** OpenCode would put an error in the place of a picture for a model that
+  reads none. Such a target is not asked those questions.
 
 ### Projects and pages
 
@@ -287,8 +306,9 @@ lists files. What else the server can do depends on the question's `tool_policy`
   model's own output limit ends the turn, the project or page counts as it is. A call that never reached the tools is `cli_error` with
   `tools_unavailable`. If Docker fails, the question is `sandbox_error` after three tries of the checks.
 - **Launch:** Codex gets the server through `-c mcp_servers.project.*`, Claude through `--mcp-config`,
-  the Harness through a row of its patch and Antigravity through its agent. Claude's `--safe-mode` would leave the server out, so
-  `--restricted` takes its place.
+  the Harness through a row of its patch, Antigravity through its agent and OpenCode through its settings. Claude's `--safe-mode` would leave the server out, so
+  `--restricted` takes its place. OpenCode waits only two seconds for a server and then asks the model without it. If the model never
+  had the tools, that is `tools_unavailable` as well.
 - **Pages:** only the account can judge them. The gallery 作品 shows the pages of one run side by side
   and hides the models until all of them have a score from 0 to 100. A score can be changed or taken
   back at any time and is kept apart from the grades (`benchmark_ratings`). A page is served with a
@@ -306,8 +326,11 @@ picture and shared with other sessions. Antigravity files every conversation, al
 one that was asked nothing. Orbit deletes its files and its row in Antigravity's index, found by its ID or
 its folder. What stays is one file of about 300 bytes per
 start in `~/.gemini/antigravity-cli/implicit`, which nothing connects to a call.
+OpenCode files a session, which Orbit deletes through `opencode session delete`. It also lists every folder that it
+starts in as a project, so all of its calls start in the same empty folder `orbit-benchmark-opencode`, and their files lie
+in the folder of the call. What stays is that one project and one or two notes of a few hundred bytes per call with the date and the system, but nothing of the question.
 After each run, Orbit also removes
-folders, Harness sessions and Antigravity conversations of evaluations that are older than two days, which
+folders, Harness and OpenCode sessions and Antigravity conversations of evaluations that are older than two days, which
 only a crash or a locked file can leave behind, and the entries of deleted folders in Antigravity's list. A container is removed after its use. One that
 outlives a crash of the host goes with the next start, or ends by itself soon after the time for its project.
 
@@ -335,7 +358,7 @@ missing rights refuse the request.
 `warnings` do not block: a model or effort that the service does not list, as
 custom names are allowed, a third-party model whose image input is unknown, an
 unreadable sign-in state, the last failure of the service, and an option that
-Claude Code's help does not list.
+the help of Claude Code or OpenCode does not list.
 
 | CLI | Asked without a prompt |
 | --- | --- |
@@ -343,9 +366,10 @@ Claude Code's help does not list.
 | Claude | `--help` as a list of options, and `claude auth status` for the official service |
 | DeepSeek | The tool rows of both profiles, the catalog and an ACP `initialize` for each model |
 | Antigravity | `agy models` and `agy login --status`, then a start with the real options that is asked nothing. A model or depth that it does not have blocks the target |
+| OpenCode | `opencode run --help` as a list of options, its catalog, and `opencode models` with the settings of a question. A model or depth that it does not list blocks the target |
 
 Each program starts once for all of its targets, except for the checks of one
-launch. Whether a DeepSeek key works and how much quota is left stay unknown.
+launch. Whether a key of DeepSeek or OpenCode works and how much quota is left stay unknown.
 Orbit reads no quota of Antigravity either.
 Continuing a conversation is not checked, because no question needs it yet.
 
@@ -435,7 +459,8 @@ that the boards of the ladder were filled from. Older suites stay readable only.
 ### Results
 
 Only a complete protocol ending is graded: `turn.completed` for Codex, a result
-for Claude, a completed `turn_end` with a final answer for the headless Harness
+for Claude, a completed `turn_end` with a final answer for the headless Harness, a last step
+that ends neither at the output limit nor with a tool for OpenCode
 and the stop reason `end_turn` over ACP. An answer cut off by the model's output
 limit is `cli_error` with `model_token_limit`. Service failures come from the
 CLI's own error events, never from an answer. Over ACP Antigravity has no such event: it tells
@@ -475,7 +500,7 @@ only when the account says so, one target of a finished run at a time.
 | Knowledge | knowledge@1.0 | 10,000, the same for each sheet |
 | Design | design@1.0 | 4,000, the same for each page |
 
-The overall score is the sum of the boards and of up to 1,000 points for efficiency, 55,000 in all.
+The overall score is the sum of the boards and of up to 2,000 points for efficiency, 56,000 in all.
 
 - **What counts:** [projects, pages and sheets of facts](points.py) count by their score. Every
   other question counts once it is solved, a [late one](#overtime) less, and partial credit adds
@@ -519,8 +544,8 @@ statistics, under the same switches and rules:
   under the account that owns the run. Their rows have the Bot name `@benchmark`,
   which no Bot can have, the run as their conversation and the attempt as their
   turn. Rows from before 2026-12-29 stay with the Bot they were recorded for.
-  Third-party services, DeepSeek and Antigravity have no rows, as in chats. The evaluation
-  still keeps an estimate for DeepSeek's official service.
+  Third-party services, DeepSeek, Antigravity and OpenCode have no rows, as in chats. The evaluation
+  still keeps an estimate for DeepSeek's official service, and for OpenCode what it reports or its catalog says.
 - Calls that may spend the account's quota add a sample to the remaining-quota
   curve, except while the host closes.
 - A stopped call is marked partial. Claude reports usage while it answers.

@@ -16,6 +16,8 @@ from ..contracts import QuestionInput
 from ..errors import BenchmarkError
 from ..sandbox.project import SERVER, TOOL_SECONDS, ToolServer
 from ..targets import Target
+from ..workspace import shared_folder
+from . import opencode
 from .antigravity import define_agent, headless_command
 from .process import environment
 
@@ -31,6 +33,8 @@ class Command:
     prompt_blocks: list[dict] | None = field(default=None, repr=False)
     # The model works with tools, for up to hours. Its last words may be empty, because the result lies elsewhere.
     works: bool = False
+    # Where to start instead of in the folder of the call.
+    folder: Path | None = None
 
 
 def _quoted(value: object) -> str:
@@ -132,7 +136,7 @@ def build_command(target: Target, inputs: QuestionInput, root: Path, server: Too
     inputs.write_to(root / "input")
     config = CliParamsConfig.from_dict(target.params.to_dict())
     env = environment(root)
-    payload = inputs.prompt
+    payload, folder, session = inputs.prompt, None, None
     if target.kind == "codex":
         args = _codex(target, inputs, root, server)
     elif target.kind == "claude":
@@ -152,16 +156,27 @@ def build_command(target: Target, inputs: QuestionInput, root: Path, server: Too
         message = {"event": "user", "message": {"content": inputs.prompt}}
         return Command(headless_command(target, root, server), env, json.dumps(message, ensure_ascii=False) + "\n",
                        works=server is not None)
+    elif target.kind == "opencode":
+        folder, session = shared_folder("opencode"), opencode.session_of(root)
+        # Without a title of its own, a session would cost another model call.
+        args = ["--archived", "--agent", opencode.AGENT, "--title", opencode.AGENT]
+        for name, _ in inputs.attachments:
+            args += ["--file", str(root / "input" / name)]
     else:
         raise BenchmarkError("benchmark_cli_unsupported", "此工具尚不支持评测")
     config.set_param(target.kind, "extra_args", args)
     argv, use_stdin = build_cli_command(
         target.kind, target.executable, inputs.prompt, env, config, json_output=True,
-        session_id=None, resume_session=False, working_dir=str(root / "work"),
+        session_id=session, resume_session=False, working_dir=str(folder or root / "work"),
     )
     if not use_stdin:
         raise BenchmarkError("benchmark_invalid_command", "评测仅允许标准输入")
     if target.kind == "claude" and argv[-2:] == ["--", "-"]:
         # Structured stdin carries the entire message without a positional prompt.
         argv = argv[:-2]
-    return Command(argv, env, payload, works=server is not None)
+    if target.kind == "opencode":
+        if target.profile == "standardized":
+            env.pop("OPENCODE_CONFIG", None)
+        # Instead of the rules of a chat, which leave some tools.
+        env.update(opencode.launch_environment(target, root, server), PWD=str(folder))
+    return Command(argv, env, payload, works=server is not None, folder=folder)

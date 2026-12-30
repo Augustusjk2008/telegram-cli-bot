@@ -47,7 +47,7 @@ def bench(host, tmp_path, monkeypatch):  # noqa: F811
         return [json.loads(line) for log in logs if log.exists() for line in log.read_text(encoding="utf-8").splitlines()]
 
     monkeypatch.setattr(targets, "_locate", locate)
-    for kind in ("deepseek", "antigravity"):
+    for kind in ("deepseek", "antigravity", "opencode"):
         monkeypatch.setitem(targets.config.CLI_COMMANDS, kind, str(folder / kind))
     install("codex", account=ACCOUNT, models=MODELS)
     install("claude", help_text=CLAUDE_HELP)

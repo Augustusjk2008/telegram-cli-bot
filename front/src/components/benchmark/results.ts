@@ -53,6 +53,8 @@ export const RUN_NAMES: Record<BenchmarkRunStatus, string> = {
   incomplete: "未全部完成", interrupted: "已中断", cancelled: "已停止",
 };
 
+/** The model answered, or took too long. Whatever else ended a question leaves it untested, as on the ladder of the host. */
+export const isAnswered = (status: string) => status === "model_timeout" || ["passed", "partial", "missed", "waiting"].includes(KIND_OF[status as BenchmarkResultStatus]);
 export const isGraded = (result: BenchmarkResult) => GRADED.has(KIND_OF[result.status]);
 export const isActive = (status: BenchmarkRunStatus) => status === "queued" || status === "running" || status === "cancelling";
 

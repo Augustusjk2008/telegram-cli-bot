@@ -27,11 +27,12 @@ def environment(root: Path) -> dict[str, str]:
         if name.upper().startswith((
             "TCB_", "CLI_BRIDGE_", "TELEGRAM_", "WEIXIN_", "PUSHPLUS_", "WEB_", "GITHUB_TOKEN",
             "CODEX_THREAD_", "CODEX_SANDBOX", "CLAUDE_CODE_SESSION", "DSH_SESSION", "ANTIGRAVITY_CONVERSATION",
+            "OPENCODE_SESSION", "OPENCODE_CONFIG_CONTENT",
         )):
             del env[name]
     env.update(TMPDIR=str(root), TEMP=str(root), TMP=str(root), PWD=str(root / "work"),
                PYTHONUTF8="1", PYTHONIOENCODING="utf-8", DSH_TELEMETRY_DISABLED="1",
-               AGY_CLI_DISABLE_AUTO_UPDATE="true")
+               AGY_CLI_DISABLE_AUTO_UPDATE="true", OPENCODE_DISABLE_AUTOUPDATE="1")
     return env
 
 
@@ -46,7 +47,7 @@ def _send(process: subprocess.Popen, payload: str) -> None:
 
 async def run_process(
     command: list[str], root: Path, env: dict[str, str], *, kind: str, label: str,
-    consume: Callable[[str], None], payload: str | None = None, limit: int = MAX_STREAM,
+    consume: Callable[[str], None], payload: str | None = None, limit: int = MAX_STREAM, folder: Path | None = None,
 ) -> tuple[int, str]:
     """Drain stderr separately. Cancellation always joins cleanup for this process only."""
     limits = get_cli_output_limits()
@@ -54,7 +55,7 @@ async def run_process(
     lines = queue.Queue(maxsize=min(16, limits.queue_max_chunks))
     breakaway = kind == "deepseek" and os.name == "nt"
     process = subprocess.Popen(
-        command, cwd=str(root / "work"), env=env, stdin=subprocess.PIPE if payload is not None else subprocess.DEVNULL,
+        command, cwd=str(folder or root / "work"), env=env, stdin=subprocess.PIPE if payload is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="strict",
         **cli.build_chat_cli_process_kwargs(suspended=not breakaway, breakaway_from_job=breakaway),
     )
@@ -93,7 +94,8 @@ async def run_process(
             await asyncio.to_thread(process.wait, timeout=3)
 
 
-async def inspect_cli(command: list[str], kind: str, root: Path, *, may_fail: bool = False) -> str:
+async def inspect_cli(command: list[str], kind: str, root: Path, *, may_fail: bool = False,
+                      env: dict[str, str] | None = None, folder: Path | None = None) -> str:
     """Read version or a configuration projection without ever opening the model input pipe.
 
     With ``may_fail``, the output tells why the program ended.
@@ -101,7 +103,7 @@ async def inspect_cli(command: list[str], kind: str, root: Path, *, may_fail: bo
     output = []
     try:
         code, _ = await asyncio.wait_for(run_process(
-            command, root, environment(root), kind=kind, label=f"benchmark.check.{kind}",
+            command, root, env or environment(root), folder=folder, kind=kind, label=f"benchmark.check.{kind}",
             consume=output.append, limit=2 * 1024 * 1024,
         ), timeout=15)
     except (OSError, RuntimeError, asyncio.TimeoutError, subprocess.SubprocessError) as exc:

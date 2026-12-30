@@ -74,7 +74,7 @@ const BOARDS: Record<string, string[][]> = {
   design: [["landing-0", "pelican-0"]],
 };
 const POINTS = (board: string) => (board === "design" ? 4_000 : 10_000);
-const EFFICIENCY = 1_000;
+const EFFICIENCY = 2_000;
 const boardIds = Object.keys(BOARDS);
 const FULL = ["reasoning", "coding", "seeing", "instructions"].flatMap((board) => BOARDS[board][0]);
 const SUITES: BenchmarkSuite[] = [
