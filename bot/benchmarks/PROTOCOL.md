@@ -510,10 +510,14 @@ The overall score is the sum of the boards and of up to 2,000 points for efficie
   `instance_digest`, so it does not matter which of these suites asked it.
 - **Entry:** CLI, service, model and thinking depth together are one model. The questions that a
   board took from the same older suite form a part. Of each part the best entered result counts
-  as a whole, and of equally good ones the one with fewer tokens.
-- **Rank:** only a model that was asked every part of a board has a rank there, and equal scores share
-  it. The overall board needs all boards. The others stand below without a rank, with
-  what they earned so far, and the page can set up a run with just the questions they miss.
+  as a whole, and of equally good ones the one with fewer tokens, then the faster one.
+- **Rank:** only a model that was asked every part of a board has a rank there. Equal scores share
+  it, with the faster model first. The overall board needs all boards. The others stand below
+  without a rank, with what they earned so far, and the page can set up a run with just the
+  questions they miss.
+- **Time:** the answering times of the board's questions added up (`duration_ms`), with the mean of the
+  repetitions, so it does not matter what else the run asked or how much at a time. It is
+  unknown (`null`) if one of the questions has no result of the model.
 - **Efficiency:** goes by the mean output tokens of the 46 short questions about reasoning, coding and
   instructions, thinking included. Up to 4,000 earn all of it and every doubling costs a
   quarter, so nothing is left from 64,000 on. The result is multiplied by the share of

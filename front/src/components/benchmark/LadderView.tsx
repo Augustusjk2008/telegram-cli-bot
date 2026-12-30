@@ -5,7 +5,7 @@ import type { WebBotClient } from "../../services/webBotClient";
 import { getErrorMessage } from "../../utils/errorMessage";
 import { boardName, cliName, suiteName } from "./bank";
 import { Digits } from "./Digits";
-import { formatMoment, formatPoints, formatTokens, targetDetails } from "./format";
+import { formatDuration, formatMoment, formatPoints, formatTokens, targetDetails } from "./format";
 import { candidatesOf, LadderPicker } from "./LadderPicker";
 import { climb, OVERALL, shownPoints, topOf, type Rung } from "./ladder";
 import { useClimb } from "./useClimb";
@@ -165,6 +165,7 @@ function Row({ rung, ladder, board, top, places, open, onToggle, onOpen, onFill,
           <span className="bench-target-notes">
             <span>{cliName(model.cliType)}</span>
             {service ? <span>{service}</span> : null}
+            {rung.durationMs === null ? null : <span title="本榜各题作答时间之和">用时 {formatDuration(rung.durationMs)}</span>}
             {waiting ? <span>作品待评分</span> : null}
             {board === OVERALL && rung.gaps.length ? <span>缺{rung.gaps.map(boardName).join("、")}</span> : null}
           </span>

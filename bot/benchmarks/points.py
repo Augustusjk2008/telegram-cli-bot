@@ -29,6 +29,8 @@ class Standing:
     unanswered: int = 0
     # A work has no points as long as it waits for the account.
     waiting: bool = False
+    # The answering time of all questions together. None once it is not known for one of them.
+    duration_ms: float | None = 0.0
     # Of the text questions, for the efficiency.
     solved_text: float = 0.0
     tokens: list[int] = field(default_factory=list)
@@ -72,6 +74,11 @@ def measure(bank: QuestionBank, target: dict, results: Iterable[dict], suite_ids
             for question, rows in asked:
                 valid = [row for row in rows if is_answered(target, row)]
                 standing.unanswered += not rows or len(valid) < len(rows)
+                times = [row["duration_ms"] for row in valid]
+                if not rows or len(valid) < len(rows) or None in times:
+                    standing.duration_ms = None  # What was never answered would look fast.
+                elif standing.duration_ms is not None:
+                    standing.duration_ms += sum(times) / len(times)
                 standing.waiting |= any(row["status"] == "submitted" for row in valid)
                 by_score = question.dimensions[0] in _BY_SCORE
                 # Every repetition counts for its share.

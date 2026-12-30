@@ -398,6 +398,21 @@ test("only models that were asked everything have a place, on the overall board 
   expect([10_000, 9_999.9, 8_750.4].map((points) => shownPoints(points, 10_000))).toEqual([10_000, 9_999, 8_750]);
 });
 
+test("equal scores share a place, and the faster model stands first", () => {
+  const ladder = ladderOf(["slow", "high", 9_000, 4_000], ["unknown", "high", 9_000, 4_000], ["fast", "high", 9_000, 4_000], ["best", "high", 9_500, 4_000], ["part", "high", 9_900, null]);
+  const seconds: Record<string, [number, number]> = { slow: [200, 100], fast: [100, 150], best: [900, 900], part: [1, 1] };
+  for (const { model, boards } of ladder.models) {
+    boards.coding.durationMs = seconds[model!]?.[0] ?? null;
+    // An older host says nothing about it.
+    if (seconds[model!]) boards.design.durationMs = seconds[model!][1];
+  }
+  const board = (id: string) => climb(ladder, id).map(({ rank, model, durationMs }) => [rank, model.model, durationMs]);
+
+  expect(board("coding")).toEqual([[1, "part", 1], [2, "best", 900], [3, "fast", 100], [3, "slow", 200], [3, "unknown", null]]);
+  expect(board("design").map(([rank, name]) => [rank, name])).toEqual([[1, "slow"], [1, "fast"], [1, "best"], [1, "unknown"]]);
+  expect(board(OVERALL)).toEqual([[1, "best", 1_800], [2, "fast", 250], [2, "slow", 300], [2, "unknown", null], [null, "part", null]]);
+});
+
 test("a result is behind the ladder only when chance hardly explains it", () => {
   const run = (id: string, statuses: BenchmarkResultStatus[]) =>
     ({ run: report(id, [Object.fromEntries(statuses.map((status, index) => [`machine-${index}`, [status]]))]), targetId: `${id}-0` });
@@ -442,6 +457,7 @@ test("each board has its own order, and a model without a place is asked what it
   expect(names("未测完").find((name) => name.includes("deepseek"))).toMatch(/缺视觉空间、知识$/);
   await user.click(within(screen.getByRole("group", { name: "榜单" })).getByRole("button", { name: "推理" }));
   expect(names("排名")).toHaveLength(5);
+  expect(names("排名").every((name) => /用时 .*[分秒]/.test(name))).toBe(true);
   expect(screen.queryByRole("list", { name: "未测完" })).not.toBeInTheDocument();
 
   // Only the result behind this board is listed. Without it, the model has nothing here any more.

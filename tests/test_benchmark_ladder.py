@@ -137,6 +137,34 @@ def test_efficiency_is_the_solved_text_questions_at_the_price_of_their_tokens(tm
     assert efficiency(64000)[0] == 0
 
 
+def test_the_time_of_a_board_is_known_once_each_of_its_questions_has_one(tmp_path):
+    store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
+
+    def entered(key: str, seconds: int, **options) -> str:
+        target, = finished(store, MODEL, key=key, **options)
+        with store.database.transaction(write=True) as db:
+            db.execute("""INSERT INTO benchmark_attempts (id,run_id,instance_id,stage_id,attempt_number,attempt_kind,status,started_at,duration_ms)
+                          SELECT 'a-'||id,run_id,id,'main',1,'initial',status,1,?*1000*repetition FROM benchmark_instances
+                          WHERE target_id=?""", (seconds, target))
+        ladder.enter(store, OWNER, target, accept_unanswered=True)
+        return target
+
+    def times() -> dict[str, int]:
+        return {name: board["duration_ms"] for name, board in model(store)["boards"].items() if board["duration_ms"] is not None}
+
+    # Of two repetitions, the second one took twice as long. Three questions of the coding board were not asked.
+    full = entered("full", 10, repetitions=2)
+    assert times() == {"reasoning": 18 * 15_000, "instructions": 14 * 15_000}
+    entered("projects", 100, suite="projects@1.0")
+    assert times() == {"reasoning": 18 * 15_000, "coding": 14 * 15_000 + 300_000, "instructions": 14 * 15_000, "design": 200_000}
+    # Of equally good results without tokens, the faster one counts, whichever is newer.
+    entered("fast", 5, suite="instructions@1.0")
+    entered("slow", 50, suite="instructions@1.0")
+    assert times()["instructions"] == 14 * 5_000
+    change(store, full, "registers-0", "provider_error")
+    assert "reasoning" not in times()
+
+
 def test_the_best_result_of_each_part_counts_and_what_was_never_asked_is_missing(tmp_path):
     store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
     full, = finished(store, MODEL, key="full")

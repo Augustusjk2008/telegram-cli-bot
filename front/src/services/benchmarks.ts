@@ -173,6 +173,8 @@ export type LadderStanding = {
   points: number;
   /** A work of the model has no score yet. */
   waiting: boolean;
+  /** The answering time of all its questions together. Null if it is not known for one, missing from an older host. */
+  durationMs?: number | null;
   /** Questions that no entered result has an answer to, because their part of the board was never asked. */
   missing: string[];
 };

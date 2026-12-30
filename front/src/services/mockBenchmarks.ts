@@ -130,6 +130,7 @@ function measure(target: BenchmarkTarget, { instances }: BenchmarkReport) {
       points: results.reduce((sum, result) => sum + (result ? share(result) * (TASKS[result.family]?.[0] ?? usual) : 0), 0),
       unanswered: results.filter((result) => !result || (result.score === null && result.status !== "submitted")).length,
       waiting: results.some((result) => result?.status === "submitted"),
+      durationMs: results.every((result) => result?.durationMs) ? results.reduce((sum, result) => sum + result!.durationMs!, 0) : null,
       solved: text.reduce((sum, result) => sum + share(result), 0), tokens: text.flatMap((result) => result.outputTokens ?? []),
     }];
   }));
@@ -389,6 +390,8 @@ export class MockBenchmarks implements BenchmarkClient {
           const counting = best.filter(({ board }) => board === id);
           return [id, {
             points: counting.reduce((sum, { points }) => sum + points, 0), waiting: counting.some(({ waiting }) => waiting),
+            durationMs: counting.length < BOARDS[id].length || counting.some(({ durationMs }) => durationMs === null) ? null
+              : counting.reduce((sum, { durationMs }) => sum + durationMs!, 0),
             missing: BOARDS[id].flatMap((questionIds, part) => (counting.some((item) => item.part === part) ? [] : questionIds)),
           }];
         }));

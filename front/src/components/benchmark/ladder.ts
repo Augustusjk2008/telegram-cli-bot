@@ -12,6 +12,8 @@ export type Rung = {
   /** Null while questions of the board are missing. */
   rank: number | null;
   points: number;
+  /** How long the questions of the board took. Null without a place, and where it is not known. */
+  durationMs: number | null;
   /** What the points are made of, in the order of the boards. */
   pieces: { id: string; points: number }[];
   /** The boards that miss questions, and these questions. */
@@ -30,7 +32,7 @@ export const topOf = (ladder: BenchmarkLadder, board: string) => (board === OVER
 /** Only a full score reads as one. */
 export const shownPoints = (points: number, full: number) => (points < full - 0.05 ? Math.min(full - 1, Math.round(points)) : full);
 
-/** The models by score. Those that were not asked everything come last and have no place yet. */
+/** The models by score, and equal ones by time, the fastest first. Those that were not asked everything come last and have no place yet. */
 export function climb(ladder: BenchmarkLadder, board: string): Rung[] {
   const shown = ladder.boards.filter(({ id }) => board === OVERALL || id === board);
   const rungs = ladder.models.flatMap((model): Rung[] => {
@@ -38,15 +40,18 @@ export function climb(ladder: BenchmarkLadder, board: string): Rung[] {
     const pieces = shown.map(({ id }) => ({ id, points: model.boards[id].points }));
     if (board === OVERALL) pieces.push({ id: "efficiency", points: model.efficiency });
     const gaps = shown.filter(({ id }) => model.boards[id].missing.length).map(({ id }) => id);
+    const times = shown.map(({ id }) => model.boards[id].durationMs ?? null);
+    const durationMs = gaps.length || times.includes(null) ? null : times.reduce<number>((sum, time) => sum + time!, 0);
     return [{
-      key: identity(model), model, rank: gaps.length ? null : 1, points: board === OVERALL ? model.points : pieces[0].points,
+      key: identity(model), model, durationMs, rank: gaps.length ? null : 1, points: board === OVERALL ? model.points : pieces[0].points,
       pieces: pieces.filter(({ points }) => points > 0), gaps, missing: gaps.flatMap((id) => model.boards[id].missing),
     }];
   });
   for (const rung of rungs) {
     if (rung.rank) rung.rank += rungs.filter((other) => other.rank && other.points > rung.points).length;
   }
-  return rungs.sort((left, right) => Number(!left.rank) - Number(!right.rank) || right.points - left.points);
+  return rungs.sort((left, right) => Number(!left.rank) - Number(!right.rank) || right.points - left.points
+    || (left.durationMs ?? Number.MAX_VALUE) - (right.durationMs ?? Number.MAX_VALUE));
 }
 
 /** The results of the same model that count on the ladder, unless this very one is among them. */

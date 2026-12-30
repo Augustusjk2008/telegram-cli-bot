@@ -46,9 +46,13 @@ def _model(bank: QuestionBank, entries: list[tuple[dict, list[Standing]]]) -> di
     for suite_id in BOARDS:
         board = board_id(suite_id)
         counting = [item for _, item in best.values() if item.board == board]
+        times = [item.duration_ms for item in counting]
+        whole = len(counting) == len(bank.parts(suite_id)) and None not in times
         boards[board] = {
             "points": round(sum(item.points for item in counting), 2),
             "waiting": any(item.waiting for item in counting),
+            # Orders equal scores. It does not depend on what else the run asked, or on how much of it at a time.
+            "duration_ms": round(sum(times)) if whole else None,
             "missing": [question.question_id for index, part in enumerate(bank.parts(suite_id)) if (board, index) not in best
                         for question in part],
         }
@@ -68,9 +72,10 @@ def _model(bank: QuestionBank, entries: list[tuple[dict, list[Standing]]]) -> di
     }
 
 
-def _merit(item: Standing) -> tuple[float, float]:
-    """Of equally good results, the one that took fewer tokens."""
-    return round(item.points, 6), _efficiency(item.solved_text, item.tokens)
+def _merit(item: Standing) -> tuple[float, float, float]:
+    """Of equally good results, the one that took fewer tokens, and then the faster one."""
+    return (round(item.points, 6), _efficiency(item.solved_text, item.tokens),
+            -math.inf if item.duration_ms is None else -item.duration_ms)
 
 
 def read(store: BenchmarkStore, owner: str) -> dict:
