@@ -617,6 +617,8 @@ Claude quota shares the Usage page with Codex, with an in-page switcher between 
 
 Machines signed in to the same account can merge their quota curves. **Export samples** on the Usage page downloads the Codex and Claude samples stored on this host within the currently queried date range (server-local days, matching the chart) as one JSON file; **Import samples** on another host merges that file into the same curves. A sample is identified by its quota window and millisecond timestamp, so importing a file twice, or receiving a host's own samples back through another host, adds nothing. Imported samples keep the label of the machine that took them (`TCB_NODE_ID`, otherwise the hostname), which the chart tooltip shows; **Remove imported** deletes them without touching samples collected locally. Quota percentages from different accounts cannot be merged, so import only files from hosts using the same account.
 
+With several turns running at once, an older quota reading can arrive seconds to a minute or two after a newer one and look like quota coming back. The chart leaves such readings out: a drop in usage of at most 5 percentage points within 5 minutes in the same quota window. Larger drops (refills) and drops that last are shown as usual, and every sample stays stored and exportable.
+
 </details>
 
 <details>

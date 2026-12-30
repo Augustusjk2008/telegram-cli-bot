@@ -23,6 +23,7 @@ from .models import (
     UsageProvider,
     normalize_origin_label,
     normalize_usage_provider,
+    without_late_readings,
 )
 from .provider import CodexProviderResolver
 from .rollout import TurnRateLimitResolution, resolve_turn_rate_limit_resolution
@@ -384,7 +385,8 @@ class CodexUsageService:
         provider: UsageProvider = "codex",
     ) -> tuple[CodexRateLimitSample, ...]:
         normalized_provider = normalize_usage_provider(provider)
-        return await asyncio.to_thread(self._store.query, start_day, end_day, normalized_provider)
+        samples = await asyncio.to_thread(self._store.query, start_day, end_day, normalized_provider)
+        return without_late_readings(samples)
 
     async def available_range(self, provider: UsageProvider = "codex") -> tuple[date | None, date | None]:
         normalized_provider = normalize_usage_provider(provider)

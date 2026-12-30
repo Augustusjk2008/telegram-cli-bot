@@ -438,7 +438,9 @@ Only a complete protocol ending is graded: `turn.completed` for Codex, a result
 for Claude, a completed `turn_end` with a final answer for the headless Harness
 and the stop reason `end_turn` over ACP. An answer cut off by the model's output
 limit is `cli_error` with `model_token_limit`. Service failures come from the
-CLI's own error events, never from an answer. The store keeps the answer, the
+CLI's own error events, never from an answer. Over ACP Antigravity has no such event: it tells
+every failure, a used up quota as well, in a message of its own that starts with `⚠` and then ends the
+turn normally, so such a message counts as the error and not as the answer. The store keeps the answer, the
 grade and the measurements, of a project also the diff of its changes and of a
 page the file, but no raw output and no reasoning. Unknown
 measurements stay null. A reported model or service that differs from the

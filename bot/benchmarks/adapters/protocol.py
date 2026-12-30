@@ -18,7 +18,7 @@ from bot.web.cli_turn_cost import CliTurnCost
 from ..errors import BenchmarkError
 from ..records import AttemptMetrics
 from ..targets import Target
-from .antigravity import AGENT, IDLE_TOOLS
+from .antigravity import AGENT, IDLE_TOOLS, OUTPUT_LIMIT
 from .process import MAX_STREAM
 
 _PARSERS = {"codex": CodexJsonStreamParser, "claude": ClaudeJsonStreamParser, "deepseek": DeepSeekJsonStreamParser,
@@ -163,8 +163,7 @@ class Stream:
             result = event["result"]
             self.failed |= result.get("status") != "SUCCESS"
             self.reasoning = number((result.get("usage") or {}).get("thinking_tokens"))
-            # It has asked the model four times by then.
-            self.limited = "exceeded the output token limit" in str(result.get("error") or "")
+            self.limited = OUTPUT_LIMIT in str(result.get("error") or "")
 
     def consume(self, line: str) -> None:
         if not line.strip():

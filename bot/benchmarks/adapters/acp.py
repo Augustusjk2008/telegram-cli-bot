@@ -23,7 +23,7 @@ from bot.web import api_service as cli
 from ..errors import BenchmarkError
 from ..records import AttemptMetrics
 from ..targets import Target
-from .antigravity import IDLE_TOOLS, check_start, headless_command
+from .antigravity import IDLE_TOOLS, OUTPUT_LIMIT, check_start, failure_notice, headless_command
 from .commands import Command, acp_command
 from .process import MAX_LINE, MAX_STREAM, inspect_cli
 from .protocol import Invocation, identity_mismatch, model_name, number, provider_name
@@ -36,6 +36,11 @@ _STOPS = {"max_tokens": "model_token_limit", "refusal": "model_refusal"}
 
 class AcpError(Exception):
     """The CLI answered a request with an error."""
+
+
+def _failed(message: str) -> tuple[str, str]:
+    failure = classify_failure(message)
+    return ("provider_error", f"cli_{failure.kind}") if failure else ("cli_error", "cli_failed")
 
 
 def _choices(option: Any) -> list[str]:
@@ -294,16 +299,20 @@ class AcpTurn:
             elif stop in _STOPS:
                 self.outcome = ("cli_error", _STOPS[stop])
         except AcpError as exc:
-            failure = classify_failure(str(exc))
-            self.outcome = ("provider_error", f"cli_{failure.kind}") if failure else ("cli_error", "cli_failed")
+            self.outcome = _failed(str(exc))
         finally:
             await self.client.close(self.session_id)
         return 0, ""
 
     def finish(self, _code: int | None, _stderr: str = "", *, status: str = "", error: str | None = None) -> Invocation:
         answer = next(reversed(self.messages.values()), "")
+        notice = failure_notice(answer) if self.target.kind == "antigravity" else ""
+        if notice:
+            answer = ""
         if not status:
             status, error = self.outcome
+            if status == "completed" and notice:
+                status, error = ("cli_error", "model_token_limit") if OUTPUT_LIMIT in notice else _failed(notice)
             if status == "completed" and not answer.strip():
                 status, error = "cli_error", "incomplete_protocol"
         provider, model = self.route

@@ -32,6 +32,8 @@ IDLE_TOOLS = frozenset({"manage_task", "list_resources"})
 _PROMPT = "Answer the user's request."
 # An agent that names no server gets those of the user. This one is never started.
 _NO_SERVER = {"name": "none", "command": "none", "disabled": True}
+# How a turn ends whose model reached its own output limit, after four tries.
+OUTPUT_LIMIT = "exceeded the output token limit"
 _CONVERSATION = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
@@ -136,6 +138,11 @@ def check_start(output: str) -> None:
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
     raise BenchmarkError("benchmark_policy_unavailable", "无法确认 Antigravity 在没有自带工具时启动，请更新后重试")
+
+
+def failure_notice(message: str) -> str:
+    """Why a turn over ACP failed. The CLI says so in a message of its own and then ends the turn like any other."""
+    return message.strip().removeprefix("⚠ ") if message.startswith("\n⚠ ") and message.endswith("\n") else ""
 
 
 def _open_index(mode: str) -> sqlite3.Connection:

@@ -5,7 +5,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Literal, cast
+from typing import Iterable, Literal, cast
 
 
 ProviderKind = Literal["openai_official", "claude_official", "base_url", "unknown"]
@@ -24,6 +24,11 @@ CLAUDE_OVERAGE_RATE_LIMIT_ID = "claude_overage_included"
 SQLITE_INT64_MAX = 2**63 - 1
 MAX_ORIGIN_LABEL_LENGTH = 64
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_LATE_READING_MAX_DELAY = timedelta(minutes=5)
+# A larger drop inside one window is a refill, which both services have made.
+_LATE_READING_MAX_DROP_PERCENT = 5.0
+# Codex reports the reset of one and the same window a few seconds apart.
+_SAME_WINDOW_RESET_TOLERANCE = timedelta(minutes=2)
 
 
 def epoch_milliseconds(value: datetime) -> int:
@@ -137,6 +142,34 @@ class CodexRateLimitSample:
         if self.origin is not None and not isinstance(self.origin, str):
             raise ValueError("origin 必须是字符串或空值")
         object.__setattr__(self, "origin", normalize_origin_label(self.origin))
+
+
+def without_late_readings(samples: Iterable[CodexRateLimitSample]) -> tuple[CodexRateLimitSample, ...]:
+    """Leave out readings that were already outdated when they arrived.
+
+    ``samples`` are in time order. Neither service says when it computed a
+    percentage, so a sample carries the time it was read. With several turns
+    running, an older value can be read after a newer one and would show as
+    quota coming back. Usage only grows within a window: a slightly lower value
+    soon after a higher one is the older of the two. One that lasts longer than
+    the delay is kept, because the service did correct it.
+    """
+
+    kept: list[CodexRateLimitSample] = []
+    latest_by_series: dict[tuple[str, int], CodexRateLimitSample] = {}
+    for sample in samples:
+        series = (sample.limit_id, sample.window_minutes)
+        latest = latest_by_series.get(series)
+        if (
+            latest is not None
+            and 0 < latest.used_percent - sample.used_percent <= _LATE_READING_MAX_DROP_PERCENT
+            and sample.sampled_at - latest.sampled_at <= _LATE_READING_MAX_DELAY
+            and abs(sample.resets_at - latest.resets_at) <= _SAME_WINDOW_RESET_TOLERANCE
+        ):
+            continue
+        latest_by_series[series] = sample
+        kept.append(sample)
+    return tuple(kept)
 
 
 @dataclass(frozen=True, slots=True)

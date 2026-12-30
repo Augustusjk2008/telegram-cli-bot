@@ -169,3 +169,41 @@ async def test_claude_admin_routes_use_the_shared_service(tmp_path):
         assert stats["rate_limit_samples"] == []
 
     service.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+async def test_curve_leaves_out_late_readings_but_keeps_refills(tmp_path, provider):
+    service = CodexUsageService(db_path=tmp_path / "usage.sqlite3")
+    start = datetime(2026, 11, 5, 9, 0, tzinfo=timezone.utc)
+    reset = start + timedelta(days=3)
+
+    async def record(*readings):
+        for seconds, used_percent, resets_at in readings:
+            await service.record_rate_limit_sample(CodexRateLimitSample(
+                sampled_at=start + timedelta(seconds=seconds),
+                used_percent=used_percent,
+                window_minutes=7 * 24 * 60,
+                resets_at=resets_at,
+                limit_id=provider,
+            ), provider)
+
+    await record(
+        (0, 76, reset),
+        # Codex reports the same reset a second apart.
+        (55, 76, reset + timedelta(seconds=1)),
+        (30, 77, reset),  # Read first, stored last.
+        (70, 77, reset),
+        (600, 76, reset),  # Still lower long afterwards: corrected by the service.
+        (700, 10, reset),  # A refill inside the window.
+        (760, 8, reset + timedelta(days=4)),  # A new window.
+    )
+
+    day = start.date()
+    curve = await service.query(day, day, provider)
+    assert [(int((s.sampled_at - start).total_seconds()), s.used_percent) for s in curve] == [
+        (0, 76), (30, 77), (70, 77), (600, 76), (700, 10), (760, 8),
+    ]
+    # The reading itself stays stored and exportable.
+    assert (await service.export_samples(start_date=day, end_date=day))["sample_count"] == 7
+    service.close()

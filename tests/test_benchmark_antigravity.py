@@ -81,7 +81,9 @@ elif args[0] == "acp":
             result = {"configOptions": options}
         elif method == "session/prompt":
             for update in ({"sessionUpdate": "tool_call", "toolCallId": "1", "name": "manage_task"},
-                           {"sessionUpdate": "agent_message_chunk", "messageId": "1", "content": {"type": "text", "text": "ANSWER: 1"}}):
+                           {"sessionUpdate": "agent_message_chunk", "messageId": "1", "content": {"type": "text", "text": "ANSWER: 1"}},
+                           *({"sessionUpdate": "agent_message_chunk", "messageId": str(index), "content": {"type": "text", "text": text}}
+                             for index, text in enumerate(CONFIG["later"], 2))):
                 print(json.dumps({"method": "session/update", "params": {"update": update}}), flush=True)
             result = {"stopReason": "end_turn", "usage": {
                 "inputTokens": 3, "outputTokens": 4, "cachedReadTokens": 1, "thoughtTokens": 2, "totalTokens": 7}}
@@ -125,8 +127,8 @@ def agy(host, tmp_path, monkeypatch):  # noqa: F811
         db.execute("CREATE TABLE conversation_summaries (conversation_id, workspace_uris)")
         db.execute("INSERT INTO conversation_summaries VALUES (?, ?)", (CHAT, '["file:///home/me/project"]'))
 
-    def install(*events, listed=LISTED, finds_agent=True):
-        config = {"events": events or (ANSWER, ended()), "listed": listed, "finds_agent": finds_agent}
+    def install(*events, listed=LISTED, finds_agent=True, later=()):
+        config = {"events": events or (ANSWER, ended()), "listed": listed, "finds_agent": finds_agent, "later": later}
         path.write_text(AGY.replace("args, data", f"CONFIG = {config!r}\nargs, data", 1), encoding="utf-8")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
@@ -211,6 +213,25 @@ async def test_tools_are_counted_and_failures_are_told_apart(agy, events, expect
     agy.install(*events)
     result = await ask()
     assert (result.status, result.metrics.error_code, result.metrics.tool_count) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("later", "expected"), [
+    # What agy 1.6 sends before it ends the turn like any other.
+    (["\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 22m16s.\n"],
+     ("provider_error", "cli_usage_limit", "")),
+    (["\n⚠ There was a network issue connecting to the server, please try again.\n"], ("cli_error", "cli_failed", "")),
+    (["\n⚠ The response exceeded the output token limit\nOutput retries exhausted after 4 attempts\n"],
+     ("cli_error", "model_token_limit", "")),
+    # An answer may talk about it, and may follow a failure that the CLI got over.
+    (["The sign reads ⚠ quota reached.\nANSWER: 2"], ("completed", None, "The sign reads ⚠ quota reached.\nANSWER: 2")),
+    (["\n⚠ Individual quota reached.\n", "ANSWER: 2"], ("completed", None, "ANSWER: 2")),
+])
+async def test_a_failure_told_in_a_message_is_no_answer(agy, later, expected):
+    agy.install(later=later)
+    result = await ask(IMAGE)
+    assert (result.status, result.metrics.error_code, result.answer) == expected
+    assert result.metrics.output_tokens == 4
 
 
 @pytest.mark.asyncio
