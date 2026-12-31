@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import tempfile
+import time
 from typing import Any
 
 from aiohttp import web
 
-from bot.benchmarks import ladder, reports
+from bot.benchmarks import ladder, reports, transfer
 from bot.benchmarks.records import RunSettings
 from bot.benchmarks.targets import TargetChoice
 from bot.web.api_common import WebApiError
 from bot.web.auth_store import CAP_RUN_BENCHMARKS
+from bot.web.file_downloads import content_disposition
 
 
 # What a model has made runs its own scripts and nothing else: no network, no way to this page or its session.
@@ -155,6 +158,23 @@ def register(app: web.Application, server) -> None:
         await asyncio.to_thread(store.delete_run, account, run_id)
         return _ok({"id": run_id})
 
+    async def export_runs(request: web.Request) -> web.Response:
+        account, store = await reader(request), await server.benchmarks.store()
+        data = await asyncio.to_thread(transfer.export_runs, store, account, request.query.getall("run", []))
+        return web.Response(body=data, content_type="application/zip", headers={
+            "Content-Disposition": content_disposition(time.strftime("模型评测-%Y%m%d-%H%M%S.zip")), "Cache-Control": "no-store"})
+
+    async def import_runs(request: web.Request) -> web.Response:
+        account, size = await runner(request), 0
+        with tempfile.TemporaryFile() as file:
+            async for chunk in request.content.iter_chunked(1024 * 1024):
+                size += len(chunk)
+                if size > transfer.MAX_FILE_BYTES:
+                    raise WebApiError(413, "benchmark_import_too_large", "文件超过大小限制")
+                await asyncio.to_thread(file.write, chunk)
+            store = await server.benchmarks.store()
+            return _ok(await asyncio.to_thread(transfer.import_runs, store, account, file))
+
     async def get_ladder(request: web.Request) -> web.Response:
         return await report(ladder.read, await reader(request))
 
@@ -174,6 +194,8 @@ def register(app: web.Application, server) -> None:
     app.router.add_get("/api/benchmarks/ladder", get_ladder)
     app.router.add_put("/api/benchmarks/ladder/targets/{target_id}", change_ladder)
     app.router.add_delete("/api/benchmarks/ladder/targets/{target_id}", change_ladder)
+    app.router.add_get("/api/benchmarks/export", export_runs)
+    app.router.add_post("/api/benchmarks/import", import_runs)
     app.router.add_get("/api/benchmarks/clis", cli_options)
     app.router.add_post("/api/benchmarks/preflight", preflight)
     app.router.add_get("/api/benchmarks/runs", list_runs)

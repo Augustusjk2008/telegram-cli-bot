@@ -4649,6 +4649,8 @@ function emitFileUploadProgress(
   });
 }
 
+const OLD_HOST = "后端还是旧版本，重启后端后即可使用";
+
 function isOrbitAppShell(contentType: string, body: string) {
   return contentType.split(";")[0].trim().toLowerCase() === "text/html"
     && /<title>\s*Orbit Safe Claw\s*<\/title>/i.test(body)
@@ -9084,7 +9086,8 @@ export class RealWebBotClient implements WebBotClient {
     return mapCliParamsPayload(data);
   }
 
-  readonly benchmarks = createBenchmarkClient((path, method, body) => this.requestOfNewHost(path, method, body), mapCliParamsPayload);
+  readonly benchmarks = createBenchmarkClient(
+    (path, method, body) => this.requestOfNewHost(path, method, body), mapCliParamsPayload, (path) => this.downloadOfNewHost(path));
 
   private agentProviderRequest(path = "", method = "GET", body?: object): Promise<unknown> {
     return this.requestOfNewHost(`/api/admin/agent-providers${path}`, method, body);
@@ -9093,11 +9096,27 @@ export class RealWebBotClient implements WebBotClient {
   private requestOfNewHost(path: string, method = "GET", body?: object): Promise<unknown> {
     return this.requestJson<unknown>(path, {
       method,
-      ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+      ...(body instanceof Blob ? { headers: { "Content-Type": "application/zip" }, body }
+        : body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
     }, async () => {
       // The page is newer than the running host, which happens after every update of the files.
-      throw new Error("后端还是旧版本，重启后端后即可使用");
+      throw new Error(OLD_HOST);
     });
+  }
+
+  private async downloadOfNewHost(path: string): Promise<Blob> {
+    const response = await fetch(withApiBase(path), { cache: "no-store", credentials: "same-origin", headers: this.headers() });
+    const contentType = response.headers.get("content-type") || "";
+    if (response.ok && contentType.startsWith("application/zip")) return response.blob();
+    const body = await response.text();
+    if (response.ok && isOrbitAppShell(contentType, body)) throw new Error(OLD_HOST);
+    let error: { message?: string; code?: string } | undefined;
+    try {
+      error = (JSON.parse(body) as JsonEnvelope<unknown>).error;
+    } catch {
+      throw nonJsonResponseError({ ok: response.ok, status: response.status, contentType, body });
+    }
+    throw new WebApiClientError(error?.message || "下载失败", { status: response.status, code: error?.code });
   }
 
   async getAgentProviders(fresh = false): Promise<AgentProviderOverview> {

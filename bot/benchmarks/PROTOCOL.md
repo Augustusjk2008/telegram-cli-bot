@@ -152,7 +152,7 @@ Run its operations off the event loop.
 
 All personal accounts share the runs, the works with their scores and one [ladder](#ladder). Reading
 needs no further right. Guests get nothing. Everything that changes something needs `run_benchmarks` and `chat_send`, no matter who
-started the run: starting, resuming, stopping, pinning and deleting runs, scoring pages and choosing
+started the run: starting, resuming, stopping, pinning, importing and deleting runs, scoring pages and choosing
 the results of the ladder.
 
 Supply the account ID from the authenticated Web context. Never read this ID
@@ -204,6 +204,26 @@ administrator curator.
   opening existing storage. `expire_artifacts()` can also run as maintenance.
   Summaries and grades survive expiry. A pin, a place on the ladder, a review,
   baseline or publication reference protects the entire run until released.
+
+### Export and import
+
+[One ZIP file](transfer.py) takes finished runs to another Orbit or keeps them.
+`records.json` holds the format, its version and the runs with their targets,
+questions, attempts, grades and page scores. `files/<sha256>` holds what the
+artifacts contain. Accounts, pins, places on the ladder and CLI sessions stay
+behind. An answer whose file has expired is left out, its result is not.
+
+- Runs keep their IDs. A run that is here already stays as it is, also when the
+  file has a newer state of it: delete it first to take that one.
+- An import adds all new runs of a file or none. It belongs to the account that
+  imports, enters no ladder, sends no question and counts for no statistics.
+  Its answers stay as long as those of a new run, counted from the import.
+- The file can come from anywhere. Sizes, IDs, names, states and hashes are
+  checked, nothing is unpacked to a path from the file, and the hashes only show
+  damage. Grades and scores are taken as they are, so whoever can write the file
+  can write them.
+- A file of a newer version, or with a suite that this Orbit does not know, is
+  refused with `benchmark_import_newer`.
 
 ## Execution
 
@@ -433,6 +453,8 @@ shows everything and leaves out what changes something.
 | `POST /api/benchmarks/runs/{id}/resume` | [Resumes](#resuming) a finished run. With `{"session": "same"}`, questions [go on in their sessions](#going-on-in-the-same-session) where they can. `"new"` or no body starts all of them over. An active run is returned as it is |
 | `PATCH /api/benchmarks/runs/{id}` | `{"pinned"}` |
 | `DELETE /api/benchmarks/runs/{id}` | Deletes a finished run |
+| `GET /api/benchmarks/export` | [A file](#export-and-import) with the runs named by `run`, which can be repeated, or with every finished run |
+| `POST /api/benchmarks/import` | Adds the runs of such a file, which is the body. Answers with the IDs in `imported` and, for those that were here, in `existing` |
 | `GET /api/benchmarks/instances/{id}` | Question, images, answer, reference and grade of one call. Of a project also the checks and the model's changes as a diff |
 | `GET /api/benchmarks/works` | The pages that models have made, newest first, with their scores |
 | `GET /api/benchmarks/instances/{id}/work` | Such a page itself |

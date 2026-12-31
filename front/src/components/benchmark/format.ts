@@ -27,6 +27,11 @@ export function formatMoment(ms: number, now = new Date()) {
   return `${year}${day} ${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`;
 }
 
+/** For the name of a file. */
+export function fileStamp(date: Date) {
+  return `${date.getFullYear()}${twoDigits(date.getMonth() + 1)}${twoDigits(date.getDate())}-${twoDigits(date.getHours())}${twoDigits(date.getMinutes())}`;
+}
+
 /** The vendor's own service goes without saying. */
 export function targetDetails(target: Pick<BenchmarkTarget, "provider" | "effort">) {
   return [target.provider !== "official" && target.provider !== "default" ? target.provider : "", target.effort || ""]

@@ -387,6 +387,27 @@ export class MockBenchmarks implements BenchmarkClient {
     this.held = this.held.filter((item) => item !== run);
   }
 
+  async exportRuns(runIds: string[]) {
+    const chosen = runIds.length ? runIds.map((id) => this.find(id)) : this.held.filter(({ report }) => report.finishedAt);
+    if (chosen.some(({ report }) => !report.finishedAt)) throw new WebApiClientError("评测还没有结束，不能导出", { status: 409, code: "benchmark_run_busy" });
+    return new Blob([JSON.stringify(chosen)], { type: "application/zip" });
+  }
+
+  async importRuns(file: Blob) {
+    let runs: Run[];
+    try {
+      runs = JSON.parse(await file.text()) as Run[];
+    } catch {
+      throw new WebApiClientError("不是有效的评测记录文件", { status: 400, code: "benchmark_import_invalid" });
+    }
+    const known = new Set(this.held.map(({ report }) => report.id));
+    const added = runs.filter(({ report }) => !known.has(report.id));
+    for (const { report } of added) for (const target of report.targets) target.onLadder = false;
+    this.held = [...this.held, ...added].sort((left, right) => right.report.createdAt - left.report.createdAt);
+    const ids = (list: Run[]) => list.map(({ report }) => report.id);
+    return { imported: ids(added), existing: ids(runs.filter((run) => !added.includes(run))) };
+  }
+
   async ladder(): Promise<BenchmarkLadder> {
     const models = new Map<string, { target: BenchmarkTarget; report: BenchmarkReport; parts: ReturnType<typeof measure> }[]>();
     for (const { report } of this.held) {

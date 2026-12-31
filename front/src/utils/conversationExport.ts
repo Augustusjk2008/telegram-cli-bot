@@ -97,7 +97,11 @@ export function conversationExportFilename(title: string, exportedAt = new Date(
 }
 
 export function downloadTextFile(filename: string, text: string, type = "text/markdown;charset=utf-8") {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+  downloadBlob(filename, new Blob([text], { type }));
+}
+
+export function downloadBlob(filename: string, blob: Blob) {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;

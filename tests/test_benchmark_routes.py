@@ -25,7 +25,7 @@ from bot.web.api_common import AuthContext
 from bot.web.auth_store import CAP_CHAT_SEND, CAP_RUN_BENCHMARKS
 from bot.web.server import WebApiServer
 from tests.benchmark_bench import ACCOUNT, CLAUDE_HELP, MODELS, bench  # noqa: F401
-from tests.benchmark_support import OWNER, SUITE, TARGET
+from tests.benchmark_support import OWNER, SUITE, TARGET, completed
 from tests.test_agent_providers import host  # noqa: F401
 
 BODY = {"suite_id": SUITE, "question_ids": ["registers-0", "dials-0"], "targets": [{"cli_type": "codex"}]}
@@ -265,3 +265,27 @@ async def test_requests_take_names_only_and_errors_are_stable(bench, api):  # no
     for path in ("/api/benchmarks/catalog", "/api/benchmarks/runs"):
         assert await api.call("GET", path) == (403, "benchmark_forbidden")
     assert "prompt" not in bench.asked()
+
+
+@pytest.mark.asyncio
+async def test_records_are_taken_along_as_a_file(bench, api):  # noqa: F811
+    store = await bench.benchmarks.store()
+    run, _, _ = completed(store)
+    exported = await api.client.get(f"/api/benchmarks/export?run={run}")
+    data = await exported.read()
+    assert (exported.status, exported.content_type) == (200, "application/zip")
+    assert "attachment" in exported.headers["Content-Disposition"] and exported.headers["Cache-Control"] == "no-store"
+
+    async def bring(body):
+        response = await api.client.post("/api/benchmarks/import", data=body)
+        answer = await response.json()
+        return response.status, answer["data"] if response.status == 200 else answer["error"]["code"]
+    assert await bring(data) == (200, {"imported": [], "existing": [run]})
+    assert await api.call("DELETE", f"{RUNS}/{run}") == (200, {"id": run})
+    assert await bring(b"no archive") == (400, "benchmark_import_invalid")
+    assert await bring(data) == (200, {"imported": [run], "existing": []})
+    assert (await api.call("GET", f"{RUNS}/{run}"))[1]["instances"][0]["status"] == "passed"
+
+    # Everybody may take the records along, but adding some needs the right to run evaluations.
+    api.auth = replace(api.auth, is_local_admin=False, capabilities=set())
+    assert (await bring(data))[0] == 403

@@ -258,6 +258,10 @@ export interface BenchmarkClient {
   resume(runId: string, session: BenchmarkSession): Promise<BenchmarkReport>;
   setPinned(runId: string, pinned: boolean): Promise<void>;
   remove(runId: string): Promise<void>;
+  /** A file with these runs, or with every finished one. */
+  exportRuns(runIds: string[]): Promise<Blob>;
+  /** Adds the runs of such a file. Those that are here already stay as they are. */
+  importRuns(file: Blob): Promise<{ imported: string[]; existing: string[] }>;
   answer(resultId: string): Promise<BenchmarkAnswer>;
   ladder(): Promise<BenchmarkLadder>;
   /** Refused with `benchmark_ladder_unanswered` while questions without a result are not accepted as unsolved. */
@@ -299,10 +303,11 @@ function serializePlan(plan: BenchmarkPlan) {
   };
 }
 
-/** `request` sends a body as JSON and answers with the data of the host. */
+/** `request` sends a body as JSON, or a file as it is, and answers with the data of the host. */
 export function createBenchmarkClient(
   request: (path: string, method?: string, body?: object) => Promise<unknown>,
   readOptions: (raw: object) => CliParamsPayload,
+  download: (path: string) => Promise<Blob>,
 ): BenchmarkClient {
   const ask = async <T>(path: string, method?: string, body?: object) => camelKeys(await request(path, method, body)) as T;
   const run = (id: string) => `/api/benchmarks/runs/${encodeURIComponent(id)}`;
@@ -325,6 +330,8 @@ export function createBenchmarkClient(
     resume: (id, session) => ask(`${run(id)}/resume`, "POST", { session }),
     setPinned: async (id, pinned) => { await ask(run(id), "PATCH", { pinned }); },
     remove: async (id) => { await ask(run(id), "DELETE"); },
+    exportRuns: (ids) => download(`/api/benchmarks/export?${new URLSearchParams(ids.map((id) => ["run", id]))}`),
+    importRuns: (file) => ask("/api/benchmarks/import", "POST", file),
     answer: (id) => ask(instance(id)),
     ladder: async () => {
       const ladder = await ask<BenchmarkLadder>("/api/benchmarks/ladder");

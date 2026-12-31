@@ -111,7 +111,7 @@ test("without the right to run evaluations everything can be seen and nothing ch
   const options = vi.spyOn(client.benchmarks, "options");
   render(<BenchmarkScreen client={client} canRun={false} onClose={() => undefined} />);
   const user = userEvent.setup();
-  const forbidden = /^(新评测|再测一次|继续 .*|停止|固定|取消固定|删除.*|加入天梯|加入成绩|移出天梯|补测|评测.*|开始评测|评分 .*|清除 .*)$/;
+  const forbidden = /^(新评测|导入|再测一次|继续 .*|停止|固定|取消固定|删除.*|加入天梯|加入成绩|移出天梯|补测|评测.*|开始评测|评分 .*|清除 .*)$/;
   const nothing = () => {
     expect(screen.queryAllByRole("button", { name: forbidden })).toEqual([]);
     expect(screen.queryByRole("slider")).not.toBeInTheDocument();
@@ -218,7 +218,7 @@ test("the client speaks the host's names and keeps the keys of data", async () =
     if (path.includes("/runs?")) return { more: false, runs: [{ id: "r", suite_id: "s", targets: [{ cli_type: "codex", counts: { format_error: 2 } }] }] };
     return { calls: 1, ready: true, revision: "x" };
   });
-  const client = createBenchmarkClient(request, (raw) => raw as CliParamsPayload);
+  const client = createBenchmarkClient(request, (raw) => raw as CliParamsPayload, vi.fn());
 
   await client.check({
     suiteId: "s", questionIds: ["q"], targets: [{ cliType: "claude", provider: "", model: "m", effort: "" }],
@@ -246,7 +246,7 @@ test("a run starts at 0 although the clock of the host is 20 seconds slow", asyn
 });
 
 test("an older host has no boards and says so", async () => {
-  const client = createBenchmarkClient(async () => ({ suite_id: "full@1.1", abilities: [], results: [] }), (raw) => raw as CliParamsPayload);
+  const client = createBenchmarkClient(async () => ({ suite_id: "full@1.1", abilities: [], results: [] }), (raw) => raw as CliParamsPayload, vi.fn());
   await expect(client.ladder()).rejects.toThrow("重启 Orbit");
 });
 
@@ -684,4 +684,59 @@ test("a missing image is downloaded from the page, and the plan is then checked 
   expect(await screen.findByRole("button", { name: "正在下载" })).toBeDisabled();
   Object.assign(box, { state: "ready", downloading: false });
   await waitFor(() => expect(check).toHaveBeenCalledTimes(1), { timeout: 4000 });
+});
+
+test("records are taken along as a file and come back once", async () => {
+  const saved: string[] = [];
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:records", revokeObjectURL: () => undefined }));
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function click(this: HTMLAnchorElement) { saved.push(this.download); });
+  const { client, user } = await openPage();
+  const exported = vi.spyOn(client.benchmarks, "exportRuns");
+  const [run] = (await client.benchmarks.runs()).runs;
+  const list = within(screen.getByRole("navigation", { name: "评测记录" }));
+  const rows = () => list.getAllByRole("listitem").length;
+  const before = rows();
+
+  await user.click(list.getByRole("button", { name: "导出全部" }));
+  // Two targets of one run are one record.
+  const boxes = within(list.getAllByRole("listitem")[0]).getAllByRole("checkbox");
+  await user.click(boxes[0]);
+  await user.click(boxes[1]);
+  await user.click(await list.findByRole("button", { name: "导出 1 条" }));
+  await waitFor(() => expect(saved).toHaveLength(2));
+  expect(saved[0]).toMatch(/^模型评测-\d{8}-\d{4}\.zip$/);
+  expect(exported.mock.calls).toEqual([[[]], [[run.id]]]);
+
+  const file = new File([await exported.mock.results[1].value], "records.zip", { type: "application/zip" });
+  const bring = async (chosen: File) => user.upload(list.getByLabelText("评测记录文件"), chosen);
+  await bring(file);
+  expect(await list.findByRole("status")).toHaveTextContent("1 条已存在");
+  await client.benchmarks.remove(run.id);
+  await bring(file);
+  await waitFor(() => expect(list.getByRole("status")).toHaveTextContent("已导入 1 条"));
+  expect(rows()).toBe(before);
+  await bring(new File(["other"], "other.zip", { type: "application/zip" }));
+  expect(await list.findByRole("alert")).toHaveTextContent("不是有效的评测记录文件");
+  expect(list.queryByRole("status")).not.toBeInTheDocument();
+});
+
+test("a file goes to the host as it is, and an older host says that it cannot", async () => {
+  const answers = [
+    new Response("PK", { headers: { "Content-Type": "application/zip" } }),
+    new Response(JSON.stringify({ ok: true, data: { imported: ["a"], existing: [] } }), { headers: { "Content-Type": "application/json" } }),
+    new Response(JSON.stringify({ ok: false, error: { code: "benchmark_run_busy", message: "评测还没有结束，不能导出" } }), { status: 409 }),
+    new Response("<!doctype html><html><head><title>Orbit Safe Claw</title></head><body><div id=\"root\"></div></body></html>", { headers: { "Content-Type": "text/html" } }),
+    new Response("405: Method Not Allowed", { status: 405, headers: { "Content-Type": "text/plain" } }),
+  ];
+  const fetched = vi.fn(async (_url: string, _init?: RequestInit) => answers.shift()!);
+  vi.stubGlobal("fetch", fetched);
+  const { benchmarks } = new RealWebBotClient();
+  expect(await (await benchmarks.exportRuns(["a", "b"])).text()).toBe("PK");
+  expect(fetched.mock.calls[0][0]).toMatch(/\/api\/benchmarks\/export\?run=a&run=b$/);
+  const file = new Blob(["PK"]);
+  expect(await benchmarks.importRuns(file)).toEqual({ imported: ["a"], existing: [] });
+  expect(fetched.mock.calls[1][1]).toMatchObject({ method: "POST", body: file });
+  await expect(benchmarks.exportRuns([])).rejects.toThrow("还没有结束");
+  await expect(benchmarks.exportRuns([])).rejects.toThrow("重启后端");
+  await expect(benchmarks.importRuns(file)).rejects.toThrow("版本");
 });

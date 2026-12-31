@@ -1,4 +1,4 @@
-import { ChartBarDecreasing, LoaderCircle, PanelsTopLeft, Pin, PinOff, Play, RotateCcw, Square, Trash2 } from "lucide-react";
+import { ChartBarDecreasing, Download, LoaderCircle, PanelsTopLeft, Pin, PinOff, Play, RotateCcw, Square, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { BenchmarkReport, BenchmarkRunSummary, BenchmarkSuite, BenchmarkTarget } from "../../services/benchmarks";
 import type { WebBotClient } from "../../services/webBotClient";
@@ -30,6 +30,7 @@ type Props = {
   onCompare: (picks: Pick[]) => void;
   /** Something the list of runs shows has changed. */
   onChanged: () => void;
+  onExport: () => Promise<void>;
   onRemove: () => void;
 };
 
@@ -78,7 +79,7 @@ function stopReasons({ stopReason, targets }: BenchmarkReport) {
 }
 
 /** One run, filled in while it is under way. */
-export function RunView({ client, canRun, runId, runs, suites, onWork, onAgain, onCompare, onChanged, onRemove }: Props) {
+export function RunView({ client, canRun, runId, runs, suites, onWork, onAgain, onCompare, onChanged, onExport, onRemove }: Props) {
   const [run, setRun] = useState<BenchmarkReport | null>(null);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -153,6 +154,12 @@ export function RunView({ client, canRun, runId, runs, suites, onWork, onAgain, 
   const calls = run.instances.length - totals.skipped;
   const reasons = stopReasons(run);
   const onLadder = run.targets.some((target) => target.onLadder);
+  const exporting = (
+    <button type="button" className="orbit-btn orbit-btn--ghost orbit-btn--icon" disabled={busy} aria-label="导出" title="导出"
+      onClick={() => void act(onExport, "导出失败")}>
+      <Download className="h-4 w-4" aria-hidden="true" />
+    </button>
+  );
   return (
     <article className="bench-result" aria-label="评测结果">
       <header className="bench-result-head">
@@ -167,7 +174,7 @@ export function RunView({ client, canRun, runId, runs, suites, onWork, onAgain, 
           {run.settings.repetitions > 1 ? <span>重复 {run.settings.repetitions} 次</span> : null}
         </p>
         <div className="bench-result-actions">
-          {!canRun ? null : active ? (
+          {!canRun ? (active ? null : exporting) : active ? (
             <button type="button" className="orbit-btn orbit-btn--secondary" disabled={busy || run.status === "cancelling"} onClick={() => setConfirming(true)}>
               <Square className="h-3.5 w-3.5" aria-hidden="true" />停止
             </button>
@@ -196,6 +203,7 @@ export function RunView({ client, canRun, runId, runs, suites, onWork, onAgain, 
                 }, "操作失败")}>
                 {run.pinned ? <PinOff className="h-4 w-4" aria-hidden="true" /> : <Pin className="h-4 w-4" aria-hidden="true" />}
               </button>
+              {exporting}
               <button type="button" className="orbit-btn orbit-btn--ghost orbit-btn--icon" disabled={busy || run.pinned || onLadder} aria-label="删除" title="删除" onClick={onRemove}>
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
               </button>

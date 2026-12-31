@@ -1,10 +1,10 @@
-import { ArrowLeft, ChartBarDecreasing, LoaderCircle, PanelsTopLeft, Plus } from "lucide-react";
+import { ArrowLeft, ChartBarDecreasing, Download, LoaderCircle, PanelsTopLeft, Plus, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { chooseSuite, draftOf, draftOfMissing, leaveOut, newDraft, type Draft } from "../components/benchmark/draft";
 import { ChatConfirmDialog } from "../components/ChatConfirmDialog";
 import { CompareView, type Pick } from "../components/benchmark/CompareView";
 import { suiteName } from "../components/benchmark/bank";
-import { formatMoment } from "../components/benchmark/format";
+import { fileStamp, formatMoment } from "../components/benchmark/format";
 import { isActive } from "../components/benchmark/results";
 import { LadderView } from "../components/benchmark/LadderView";
 import { ResumeDialog } from "../components/benchmark/ResumeDialog";
@@ -16,6 +16,7 @@ import { usePolling } from "../components/benchmark/usePolling";
 import "../components/benchmark/benchmark.css";
 import type { BenchmarkRunSummary, BenchmarkSession, BenchmarkSuite, CliOptions } from "../services/benchmarks";
 import type { WebBotClient } from "../services/webBotClient";
+import { downloadBlob } from "../utils/conversationExport";
 import { getErrorMessage } from "../utils/errorMessage";
 
 type Props = {
@@ -45,6 +46,10 @@ export function BenchmarkScreen({ client, canRun, onClose }: Props) {
   const [resuming, setResuming] = useState("");
   const [choosing, setChoosing] = useState("");
   const [listError, setListError] = useState("");
+  /** Which way a file is on its way. */
+  const [moving, setMoving] = useState<"" | "import" | "export">("");
+  const [moved, setMoved] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
 
   const loadRuns = useCallback(async (offset = 0) => {
@@ -135,6 +140,31 @@ export function BenchmarkScreen({ client, canRun, onClose }: Props) {
       setResuming("");
     }
   }
+
+  const pickedRuns = [...new Set(picks.map((pick) => pick.runId))];
+  const save = async (runIds: string[]) => downloadBlob(`模型评测-${fileStamp(new Date())}.zip`, await client.benchmarks.exportRuns(runIds));
+
+  async function move(way: "import" | "export", action: () => Promise<void>) {
+    setMoving(way);
+    setMoved("");
+    setListError("");
+    try {
+      await action();
+    } catch (err) {
+      setListError(getErrorMessage(err, way === "import" ? "导入失败" : "导出失败"));
+    } finally {
+      setMoving("");
+    }
+  }
+  const importFile = (file: File) => move("import", async () => {
+    const { imported, existing } = await client.benchmarks.importRuns(file);
+    setMoved([imported.length ? `已导入 ${imported.length} 条` : "", existing.length ? `${existing.length} 条已存在` : ""].filter(Boolean).join("，"));
+    if (!imported.length) return;
+    // They can be of any age, also between those that were read already.
+    const page = await client.benchmarks.runs();
+    setRuns(page.runs);
+    setMore(page.more);
+  });
   const removed = runs.find((run) => run.id === removing);
   const chosen = runs.find((run) => run.id === choosing);
   const pages = new Set(suites?.flatMap((suite) => suite.families.filter((family) => family.toolPolicy === "file_tools").map(({ id }) => id)));
@@ -162,6 +192,7 @@ export function BenchmarkScreen({ client, canRun, onClose }: Props) {
         onWork={openWork}
         onCompare={compare}
         onAgain={(run) => prepare((known, all) => draftOf(run, all, known))}
+        onExport={() => save([view.runId])}
         onRemove={() => setRemoving(view.runId)}
       />
     );
@@ -227,6 +258,27 @@ export function BenchmarkScreen({ client, canRun, onClose }: Props) {
       </header>
       <div className="bench-body">
         <nav className="bench-runs" aria-label="评测记录">
+          {suites ? (
+            <div className="bench-list-tools">
+              {canRun ? (
+                <button type="button" className="orbit-btn orbit-btn--ghost" disabled={Boolean(moving)} onClick={() => fileRef.current?.click()}>
+                  {moving === "import" ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Upload className="h-4 w-4" aria-hidden="true" />}导入
+                </button>
+              ) : null}
+              <button type="button" className="orbit-btn orbit-btn--ghost" disabled={Boolean(moving) || runs.every((run) => isActive(run.status))}
+                onClick={() => void move("export", () => save(pickedRuns))}>
+                {moving === "export" ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Download className="h-4 w-4" aria-hidden="true" />}
+                {pickedRuns.length ? `导出 ${pickedRuns.length} 条` : "导出全部"}
+              </button>
+              <input ref={fileRef} type="file" accept=".zip,application/zip" hidden aria-label="评测记录文件" onChange={(event) => {
+                const file = event.target.files?.[0];
+                // The same file can be chosen again.
+                event.target.value = "";
+                if (file) void importFile(file);
+              }} />
+            </div>
+          ) : null}
+          {moved ? <p className="bench-note" role="status">{moved}</p> : null}
           {listError ? <p className="bench-note" data-tone="danger" role="alert">{listError}</p> : null}
           {suites ? (
             <RunList

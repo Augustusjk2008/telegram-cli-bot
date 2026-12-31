@@ -1419,6 +1419,17 @@ ul[aria-label="未测完"] .bench-piece { background: color-mix(in srgb, var(--h
   border-right: 1px solid var(--hairline);
 }
 
+.bench-list-tools {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.bench-runs > .bench-note { margin: 10px 12px 10px 16px; }
+
 .bench-list > li {
   padding: 10px 12px 10px 16px;
   border-bottom: 1px solid var(--hairline);
