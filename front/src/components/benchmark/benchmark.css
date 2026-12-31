@@ -841,6 +841,17 @@ button.bench-number:hover { background: var(--fill-hover); color: var(--text); }
 .bench-place > .bench-rung-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
 .bench-place .bench-target-model { font-size: 17px; line-height: 1.35; }
 
+.bench-medal { display: inline-block; flex: none; height: 32px; overflow: visible; }
+.bench-medal circle { fill: var(--metal); }
+.bench-medal[data-place="1"] { --metal: #f6bb2f; }
+.bench-medal[data-place="2"] { --metal: #c6ced8; }
+.bench-medal[data-place="3"] { --metal: #cb7d4b; }
+.bench-ribbon { fill: var(--hue, color-mix(in srgb, var(--ink) 45%, var(--paper))); }
+.bench-medal-digit { fill: none; stroke: #14161b; stroke-width: 2.3; }
+.bench-medals { display: flex !important; align-self: center; gap: 5px; margin: 0 6px 2px auto; }
+.bench-worth { display: inline-flex; align-items: center; gap: 5px; }
+.bench-worth .bench-medal { height: 20px; margin-top: 3px; }
+
 .bench-track {
   position: relative;
   grid-column: 2 / -1;
@@ -878,6 +889,8 @@ button.bench-number:hover { background: var(--fill-hover); color: var(--text); }
 [data-first] > .bench-place > [data-score] { height: 48px; margin-bottom: 5px; }
 [data-first] > .bench-place .bench-target-model { font-size: 30px; font-weight: 800; line-height: 1.25; }
 [data-first] > .bench-place .bench-target-notes { font-size: 13px; }
+[data-first] > .bench-place .bench-medal { height: 48px; }
+[data-first] > .bench-place .bench-medals { gap: 8px; }
 [data-first] > .bench-place > .bench-track { height: 54px; margin-inline: 8px 11px; }
 
 .bench-piece b {
@@ -1036,6 +1049,8 @@ ul[aria-label="未测完"] .bench-piece { background: color-mix(in srgb, var(--h
 }
 
 @container (max-width: 760px) {
+  .bench-medals, [data-first] > .bench-place .bench-medals { gap: 4px; margin: 4px 0 2px; }
+  .bench-medal, [data-first] > .bench-place .bench-medal { height: 28px; }
   .bench-boards { gap: 4px; margin: 0 5px 14px; }
   .bench-boards button { flex-basis: 21%; height: 42px; padding: 0 4px 4px; font-size: 14px; }
   .bench-boards button::before { background-size: 100% 4px; }

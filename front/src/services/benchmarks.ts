@@ -201,9 +201,8 @@ export type LadderResult = Pick<BenchmarkTarget, "id" | "cliVersion"> & {
 
 /** Another thinking depth is another model. */
 export type LadderModel = Pick<BenchmarkTarget, "cliType" | "provider" | "model" | "effort"> & {
-  /** All boards and the efficiency together. */
-  points: number;
   boards: Record<string, LadderStanding>;
+  /** Few tokens for many solved text questions. Only good for comparing models. */
   efficiency: number;
   /** Output tokens of a text question, on average. Null when none were reported. */
   tokensPerQuestion: number | null;
@@ -214,8 +213,6 @@ export type LadderModel = Pick<BenchmarkTarget, "cliType" | "provider" | "model"
 export type BenchmarkLadder = {
   /** Asks the questions of all boards. */
   suiteId: string;
-  /** What few tokens add at most. Only the overall board counts it. */
-  efficiency: number;
   boards: { id: string; suiteId: string; points: number }[];
   models: LadderModel[];
 };

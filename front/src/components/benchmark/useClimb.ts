@@ -30,7 +30,7 @@ export function useClimb(page: RefObject<HTMLElement | null>, ready: boolean, to
         piece.style.width = `${share < 1 ? Math.max(0, Math.min(to, at) - from) : to - from}%`;
         piece.style.visibility = share === 1 || at > from ? "" : "hidden";
       }
-      score.firstElementChild!.setAttribute("d", digitsPath(String(Math.round(share * Number(score.dataset.score))), Number(score.dataset.places)));
+      score.firstElementChild!.setAttribute("d", digitsPath(`${Math.round(share * Number(score.dataset.score))}${score.dataset.unit}`, Number(score.dataset.places)));
     }
     function finish() {
       window.cancelAnimationFrame(frame);

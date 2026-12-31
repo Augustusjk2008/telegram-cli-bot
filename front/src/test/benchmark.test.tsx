@@ -433,10 +433,10 @@ test("an older host is reported instead of an empty page", async () => {
 function ladderOf(...models: [model: string, effort: string, coding: number | null, design: number | null, efficiency?: number][]): BenchmarkLadder {
   const standing = (id: string, points: number | null) => ({ points: points ?? 0, waiting: false, missing: points === null ? [`${id}-0`] : [] });
   return {
-    suiteId: "all@1.1", efficiency: 1_000,
+    suiteId: "all@1.1",
     boards: [{ id: "coding", suiteId: "coding@1.0", points: 10_000 }, { id: "design", suiteId: "design@1.0", points: 4_000 }],
     models: models.map(([model, effort, coding, design, efficiency = 0], index) => ({
-      cliType: "claude", provider: "official", model, effort, points: (coding ?? 0) + (design ?? 0) + efficiency, efficiency, tokensPerQuestion: 1,
+      cliType: "claude", provider: "official", model, effort, efficiency, tokensPerQuestion: 1,
       boards: { coding: standing("coding", coding), design: standing("design", design) },
       results: [{
         id: `t${index}`, runId: `r${index}`, suiteId: "all@1.1", createdAt: index, cliVersion: "1",
@@ -448,18 +448,35 @@ function ladderOf(...models: [model: string, effort: string, coding: number | nu
 
 test("only models that were asked everything have a place, on the overall board and on each other one", () => {
   const ladder = ladderOf(["opus", "high", 9_000, 3_000, 500], ["opus", "low", 9_000, 3_500], ["sonnet", "high", 10_000, null, 900], ["gpt", "high", 9_000, 3_500]);
-  const board = (id: string) => climb(ladder, id).map(({ rank, model, points, gaps, missing }) => [rank, `${model.model} ${model.effort}`, points, gaps, missing]);
+  const board = (id: string) => climb(ladder, id).map(({ rank, model }) => [rank, `${model.model} ${model.effort}`]);
 
-  // An equal score is an equal place, and a model that lacks a board waits below, whatever its points.
-  expect(board(OVERALL)).toEqual([
-    [1, "opus high", 12_500, [], []], [1, "opus low", 12_500, [], []], [1, "gpt high", 12_500, [], []], [null, "sonnet high", 10_900, ["design"], ["design-0"]],
-  ]);
-  expect(board("coding").map(([rank, name]) => [rank, name])).toEqual([[1, "sonnet high"], [2, "opus high"], [2, "opus low"], [2, "gpt high"]]);
-  expect(board("design").map(([rank, name]) => [rank, name])).toEqual([[1, "opus low"], [1, "gpt high"], [3, "opus high"]]);
-  // Efficiency only counts on the overall board.
-  expect(climb(ladder, OVERALL)[0].pieces).toEqual([{ id: "coding", points: 9_000 }, { id: "design", points: 3_000 }, { id: "efficiency", points: 500 }]);
-  expect([OVERALL, "coding", "design"].map((id) => topOf(ladder, id))).toEqual([15_000, 10_000, 4_000]);
+  // An equal score is an equal place, and a model that lacks a board waits below, whatever its medals.
+  expect(board("coding")).toEqual([[1, "sonnet high"], [2, "opus high"], [2, "opus low"], [2, "gpt high"]]);
+  expect(board("design")).toEqual([[1, "opus low"], [1, "gpt high"], [3, "opus high"]]);
+  expect(board(OVERALL)).toEqual([[1, "opus low"], [1, "gpt high"], [3, "opus high"], [null, "sonnet high"]]);
+  expect(climb(ladder, OVERALL).at(-1)).toMatchObject({ gaps: ["design"], missing: ["design-0"] });
   expect([10_000, 9_999.9, 8_750.4].map((points) => shownPoints(points, 10_000))).toEqual([10_000, 9_999, 8_750]);
+});
+
+test("the overall board counts medals: three, two and one, half of it for efficiency, and nothing below bronze", () => {
+  const ladder = ladderOf(["a", "high", 9_000, 4_000, 10], ["b", "high", 8_000, 3_000, 40], ["c", "high", 7_000, 2_000, 30], ["d", "high", 6_000, 1_000, 20], ["e", "high", 5_000, 0, 0]);
+  const board = () => climb(ladder, OVERALL).map(({ model, points, places }) => [model.model, Math.round(points), ...places.map(({ rank, counts }) => `${rank}:${counts}`)]);
+  // The first place has all of it, and the others their share of its medals.
+  expect(board()).toEqual([
+    ["a", 100, "1:3", "1:3", "4:0"], ["b", 92, "2:2", "2:2", "1:1.5"], ["c", 50, "3:1", "3:1", "2:1"], ["d", 8, "4:0", "4:0", "3:0.5"], ["e", 0, "5:0", "5:0", "5:0"],
+  ]);
+  expect(climb(ladder, OVERALL)[1].pieces.map(({ id, points }) => [id, Math.round(points)])).toEqual([["coding", 33], ["design", 33], ["efficiency", 25]]);
+  expect([OVERALL, "design"].map((id) => topOf(ladder, id))).toEqual([100, 4_000]);
+
+  // Two gold medals leave no silver one.
+  ladder.models[1].boards.coding.points = 9_000;
+  expect(board().map(([name, , coding]) => [name, coding])).toEqual([["b", "1:3"], ["a", "1:3"], ["c", "3:1"], ["d", "4:0"], ["e", "5:0"]]);
+  // A model that was not asked everything keeps its medals, but the first place is still the whole.
+  ladder.models[1].boards.design.missing = ["design-0"];
+  expect(climb(ladder, OVERALL).map(({ rank, model, points }) => [rank, model.model, Math.round(points)]))
+    .toEqual([[1, "a", 100], [2, "c", 67], [3, "d", 25], [4, "e", 0], [null, "b", 75]]);
+  // Nothing solved is no medal, even without competition.
+  expect(climb(ladderOf(["none", "high", 0, 0]), OVERALL)[0]).toMatchObject({ rank: 1, points: 0, pieces: [] });
 });
 
 test("equal scores share a place, and the faster model stands first", () => {
@@ -494,8 +511,7 @@ test("a board with several lengths shows them, and the longest one at which a mo
   expect(climb(ladder, "attention")[0]).toMatchObject({
     points: 2_775, reach: 200, pieces: [{ id: "64K", points: 900 }, { id: "200K", points: 1_575 }, { id: "400K", points: 300 }],
   });
-  // The overall board has one piece for each board.
-  expect(climb(ladder, OVERALL)[0]).toMatchObject({ reach: null, pieces: [{ id: "coding" }, { id: "design" }, { id: "attention", points: 2_775 }] });
+  expect(climb(ladder, OVERALL)[0].reach).toBeNull();
 });
 
 test("the scores at each length stand beside a result, and a false report beside an answer", async () => {
@@ -553,7 +569,7 @@ test("each board has its own order, and a model without a place is asked what it
   await screen.findByRole("list", { name: "排名" });
   expect(names("排名")).toHaveLength(2);
   expect(names("未测完")).toHaveLength(3);
-  expect(names("未测完").find((name) => name.includes("deepseek"))).toMatch(/缺视觉空间、知识$/);
+  expect(names("未测完").find((name) => name.includes("deepseek"))).toMatch(/缺视觉空间、知识.*金牌/);
   await user.click(within(screen.getByRole("group", { name: "榜单" })).getByRole("button", { name: "推理" }));
   expect(names("排名")).toHaveLength(5);
   expect(names("排名").every((name) => /用时 .*[分秒]/.test(name))).toBe(true);

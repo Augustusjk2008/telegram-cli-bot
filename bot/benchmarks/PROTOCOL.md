@@ -563,7 +563,16 @@ only when somebody says so, one target of a finished run at a time.
 | Attention | attention@1.0 | 10,000: 2,000 for the programs of 64K, 3,500 for 200K and 4,500 for 400K |
 | Design | design@1.0 | 5,000, the same for each page |
 
-The overall score is the sum of the boards and of up to 5,000 points for efficiency, 70,000 in all.
+The overall board counts [medals](../../front/src/components/benchmark/ladder.ts), which the page derives from the points:
+
+- **Medals:** the first three places of each board earn gold, silver and bronze, which count 3, 2 and 1.
+  All seven boards count the same. Efficiency has medals as well, which count half and are not drawn. Every other
+  place, and a score of 0, counts nothing.
+- **Equal scores:** share a medal, and the next place moves back, so two gold medals leave no silver one.
+- **Intelligence:** the first place is 100 %, and every other model has its share of the first one's medals.
+- **Incomplete models:** a model needs all questions of a board for a medal there, and all questions of the reasoning,
+  coding and instructions boards for one in efficiency. It keeps its medals while other boards are open, but
+  has no overall rank. Its share is never above 100 %.
 
 - **What counts:** [projects, pages, long programs and sheets of facts](points.py) count by their score. Every
   other question counts once it is solved, a [late one](#overtime) less, and partial credit adds
@@ -576,7 +585,7 @@ The overall score is the sum of the boards and of up to 5,000 points for efficie
   as a whole, and of equally good ones the one with fewer tokens, then the faster one.
 - **Rank:** only a model that was asked every part of a board has a rank there. Equal scores share
   it, with the faster model first. The overall board needs all boards. The others stand below
-  without a rank, with what they earned so far, and the page can set up a run with just the
+  without a rank, with their medals so far, and the page can set up a run with just the
   questions they miss.
 - **Time:** the answering times of the board's questions added up (`duration_ms`), with the mean of the
   repetitions, so it does not matter what else the run asked or how much at a time. It is
@@ -586,7 +595,7 @@ The overall score is the sum of the boards and of up to 5,000 points for efficie
   It is only shown and has no points: a model that fails everywhere would keep all of it.
 - **Efficiency:** goes by the mean output tokens of the 46 short questions about reasoning, coding and
   instructions, thinking included. Up to 4,000 earn all of it and every doubling costs a
-  quarter, so nothing is left from 64,000 on. The result is multiplied by the share of
+  quarter, so nothing is left from 64,000 on. The result (`efficiency`, in percent) is multiplied by the share of
   these questions that were solved, because few tokens for a wrong answer are no merit.
   Questions with pictures do not count, because the Harness reports no tokens for them.
 - **Pages without a score:** they have no points until somebody has scored them. The result can enter
