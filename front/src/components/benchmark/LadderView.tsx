@@ -1,6 +1,6 @@
 import { ChartBarDecreasing, LoaderCircle, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import type { BenchmarkLadder, BenchmarkRunSummary, LadderResult } from "../../services/benchmarks";
+import type { BenchmarkLadder, BenchmarkRunSummary, LadderModel, LadderResult } from "../../services/benchmarks";
 import type { WebBotClient } from "../../services/webBotClient";
 import { getErrorMessage } from "../../utils/errorMessage";
 import { boardName, cliName, suiteName } from "./bank";
@@ -143,6 +143,10 @@ export function LadderView({ client, canRun, runs, onMore, onOpen, onStart, onCh
   );
 }
 
+/** Through which CLI and service a result came. An older host only knows those of the model. */
+const sourceOf = ({ cliType, provider }: LadderModel, result: LadderResult) =>
+  [cliName(result.cliType ?? cliType), targetDetails({ provider: result.provider ?? provider, effort: null })].filter(Boolean).join(" · ");
+
 function Row({ rung, ladder, board, places, open, onToggle, onOpen, onFill, onLeave }: {
   rung: Rung;
   ladder: BenchmarkLadder;
@@ -156,11 +160,12 @@ function Row({ rung, ladder, board, places, open, onToggle, onOpen, onFill, onLe
   onLeave?: (result: LadderResult) => void;
 }) {
   const { model } = rung;
-  const service = targetDetails({ ...model, effort: null });
   const waiting = Object.entries(model.boards).some(([id, standing]) => standing.waiting && (board === OVERALL || id === board));
   const shown = board === OVERALL ? shownPoints((rung.points * 100) / rung.whole, 100) : shownPoints(rung.points, rung.whole);
   const lengths = (board !== OVERALL && model.boards[board].lengths) || [];
   const results = board === OVERALL ? model.results : model.results.filter(({ boards }) => boards.includes(board));
+  // The same model can have answered through several CLIs.
+  const sources = [...new Set((results.some(({ boards }) => boards.length) ? results.filter(({ boards }) => boards.length) : results).map((result) => sourceOf(model, result)))];
   const medals = medalsOf(rung);
   let from = 0;
   const pieces = rung.pieces.map(({ id, points }) => ({ id, points, from, to: from += (points * 100) / rung.whole }));
@@ -171,8 +176,7 @@ function Row({ rung, ladder, board, places, open, onToggle, onOpen, onFill, onLe
         <span className="bench-rung-name">
           <span className="bench-target-model">{model.model}{model.effort ? <i> {model.effort}</i> : null}</span>
           <span className="bench-target-notes">
-            <span>{cliName(model.cliType)}</span>
-            {service ? <span>{service}</span> : null}
+            {sources.map((source) => <span key={source}>{source}</span>)}
             {board === OVERALL ? <span>{formatPoints(rung.points)} 分</span> : null}
             {board === OVERALL || rung.outputTokens === null ? null : <span title="本榜各题输出 token 之和">{formatTokens(rung.outputTokens)} token</span>}
             {rung.durationMs === null ? null : <span title="本榜各题作答时间之和">用时 {formatDuration(rung.durationMs)}</span>}
@@ -227,6 +231,7 @@ function Row({ rung, ladder, board, places, open, onToggle, onOpen, onFill, onLe
               <li key={result.id} data-off={!result.boards.length || undefined}>
                 <span>
                   <b>{suiteName(result.suiteId)}</b>
+                  <span>{sourceOf(model, result)}</span>
                   <time dateTime={new Date(result.createdAt).toISOString()}>{formatMoment(result.createdAt)}</time>
                 </span>
                 <button type="button" className="bench-key" onClick={() => onOpen(result.runId)}>答题卡</button>

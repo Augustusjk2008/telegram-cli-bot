@@ -606,9 +606,11 @@ for each board on which a model is among the first three. Medals have no points.
   all@1.1, which lacks the challenge, of all@1.0, which lacks attention as well, of summit@1.0 and all@1.2, which share
   two questions of the challenge with the newer suites, and of the three suites that the boards were filled from (`RANKED`). A question counts by its
   `instance_digest`, so it does not matter which of these suites asked it.
-- **Entry:** CLI, service, model and thinking depth together are one model. The questions that a
-  board took from the same older suite form a part. Of each part the best entered result counts
-  as a whole, and of equally good ones the one with fewer tokens, then the faster one.
+- **Entry:** the name of the model and the thinking depth together are one model, whichever CLI or service
+  answered. The questions that a board took from the same older suite form a part. Of each part the best
+  entered result counts, and of equally good ones the one with fewer tokens, then the faster one. The other
+  results of the model only answer the questions that this one has no result for. They never replace an answer,
+  so nobody can pick the best answer to each question.
 - **Rank:** only a model that was asked every part of a board has a rank there. No two models share
   one: of equal scores, the one with fewer output tokens stands first, then the faster one, and an unknown number comes last. The overall board needs all boards. The others stand below
   without a rank, with what they earned so far, and the page can set up a run with just the
@@ -628,7 +630,7 @@ for each board on which a model is among the first three. Medals have no points.
   before that and takes in the scores by itself.
 - **No result:** a failed or stopped call, a question that the run left out of a part, an answer of
   another model, and pictures that the Harness or a third-party service could not pass on.
-  They count as unsolved, and entering such a result needs `accept_unanswered`
+  They count as unsolved until another entered result of the model answers them. Entering a result that leaves some open needs `accept_unanswered`
   (`benchmark_ladder_unanswered` otherwise). Questions with pictures count as
   unsolved without asking when the vendor itself says that the model reads none, and long texts when its
   published window is too small. If only the service or the CLI is too small, they stay open.

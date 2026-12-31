@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 
 from .bank import QuestionBank
 from .bank.registry import BOARDS
@@ -22,26 +22,85 @@ _BY_SCORE = {"project", "knowledge", "design", "attention", "challenge"}
 _TEXT = {"reasoning", "coding", "instructions"}
 
 
-@dataclass
+@dataclass(frozen=True)
+class Mark:
+    """What the results of a target say about one question."""
+
+    points: float
+    # Without a result of the model, at least for one of the repetitions.
+    open: bool
+    # A work has no points as long as it waits for the account.
+    waiting: bool
+    # The mean of the repetitions. None once it is not known for one of them.
+    duration_ms: float | None
+    output_tokens: float | None
+    # Of a text in one of several lengths, once the model has answered.
+    length: int | None
+    # Of a text question, for the efficiency.
+    solved_text: float
+    tokens: tuple[int, ...]
+
+
+def _total(values: Iterable[float | None]) -> float | None:
+    """What was never answered would look fast and frugal."""
+    known = list(values)
+    return None if None in known else sum(known)
+
+
+@dataclass(frozen=True)
 class Standing:
     """What the results of a target say about one part of a board."""
 
     board: str
     part: int
-    points: float = 0.0
-    # Questions without a result of the model.
-    unanswered: int = 0
-    # A work has no points as long as it waits for the account.
-    waiting: bool = False
-    # The answering time of all questions together. None once it is not known for one of them.
-    duration_ms: float | None = 0.0
-    # The same for the output tokens, thinking included.
-    output_tokens: float | None = 0.0
-    # What was scored at each length, where the texts have several.
-    lengths: dict[int, float] = field(default_factory=dict)
-    # Of the text questions, for the efficiency.
-    solved_text: float = 0.0
-    tokens: list[int] = field(default_factory=list)
+    marks: Mapping[str, Mark]
+
+    @property
+    def points(self) -> float:
+        return sum(mark.points for mark in self.marks.values())
+
+    @property
+    def unanswered(self) -> int:
+        return sum(mark.open for mark in self.marks.values())
+
+    @property
+    def waiting(self) -> bool:
+        return any(mark.waiting for mark in self.marks.values())
+
+    @property
+    def duration_ms(self) -> float | None:
+        """The answering time of all questions together."""
+        return _total(mark.duration_ms for mark in self.marks.values())
+
+    @property
+    def output_tokens(self) -> float | None:
+        return _total(mark.output_tokens for mark in self.marks.values())
+
+    @property
+    def lengths(self) -> dict[int, float]:
+        """What was scored at each length, where the texts have several."""
+        found: dict[int, float] = {}
+        for mark in self.marks.values():
+            if mark.length is not None:
+                found[mark.length] = found.get(mark.length, 0) + mark.points
+        return found
+
+    @property
+    def solved_text(self) -> float:
+        return sum(mark.solved_text for mark in self.marks.values())
+
+    @property
+    def tokens(self) -> list[int]:
+        return [count for mark in self.marks.values() for count in mark.tokens]
+
+    def filled(self, other: Standing) -> Standing:
+        """The same with the answers of ``other`` to what is still open. Whatever was answered stays, and no points are lost."""
+        def fits(mark: Mark, found: Mark) -> bool:
+            return mark.open and not found.open and found.points >= mark.points
+
+        return replace(self, marks={
+            question: other.marks[question] if fits(mark, other.marks[question]) else mark for question, mark in self.marks.items()
+        })
 
 
 def is_text(question: Question) -> bool:
@@ -88,28 +147,29 @@ def measure(bank: QuestionBank, target: dict, results: Iterable[dict], suite_ids
             asked = [(question, own.get((question.question_id, question.instance_digest), [])) for question in part]
             if not any(rows for _, rows in asked):
                 continue
-            standing = Standing(board_id(suite_id), index)
-            for question, rows in asked:
-                valid = [row for row in rows if is_answered(target, row)]
-                standing.unanswered += not rows or len(valid) < len(rows)
-                for name in ("duration_ms", "output_tokens"):
-                    spent = [row[name] for row in valid]
-                    if not rows or len(valid) < len(rows) or None in spent:
-                        setattr(standing, name, None)  # What was never answered would look fast and frugal.
-                    elif getattr(standing, name) is not None:
-                        setattr(standing, name, getattr(standing, name) + sum(spent) / len(spent))
-                standing.waiting |= any(row["status"] == "submitted" for row in valid)
-                by_score = question.dimensions[0] in _BY_SCORE
-                # Every repetition counts for its share.
-                share = sum((row["score"] or 0) / row["max_score"] if by_score else solved(row) for row in valid) / max(1, len(rows))
-                standing.points += share * worth[question.question_id]
-                if valid and question.family == "tarn":
-                    standing.lengths[question.level] = standing.lengths.get(question.level, 0) + share * worth[question.question_id]
-                if is_text(question):
-                    standing.solved_text += share
-                    standing.tokens += [row["output_tokens"] for row in valid if row["output_tokens"] is not None]
-            found.append(standing)
+            found.append(Standing(board_id(suite_id), index, {
+                question.question_id: _mark(target, question, rows, worth[question.question_id]) for question, rows in asked}))
     return found
+
+
+def _mark(target: dict, question: Question, rows: list[dict], worth: float) -> Mark:
+    valid = [row for row in rows if is_answered(target, row)]
+    unanswered = not rows or len(valid) < len(rows)
+
+    def mean(name: str) -> float | None:
+        spent = [row[name] for row in valid]
+        return None if unanswered or None in spent else sum(spent) / len(spent)
+
+    by_score = question.dimensions[0] in _BY_SCORE
+    # Every repetition counts for its share.
+    share = sum((row["score"] or 0) / row["max_score"] if by_score else solved(row) for row in valid) / max(1, len(rows))
+    text = is_text(question)
+    return Mark(
+        points=share * worth, open=unanswered, waiting=any(row["status"] == "submitted" for row in valid),
+        duration_ms=mean("duration_ms"), output_tokens=mean("output_tokens"),
+        length=question.level if valid and question.family == "tarn" else None, solved_text=share if text else 0.0,
+        tokens=tuple(row["output_tokens"] for row in valid if row["output_tokens"] is not None) if text else (),
+    )
 
 
 def board_id(suite_id: str) -> str:

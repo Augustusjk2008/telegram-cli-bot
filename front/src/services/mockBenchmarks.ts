@@ -433,7 +433,7 @@ export class MockBenchmarks implements BenchmarkClient {
       const seen = this.seen(report);
       for (const target of seen.targets) {
         if (!target.onLadder) continue;
-        const key = JSON.stringify([target.cliType, target.provider, target.model, target.effort]);
+        const key = JSON.stringify([target.model, target.effort]);
         models.set(key, [...(models.get(key) || []), { target, report: seen, parts: measure(target, seen) }]);
       }
     }
@@ -441,7 +441,7 @@ export class MockBenchmarks implements BenchmarkClient {
       suiteId: "all@1.3", efficiency: EFFICIENCY,
       boards: boardIds.map((id) => ({ id, suiteId: `${id}@1.${Number(id === "summit")}`, points: POINTS(id) })),
       models: [...models.values()].map((entries): LadderModel => {
-        // Of all results, the best one of each part counts as a whole.
+        // Of all results, the best one of each part counts. The host also fills in what it left open.
         const best = boardIds.flatMap((board) => BOARDS[board].flatMap((_, part) => entries
           .flatMap(({ target, parts }) => parts.filter((item) => item.board === board && item.part === part).map((item) => ({ ...item, id: target.id })))
           .sort((left, right) => right.points - left.points).slice(0, 1)));
@@ -465,7 +465,7 @@ export class MockBenchmarks implements BenchmarkClient {
           cliType, provider, model, effort, boards, efficiency, tokensPerQuestion: mean,
           points: Object.values(boards).reduce((sum, { points }) => sum + points, efficiency),
           results: entries.map(({ target, report }) => ({
-            id: target.id, runId: report.id, suiteId: report.suiteId, createdAt: report.createdAt, cliVersion: target.cliVersion,
+            id: target.id, runId: report.id, suiteId: report.suiteId, createdAt: report.createdAt, cliType: target.cliType, cliVersion: target.cliVersion, provider: target.provider,
             boards: [...new Set(best.filter(({ id }) => id === target.id).map(({ board }) => board))],
           })),
         };
@@ -482,7 +482,7 @@ export class MockBenchmarks implements BenchmarkClient {
     const { report, target } = this.onLadder(targetId);
     const unanswered = measure(target, report).reduce((sum, part) => sum + part.unanswered, 0);
     if (unanswered && !acceptUnanswered) {
-      throw new WebApiClientError(`有 ${unanswered} 题没有该模型的有效结果，在天梯上按 0 分计。`, { status: 409, code: "benchmark_ladder_unanswered" });
+      throw new WebApiClientError(`有 ${unanswered} 题没有该模型的有效结果，在天梯上暂按 0 分计。`, { status: 409, code: "benchmark_ladder_unanswered" });
     }
     target.onLadder = true;
   }

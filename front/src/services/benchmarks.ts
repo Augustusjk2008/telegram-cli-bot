@@ -200,15 +200,15 @@ export type LadderStanding = {
 };
 
 /** One result that the account has entered. */
-export type LadderResult = Pick<BenchmarkTarget, "id" | "cliVersion"> & {
+export type LadderResult = Pick<BenchmarkTarget, "id" | "cliVersion"> & Partial<Pick<BenchmarkTarget, "cliType" | "provider">> & {
   runId: string;
   suiteId: string;
   createdAt: number;
-  /** Where it counts. Empty once other results of the model are better. */
+  /** Where it counts. Empty once other results of the model are better and answer everything. */
   boards: string[];
 };
 
-/** Another thinking depth is another model. */
+/** Another thinking depth is another model. The CLI and the service are those of the newest result. */
 export type LadderModel = Pick<BenchmarkTarget, "cliType" | "provider" | "model" | "effort"> & {
   /** All boards and the efficiency together. */
   points: number;

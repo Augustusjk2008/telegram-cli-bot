@@ -31,9 +31,8 @@ export type Rung = {
   missing: string[];
 };
 
-/** Another thinking depth is another model. */
-export const identity = (target: Pick<BenchmarkTarget, "cliType" | "provider" | "model" | "effort">) =>
-  JSON.stringify([target.cliType, target.provider, target.model, target.effort]);
+/** Another thinking depth is another model, another CLI is not. The same as on the host. */
+export const identity = ({ model, effort }: Pick<BenchmarkTarget, "model" | "effort">) => JSON.stringify([model, effort]);
 
 /** What a board is worth. */
 export const topOf = (ladder: BenchmarkLadder, board: string) => (board === OVERALL

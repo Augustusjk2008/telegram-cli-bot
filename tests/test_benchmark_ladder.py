@@ -229,6 +229,36 @@ def test_the_best_result_of_each_part_counts_and_what_was_never_asked_is_missing
     assert len(ladder.read(store, OWNER)["models"]) == 2
 
 
+def test_another_cli_answers_what_the_same_model_left_open_and_nothing_else(tmp_path):
+    store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
+    asked = ("kiln-1", "scales-1", "mosaic-0", "crossword-0", "news-0")
+    first, = finished(store, replace(MODEL, cli_type="opencode", provider_identity="anthropic-api"), key="first", suite="summit@1.1", status="incorrect")
+    for question, score in zip(asked[1:], (100, 80, 70, 90), strict=True):
+        grade(store, first, question, "passed" if score == 100 else "partial", score, tokens=1_000)
+    change(store, first, "kiln-1", "cli_error")
+    refused("benchmark_ladder_unanswered", ladder.enter, store, OWNER, first)
+    ladder.enter(store, OWNER, first, accept_unanswered=True)
+    board = model(store)["boards"]["summit"]
+    assert (board["points"], board["output_tokens"], board["missing"]) == (6_800, None, [])
+
+    # What the first result has answered already needs no consent, and a better answer to it changes nothing.
+    second, = finished(store, MODEL, key="second", suite="summit@1.1", questions=["kiln-1", "news-0"], ended=2)
+    grade(store, second, "kiln-1", "partial", 88, tokens=500)
+    grade(store, second, "news-0", "passed", 100, tokens=500)
+    ladder.enter(store, OWNER, second)
+    found = model(store)
+    assert (found["boards"]["summit"]["points"], found["boards"]["summit"]["output_tokens"]) == (8_560, 4_500)
+    assert {(item["id"], item["cli_type"], item["provider"], *item["boards"]) for item in found["results"]} == {
+        (first, "opencode", "anthropic-api", "summit"), (second, MODEL.cli_type, MODEL.provider_identity, "summit")}
+
+    # The order of entry does not matter, and without its answer the question is open again.
+    ladder.leave(store, OWNER, first)
+    ladder.enter(store, OWNER, first)
+    assert model(store)["boards"] == found["boards"]
+    ladder.leave(store, OWNER, second)
+    assert model(store)["boards"]["summit"] == board
+
+
 def test_only_a_whole_board_shows_its_points_on_the_run_page(tmp_path):
     store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
     finished(store, MODEL, key="whole", suite="instructions@1.0")
@@ -246,7 +276,8 @@ def test_only_a_whole_board_shows_its_points_on_the_run_page(tmp_path):
 def test_what_says_nothing_about_the_model_has_to_be_accepted(tmp_path):
     store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
     blind = replace(MODEL, capabilities=("text",))
-    vendor, harness, other = finished(store, blind, replace(blind, cli_type="deepseek", provider_identity="x"), replace(MODEL, effective_effort="low"))
+    vendor, harness, other = finished(
+        store, blind, replace(blind, cli_type="deepseek", provider_identity="x", effective_model="served"), replace(MODEL, effective_effort="low"))
     # Codex knows that its own model reads no pictures. The Harness may be wrong about it.
     ladder.enter(store, OWNER, vendor)
     refused("benchmark_ladder_unanswered", ladder.enter, store, OWNER, harness)
