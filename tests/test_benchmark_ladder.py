@@ -65,7 +65,7 @@ def refused(code: str, call, *args, **options) -> None:
     assert caught.value.code == code
 
 
-def test_each_board_has_points_of_its_own(tmp_path):
+def test_the_boards_add_up_to_the_overall_score(tmp_path):
     store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
     empty = ladder.read(store, OWNER)
     assert empty["models"] == [] and store.database.is_empty()
@@ -90,7 +90,8 @@ def test_each_board_has_points_of_its_own(tmp_path):
         "reasoning": 555.56, "coding": 285.71 + 1_800 + 1_500, "seeing": 294.12, "instructions": 0, "knowledge": 650, "attention": 0,
         "design": 2_000}
     # Two of the 46 text questions were solved, and the tokens of a project do not matter.
-    assert (found["efficiency"], found["tokens_per_question"]) == (4.3478, 2_000)
+    assert (found["efficiency"], found["tokens_per_question"]) == (86.96, 2_000)
+    assert found["points"] == round(sum(points(store).values()) + 86.96, 2)
     assert [name for name, board in found["boards"].items() if board["waiting"]] == ["design"]
     # A run from before the long texts were there leaves only these open.
     assert {name: len(board["missing"]) for name, board in found["boards"].items() if board["missing"]} == {"attention": 9}
@@ -159,7 +160,7 @@ def test_efficiency_is_the_solved_text_questions_at_the_price_of_their_tokens(tm
             db.execute("""UPDATE benchmark_attempts SET output_tokens=CASE (SELECT question_id FROM benchmark_instances WHERE id=instance_id)
                           WHEN 'dials-0' THEN 9000000 WHEN 'machine-0' THEN ?*3 WHEN 'machine-3' THEN NULL ELSE ? END""", (tokens, tokens))
         found = model(store)
-        return round(found["efficiency"] * 46 / 100, 2), found["tokens_per_question"]
+        return round(found["efficiency"] * 46 / 2_000, 2), found["tokens_per_question"]
 
     # 45 questions report tokens, so the mean is 47/45 of the usual number. One of the 46 was not solved.
     assert [efficiency(tokens)[1] for tokens in (4500, 45000)] == [4700, 47000]
@@ -167,6 +168,9 @@ def test_efficiency_is_the_solved_text_questions_at_the_price_of_their_tokens(tm
     assert efficiency(4000 * 45 // 47)[0] == 45
     assert efficiency(16000 * 45 // 47)[0] == 22.5
     assert efficiency(64000)[0] == 0
+    # Equal scores go by the tokens of a board, which are only known once each of its questions reports some.
+    assert {name: model(store)["boards"][name]["output_tokens"] for name in ("instructions", "reasoning", "coding")} == {
+        "instructions": 14 * 64000, "reasoning": None, "coding": None}
 
 
 def test_the_time_of_a_board_is_known_once_each_of_its_questions_has_one(tmp_path):

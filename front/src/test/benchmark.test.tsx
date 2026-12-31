@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { changeTarget, draftOf, leaveOut, newDraft, testedQuestions, type Draft } from "../components/benchmark/draft";
 import { Elapsed } from "../components/benchmark/Elapsed";
-import { climb, OVERALL, runsBefore, shortfall, shownPoints, topOf } from "../components/benchmark/ladder";
+import { climb, medalsOf, OVERALL, runsBefore, shortfall, shownPoints, topOf } from "../components/benchmark/ladder";
 import { boardsOf, buildSheet, columnResults, isSplit, reachOf, totalsOf } from "../components/benchmark/results";
 import { BenchmarkScreen } from "../screens/BenchmarkScreen";
 import {
@@ -430,13 +430,13 @@ test("an older host is reported instead of an empty page", async () => {
 });
 
 /** The points on the two boards, null for one that was never asked. */
-function ladderOf(...models: [model: string, effort: string, coding: number | null, design: number | null, efficiency?: number][]): BenchmarkLadder {
+function ladderOf(...models: [model: string, coding: number | null, design: number | null, efficiency?: number][]): BenchmarkLadder {
   const standing = (id: string, points: number | null) => ({ points: points ?? 0, waiting: false, missing: points === null ? [`${id}-0`] : [] });
   return {
-    suiteId: "all@1.1",
+    suiteId: "all@1.1", efficiency: 1_000,
     boards: [{ id: "coding", suiteId: "coding@1.0", points: 10_000 }, { id: "design", suiteId: "design@1.0", points: 4_000 }],
-    models: models.map(([model, effort, coding, design, efficiency = 0], index) => ({
-      cliType: "claude", provider: "official", model, effort, efficiency, tokensPerQuestion: 1,
+    models: models.map(([model, coding, design, efficiency = 0], index) => ({
+      cliType: "claude", provider: "official", model, effort: "high", points: (coding ?? 0) + (design ?? 0) + efficiency, efficiency, tokensPerQuestion: 1,
       boards: { coding: standing("coding", coding), design: standing("design", design) },
       results: [{
         id: `t${index}`, runId: `r${index}`, suiteId: "all@1.1", createdAt: index, cliVersion: "1",
@@ -447,51 +447,49 @@ function ladderOf(...models: [model: string, effort: string, coding: number | nu
 }
 
 test("only models that were asked everything have a place, on the overall board and on each other one", () => {
-  const ladder = ladderOf(["opus", "high", 9_000, 3_000, 500], ["opus", "low", 9_000, 3_500], ["sonnet", "high", 10_000, null, 900], ["gpt", "high", 9_000, 3_500]);
-  const board = (id: string) => climb(ladder, id).map(({ rank, model }) => [rank, `${model.model} ${model.effort}`]);
+  const ladder = ladderOf(["opus", 9_000, 3_000, 500], ["sonnet", 10_000, null, 900], ["gpt", 8_000, 3_500]);
+  const board = (id: string) => climb(ladder, id).map(({ rank, model, points }) => [rank, model.model, points]);
 
-  // An equal score is an equal place, and a model that lacks a board waits below, whatever its medals.
-  expect(board("coding")).toEqual([[1, "sonnet high"], [2, "opus high"], [2, "opus low"], [2, "gpt high"]]);
-  expect(board("design")).toEqual([[1, "opus low"], [1, "gpt high"], [3, "opus high"]]);
-  expect(board(OVERALL)).toEqual([[1, "opus low"], [1, "gpt high"], [3, "opus high"], [null, "sonnet high"]]);
+  // A model that lacks a board waits below, whatever its points.
+  expect(board(OVERALL)).toEqual([[1, "opus", 12_500], [2, "gpt", 11_500], [null, "sonnet", 10_900]]);
   expect(climb(ladder, OVERALL).at(-1)).toMatchObject({ gaps: ["design"], missing: ["design-0"] });
+  expect(board("coding")).toEqual([[1, "sonnet", 10_000], [2, "opus", 9_000], [3, "gpt", 8_000]]);
+  expect(board("design")).toEqual([[1, "gpt", 3_500], [2, "opus", 3_000]]);
+  // Efficiency only counts on the overall board.
+  expect(climb(ladder, OVERALL)[0].pieces).toEqual([{ id: "coding", points: 9_000 }, { id: "design", points: 3_000 }, { id: "efficiency", points: 500 }]);
+  expect([OVERALL, "coding", "design"].map((id) => topOf(ladder, id))).toEqual([15_000, 10_000, 4_000]);
   expect([10_000, 9_999.9, 8_750.4].map((points) => shownPoints(points, 10_000))).toEqual([10_000, 9_999, 8_750]);
 });
 
-test("the overall board counts medals: three, two and one, half of it for efficiency, and nothing below bronze", () => {
-  const ladder = ladderOf(["a", "high", 9_000, 4_000, 10], ["b", "high", 8_000, 3_000, 40], ["c", "high", 7_000, 2_000, 30], ["d", "high", 6_000, 1_000, 20], ["e", "high", 5_000, 0, 0]);
-  const board = () => climb(ladder, OVERALL).map(({ model, points, places }) => [model.model, Math.round(points), ...places.map(({ rank, counts }) => `${rank}:${counts}`)]);
-  // The first place has all of it, and the others their share of its medals.
-  expect(board()).toEqual([
-    ["a", 100, "1:3", "1:3", "4:0"], ["b", 92, "2:2", "2:2", "1:1.5"], ["c", 50, "3:1", "3:1", "2:1"], ["d", 8, "4:0", "4:0", "3:0.5"], ["e", 0, "5:0", "5:0", "5:0"],
+test("the first three of each board have a medal, and the bars of the overall board go by the first place", () => {
+  const ladder = ladderOf(["a", 9_000, 2_000], ["b", 8_000, 2_500], ["c", 7_000, 1_000], ["d", 6_000, 0], ["part", 9_900, null, 1_000]);
+  const rungs = climb(ladder, OVERALL);
+  expect(rungs.map((rung) => [rung.rank, rung.model.model, rung.whole, medalsOf(rung).map(({ id, place }) => `${id} ${place}`)])).toEqual([
+    [1, "a", 11_000, ["coding 2", "design 2"]], [2, "b", 11_000, ["design 1", "coding 3"]], [3, "c", 11_000, ["design 3"]], [4, "d", 11_000, []],
+    [null, "part", 11_000, ["coding 1"]],
   ]);
-  expect(climb(ladder, OVERALL)[1].pieces.map(({ id, points }) => [id, Math.round(points)])).toEqual([["coding", 33], ["design", 33], ["efficiency", 25]]);
-  expect([OVERALL, "design"].map((id) => topOf(ladder, id))).toEqual([100, 4_000]);
-
-  // Two gold medals leave no silver one.
-  ladder.models[1].boards.coding.points = 9_000;
-  expect(board().map(([name, , coding]) => [name, coding])).toEqual([["b", "1:3"], ["a", "1:3"], ["c", "3:1"], ["d", "4:0"], ["e", "5:0"]]);
-  // A model that was not asked everything keeps its medals, but the first place is still the whole.
-  ladder.models[1].boards.design.missing = ["design-0"];
-  expect(climb(ladder, OVERALL).map(({ rank, model, points }) => [rank, model.model, Math.round(points)]))
-    .toEqual([[1, "a", 100], [2, "c", 67], [3, "d", 25], [4, "e", 0], [null, "b", 75]]);
-  // Nothing solved is no medal, even without competition.
-  expect(climb(ladderOf(["none", "high", 0, 0]), OVERALL)[0]).toMatchObject({ rank: 1, points: 0, pieces: [] });
+  // Nothing solved is no medal, even without competition, and a model without a place is never above the first one.
+  expect(medalsOf(climb(ladderOf(["none", 0, 0]), OVERALL)[0])).toEqual([]);
+  expect(climb(ladderOf(["a", 5_000, 1_000], ["part", 9_000, null]), OVERALL).map(({ whole }) => whole)).toEqual([6_000, 9_000]);
 });
 
-test("equal scores share a place, and the faster model stands first", () => {
-  const ladder = ladderOf(["slow", "high", 9_000, 4_000], ["unknown", "high", 9_000, 4_000], ["fast", "high", 9_000, 4_000], ["best", "high", 9_500, 4_000], ["part", "high", 9_900, null]);
-  const seconds: Record<string, [number, number]> = { slow: [200, 100], fast: [100, 150], best: [900, 900], part: [1, 1] };
+test("no two models share a place: of equal scores, the one with fewer output tokens stands first", () => {
+  const ladder = ladderOf(["slow", 9_000, 4_000], ["unknown", 9_000, 4_000], ["frugal", 9_000, 4_000], ["fast", 9_000, 4_000], ["best", 9_500, 4_000]);
+  const spent: Record<string, [tokens: number, ms: number]> = { slow: [200, 90], frugal: [100, 99], fast: [200, 10], best: [900, 900] };
   for (const { model, boards } of ladder.models) {
-    boards.coding.durationMs = seconds[model!]?.[0] ?? null;
-    // An older host says nothing about it.
-    if (seconds[model!]) boards.design.durationMs = seconds[model!][1];
+    // An older host says nothing about the tokens.
+    for (const board of Object.values(boards)) [board.outputTokens, board.durationMs] = spent[model!] ?? [undefined, 1];
   }
-  const board = (id: string) => climb(ladder, id).map(({ rank, model, durationMs }) => [rank, model.model, durationMs]);
-
-  expect(board("coding")).toEqual([[1, "part", 1], [2, "best", 900], [3, "fast", 100], [3, "slow", 200], [3, "unknown", null]]);
-  expect(board("design").map(([rank, name]) => [rank, name])).toEqual([[1, "slow"], [1, "fast"], [1, "best"], [1, "unknown"]]);
-  expect(board(OVERALL)).toEqual([[1, "best", 1_800], [2, "fast", 250], [2, "slow", 300], [2, "unknown", null], [null, "part", null]]);
+  const board = (id: string) => climb(ladder, id).map(({ rank, model, outputTokens }) => [rank, model.model, outputTokens]);
+  expect(board("coding")).toEqual([[1, "best", 900], [2, "frugal", 100], [3, "fast", 200], [4, "slow", 200], [5, "unknown", null]]);
+  expect(board("design").map(([rank, name]) => [rank, name])).toEqual([[1, "frugal"], [2, "fast"], [3, "slow"], [4, "best"], [5, "unknown"]]);
+  expect(board(OVERALL)).toEqual([[1, "best", 1_800], [2, "frugal", 200], [3, "fast", 400], [4, "slow", 400], [5, "unknown", null]]);
+  // Equal in everything, they still have places of their own, whatever their order in the answer of the host.
+  const twins = ladderOf(["x", 9_000, 4_000], ["y", 9_000, 4_000]);
+  const names = () => climb(twins, "coding").map(({ rank, model }) => `${rank} ${model.model}`);
+  expect(names()).toEqual(["1 x", "2 y"]);
+  twins.models.reverse();
+  expect(names()).toEqual(["1 x", "2 y"]);
 });
 
 test("a board with several lengths shows them, and the longest one at which a model still scores nearly as much", () => {
@@ -500,7 +498,7 @@ test("a board with several lengths shows them, and the longest one at which a mo
   // Nothing is known about a text that was not asked, unless a shorter one was too long already.
   expect([reach(0.8, 0.8, null), reach(0.8, 0.1, null), reach(0, 0, 0), reach(null, 0.5, 0.5), reach()]).toEqual([null, 64, null, null, null]);
 
-  const ladder = ladderOf(["opus", "high", 9_000, 3_000]);
+  const ladder = ladderOf(["opus", 9_000, 3_000]);
   ladder.boards.push({ id: "attention", suiteId: "attention@1.0", points: 5_000 });
   ladder.models[0].boards.attention = {
     points: 2_775, waiting: false, missing: [],
@@ -511,7 +509,8 @@ test("a board with several lengths shows them, and the longest one at which a mo
   expect(climb(ladder, "attention")[0]).toMatchObject({
     points: 2_775, reach: 200, pieces: [{ id: "64K", points: 900 }, { id: "200K", points: 1_575 }, { id: "400K", points: 300 }],
   });
-  expect(climb(ladder, OVERALL)[0].reach).toBeNull();
+  // The overall board has one piece for each board.
+  expect(climb(ladder, OVERALL)[0]).toMatchObject({ reach: null, pieces: [{ id: "coding" }, { id: "design" }, { id: "attention", points: 2_775 }] });
 });
 
 test("the scores at each length stand beside a result, and a false report beside an answer", async () => {

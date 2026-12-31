@@ -846,11 +846,9 @@ button.bench-number:hover { background: var(--fill-hover); color: var(--text); }
 .bench-medal[data-place="1"] { --metal: #f6bb2f; }
 .bench-medal[data-place="2"] { --metal: #c6ced8; }
 .bench-medal[data-place="3"] { --metal: #cb7d4b; }
-.bench-ribbon { fill: var(--hue, color-mix(in srgb, var(--ink) 45%, var(--paper))); }
+.bench-ribbon { fill: var(--hue); }
 .bench-medal-digit { fill: none; stroke: #14161b; stroke-width: 2.3; }
 .bench-medals { display: flex !important; align-self: center; gap: 5px; margin: 0 6px 2px auto; }
-.bench-worth { display: inline-flex; align-items: center; gap: 5px; }
-.bench-worth .bench-medal { height: 20px; margin-top: 3px; }
 
 .bench-track {
   position: relative;

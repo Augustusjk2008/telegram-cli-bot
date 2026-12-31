@@ -84,6 +84,7 @@ const BOARDS: Record<string, string[][]> = {
   design: [["landing-0", "pelican-0"]],
 };
 const POINTS = (board: string) => ({ design: 5_000 }[board] ?? 10_000);
+const EFFICIENCY = 2_000;
 const boardIds = Object.keys(BOARDS);
 const FULL = ["reasoning", "coding", "seeing", "instructions"].flatMap((board) => BOARDS[board][0]);
 const SUITES: BenchmarkSuite[] = [
@@ -143,6 +144,7 @@ function measure(target: BenchmarkTarget, { instances }: BenchmarkReport) {
       unanswered: results.filter((result) => !result || (result.score === null && result.status !== "submitted")).length,
       waiting: results.some((result) => result?.status === "submitted"),
       durationMs: results.every((result) => result?.durationMs) ? results.reduce((sum, result) => sum + result!.durationMs!, 0) : null,
+      outputTokens: results.every((result) => result?.outputTokens) ? results.reduce((sum, result) => sum + result!.outputTokens!, 0) : null,
       solved: text.reduce((sum, result) => sum + share(result), 0), tokens: text.flatMap((result) => result.outputTokens ?? []),
     }];
   }));
@@ -396,7 +398,7 @@ export class MockBenchmarks implements BenchmarkClient {
       }
     }
     return structuredClone({
-      suiteId: "all@1.1",
+      suiteId: "all@1.1", efficiency: EFFICIENCY,
       boards: boardIds.map((id) => ({ id, suiteId: `${id}@1.0`, points: POINTS(id) })),
       models: [...models.values()].map((entries): LadderModel => {
         // Of all results, the best one of each part counts as a whole.
@@ -405,10 +407,11 @@ export class MockBenchmarks implements BenchmarkClient {
           .sort((left, right) => right.points - left.points).slice(0, 1)));
         const boards = Object.fromEntries(boardIds.map((id): [string, LadderStanding] => {
           const counting = best.filter(({ board }) => board === id);
+          const total = (name: "durationMs" | "outputTokens") => (counting.length < BOARDS[id].length || counting.some((item) => item[name] === null) ? null
+            : counting.reduce((sum, item) => sum + item[name]!, 0));
           return [id, {
             points: counting.reduce((sum, { points }) => sum + points, 0), waiting: counting.some(({ waiting }) => waiting),
-            durationMs: counting.length < BOARDS[id].length || counting.some(({ durationMs }) => durationMs === null) ? null
-              : counting.reduce((sum, { durationMs }) => sum + durationMs!, 0),
+            durationMs: total("durationMs"), outputTokens: total("outputTokens"),
             lengths: counting.flatMap(({ lengths }) => lengths),
             missing: BOARDS[id].flatMap((questionIds, part) => (counting.some((item) => item.part === part) ? [] : questionIds)),
           }];
@@ -416,10 +419,11 @@ export class MockBenchmarks implements BenchmarkClient {
         const tokens = best.flatMap((item) => item.tokens);
         const mean = tokens.length ? Math.round(tokens.reduce((sum, count) => sum + count, 0) / tokens.length) : null;
         // The same scale as on the host.
-        const efficiency = mean ? (100 * best.reduce((sum, { solved }) => sum + solved, 0) * Math.min(1, Math.max(0, 1 - Math.log2(mean / 4000) / 4))) / 46 : 0;
+        const efficiency = mean ? (EFFICIENCY * best.reduce((sum, { solved }) => sum + solved, 0) * Math.min(1, Math.max(0, 1 - Math.log2(mean / 4000) / 4))) / 46 : 0;
         const { cliType, provider, model, effort } = entries[0].target;
         return {
           cliType, provider, model, effort, boards, efficiency, tokensPerQuestion: mean,
+          points: Object.values(boards).reduce((sum, { points }) => sum + points, efficiency),
           results: entries.map(({ target, report }) => ({
             id: target.id, runId: report.id, suiteId: report.suiteId, createdAt: report.createdAt, cliVersion: target.cliVersion,
             boards: [...new Set(best.filter(({ id }) => id === target.id).map(({ board }) => board))],

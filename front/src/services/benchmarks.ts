@@ -184,6 +184,8 @@ export type LadderStanding = {
   waiting: boolean;
   /** The answering time of all its questions together. Null if it is not known for one, missing from an older host. */
   durationMs?: number | null;
+  /** The same for the output tokens, thinking included. */
+  outputTokens?: number | null;
   /** By the length of the texts in thousands of tokens, where a board has several. Null points without an answer. Missing from an older host. */
   lengths?: { tokens: number; points: number | null; full: number }[];
   /** Questions that no entered result has an answer to, because their part of the board was never asked. */
@@ -201,8 +203,9 @@ export type LadderResult = Pick<BenchmarkTarget, "id" | "cliVersion"> & {
 
 /** Another thinking depth is another model. */
 export type LadderModel = Pick<BenchmarkTarget, "cliType" | "provider" | "model" | "effort"> & {
+  /** All boards and the efficiency together. */
+  points: number;
   boards: Record<string, LadderStanding>;
-  /** Few tokens for many solved text questions. Only good for comparing models. */
   efficiency: number;
   /** Output tokens of a text question, on average. Null when none were reported. */
   tokensPerQuestion: number | null;
@@ -213,6 +216,8 @@ export type LadderModel = Pick<BenchmarkTarget, "cliType" | "provider" | "model"
 export type BenchmarkLadder = {
   /** Asks the questions of all boards. */
   suiteId: string;
+  /** What few tokens add at most. Only the overall board counts it. */
+  efficiency: number;
   boards: { id: string; suiteId: string; points: number }[];
   models: LadderModel[];
 };

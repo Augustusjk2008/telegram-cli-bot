@@ -7,7 +7,7 @@ import { boardName, cliName, suiteName } from "./bank";
 import { Digits } from "./Digits";
 import { formatDuration, formatMoment, formatPoints, formatTokens, targetDetails } from "./format";
 import { candidatesOf, LadderPicker } from "./LadderPicker";
-import { climb, EFFICIENCY, MEDALS, OVERALL, shownPoints, topOf, type Rung } from "./ladder";
+import { climb, EFFICIENCY, medalsOf, OVERALL, shownPoints, topOf, type Rung } from "./ladder";
 import { Medal } from "./Medal";
 import { Reach } from "./Reach";
 import { useClimb } from "./useClimb";
@@ -51,7 +51,8 @@ export function LadderView({ client, canRun, runs, onMore, onOpen, onStart, onCh
   useEffect(() => { void load(); }, [entered, load]);
 
   const rungs = useMemo(() => (ladder ? climb(ladder, board) : []), [board, ladder]);
-  const top = ladder ? topOf(ladder, board) : 0;
+  // The overall board shows what share of the first place a model reaches.
+  const top = !ladder ? 0 : board === OVERALL ? 100 : topOf(ladder, board);
   const places = String(top).length + (board === OVERALL ? 1 : 0);
   useClimb(pageRef, rungs.length > 0, top, `${board} ${turn}`);
 
@@ -84,7 +85,7 @@ export function LadderView({ client, canRun, runs, onMore, onOpen, onStart, onCh
 
   const suiteId = ladder?.boards.find(({ id }) => id === board)?.suiteId ?? ladder?.suiteId ?? "";
   const list = (shown: Rung[]) => shown.map((rung) => (
-    <Row key={rung.key} rung={rung} ladder={ladder!} board={board} top={top} places={places} open={open === rung.key}
+    <Row key={rung.key} rung={rung} ladder={ladder!} board={board} places={places} open={open === rung.key}
       onToggle={() => setOpen(open === rung.key ? "" : rung.key)} onOpen={onOpen}
       onFill={canRun ? () => onStart(suiteId, rung) : undefined} onLeave={canRun ? (result) => void leave(result) : undefined} />
   ));
@@ -93,12 +94,7 @@ export function LadderView({ client, canRun, runs, onMore, onOpen, onStart, onCh
     <article className="bench-result" aria-label="天梯">
       <header className="bench-result-head">
         <h2>天梯</h2>
-        <p className="bench-result-notes">{!ladder ? null : board !== OVERALL ? <span>满分 {formatPoints(top)}</span> : (
-          <>
-            {MEDALS.map((counts, index) => <span key={counts} className="bench-worth"><Medal place={index + 1} />{counts}</span>)}
-            <span>效率减半</span>
-          </>
-        )}</p>
+        <p className="bench-result-notes">{ladder ? <span>满分 {formatPoints(topOf(ladder, board))}</span> : null}</p>
         <div className="bench-result-actions">
           {ladder?.models.length && candidates.length ? (
             <button type="button" className="orbit-btn orbit-btn--secondary" aria-expanded={picking} onClick={() => setPicking(!picking)}>
@@ -147,12 +143,11 @@ export function LadderView({ client, canRun, runs, onMore, onOpen, onStart, onCh
   );
 }
 
-function Row({ rung, ladder, board, top, places, open, onToggle, onOpen, onFill, onLeave }: {
+function Row({ rung, ladder, board, places, open, onToggle, onOpen, onFill, onLeave }: {
   rung: Rung;
   ladder: BenchmarkLadder;
   board: string;
-  /** What the board is worth, and how many digits and units a score has. */
-  top: number;
+  /** Digits and unit of a score together. */
   places: number;
   open: boolean;
   onToggle: () => void;
@@ -163,17 +158,12 @@ function Row({ rung, ladder, board, top, places, open, onToggle, onOpen, onFill,
   const { model } = rung;
   const service = targetDetails({ ...model, effort: null });
   const waiting = Object.entries(model.boards).some(([id, standing]) => standing.waiting && (board === OVERALL || id === board));
-  const shown = shownPoints(rung.points, top);
+  const shown = board === OVERALL ? shownPoints((rung.points * 100) / rung.whole, 100) : shownPoints(rung.points, rung.whole);
   const lengths = (board !== OVERALL && model.boards[board].lengths) || [];
   const results = board === OVERALL ? model.results : model.results.filter(({ boards }) => boards.includes(board));
-  // Gold first. The medals of efficiency count, but are not drawn.
-  const medals = rung.places.filter(({ id, counts }) => counts && id !== EFFICIENCY).sort((left, right) => left.rank! - right.rank!);
-  const placeOn = (board: string) => {
-    const { rank, counts } = rung.places.find(({ id }) => id === board)!;
-    return rank ? <span>第 {rank} 名{counts ? `，计 ${counts}` : ""}</span> : null;
-  };
+  const medals = medalsOf(rung);
   let from = 0;
-  const pieces = rung.pieces.map(({ id, points }) => ({ id, points, from, to: from += (points * 100) / top }));
+  const pieces = rung.pieces.map(({ id, points }) => ({ id, points, from, to: from += (points * 100) / rung.whole }));
   return (
     <li data-first={rung.rank === 1 || undefined} data-open={open || undefined}>
       <button type="button" className="bench-place" aria-expanded={open} onClick={onToggle}>
@@ -183,18 +173,20 @@ function Row({ rung, ladder, board, top, places, open, onToggle, onOpen, onFill,
           <span className="bench-target-notes">
             <span>{cliName(model.cliType)}</span>
             {service ? <span>{service}</span> : null}
+            {board === OVERALL ? <span>{formatPoints(rung.points)} 分</span> : null}
+            {board === OVERALL || rung.outputTokens === null ? null : <span title="本榜各题输出 token 之和">{formatTokens(rung.outputTokens)} token</span>}
             {rung.durationMs === null ? null : <span title="本榜各题作答时间之和">用时 {formatDuration(rung.durationMs)}</span>}
             <Reach tokens={rung.reach} />
             {waiting ? <span>作品待评分</span> : null}
             {board === OVERALL && rung.gaps.length ? <span>缺{rung.gaps.map(boardName).join("、")}</span> : null}
           </span>
-          {medals.length ? <span className="bench-medals">{medals.map(({ id, rank }) => <Medal key={id} place={rank!} board={id} />)}</span> : null}
+          {medals.length ? <span className="bench-medals">{medals.map(({ id, place }) => <Medal key={id} place={place} board={id} />)}</span> : null}
         </span>
         <Digits value={shown} unit={board === OVERALL ? "%" : ""} places={places} data-score={shown} />
         <span className="bench-track" style={{ "--end": `${from}%` } as CSSProperties}>
           {pieces.map((piece) => (
             <i key={piece.id} className="bench-piece" data-board={piece.id} data-from={piece.from} data-to={piece.to}
-              title={board === OVERALL ? boardName(piece.id) : `${boardName(piece.id)} ${formatPoints(piece.points)}`} style={{ left: `${piece.from}%`, width: `${piece.to - piece.from}%` }}>
+              title={`${boardName(piece.id)} ${formatPoints(piece.points)}`} style={{ left: `${piece.from}%`, width: `${piece.to - piece.from}%` }}>
               {piece.id !== board && rung.rank === 1 && piece.id !== EFFICIENCY ? <b>{boardName(piece.id)}</b> : null}
             </i>
           ))}
@@ -209,13 +201,14 @@ function Row({ rung, ladder, board, top, places, open, onToggle, onOpen, onFill,
                 <div key={id} data-board={id}>
                   <dt>{boardName(id)}</dt>
                   <dd>{model.results.some(({ boards }) => boards.includes(id))
-                    ? <><b>{formatPoints(shownPoints(model.boards[id].points, points))}</b>/{formatPoints(points)}{placeOn(id)}</> : "未测"}</dd>
+                    ? <><b>{formatPoints(shownPoints(model.boards[id].points, points))}</b>/{formatPoints(points)}{rung.places[id] ? <span>第 {rung.places[id]} 名</span> : null}</> : "未测"}</dd>
                 </div>
               ))}
               <div data-board={EFFICIENCY}>
                 <dt>{boardName(EFFICIENCY)}</dt>
                 <dd title="平均每道文字题的输出 token">
-                  {model.tokensPerQuestion ? <><b>{formatTokens(model.tokensPerQuestion)}</b> token/题{placeOn(EFFICIENCY)}</> : "未测"}
+                  <b>{formatPoints(shownPoints(model.efficiency, ladder.efficiency))}</b>/{formatPoints(ladder.efficiency)}
+                  {model.tokensPerQuestion ? <span>{formatTokens(model.tokensPerQuestion)} token/题</span> : null}
                 </dd>
               </div>
             </dl>

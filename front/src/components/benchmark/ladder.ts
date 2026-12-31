@@ -2,16 +2,10 @@
 import type { BenchmarkLadder, BenchmarkRun, BenchmarkRunSummary, BenchmarkTarget, LadderModel } from "../../services/benchmarks";
 import { buildSheet, countTotals, isActive, isSolved, reachOf } from "./results";
 
-/** The board that counts the medals of all others. */
+/** The board that adds up all others. */
 export const OVERALL = "overall";
-/** Has no board of its own, but medals that count half. */
+/** Has no board of its own and only counts on the overall one. */
 export const EFFICIENCY = "efficiency";
-/** What gold, silver and bronze count on the overall board. Every other place counts nothing. */
-export const MEDALS = [3, 2, 1];
-/** Efficiency goes by the text questions, which are on these boards. */
-const TEXT_BOARDS = ["reasoning", "coding", "instructions"];
-
-export type Place = { id: string; rank: number | null; counts: number };
 
 /** One model on one board. */
 export type Rung = {
@@ -19,14 +13,17 @@ export type Rung = {
   model: LadderModel;
   /** Null while questions of the board are missing. */
   rank: number | null;
-  /** On the overall board the medals, in percent of those that the first place has. */
   points: number;
+  /** What a full bar stands for: the points of the board, and on the overall one those of the first place. */
+  whole: number;
   /** How long the questions of the board took. Null without a place, and where it is not known. */
   durationMs: number | null;
+  /** The same for the output tokens, thinking included. */
+  outputTokens: number | null;
   /** What the points are made of: the boards in their order, or the lengths of the texts on a board that has several. */
   pieces: { id: string; points: number }[];
-  /** The places on the other boards and in efficiency, and what these count. Only on the overall board. */
-  places: Place[];
+  /** The places on the other boards. Only on the overall one. */
+  places: Record<string, number>;
   /** The longest text that the model copes with, in thousands of tokens. Null where there is nothing to say. */
   reach: number | null;
   /** The boards that miss questions, and these questions. */
@@ -40,60 +37,57 @@ export const identity = (target: Pick<BenchmarkTarget, "cliType" | "provider" | 
 
 /** What a board is worth. */
 export const topOf = (ladder: BenchmarkLadder, board: string) => (board === OVERALL
-  ? 100 : ladder.boards.find(({ id }) => id === board)!.points);
+  ? ladder.boards.reduce((sum, { points }) => sum + points, ladder.efficiency) : ladder.boards.find(({ id }) => id === board)!.points);
 
 /** Only a full score reads as one. */
 export const shownPoints = (points: number, full: number) => (points < full - 0.05 ? Math.min(full - 1, Math.round(points)) : full);
 
-/** What a model has on a board. Null while questions are missing. */
-function standingOn({ boards, efficiency, tokensPerQuestion }: LadderModel, id: string) {
-  if (id !== EFFICIENCY) return boards[id].missing.length ? null : boards[id].points;
-  return tokensPerQuestion === null || TEXT_BOARDS.some((board) => boards[board]?.missing.length) ? null : efficiency;
-}
+/** What orders equal scores: fewer output tokens, and only if these are equal or unknown as well, the time and the name. */
+type Spent = Pick<Rung, "key" | "points" | "outputTokens" | "durationMs">;
+const before = (left: Spent, right: Spent) => right.points - left.points
+  || (left.outputTokens ?? Number.MAX_VALUE) - (right.outputTokens ?? Number.MAX_VALUE)
+  || (left.durationMs ?? Number.MAX_VALUE) - (right.durationMs ?? Number.MAX_VALUE)
+  || (left.key < right.key ? -1 : 1);
 
-/** Equal scores share a medal, and the next place moves back. Nothing earns no medal. */
-function placesOf(ladder: BenchmarkLadder, model: LadderModel) {
-  return [...ladder.boards.map(({ id }) => id), EFFICIENCY].map((id): Place => {
-    const points = standingOn(model, id);
-    if (points === null) return { id, rank: null, counts: 0 };
-    const rank = 1 + ladder.models.filter((other) => (standingOn(other, id) ?? 0) > points).length;
-    return { id, rank, counts: points > 0 ? (MEDALS[rank - 1] ?? 0) * (id === EFFICIENCY ? 0.5 : 1) : 0 };
-  });
-}
-
-/** The models by score, and equal ones by time, the fastest first. Those that were not asked everything come last and have no place yet. */
+/** The models by score, each with a place of its own. Those that were not asked everything come last and have no place yet. */
 export function climb(ladder: BenchmarkLadder, board: string): Rung[] {
   const shown = ladder.boards.filter(({ id }) => board === OVERALL || id === board);
-  const tallies = new Map(board === OVERALL ? ladder.models.map((model) => {
-    const places = placesOf(ladder, model);
-    return [model, { places, counts: places.reduce((sum, { counts }) => sum + counts, 0) }];
-  }) : []);
-  const whole = ladder.models.filter(({ boards }) => shown.every(({ id }) => !boards[id].missing.length));
-  const first = Math.max(0, ...(whole.length ? whole : ladder.models).map((model) => tallies.get(model)?.counts ?? 0));
   const rungs = ladder.models.flatMap((model): Rung[] => {
     if (board !== OVERALL && !model.results.some(({ boards }) => boards.includes(board))) return [];
     const lengths = (board !== OVERALL && model.boards[board].lengths) || [];
-    const { places, counts } = tallies.get(model) ?? { places: [], counts: 0 };
-    // A model without a place can have more medals than the first one.
-    const percent = (medals: number) => (medals * 100) / (Math.max(first, counts) || 1);
-    const pieces = board === OVERALL ? places.map((place) => ({ id: place.id, points: percent(place.counts) }))
-      : lengths.length ? lengths.map(({ tokens, points }) => ({ id: `${tokens}K`, points: points ?? 0 }))
-      : [{ id: board, points: model.boards[board].points }];
+    const pieces = lengths.length ? lengths.map(({ tokens, points }) => ({ id: `${tokens}K`, points: points ?? 0 }))
+      : shown.map(({ id }) => ({ id, points: model.boards[id].points }));
+    if (board === OVERALL) pieces.push({ id: EFFICIENCY, points: model.efficiency });
     const gaps = shown.filter(({ id }) => model.boards[id].missing.length).map(({ id }) => id);
-    const times = shown.map(({ id }) => model.boards[id].durationMs ?? null);
-    const durationMs = gaps.length || times.includes(null) ? null : times.reduce<number>((sum, time) => sum + time!, 0);
+    const total = (name: "durationMs" | "outputTokens") => {
+      const values = shown.map(({ id }) => model.boards[id][name] ?? null);
+      return gaps.length || values.includes(null) ? null : values.reduce<number>((sum, value) => sum + value!, 0);
+    };
     return [{
-      key: identity(model), model, durationMs, rank: gaps.length ? null : 1, places, points: board === OVERALL ? percent(counts) : model.boards[board].points,
+      key: identity(model), model, rank: null, points: board === OVERALL ? model.points : model.boards[board].points, whole: topOf(ladder, board),
+      durationMs: total("durationMs"), outputTokens: total("outputTokens"), places: {},
       reach: reachOf(lengths.map(({ tokens, points, full }) => ({ tokens, share: points === null ? null : points / full }))),
       pieces: pieces.filter(({ points }) => points > 0), gaps, missing: gaps.flatMap((id) => model.boards[id].missing),
     }];
-  });
+  }).sort((left, right) => Number(left.gaps.length > 0) - Number(right.gaps.length > 0) || before(left, right));
+  rungs.forEach((rung, index) => { rung.rank = rung.gaps.length ? null : index + 1; });
+  if (board !== OVERALL) return rungs;
+
+  const places = shown.map(({ id }) => ({ id, rungs: climb(ladder, id) }));
   for (const rung of rungs) {
-    if (rung.rank) rung.rank += rungs.filter((other) => other.rank && other.points > rung.points).length;
+    // A model without a place can have more points than the first one.
+    rung.whole = Math.max(rungs[0].points, rung.points) || 1;
+    rung.places = Object.fromEntries(places.flatMap(({ id, rungs: others }) => {
+      const place = others.find(({ key }) => key === rung.key)?.rank;
+      return place ? [[id, place]] : [];
+    }));
   }
-  return rungs.sort((left, right) => Number(!left.rank) - Number(!right.rank) || right.points - left.points
-    || (left.durationMs ?? Number.MAX_VALUE) - (right.durationMs ?? Number.MAX_VALUE));
+  return rungs;
 }
+
+/** The boards where a model is among the first three, gold first. Nothing solved is no medal. */
+export const medalsOf = ({ model, places }: Rung) => Object.entries(places)
+  .filter(([id, place]) => place <= 3 && model.boards[id].points > 0).map(([id, place]) => ({ id, place })).sort((left, right) => left.place - right.place);
 
 /** The results of the same model that count on the ladder, unless this very one is among them. */
 export function standardsOf(ladder: BenchmarkLadder, target: BenchmarkTarget) {
