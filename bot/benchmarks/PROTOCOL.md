@@ -597,9 +597,13 @@ only when somebody says so, one target of a finished run at a time.
 | Design | design@1.0 | 5,000, the same for each page |
 | Challenge | summit@1.1 | 10,000, the same for each question |
 
-The overall score is the sum of the boards and of up to 2,000 points for efficiency, 77,000 in all. The page shows
-it as a share of the first place, which is 100 %, and draws a [medal](../../front/src/components/benchmark/ladder.ts)
-for each board on which a model is among the first three. Medals have no points.
+The overall score is the sum of the boards, 75,000 in all. The page shows it as a share of the first place, which is
+100 %.
+
+The page has one [table](../../front/src/components/benchmark/LadderTable.tsx) of all models against seven areas (`areas`): the boards without the challenge, whose
+questions count in the areas they belong to (`CHALLENGES`), so these five are worth 12,000 each. An area shows its
+points in percent and marks what is still open, and the first three have a medal there. Medals have no points. A click
+on a model compares its areas with those of the first place, and those of the first place with the second.
 
 - **What counts:** [projects, pages, long programs, sheets of facts and the very hard questions](points.py) count by their score. Every
   other question counts once it is solved, a [late one](#overtime) less, and partial credit adds
@@ -613,21 +617,20 @@ for each board on which a model is among the first three. Medals have no points.
   entered result counts, and of equally good ones the one with fewer tokens, then the faster one. The other
   results of the model only answer the questions that this one has no result for. They never replace an answer,
   so nobody can pick the best answer to each question.
-- **Rank:** only a model that was asked every part of a board has a rank there. No two models share
-  one: of equal scores, the one with fewer output tokens stands first, then the faster one, and an unknown number comes last. The overall board needs all boards. The others stand below
-  without a rank, with what they earned so far, and the page can set up a run with just the
-  questions they miss.
-- **Tokens and time:** the output tokens (`output_tokens`, thinking included) and the answering times (`duration_ms`) of the board's questions added up, with the mean of the
+- **Rank:** only a model that was asked every part of every board has a rank. The others stand below
+  without one, with what they earned so far, and the page can set up a run with just the
+  questions they miss. In an area, every model that has answered something of it has a place, and what is open
+  counts as nothing. No two models share a rank or a place: of equal scores, the one with fewer output tokens stands
+  first, then the faster one, and an unknown number comes last.
+- **Tokens and time:** the output tokens (`output_tokens`, thinking included) and the answering times (`duration_ms`) of the answered questions of an area added up, with the mean of the
   repetitions, so it does not matter what else the run asked or how much at a time. Each is
-  unknown (`null`) if one of the questions has no result of the model or does not report it.
+  unknown (`null`) if one of these questions does not report it.
 - **Lengths:** the attention board also has the points at each length (`lengths`). The page derives the
   effective length (有效长度) from them, the longest text up to which a model keeps at least 85 % of its share at 64K.
   It is only shown and has no points: a model that fails everywhere would keep all of it.
-- **Efficiency:** goes by the mean output tokens of the 46 short questions about reasoning, coding and
-  instructions, thinking included. Up to 4,000 earn all of it and every doubling costs a
-  quarter, so nothing is left from 64,000 on. The result is multiplied by the share of
-  these questions that were solved, because few tokens for a wrong answer are no merit.
-  Questions with pictures do not count, because the Harness reports no tokens for them.
+- **Tokens per question** (`tokens_per_question`): the mean output tokens of the 46 short questions about reasoning,
+  coding and instructions, thinking included. The page shows them, and they have no points. Questions with pictures do
+  not count, because the Harness reports no tokens for them.
 - **Pages without a score:** they have no points until somebody has scored them. The result can enter
   before that and takes in the scores by itself.
 - **No result:** a failed or stopped call, a question that the run left out of a part, an answer of

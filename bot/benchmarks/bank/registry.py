@@ -57,6 +57,10 @@ BOARDS = {
     "knowledge@1.0": 10_000, "attention@1.0": 10_000, "design@1.0": 5_000,
     "summit@1.1": 10_000,
 }
+# The page counts each very hard question in the area that it belongs to.
+CHALLENGES = {
+    "kiln": "reasoning", "scales": "coding", "mosaic": "seeing", "census": "instructions", "crossword": "instructions", "news": "knowledge",
+}
 # The questions of all boards together.
 EVERYTHING = "all@1.3"
 # What a new run can choose from. The others stay for older runs and as the source of questions.

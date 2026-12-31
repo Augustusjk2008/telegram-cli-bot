@@ -72,6 +72,10 @@ def test_the_boards_add_up_to_the_overall_score(tmp_path):
     assert [(board["id"], board["points"]) for board in empty["boards"]] == [
         ("reasoning", 10_000), ("coding", 10_000), ("seeing", 10_000), ("instructions", 10_000), ("knowledge", 10_000), ("attention", 10_000),
         ("design", 5_000), ("summit", 10_000)]
+    # The page has no board for the very hard questions. Each counts in its area.
+    assert [(area["id"], area["points"]) for area in empty["areas"]] == [
+        ("reasoning", 12_000), ("coding", 12_000), ("seeing", 12_000), ("instructions", 12_000), ("knowledge", 12_000), ("attention", 10_000),
+        ("design", 5_000)]
     target, = finished(store, MODEL, suite="all@1.0", status="incorrect")
     for question, status, score in (
         ("registers-0", "passed", 100), ("repair-0", "passed", 100), ("dunlin-0", "partial", 60), ("window-0", "passed", 100),
@@ -89,9 +93,9 @@ def test_the_boards_add_up_to_the_overall_score(tmp_path):
     assert points(store) == {
         "reasoning": 555.56, "coding": 285.71 + 1_800 + 1_500, "seeing": 294.12, "instructions": 0, "knowledge": 650, "attention": 0,
         "design": 2_000, "summit": 0}
-    # Two of the 46 text questions were solved, and the tokens of a project do not matter.
-    assert (found["efficiency"], found["tokens_per_question"]) == (86.96, 2_000)
-    assert found["points"] == round(sum(points(store).values()) + 86.96, 2)
+    # The tokens of a project do not matter.
+    assert found["tokens_per_question"] == 2_000
+    assert found["points"] == round(sum(points(store).values()), 2)
     assert [name for name, board in found["boards"].items() if board["waiting"]] == ["design"]
     # A run from before the long texts and the very hard questions were there leaves only these open.
     assert {name: len(board["missing"]) for name, board in found["boards"].items() if board["missing"]} == {"attention": 9, "summit": 5}
@@ -145,35 +149,26 @@ def test_every_repetition_counts_for_its_share_and_a_late_solution_for_what_is_l
     assert points(store)["reasoning"] == round(10_000 * 16.7 / 18, 2)
 
 
-def test_efficiency_is_the_solved_text_questions_at_the_price_of_their_tokens(tmp_path):
+def test_the_tokens_of_a_model_are_shown_and_do_not_change_its_score(tmp_path):
     store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
-    target, = finished(store, MODEL)
+    target, = finished(store, MODEL, suite="all@1.3")
     ladder.enter(store, OWNER, target)
-    change(store, target, "registers-0", "incorrect")
     with store.database.transaction(write=True) as db:
         db.execute("""INSERT INTO benchmark_attempts (id,run_id,instance_id,stage_id,attempt_number,attempt_kind,status,started_at)
                       SELECT 'a-'||id,run_id,id,'main',1,'initial',status,1 FROM benchmark_instances WHERE target_id=?""", (target,))
-
-    def efficiency(tokens: int) -> tuple[float, int]:
-        """A picture's tokens must not matter, and one question took three times as many as the others."""
-        with store.database.transaction(write=True) as db:
-            db.execute("""UPDATE benchmark_attempts SET output_tokens=CASE (SELECT question_id FROM benchmark_instances WHERE id=instance_id)
-                          WHEN 'dials-0' THEN 9000000 WHEN 'machine-0' THEN ?*3 WHEN 'machine-3' THEN NULL ELSE ? END""", (tokens, tokens))
-        found = model(store)
-        return round(found["efficiency"] * 46 / 2_000, 2), found["tokens_per_question"]
-
-    # 45 questions report tokens, so the mean is 47/45 of the usual number. One of the 46 was not solved.
-    assert [efficiency(tokens)[1] for tokens in (4500, 45000)] == [4700, 47000]
-    assert efficiency(100)[0] == 45
-    assert efficiency(4000 * 45 // 47)[0] == 45
-    assert efficiency(16000 * 45 // 47)[0] == 22.5
-    assert efficiency(64000)[0] == 0
-    # Equal scores go by the tokens of a board, which are only known once each of its questions reports some.
-    assert {name: model(store)["boards"][name]["output_tokens"] for name in ("instructions", "reasoning", "coding")} == {
-        "instructions": 14 * 64000, "reasoning": None, "coding": None}
+    score = model(store)["points"]
+    # A picture's tokens must not matter, one question took three times as many as the others, and one reports none.
+    with store.database.transaction(write=True) as db:
+        db.execute("""UPDATE benchmark_attempts SET output_tokens=CASE (SELECT question_id FROM benchmark_instances WHERE id=instance_id)
+                      WHEN 'dials-0' THEN 9000000 WHEN 'machine-0' THEN 13500 WHEN 'machine-3' THEN NULL ELSE 4500 END""")
+    found = model(store)
+    assert (found["points"], found["tokens_per_question"]) == (score, 4_700)
+    # Equal scores go by the tokens, which are only known once each answered question reports some.
+    assert {name: found["areas"][name]["output_tokens"] for name in ("instructions", "reasoning", "coding")} == {
+        "instructions": 15 * 4_500, "reasoning": None, "coding": 18 * 4_500}
 
 
-def test_the_time_of_a_board_is_known_once_each_of_its_questions_has_one(tmp_path):
+def test_the_time_of_an_area_is_that_of_its_answered_questions(tmp_path):
     store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
 
     def entered(key: str, seconds: int, **options) -> str:
@@ -186,19 +181,24 @@ def test_the_time_of_a_board_is_known_once_each_of_its_questions_has_one(tmp_pat
         return target
 
     def times() -> dict[str, int]:
-        return {name: board["duration_ms"] for name, board in model(store)["boards"].items() if board["duration_ms"] is not None}
+        return {name: area["duration_ms"] for name, area in model(store)["areas"].items() if name in ("reasoning", "coding", "instructions", "design")}
 
     # Of two repetitions, the second one took twice as long. Three questions of the coding board were not asked.
     full = entered("full", 10, repetitions=2)
-    assert times() == {"reasoning": 18 * 15_000, "instructions": 14 * 15_000}
+    assert times() == {"reasoning": 18 * 15_000, "coding": 14 * 15_000, "instructions": 14 * 15_000, "design": None}
+    # The very hard questions belong to the areas.
+    entered("summit", 20, suite="summit@1.1")
+    assert times() == {
+        "reasoning": 18 * 15_000 + 20_000, "coding": 14 * 15_000 + 20_000, "instructions": 14 * 15_000 + 20_000, "design": None}
     entered("projects", 100, suite="projects@1.0")
-    assert times() == {"reasoning": 18 * 15_000, "coding": 14 * 15_000 + 300_000, "instructions": 14 * 15_000, "design": 200_000}
+    assert times() == {
+        "reasoning": 18 * 15_000 + 20_000, "coding": 14 * 15_000 + 320_000, "instructions": 14 * 15_000 + 20_000, "design": 200_000}
     # Of equally good results without tokens, the faster one counts, whichever is newer.
     entered("fast", 5, suite="instructions@1.0")
     entered("slow", 50, suite="instructions@1.0")
-    assert times()["instructions"] == 14 * 5_000
+    assert times()["instructions"] == 14 * 5_000 + 20_000
     change(store, full, "registers-0", "provider_error")
-    assert "reasoning" not in times()
+    assert times()["reasoning"] == 17 * 15_000 + 20_000
 
 
 def test_the_best_result_of_each_part_counts_and_what_was_never_asked_is_missing(tmp_path):
@@ -239,7 +239,11 @@ def test_another_cli_answers_what_the_same_model_left_open_and_nothing_else(tmp_
     refused("benchmark_ladder_unanswered", ladder.enter, store, OWNER, first)
     ladder.enter(store, OWNER, first, accept_unanswered=True)
     board = model(store)["boards"]["summit"]
-    assert (board["points"], board["output_tokens"], board["missing"]) == (6_800, None, [])
+    assert (board["points"], board["missing"]) == (6_800, [])
+    areas = model(store)["areas"]
+    assert areas["reasoning"] == {"points": 0, "open": 12_000, "output_tokens": None, "duration_ms": None, "challenge": {"points": None, "full": 2_000}}
+    assert areas["coding"] == {"points": 2_000, "open": 10_000, "output_tokens": 1_000, "duration_ms": None, "challenge": {"points": 2_000, "full": 2_000}}
+    assert areas["design"] == {"points": 0, "open": 5_000, "output_tokens": None, "duration_ms": None, "challenge": None}
 
     # What the first result has answered already needs no consent, and a better answer to it changes nothing.
     second, = finished(store, MODEL, key="second", suite="summit@1.1", questions=["kiln-1", "news-0"], ended=2)
@@ -247,7 +251,9 @@ def test_another_cli_answers_what_the_same_model_left_open_and_nothing_else(tmp_
     grade(store, second, "news-0", "passed", 100, tokens=500)
     ladder.enter(store, OWNER, second)
     found = model(store)
-    assert (found["boards"]["summit"]["points"], found["boards"]["summit"]["output_tokens"]) == (8_560, 4_500)
+    assert found["boards"]["summit"]["points"] == 8_560
+    assert found["areas"]["reasoning"]["challenge"]["points"] == 1_760
+    assert sum(area["points"] for area in found["areas"].values()) == found["points"]
     assert {(item["id"], item["cli_type"], item["provider"], *item["boards"]) for item in found["results"]} == {
         (first, "opencode", "anthropic-api", "summit"), (second, MODEL.cli_type, MODEL.provider_identity, "summit")}
 
@@ -257,6 +263,15 @@ def test_another_cli_answers_what_the_same_model_left_open_and_nothing_else(tmp_
     assert model(store)["boards"] == found["boards"]
     ladder.leave(store, OWNER, second)
     assert model(store)["boards"]["summit"] == board
+
+    # Its area is complete with the answers to both suites.
+    third, = finished(store, MODEL, key="third", suite="reasoning@1.0", ended=3)
+    with store.database.transaction(write=True) as db:
+        db.execute("""INSERT INTO benchmark_attempts (id,run_id,instance_id,stage_id,attempt_number,attempt_kind,status,started_at,output_tokens)
+                      SELECT 'a-'||id,run_id,id,'main',1,'initial',status,1,100 FROM benchmark_instances WHERE target_id=?""", (third,))
+    for target in (second, third):
+        ladder.enter(store, OWNER, target)
+    assert model(store)["areas"]["reasoning"] == {"points": 11_760, "open": 0, "output_tokens": 18 * 100 + 500, "duration_ms": None, "challenge": {"points": 1_760, "full": 2_000}}
 
 
 def test_only_a_whole_board_shows_its_points_on_the_run_page(tmp_path):

@@ -33,9 +33,9 @@ const SUITE_NAMES: Record<string, string> = {
   core: "旧版 12 题", challenge: "旧版挑战 41 题", "challenge@1.0": "旧版挑战 27 题", "legacy-24": "旧版 24 题", "legacy-96": "旧版 96 题", "legacy-long": "长日志",
 };
 
-/** The overall board comes first, and efficiency only counts there. */
+/** The overall board comes first. */
 const BOARD_NAMES: Record<string, string> = {
-  overall: "总榜", reasoning: "推理", coding: "编程", seeing: "视觉空间", instructions: "指令", knowledge: "知识", attention: "注意力", design: "设计", summit: "挑战", efficiency: "效率",
+  overall: "总榜", reasoning: "推理", coding: "编程", seeing: "视觉空间", instructions: "指令", knowledge: "知识", attention: "注意力", design: "设计", summit: "挑战",
 };
 
 const CLI_NAMES: Record<BenchmarkCli, string> = {

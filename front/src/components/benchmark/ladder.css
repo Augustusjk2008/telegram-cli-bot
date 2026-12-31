@@ -1,0 +1,453 @@
+/*
+ * The ladder: one quiet card with every model against every area. A model wears the colour of its vendor (`--c`, and
+ * `--g` for its bars), the only other colours are the medals and the mark behind the sorted column.
+ * Rules are unlayered, like benchmark.css.
+ */
+
+.bench-ladder,
+.ladder-sheet {
+  --card: var(--island-solid);
+  --dim: color-mix(in srgb, var(--text) 62%, var(--card));
+  --faint: color-mix(in srgb, var(--text) 40%, var(--card));
+  --hair: color-mix(in srgb, var(--text) 10%, transparent);
+  --fill: color-mix(in srgb, var(--text) 7%, transparent);
+  --ease: cubic-bezier(.32, .72, 0, 1);
+  --up: #167c3d;
+  --down: #c4342a;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-color-scheme="dark"] :is(.bench-ladder, .ladder-sheet) {
+  --up: #37d67a;
+  --down: #ff6b61;
+}
+
+.bench-ladder {
+  container: ladder / inline-size;
+  margin-top: 16px;
+}
+
+.ladder-vendor { display: inline-flex; align-items: center; gap: 6px; }
+.ladder-vendor i { width: 10px; height: 10px; border-radius: 50%; }
+
+.bench-ladder .bench-picker {
+  margin-bottom: 14px;
+  padding: 6px;
+  border-radius: 20px;
+  background: var(--card);
+  box-shadow: 0 0 0 0.5px var(--hair);
+}
+
+.bench-ladder .bench-picker label { border-radius: 12px; }
+.bench-ladder .bench-picker footer { padding: 10px 6px 6px; }
+
+.ladder-card {
+  position: relative;
+  padding: 6px;
+  border-radius: 20px;
+  background: var(--card);
+  box-shadow: 0 0 0 0.5px var(--hair);
+}
+
+/* Over the rows, which cover each other while they change places. */
+.ladder-card > .ladder-mark {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 0;
+  z-index: 3;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  pointer-events: none;
+}
+
+.ladder-mark { transition: translate 0.55s var(--ease), width 0.55s var(--ease); }
+
+.ladder-head,
+.ladder-row {
+  display: grid;
+  grid-template-columns: 40px minmax(180px, 1.45fr) minmax(132px, 1.1fr) repeat(7, minmax(0, 1fr)) 74px;
+  align-items: center;
+  width: 100%;
+}
+
+.ladder-head {
+  height: 38px;
+  border-bottom: 0.5px solid var(--hair);
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.ladder-head > * { padding: 0 9px; text-align: left; white-space: nowrap; }
+
+.bench-ladder button {
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+}
+
+.bench-ladder .bench-key { border: 1px solid color-mix(in srgb, var(--ink) 38%, transparent); color: var(--ink); }
+.bench-ladder .bench-key--main { background: var(--ink); color: var(--paper); }
+
+.ladder-head button { height: 100%; border-radius: 12px; font-size: inherit; transition: color 0.25s; }
+.ladder-head button:hover { color: var(--text); }
+.ladder-head button[aria-pressed="true"] { color: var(--accent); font-weight: 600; }
+
+/* The same choice where there is no room for the head. */
+.ladder-sorter {
+  position: relative;
+  display: none;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 10px;
+  padding: 2px;
+  overflow-x: auto;
+  border-radius: 10px;
+  background: var(--fill);
+  scrollbar-width: none;
+}
+
+.ladder-sorter button {
+  position: relative;
+  flex: none;
+  padding: 5px 12px;
+  border-radius: 8px;
+  color: var(--dim);
+  font-size: 13px;
+  white-space: nowrap;
+  transition: color 0.25s;
+}
+
+.ladder-sorter button[aria-pressed="true"] { color: var(--text); font-weight: 600; }
+
+.ladder-sorter .ladder-mark {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 0 0 0.5px var(--hair);
+}
+
+/* ------------------------------------------------------------------ rows */
+
+.ladder-card li { position: relative; margin-top: 3px; }
+
+.ladder-card .ladder-group {
+  display: flex;
+  align-items: flex-end;
+  height: 34px;
+  padding: 0 0 6px 14px;
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.bench-ladder .ladder-row {
+  height: 58px;
+  padding: 0;
+  border-radius: 12px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--c) 17%, var(--card)), color-mix(in srgb, var(--c) 3%, var(--card)) 38%, var(--card) 60%);
+  text-align: left;
+  cursor: pointer;
+  transition: scale 0.25s var(--ease);
+}
+
+.bench-ladder .ladder-row:hover {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--c) 27%, var(--card)), color-mix(in srgb, var(--c) 11%, var(--card)) 45%, color-mix(in srgb, var(--c) 8%, var(--card)));
+}
+
+.ladder-row:active { scale: 0.995; }
+.bench .ladder-row:focus-visible { outline-offset: -2px; }
+.ladder-row > * { position: relative; min-width: 0; padding: 0 9px; }
+
+.ladder-rank { color: var(--dim); font-size: 18px; font-weight: 600; text-align: center; }
+
+.ladder-medal {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #d08655;
+  color: #1c1507;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ladder-medal[data-place="1"] { background: #f5b82e; }
+.ladder-medal[data-place="2"] { background: #b8c2cf; }
+.ladder-rank .ladder-medal { width: 26px; height: 26px; font-size: 14px; vertical-align: middle; }
+
+.ladder-row > .ladder-name { padding-left: 22px; }
+
+.ladder-name::before {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  width: 5px;
+  height: 34px;
+  margin-top: -17px;
+  border-radius: 3px;
+  background: var(--g);
+  content: "";
+}
+
+.ladder-name > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ladder-name b { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.35; }
+.ladder-name small { color: var(--dim); font-size: 12px; line-height: 1.35; }
+/* On the overall board, the line above these rows says so. */
+.ladder-card[data-sort="overall"] .ladder-name small span { display: none; }
+
+.ladder-value { display: flex; align-items: center; gap: 5px; height: 22px; }
+.ladder-value b { font-size: 15px; font-weight: 500; letter-spacing: -0.01em; }
+.ladder-total .ladder-value { align-items: baseline; justify-content: space-between; }
+.ladder-total .ladder-value b { color: color-mix(in srgb, var(--c) 82%, var(--text)); font-size: 22px; font-weight: 700; letter-spacing: -0.025em; line-height: 1; }
+.ladder-total .ladder-value small { color: var(--dim); font-size: 12px; }
+
+.ladder-bar {
+  position: relative;
+  display: block;
+  height: 6px;
+  margin-top: 4px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--c) 17%, transparent);
+}
+
+.ladder-total .ladder-bar { height: 7px; border-radius: 4px; }
+
+.ladder-bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 4px;
+  background: var(--g);
+  transition: width 0.6s var(--ease);
+}
+
+.ladder-bar u {
+  position: absolute;
+  inset: 0 0 0 auto;
+  background: var(--card) repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 75%, transparent) 0 1.5px, transparent 1.5px 3.5px);
+}
+
+.ladder-cell[data-none] { color: var(--faint); }
+.ladder-tokens { color: var(--dim); font-size: 13px; }
+[data-sort="tokens"] .ladder-tokens { color: var(--accent); font-weight: 600; }
+
+.ladder-row[data-open] :is(.ladder-cell b, .ladder-name b) { color: var(--dim); }
+.ladder-row[data-open] .ladder-name::before,
+.ladder-row[data-open] .ladder-bar i { opacity: 0.8; }
+.ladder-row[data-open] .ladder-total b { opacity: 0.85; }
+
+.ladder-key {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 10px 10px 0 !important;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ladder-key i {
+  width: 18px;
+  height: 6px;
+  border-radius: 3px;
+  background: repeating-linear-gradient(135deg, var(--faint) 0 1.5px, transparent 1.5px 3.5px);
+}
+
+@container ladder (max-width: 1080px) {
+  .ladder-head, .ladder-row { grid-template-columns: 36px minmax(172px, 1.5fr) minmax(112px, 1fr) repeat(7, minmax(0, 0.78fr)) 62px; }
+  .ladder-head > *, .ladder-row > * { padding: 0 6px; }
+  .ladder-value { gap: 4px; }
+  .ladder-value b { font-size: 14px; }
+  .ladder-name b { font-size: 14px; }
+}
+
+@container ladder (max-width: 920px) {
+  .ladder-head, .ladder-card > .ladder-mark { display: none; }
+  .ladder-sorter { display: flex; }
+  .bench-ladder .ladder-row { grid-template-columns: 36px repeat(7, minmax(0, 1fr)); row-gap: 6px; height: auto; padding: 9px 0 11px; }
+  .ladder-row > * { padding: 0 5px; }
+  .ladder-card ol > li:first-child { margin-top: 0; }
+  .ladder-rank { grid-row: 1 / 3; align-self: start; padding-top: 6px; }
+  .ladder-name { grid-column: 2 / 6; }
+  .ladder-total { grid-column: 6 / 9; }
+  .ladder-total .ladder-value { justify-content: flex-end; gap: 8px; }
+  .ladder-tokens { display: none; }
+  .ladder-cell { font-size: 11px; }
+  .ladder-cell::before { display: block; color: var(--dim); font-size: 11px; line-height: 1.35; content: attr(data-label); white-space: nowrap; }
+  .ladder-cell .ladder-value { height: 20px; }
+  .ladder-cell .ladder-value b { font-size: 13px; }
+  .ladder-cell .ladder-medal { width: 14px; height: 14px; font-size: 9px; }
+  /* Without its column, the number stands where the models are compared by it. */
+  [data-sort="tokens"] .ladder-tokens { display: block; grid-column: 2 / -1; font-size: 13px; }
+  [data-sort="tokens"] .ladder-tokens::after { content: " token/题"; }
+}
+
+@container ladder (max-width: 600px) {
+  .bench-ladder .ladder-row { grid-template-columns: 30px repeat(4, minmax(0, 1fr)); }
+  .ladder-rank { grid-row: 1 / 4; padding-inline: 0; }
+  .ladder-name { grid-column: 2 / 4; }
+  .ladder-total { grid-column: 4 / 6; }
+  .ladder-row > .ladder-name { padding-right: 0; padding-left: 15px; }
+  .ladder-name::before { left: 3px; width: 4px; }
+  .ladder-name b { font-size: 14px; }
+  .ladder-total .ladder-value small { display: none; }
+}
+
+/* ----------------------------------------------------------------- sheet */
+
+.ladder-sheet {
+  width: min(980px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  border-radius: 26px;
+  outline: none;
+  background:
+    radial-gradient(90% 70% at 0% 0%, color-mix(in srgb, var(--c) 26%, transparent), transparent 62%),
+    radial-gradient(70% 55% at 100% 0%, color-mix(in srgb, var(--c2) 13%, transparent), transparent 65%),
+    color-mix(in srgb, var(--card) 94%, transparent);
+  box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--text) 18%, transparent);
+  color: var(--text);
+  font-size: 13.5px;
+  -webkit-backdrop-filter: blur(40px) saturate(1.6);
+  backdrop-filter: blur(40px) saturate(1.6);
+}
+
+.ladder-sheet::backdrop {
+  background: #0006;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  animation: ladder-fade 0.4s cubic-bezier(.32, .72, 0, 1);
+}
+
+.ladder-sheet[data-closing]::backdrop { animation: ladder-fade-out 0.24s ease forwards; }
+@keyframes ladder-fade { from { opacity: 0; } }
+@keyframes ladder-fade-out { to { opacity: 0; } }
+
+.ladder-sheet button { border: 0; font-family: inherit; }
+.ladder-sheet header { display: flex; align-items: center; gap: 10px; padding: 18px 20px 0; }
+.ladder-sheet .bench-note { margin: 10px 20px 0; }
+
+.ladder-round {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--fill);
+  color: var(--dim);
+  transition: scale 0.2s var(--ease);
+}
+
+.ladder-round:hover { color: var(--text); }
+.ladder-round:active { scale: 0.9; }
+.ladder-round svg { width: 16px; height: 16px; }
+
+.ladder-title { min-width: 0; margin-right: auto; }
+.ladder-title h2 { overflow: hidden; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.ladder-title p { color: var(--dim); font-size: 13px; }
+.ladder-reach { white-space: nowrap; }
+.ladder-sheet .ladder-score { margin-right: 8px; text-align: right; }
+.ladder-score b { display: block; color: color-mix(in srgb, var(--c) 82%, var(--text)); font-size: 30px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.05; }
+.ladder-score span { color: var(--dim); font-size: 12px; }
+
+.ladder-compare {
+  display: grid;
+  grid-template-columns: minmax(0, 470px) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 6px 20px 14px;
+}
+
+.ladder-radar { display: block; width: 100%; height: auto; max-height: 430px; }
+.ladder-radar text { fill: var(--text); font-size: 13px; font-weight: 600; cursor: default; transition: fill 0.2s; }
+.ladder-radar .ladder-level { fill: var(--faint); font-size: 10px; font-weight: 400; }
+.ladder-ring { fill: none; stroke: var(--hair); }
+.ladder-radar :is(polygon, circle) { transition: fill 0.5s, stroke 0.5s, r 0.2s; }
+.ladder-rival { fill: color-mix(in srgb, var(--c2) 11%, transparent); stroke: var(--c2); stroke-dasharray: 5 4; stroke-linejoin: round; stroke-width: 2; }
+.ladder-own { fill: color-mix(in srgb, var(--c) 30%, transparent); stroke: var(--c); stroke-linejoin: round; stroke-width: 3; }
+.ladder-radar circle { fill: var(--c); stroke: var(--card); stroke-width: 2; }
+.ladder-radar circle[data-open] { fill: var(--card); stroke: var(--c); }
+.ladder-radar [data-hot] circle { r: 6.5px; }
+.ladder-radar [data-hot] text { fill: color-mix(in srgb, var(--c) 82%, var(--text)); }
+
+.ladder-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; color: var(--dim); font-size: 12px; }
+.ladder-legend span { display: flex; align-items: center; gap: 6px; }
+.ladder-legend i { width: 18px; border-top: 3px solid var(--c); border-radius: 2px; }
+.ladder-legend i[data-rival] { width: 21px; height: 3px; border: 0; background: repeating-linear-gradient(90deg, var(--c2) 0 5px, transparent 5px 8px); }
+
+.ladder-sheet table { width: 100%; padding: 4px; border-collapse: separate; border-spacing: 0; border-radius: 16px; background: var(--fill); }
+.ladder-sheet table :is(th, td) { height: 42px; padding: 3px 0 3px 8px; font-size: 15px; font-weight: 400; text-align: right; white-space: nowrap; }
+.ladder-sheet table :is(th, td):first-child { width: 99%; padding-left: 10px; border-radius: 12px 0 0 12px; font-size: 13.5px; font-weight: 600; text-align: left; white-space: normal; }
+.ladder-sheet table :is(th, td):last-child { padding-right: 10px; border-radius: 0 12px 12px 0; }
+.ladder-sheet tbody td:nth-child(3) { color: var(--dim); }
+.ladder-sheet tbody td:nth-child(4) { min-width: 52px; color: var(--dim); font-size: 13px; font-weight: 600; }
+.ladder-sheet tbody td[data-tone="up"] { color: var(--up); }
+.ladder-sheet tbody td[data-tone="down"] { color: var(--down); }
+.ladder-sheet table small { display: block; color: var(--dim); font-size: 11px; font-weight: 400; line-height: 1.3; }
+.ladder-sheet thead :is(th, td) { height: 26px; color: var(--dim); font-size: 11px; }
+.ladder-sheet thead i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; background: var(--c); }
+.ladder-sheet thead i[data-rival] { background: var(--c2); }
+.ladder-sheet tbody tr:last-child > * { border-top: 0.5px solid var(--hair); border-radius: 0; }
+.ladder-sheet tbody :is(th, td) { transition: background-color 0.2s; }
+.ladder-sheet tr[data-hot] > * { background: color-mix(in srgb, var(--c) 18%, transparent); }
+
+.ladder-sheet s {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(135deg, var(--dim) 0 1.5px, transparent 1.5px 3px);
+}
+
+.ladder-sheet footer { display: flex; align-items: flex-end; gap: 14px; margin: 0 20px; padding: 8px 0 14px; border-top: 0.5px solid var(--hair); }
+.ladder-sheet footer ul { flex: 1; min-width: 0; }
+.ladder-sheet footer li { display: flex; align-items: center; gap: 4px; min-height: 32px; color: var(--dim); font-size: 12.5px; }
+.ladder-sheet footer li > span { display: flex; flex: 1; flex-wrap: wrap; gap: 0 14px; min-width: 0; line-height: 1.35; }
+.ladder-sheet footer li b { color: var(--text); font-weight: 600; }
+/* Other results of the same model are better everywhere. */
+.ladder-sheet footer li[data-off] > span { opacity: 0.55; }
+.ladder-sheet footer button { height: 28px; padding: 0 12px; border-radius: 14px; background: none; color: var(--text); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.ladder-sheet footer button:hover { background: var(--fill); }
+.ladder-sheet footer button:disabled { opacity: 0.4; }
+.ladder-sheet footer .ladder-fill { flex: none; background: var(--accent); color: var(--accent-foreground); }
+.ladder-sheet footer .ladder-fill:hover { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
+
+@media (max-width: 860px) {
+  .ladder-compare { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 600px) {
+  .ladder-sheet { width: 100%; max-height: 94dvh; margin: auto 0 0; border-radius: 26px 26px 0 0; }
+  /* Stays in reach on the way down. */
+  .ladder-sheet header { position: sticky; top: 0; z-index: 1; gap: 8px; padding: 12px 14px 8px; background: color-mix(in srgb, var(--card) 90%, transparent); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+  .ladder-compare { padding: 6px 10px 10px; }
+  .ladder-title h2 { font-size: 17px; }
+  .ladder-score b { font-size: 22px; }
+  .ladder-sheet .ladder-score { margin-right: 0; }
+  .ladder-score span { display: none; }
+  .ladder-sheet footer li { padding: 5px 0; }
+  .ladder-sheet footer button { padding: 0 9px; }
+  .ladder-sheet footer { flex-direction: column; align-items: stretch; margin: 0 14px; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.bench-ladder, .ladder-sheet) *,
+  .ladder-sheet::backdrop { transition: none !important; animation: none !important; }
+}

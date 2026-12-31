@@ -197,18 +197,26 @@ export type LadderStanding = {
   points: number;
   /** A work of the model has no score yet. */
   waiting: boolean;
-  /** The answering time of all its questions together. Null if it is not known for one, missing from an older host. */
-  durationMs?: number | null;
-  /** The same for the output tokens, thinking included. */
-  outputTokens?: number | null;
-  /** By the length of the texts in thousands of tokens, where a board has several. Null points without an answer. Missing from an older host. */
-  lengths?: { tokens: number; points: number | null; full: number }[];
+  /** By the length of the texts in thousands of tokens, where a board has several. Null points without an answer. */
+  lengths: { tokens: number; points: number | null; full: number }[];
   /** Questions that no entered result has an answer to, because their part of the board was never asked. */
   missing: string[];
 };
 
+/** A model in one area: a board together with the very hard question that belongs to it. */
+export type LadderArea = {
+  points: number;
+  /** What the questions without a result could still add. */
+  open: number;
+  /** Of its answered questions together, thinking included. Null if it is not known for one. */
+  outputTokens: number | null;
+  durationMs: number | null;
+  /** The very hard question. Null points without a result, and null where the area has none. */
+  challenge: { points: number | null; full: number } | null;
+};
+
 /** One result that the account has entered. */
-export type LadderResult = Pick<BenchmarkTarget, "id" | "cliVersion"> & Partial<Pick<BenchmarkTarget, "cliType" | "provider">> & {
+export type LadderResult = Pick<BenchmarkTarget, "id" | "cliType" | "cliVersion" | "provider"> & {
   runId: string;
   suiteId: string;
   createdAt: number;
@@ -218,10 +226,10 @@ export type LadderResult = Pick<BenchmarkTarget, "id" | "cliVersion"> & Partial<
 
 /** Another thinking depth is another model. The CLI and the service are those of the newest result. */
 export type LadderModel = Pick<BenchmarkTarget, "cliType" | "provider" | "model" | "effort"> & {
-  /** All boards and the efficiency together. */
+  /** All boards together. */
   points: number;
   boards: Record<string, LadderStanding>;
-  efficiency: number;
+  areas: Record<string, LadderArea>;
   /** Output tokens of a text question, on average. Null when none were reported. */
   tokensPerQuestion: number | null;
   /** Newest first. */
@@ -231,9 +239,9 @@ export type LadderModel = Pick<BenchmarkTarget, "cliType" | "provider" | "model"
 export type BenchmarkLadder = {
   /** Asks the questions of all boards. */
   suiteId: string;
-  /** What few tokens add at most. Only the overall board counts it. */
-  efficiency: number;
   boards: { id: string; suiteId: string; points: number }[];
+  /** What the page shows: the boards without the very hard questions, which are spread over the others. */
+  areas: { id: string; points: number }[];
   models: LadderModel[];
 };
 
@@ -350,7 +358,7 @@ export function createBenchmarkClient(
     answer: (id) => ask(instance(id)),
     ladder: async () => {
       const ladder = await ask<BenchmarkLadder>("/api/benchmarks/ladder");
-      if (!ladder.boards) throw new Error("重启 Orbit 后显示新的天梯");
+      if (!ladder.areas) throw new Error("重启 Orbit 后显示新的天梯");
       return ladder;
     },
     enterLadder: async (id, acceptUnanswered) => { await ask(rung(id), "PUT", { accept_unanswered: acceptUnanswered }); },

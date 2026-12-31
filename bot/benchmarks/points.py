@@ -36,8 +36,7 @@ class Mark:
     output_tokens: float | None
     # Of a text in one of several lengths, once the model has answered.
     length: int | None
-    # Of a text question, for the efficiency.
-    solved_text: float
+    # Of a text question, one number for each repetition that has one.
     tokens: tuple[int, ...]
 
 
@@ -86,10 +85,6 @@ class Standing:
         return found
 
     @property
-    def solved_text(self) -> float:
-        return sum(mark.solved_text for mark in self.marks.values())
-
-    @property
     def tokens(self) -> list[int]:
         return [count for mark in self.marks.values() for count in mark.tokens]
 
@@ -104,7 +99,7 @@ class Standing:
 
 
 def is_text(question: Question) -> bool:
-    """The Harness reports no tokens for questions with pictures, so these say nothing about efficiency for any model."""
+    """The Harness reports no tokens for questions with pictures, so these would say nothing about the thrift of a model."""
     return question.dimensions[0] in _TEXT and not question.attachments
 
 
@@ -126,7 +121,7 @@ def solved(result: dict) -> float:
     return result["score"] / result["max_score"] if late else 0.0
 
 
-def _worths(suite_id: str, questions: Sequence[Question]) -> dict[str, float]:
+def worths(suite_id: str, questions: Sequence[Question]) -> dict[str, float]:
     """By question. Some are worth something of their own, the others share the rest of the board."""
     at_length = Counter(question.level for question in questions if question.family == "tarn")
     own = {question.question_id: BY_LENGTH[question.level] / at_length[question.level] if question.family == "tarn"
@@ -142,7 +137,7 @@ def measure(bank: QuestionBank, target: dict, results: Iterable[dict], suite_ids
         own.setdefault((result["question_id"], result["comparison_key"]), []).append(result)
     found = []
     for suite_id in suite_ids:
-        worth = _worths(suite_id, bank.suite(suite_id))
+        worth = worths(suite_id, bank.suite(suite_id))
         for index, part in enumerate(bank.parts(suite_id)):
             asked = [(question, own.get((question.question_id, question.instance_digest), [])) for question in part]
             if not any(rows for _, rows in asked):
@@ -163,12 +158,11 @@ def _mark(target: dict, question: Question, rows: list[dict], worth: float) -> M
     by_score = question.dimensions[0] in _BY_SCORE
     # Every repetition counts for its share.
     share = sum((row["score"] or 0) / row["max_score"] if by_score else solved(row) for row in valid) / max(1, len(rows))
-    text = is_text(question)
     return Mark(
         points=share * worth, open=unanswered, waiting=any(row["status"] == "submitted" for row in valid),
         duration_ms=mean("duration_ms"), output_tokens=mean("output_tokens"),
-        length=question.level if valid and question.family == "tarn" else None, solved_text=share if text else 0.0,
-        tokens=tuple(row["output_tokens"] for row in valid if row["output_tokens"] is not None) if text else (),
+        length=question.level if valid and question.family == "tarn" else None,
+        tokens=tuple(row["output_tokens"] for row in valid if row["output_tokens"] is not None) if is_text(question) else (),
     )
 
 

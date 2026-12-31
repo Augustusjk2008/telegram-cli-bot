@@ -8,30 +8,48 @@ import math
 import sqlite3
 
 from .bank import QuestionBank
-from .bank.registry import BOARDS, EVERYTHING, RANKED
+from .bank.registry import BOARDS, CHALLENGES, EVERYTHING, RANKED
 from .errors import BenchmarkError, not_found
-from .points import BY_LENGTH, Standing, board_id, is_text, measure
+from .points import BY_LENGTH, Mark, Standing, board_id, measure, worths
 from .reports import RESULT, TARGET, read_row
 from .store import BenchmarkStore
-
-# What the overall board adds for solving the text questions with few tokens. No other board knows of it.
-EFFICIENCY = 2_000
-# Output tokens for each question, thinking included. This many or fewer are fully efficient, and every doubling
-# costs a quarter, so nothing is left at 64,000. Set from the first complete runs, which took 4,900 to 23,900.
-_LEAST_TOKENS = 4_000
-_DOUBLINGS = 4
 
 
 def _measure(db: sqlite3.Connection, bank: QuestionBank, target: dict) -> list[Standing]:
     return measure(bank, target, (dict(row) for row in db.execute(f"{RESULT} WHERE i.target_id=?", (target["id"],))))
 
 
-def _efficiency(solved_text: float, tokens: list[int]) -> float:
-    """Few tokens for a wrong answer are no merit, so only solved questions count."""
-    if not tokens:
-        return 0.0
-    mean = max(sum(tokens) / len(tokens), 1)
-    return solved_text * min(1.0, max(0.0, 1 - math.log2(mean / _LEAST_TOKENS) / _DOUBLINGS))
+def _areas(bank: QuestionBank, best: dict[tuple[str, int], Standing] | None = None) -> dict[str, list[tuple[str, float, Mark | None]]]:
+    """The boards as the page shows them: the very hard questions have none of their own there, each belongs to its area."""
+    areas: dict[str, list[tuple[str, float, Mark | None]]] = {}
+    for suite_id in BOARDS:
+        board = board_id(suite_id)
+        worth = worths(suite_id, bank.suite(suite_id))
+        for index, part in enumerate(bank.parts(suite_id)):
+            standing = (best or {}).get((board, index))
+            for question in part:
+                areas.setdefault(CHALLENGES.get(question.family, board), []).append(
+                    (question.family, worth[question.question_id], standing.marks[question.question_id] if standing else None))
+    return areas
+
+
+def _area(questions: list[tuple[str, float, Mark | None]]) -> dict:
+    answered = [mark for _, _, mark in questions if mark and not mark.open]
+
+    def total(name: str) -> int | None:
+        spent = [getattr(mark, name) for mark in answered]
+        return None if not spent or None in spent else round(sum(spent))
+
+    return {
+        "points": round(sum(mark.points for _, _, mark in questions if mark), 2),
+        # What the questions without a result could still add.
+        "open": round(sum(worth - (mark.points if mark else 0) for _, worth, mark in questions if mark is None or mark.open), 2),
+        # Of equal scores, the one with fewer output tokens stands first, and then the faster one. Both are those of
+        # the answered questions, and neither depends on what else the run asked, or on how much of it at a time.
+        "output_tokens": total("output_tokens"), "duration_ms": total("duration_ms"),
+        "challenge": next(({"points": None if mark is None or mark.open else round(mark.points, 2), "full": worth}
+                           for family, worth, mark in questions if family in CHALLENGES), None),
+    }
 
 
 def _model(bank: QuestionBank, entries: list[tuple[dict, list[Standing]]]) -> dict:
@@ -53,18 +71,9 @@ def _model(bank: QuestionBank, entries: list[tuple[dict, list[Standing]]]) -> di
     for suite_id in BOARDS:
         board = board_id(suite_id)
         counting = [item for item in best.values() if item.board == board]
-        whole = len(counting) == len(bank.parts(suite_id))
-
-        def total(values: list[float | None]) -> int | None:
-            return round(sum(values)) if whole and None not in values else None
-
         boards[board] = {
             "points": round(sum(item.points for item in counting), 2),
             "waiting": any(item.waiting for item in counting),
-            # Of equal scores, the one with fewer output tokens stands first, and then the faster one. Neither
-            # depends on what else the run asked, or on how much of it at a time.
-            "output_tokens": total([item.output_tokens for item in counting]),
-            "duration_ms": total([item.duration_ms for item in counting]),
             # Only where the texts have several lengths. Without points, nothing of this length was answered.
             "lengths": [{"tokens": length, "points": round(item.lengths[length], 2) if length in item.lengths else None, "full": full}
                         for item in counting if item.lengths for length, full in BY_LENGTH.items()],
@@ -72,12 +81,12 @@ def _model(bank: QuestionBank, entries: list[tuple[dict, list[Standing]]]) -> di
                         for question in part],
         }
     tokens = [count for item in best.values() for count in item.tokens]
-    texts = sum(is_text(question) for suite_id in BOARDS for question in bank.suite(suite_id))
-    efficiency = round(EFFICIENCY * _efficiency(sum(item.solved_text for item in best.values()), tokens) / texts, 2)
     return {
         **{key: entries[0][0][key] for key in ("cli_type", "provider", "model", "effort")},
-        "points": round(sum(board["points"] for board in boards.values()) + efficiency, 2),
-        "boards": boards, "efficiency": efficiency, "tokens_per_question": round(sum(tokens) / len(tokens)) if tokens else None,
+        "points": round(sum(board["points"] for board in boards.values()), 2),
+        "boards": boards, "areas": {name: _area(questions) for name, questions in _areas(bank, best).items()},
+        # Shown beside the score and never a part of it.
+        "tokens_per_question": round(sum(tokens) / len(tokens)) if tokens else None,
         "results": [
             {**{key: target[key] for key in ("id", "run_id", "suite_id", "created_at", "cli_type", "cli_version", "provider")},
              # Where it counts. Empty once other results of the model are better and answer everything.
@@ -89,7 +98,7 @@ def _model(bank: QuestionBank, entries: list[tuple[dict, list[Standing]]]) -> di
 
 def _merit(item: Standing) -> tuple[float, float, float]:
     """Of equally good results, the one that took fewer tokens, and then the faster one."""
-    return (round(item.points, 6), _efficiency(item.solved_text, item.tokens),
+    return (round(item.points, 6), -math.inf if item.output_tokens is None else -item.output_tokens,
             -math.inf if item.duration_ms is None else -item.duration_ms)
 
 
@@ -132,8 +141,9 @@ def read(store: BenchmarkStore, account: str) -> dict:
         with store.database.transaction() as db:
             models = _entered(store, db)
     return {
-        "suite_id": EVERYTHING, "efficiency": EFFICIENCY,
+        "suite_id": EVERYTHING,
         "boards": [{"id": board_id(suite_id), "suite_id": suite_id, "points": points} for suite_id, points in BOARDS.items()],
+        "areas": [{"id": name, "points": round(sum(worth for _, worth, _ in questions))} for name, questions in _areas(store.bank).items()],
         "models": [_model(store.bank, entries) for entries in models.values()],
     }
 
