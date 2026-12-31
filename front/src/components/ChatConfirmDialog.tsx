@@ -14,6 +14,8 @@ type Props = {
   onAlternate?: () => void;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Nothing can be confirmed as the settings are. */
+  disabled?: boolean;
   /** Settings that go with the choice. */
   children?: ReactNode;
 };
@@ -33,6 +35,7 @@ export function ChatConfirmDialog({
   onAlternate,
   onConfirm,
   onCancel,
+  disabled,
   children,
 }: Props) {
   const confirmButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -57,11 +60,11 @@ export function ChatConfirmDialog({
   }, []);
 
   const confirmClassName = tone === "danger"
-    ? "inline-flex h-8 items-center rounded-md border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3 text-xs font-medium text-[var(--status-danger)] hover:opacity-90"
-    : "inline-flex h-8 items-center rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-foreground)] hover:opacity-90";
+    ? "inline-flex h-8 items-center rounded-md border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3 text-xs font-medium text-[var(--status-danger)] hover:opacity-90 disabled:opacity-50"
+    : "inline-flex h-8 items-center rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-foreground)] hover:opacity-90 disabled:opacity-50";
   const alternateClassName = tone === "danger"
-    ? "inline-flex h-8 items-center rounded-md border border-[var(--status-danger-border)] px-3 text-xs font-medium text-[var(--status-danger)] hover:bg-[var(--status-danger-bg)]"
-    : "inline-flex h-8 items-center rounded-md border border-[var(--accent)] px-3 text-xs font-medium text-[var(--accent)] hover:bg-[var(--surface-strong)]";
+    ? "inline-flex h-8 items-center rounded-md border border-[var(--status-danger-border)] px-3 text-xs font-medium text-[var(--status-danger)] hover:bg-[var(--status-danger-bg)] disabled:opacity-50"
+    : "inline-flex h-8 items-center rounded-md border border-[var(--accent)] px-3 text-xs font-medium text-[var(--accent)] hover:bg-[var(--surface-strong)] disabled:opacity-50";
 
   const dialog = (
     <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-[var(--overlay-backdrop-35)] px-4">
@@ -83,11 +86,11 @@ export function ChatConfirmDialog({
             {cancelLabel}
           </button>
           {alternateLabel && onAlternate ? (
-            <button type="button" onClick={onAlternate} className={alternateClassName}>
+            <button type="button" onClick={onAlternate} disabled={disabled} className={alternateClassName}>
               {alternateLabel}
             </button>
           ) : null}
-          <button ref={confirmButtonRef} type="button" onClick={onConfirm} className={confirmClassName}>
+          <button ref={confirmButtonRef} type="button" onClick={onConfirm} disabled={disabled} className={confirmClassName}>
             {confirmLabel}
           </button>
         </div>

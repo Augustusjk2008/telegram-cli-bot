@@ -14,7 +14,7 @@ import { SetupView } from "../components/benchmark/SetupView";
 import { WorksView } from "../components/benchmark/WorksView";
 import { usePolling } from "../components/benchmark/usePolling";
 import "../components/benchmark/benchmark.css";
-import type { BenchmarkRunSummary, BenchmarkSession, BenchmarkSuite, CliOptions } from "../services/benchmarks";
+import type { BenchmarkReport, BenchmarkResume, BenchmarkRunSummary, BenchmarkSuite, CliOptions } from "../services/benchmarks";
 import type { WebBotClient } from "../services/webBotClient";
 import { downloadBlob } from "../utils/conversationExport";
 import { getErrorMessage } from "../utils/errorMessage";
@@ -44,7 +44,7 @@ export function BenchmarkScreen({ client, canRun, onClose }: Props) {
   const [listOpen, setListOpen] = useState(false);
   const [removing, setRemoving] = useState("");
   const [resuming, setResuming] = useState("");
-  const [choosing, setChoosing] = useState("");
+  const [choosing, setChoosing] = useState<BenchmarkReport | null>(null);
   const [listError, setListError] = useState("");
   /** Which way a file is on its way. */
   const [moving, setMoving] = useState<"" | "import" | "export">("");
@@ -126,12 +126,28 @@ export function BenchmarkScreen({ client, canRun, onClose }: Props) {
       || known.kind === "compare" && known.picks.some((pick) => pick.runId === runId) ? home : known));
   }
 
-  async function resume(runId: string, session: BenchmarkSession, concurrency?: number) {
-    setChoosing("");
+  /** The list does not know the questions of a run. */
+  async function choose(runId: string) {
     setResuming(runId);
     setListError("");
     try {
-      const { revision } = await client.benchmarks.resume(runId, session, concurrency);
+      const run = await client.benchmarks.run(runId);
+      // Somebody else can have been faster.
+      if (run?.resumable) setChoosing(run);
+      else openRun(runId);
+    } catch (err) {
+      setListError(getErrorMessage(err, "加载评测失败"));
+    } finally {
+      setResuming("");
+    }
+  }
+
+  async function resume(runId: string, choice: BenchmarkResume) {
+    setChoosing(null);
+    setResuming(runId);
+    setListError("");
+    try {
+      const { revision } = await client.benchmarks.resume(runId, choice);
       refresh();
       show({ kind: "run", runId, resumed: revision });
     } catch (err) {
@@ -166,7 +182,6 @@ export function BenchmarkScreen({ client, canRun, onClose }: Props) {
     setMore(page.more);
   });
   const removed = runs.find((run) => run.id === removing);
-  const chosen = runs.find((run) => run.id === choosing);
   const pages = new Set(suites?.flatMap((suite) => suite.families.filter((family) => family.toolPolicy === "file_tools").map(({ id }) => id)));
   const unscored = runs.flatMap((run) => run.targets).reduce((sum, target) => sum + (target.counts.submitted || 0), 0);
   const readOlder = () => void loadRuns(runs.length).catch((err) => setError(getErrorMessage(err, "加载记录失败")));
@@ -288,7 +303,7 @@ export function BenchmarkScreen({ client, canRun, onClose }: Props) {
               picks={picks}
               canRun={canRun}
               resuming={resuming}
-              onResume={setChoosing}
+              onResume={(runId) => void choose(runId)}
               onOpen={openRun}
               onRemove={setRemoving}
               onPick={setPicks}
@@ -299,7 +314,7 @@ export function BenchmarkScreen({ client, canRun, onClose }: Props) {
         </nav>
         <main className="bench-main">{main}</main>
       </div>
-      {chosen ? <ResumeDialog run={chosen} onCancel={() => setChoosing("")} onChoose={(session, concurrency) => void resume(chosen.id, session, concurrency)} /> : null}
+      {choosing ? <ResumeDialog run={choosing} onCancel={() => setChoosing(null)} onChoose={(choice) => void resume(choosing.id, choice)} /> : null}
       {removed ? (
         <ChatConfirmDialog label="删除评测" title="删除评测？" confirmLabel="删除" tone="danger"
           description={`${suiteName(removed.suiteId)}（${formatMoment(removed.createdAt)}）的题目结果和回答会一并删除，无法恢复。`}

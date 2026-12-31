@@ -347,8 +347,8 @@ test("a run that was stopped goes on in its sessions or in new ones, from the li
   const [entered] = (await client.benchmarks.runs()).runs.filter((run) => run.suiteId === "full@1.1");
   const stopped = (await client.benchmarks.run(entered.id))!;
   const [first, second] = stopped.instances;
-  Object.assign(first, { status: "provider_error", score: null });
-  Object.assign(second, { status: "cancelled", score: null });
+  Object.assign(first, { status: "provider_error", score: null, errorCode: "cli_busy", continuable: true });
+  Object.assign(second, { status: "cancelled", score: null, continuable: false });
   Object.assign(stopped, { id: "stopped", status: "cancelled", resumable: 2, continuable: 1, targets: stopped.targets.map((target) => ({ ...target, stopReason: "cli_usage_limit" })) });
   const going = { ...structuredClone(stopped), status: "running" as const, finishedAt: null, resumable: 0, revision: 99 };
   Object.assign(going.instances[0], { status: "queued" });
@@ -372,10 +372,18 @@ test("a run that was stopped goes on in its sessions or in new ones, from the li
   await choose(/^继续 2 题$/, "在原会话中继续");
   expect(await screen.findByRole("alert")).toHaveTextContent("Codex 尚未登录官方账号");
   await user.click(screen.getByRole("button", { name: /^继续 完整 60 题/ }));
-  await user.selectOptions(within(screen.getByRole("dialog", { name: "继续评测" })).getByRole("combobox", { name: "同时作答" }), "3");
-  await user.click(screen.getByRole("button", { name: "全部重新开始" }));
+  await user.selectOptions(within(await screen.findByRole("dialog", { name: "继续评测" })).getByRole("combobox", { name: "同时作答" }), "3");
+  // The first question can wait. The other one has no session.
+  const dialog = within(await screen.findByRole("dialog", { name: "继续评测" }));
+  await user.click(dialog.getByRole("checkbox", { name: /服务繁忙$/ }));
+  expect(dialog.getByRole("heading", { name: "继续 1 题" })).toBeInTheDocument();
+  expect(dialog.queryByRole("button", { name: "在原会话中继续" })).not.toBeInTheDocument();
+  await user.click(dialog.getByRole("checkbox", { name: /已停止$/ }));
+  expect(dialog.getByRole("button", { name: "新会话重新开始" })).toBeDisabled();
+  await user.click(dialog.getByRole("checkbox", { name: /已停止$/ }));
+  await user.click(dialog.getByRole("button", { name: "新会话重新开始" }));
   expect(await screen.findByRole("progressbar", { name: "进度" })).toBeInTheDocument();
-  expect(resume.mock.calls).toEqual([["stopped", "same", undefined], ["stopped", "new", 3]]);
+  expect(resume.mock.calls).toEqual([["stopped", { session: "same" }], ["stopped", { session: "new", concurrency: 3, instanceIds: [second.id] }]]);
   expect(screen.queryByRole("button", { name: /^继续/ })).not.toBeInTheDocument();
 });
 

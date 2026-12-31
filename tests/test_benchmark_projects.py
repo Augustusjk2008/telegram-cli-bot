@@ -399,7 +399,7 @@ async def test_a_page_that_broke_off_is_still_there_when_its_session_goes_on(ben
     bench.ends = ("provider_error", "cli_failed")
     run = await bench.ask("landing", suite="design@1.0")
     page, = run["instances"]
-    assert (run["resumable"], run["continuable"], page["status"]) == (1, 1, "provider_error")
+    assert (run["resumable"], run["continuable"], page["status"], page["continuable"]) == (1, 1, "provider_error", True)
     bench.ends, bench.page = ("completed", None), None
     target, = run["targets"]
     assert bench.store.resume_run(OWNER, run["id"], {target["id"]: CAPABILITIES}, {})

@@ -1300,6 +1300,36 @@ ul[aria-label="未测完"] .bench-piece { background: color-mix(in srgb, var(--h
 }
 
 .bench-control--model { width: 210px; }
+
+/* In a dialog, so without the colours of the page. */
+.bench-open {
+  max-height: min(38vh, 300px);
+  margin-bottom: 12px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.bench-open fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+
+.bench-open label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+
+.bench-open label:hover { background: var(--surface-strong); }
+.bench-open b { flex: 1; min-width: 0; font-weight: 600; }
+.bench-open span { flex: none; }
+.bench-open small { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; text-align: right; }
+.bench-open input { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+.bench-open fieldset > label:first-child { border-bottom: 1px solid var(--border); }
+.bench-open fieldset + fieldset { border-top: 1px solid var(--border); }
 .bench-control:disabled { opacity: 0.6; }
 
 .bench-drafts {
@@ -1659,4 +1689,5 @@ ul[aria-label="未测完"] .bench-piece { background: color-mix(in srgb, var(--h
 /* iOS zooms into smaller text fields. */
 @media (pointer: coarse) {
   .bench-control { height: 38px; font-size: 16px; }
+  .bench-open label { min-height: 40px; }
 }

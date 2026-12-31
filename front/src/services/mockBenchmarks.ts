@@ -12,7 +12,7 @@ import {
   type BenchmarkResult,
   type BenchmarkResultStatus,
   type BenchmarkRunSummary,
-  type BenchmarkSession,
+  type BenchmarkResume,
   type BenchmarkSuite,
   type BenchmarkSandbox, type BenchmarkWork, type CliOptions,
   type BenchmarkLadder, type BenchmarkTarget, type LadderModel, type LadderStanding,
@@ -254,7 +254,7 @@ export class MockBenchmarks implements BenchmarkClient {
       if (next !== "done") result.status = next;
     });
     const done = answered >= sent.length;
-    report.status = done ? "completed" : "running";
+    report.status = !done ? "running" : sent.some(({ status }) => status === "cancelled") ? "incomplete" : "completed";
     if (done) report.finishedAt = startedAt + Math.ceil(sent.length / report.settings.concurrency) * CALL_MS;
     if (changed || done) report.revision += 1;
   }
@@ -295,9 +295,10 @@ export class MockBenchmarks implements BenchmarkClient {
     if (suite && new Set(seen.instances.map(({ questionId }) => questionId)).size === suite.families.flatMap(({ questionIds }) => questionIds).length) {
       for (const target of seen.targets) target.points = measure(target, seen).reduce((sum, { points }) => sum + points, 0);
     }
-    const open = offered ? report.instances.filter((result) => UNANSWERED.includes(result.status)) : [];
+    const open = offered ? seen.instances.filter((result) => UNANSWERED.includes(result.status)) : [];
     // A question that was never asked has no session.
-    return { ...seen, ranked: isRanked(report.suiteId), resumable: open.length, continuable: open.filter(({ startedAt }) => startedAt).length };
+    for (const result of open) result.continuable = Boolean(result.startedAt);
+    return { ...seen, ranked: isRanked(report.suiteId), resumable: open.length, continuable: open.filter(({ continuable }) => continuable).length };
   }
 
   private find(runId: string) {
@@ -379,14 +380,14 @@ export class MockBenchmarks implements BenchmarkClient {
     return this.seen(report);
   }
 
-  async resume(runId: string, _session: BenchmarkSession, concurrency?: number) {
+  async resume(runId: string, { concurrency, instanceIds }: BenchmarkResume) {
     const run = this.find(runId);
     const { report } = run;
     if (!this.seen(report).resumable) throw new WebApiClientError("没有可以继续的题目", { status: 409, code: "benchmark_nothing_to_resume" });
     if (concurrency) report.settings = { ...report.settings, concurrency };
     let answered = 0;
     for (const result of report.instances) {
-      if (UNANSWERED.includes(result.status)) Object.assign(result, { status: "queued", startedAt: null, durationMs: null, outputTokens: null, costAmount: null, costCurrency: null, errorCode: null });
+      if (UNANSWERED.includes(result.status) && (!instanceIds || instanceIds.includes(result.id))) Object.assign(result, { status: "queued", startedAt: null, durationMs: null, outputTokens: null, costAmount: null, costCurrency: null, errorCode: null });
       else if (result.status !== "unsupported") answered += 1;
     }
     run.startedAt = Date.now() - (answered / report.settings.concurrency) * CALL_MS;

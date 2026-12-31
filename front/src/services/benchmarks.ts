@@ -113,8 +113,14 @@ export type BenchmarkRun = {
   ranked?: boolean;
 };
 
-/** Whether questions go on in the sessions that broke off or start over in new ones. */
-export type BenchmarkSession = "same" | "new";
+export type BenchmarkResume = {
+  /** Whether questions go on in the sessions that broke off or start over in new ones. */
+  session: "same" | "new";
+  /** Changes the setting of the run. */
+  concurrency?: number;
+  /** The results to ask for again. Without them all that are open, the only way on an older host. */
+  instanceIds?: string[];
+};
 
 export type BenchmarkRunSummary = BenchmarkRun & {
   targets: (BenchmarkTarget & {
@@ -146,6 +152,8 @@ export type BenchmarkResult = {
   costAmount: string | null;
   costCurrency: string | null;
   errorCode: string | null;
+  /** Only of a question that a resumed run would ask: whether its session is still there. Missing from an older host. */
+  continuable?: boolean;
 };
 
 export type BenchmarkReport = BenchmarkRun & { targets: BenchmarkTarget[]; instances: BenchmarkResult[] };
@@ -261,8 +269,8 @@ export interface BenchmarkClient {
   /** Null while the run still has the revision that is known already. */
   run(runId: string, knownRevision?: number): Promise<BenchmarkReport | null>;
   cancel(runId: string): Promise<BenchmarkReport>;
-  /** Asks again what has no answer, after a check of the CLIs. Every answer stays. `concurrency` changes the setting of the run. */
-  resume(runId: string, session: BenchmarkSession, concurrency?: number): Promise<BenchmarkReport>;
+  /** Asks again what has no answer, after a check of the CLIs. Every answer stays. */
+  resume(runId: string, choice: BenchmarkResume): Promise<BenchmarkReport>;
   setPinned(runId: string, pinned: boolean): Promise<void>;
   remove(runId: string): Promise<void>;
   /** A file with these runs, or with every finished one. */
@@ -334,7 +342,7 @@ export function createBenchmarkClient(
       return "unchanged" in answer ? null : answer;
     },
     cancel: (id) => ask(`${run(id)}/cancel`, "POST"),
-    resume: (id, session, concurrency) => ask(`${run(id)}/resume`, "POST", { session, concurrency }),
+    resume: (id, { instanceIds, ...choice }) => ask(`${run(id)}/resume`, "POST", { ...choice, instance_ids: instanceIds }),
     setPinned: async (id, pinned) => { await ask(run(id), "PATCH", { pinned }); },
     remove: async (id) => { await ask(run(id), "DELETE"); },
     exportRuns: (ids) => download(`/api/benchmarks/export?${new URLSearchParams(ids.map((id) => ["run", id]))}`),

@@ -155,8 +155,12 @@ def run_report(store: BenchmarkStore, account: str, run_id: str, *, known_revisi
         results = db.execute(f"{RESULT} WHERE i.run_id=? ORDER BY i.ordinal", (run_id,)).fetchall()
         if row["suite_id"] in BOARDS:
             _add_points(store.bank, row["suite_id"], targets, results)
-        return {**read_row(row), "continuable": min(store.sessions.counts()[run_id], row["resumable"]),
-                "targets": targets, "instances": [read_row(item) for item in results]}
+        instances = [read_row(item) for item in results]
+    # Only what a resumed run would ask says whether its session is still there.
+    waiting = [item for item in instances if row["resumable"] and item["status"] in RESUMED]
+    for item in waiting:
+        item["continuable"] = store.sessions.find(item["id"]) is not None
+    return {**read_row(row), "continuable": sum(item["continuable"] for item in waiting), "targets": targets, "instances": instances}
 
 
 def works(store: BenchmarkStore, account: str) -> dict:

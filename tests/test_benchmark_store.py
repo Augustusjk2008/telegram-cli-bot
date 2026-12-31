@@ -176,6 +176,29 @@ def test_resuming_asks_again_only_what_has_no_answer(tmp_path):
     assert exc.value.code == "benchmark_suite_changed"
 
 
+def test_only_the_chosen_questions_are_asked_again(tmp_path):
+    store = BenchmarkStore(permissions(tmp_path))
+    run = store.create_run(OWNER, SUITE, [TARGET], request_key="one", question_ids=["registers-0", "lines-1", "dials-0"])
+    failed, chosen, _ = [item["id"] for item in store.get_run(OWNER, run)["instances"]]
+    question = store.bank.question(SUITE, store.get_instance(OWNER, failed)["question_id"])
+    store.finish_attempt(store.claim_attempt(OWNER, run, failed), Grade.unscored(question, "cli_error", "cli_failed"))
+    store.request_cancel(OWNER, run)
+    (target,) = store.get_run(OWNER, run)["targets"]
+    ready = {target["id"]: TARGET.capabilities}
+
+    with pytest.raises(BenchmarkError) as exc:
+        store.resume_run(OWNER, run, ready, {}, only={"instance_of_another_run"})
+    assert exc.value.code == "benchmark_nothing_to_resume"
+    assert store.resume_run(OWNER, run, ready, {}, only={chosen})
+    assert [item["status"] for item in store.get_run(OWNER, run)["instances"]] == ["cli_error", "queued", "cancelled"]
+    # The run ends without the others, which can still be asked later.
+    store.request_cancel(OWNER, run)
+    report = run_report(store, OWNER, run)
+    assert report["finished_at"] and [item["status"] for item in report["instances"]] == ["cli_error", "cancelled", "cancelled"]
+    assert store.resume_run(OWNER, run, ready, {})
+    assert {item["status"] for item in store.get_run(OWNER, run)["instances"]} == {"queued"}
+
+
 def test_snapshots_do_not_take_paths_credentials_or_arbitrary_launch_config():
     with pytest.raises(TypeError):
         replace(TARGET, api_key="sensitive")

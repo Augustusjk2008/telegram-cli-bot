@@ -234,10 +234,10 @@ export function RunView({ client, canRun, runId, runs, suites, onWork, onAgain, 
       />
       {question}
       {choosing ? (
-        <ResumeDialog run={run} onCancel={() => setChoosing(false)} onChoose={(session, concurrency) => {
+        <ResumeDialog run={run} onCancel={() => setChoosing(false)} onChoose={(choice) => {
           setChoosing(false);
           setResuming(true);
-          void act(async () => { setRun(await client.benchmarks.resume(run.id, session, concurrency)); }, "继续失败").finally(() => setResuming(false));
+          void act(async () => { setRun(await client.benchmarks.resume(run.id, choice)); }, "继续失败").finally(() => setResuming(false));
         }} />
       ) : null}
       {confirming ? (

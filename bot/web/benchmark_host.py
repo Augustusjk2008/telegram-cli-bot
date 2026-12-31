@@ -7,7 +7,7 @@ import logging
 import secrets
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -176,9 +176,11 @@ class BenchmarkHost:
         await self.start(account, run_id, {row["id"]: target for row, target in zip(rows, targets)})
         return run_id
 
-    async def resume(self, account: str, run_id: str, *, goes_on: bool = False, concurrency: int | None = None) -> None:
+    async def resume(self, account: str, run_id: str, *, goes_on: bool = False, concurrency: int | None = None,
+                     only: Collection[str] | None = None) -> None:
         """Ask again what a finished run has no answer to. Every answer stays, right or wrong.
 
+        ``only`` names the questions to ask, by their IDs in the run. The others can wait for another time.
         With ``goes_on``, a question whose session is still there continues in it. The others start over.
         A target that cannot run now keeps its questions for later, and the others go on.
         """
@@ -195,7 +197,7 @@ class BenchmarkHost:
             return
         if run["suite_id"] not in RESUMABLE:
             raise BenchmarkError("benchmark_suite_retired", "旧题集的评测不能继续")
-        open_questions = [item for item in run["instances"] if item["status"] in RESUMED]
+        open_questions = [item for item in run["instances"] if item["status"] in RESUMED and (only is None or item["id"] in only)]
         if not open_questions:
             raise BenchmarkError("benchmark_nothing_to_resume", "没有可以继续的题目")
         waiting = {item["target_id"] for item in open_questions}
@@ -223,7 +225,7 @@ class BenchmarkHost:
         await (await self.coordinator()).settle(run_id)
         if await asyncio.to_thread(
             store.resume_run, account, run_id, {key: target.snapshot.capabilities for key, target in ready.items()},
-            {key: issue.code for key, issue in refused.items()}, concurrency=concurrency,
+            {key: issue.code for key, issue in refused.items()}, concurrency=concurrency, only=only,
         ):
             await self.start(account, run_id, ready, goes_on=goes_on)
 

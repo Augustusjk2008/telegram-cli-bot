@@ -8,7 +8,7 @@ import re
 import sqlite3
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -381,10 +381,12 @@ class BenchmarkStore:
                        ("paused" if paused else "running", run_id))
 
     def resume_run(self, account: str, run_id: str, capabilities: Mapping[str, Sequence[str]],
-                   refused: Mapping[str, str], *, concurrency: int | None = None) -> bool:
+                   refused: Mapping[str, str], *, concurrency: int | None = None,
+                   only: Collection[str] | None = None) -> bool:
         """Queue what ended without an answer, for the targets that can run now. The others say why they cannot.
 
-        ``concurrency`` changes how many questions the run asks at the same time from now on.
+        ``concurrency`` changes how many questions the run asks at the same time from now on. With ``only``, the other
+        questions stay as they are and can be asked later.
 
         False when somebody else has resumed the run already.
         """
@@ -398,6 +400,8 @@ class BenchmarkStore:
                 f"SELECT * FROM benchmark_instances WHERE run_id=? AND status IN ({','.join('?' * len(RESUMED))})",
                 (run_id, *RESUMED),
             ):
+                if only is not None and row["id"] not in only:
+                    continue
                 question = self.bank.question(run["suite_id"], row["question_id"])
                 if ((question.instance_digest, question.input_digest, question.grader.version, question.grader.digest)
                         != tuple(row[key] for key in ("instance_digest", "input_digest", "grader_version", "grader_digest"))):

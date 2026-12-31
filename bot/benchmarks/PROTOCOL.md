@@ -460,7 +460,7 @@ shows everything and leaves out what changes something.
 | `POST /api/benchmarks/runs` | Starts a checked plan. The body is its `{"revision"}` alone, and sending it again returns the same run |
 | `GET /api/benchmarks/runs/{id}` | One run with every question. With the known `revision` an unchanged run is not sent again |
 | `POST /api/benchmarks/runs/{id}/cancel` | Stops a run and keeps its results |
-| `POST /api/benchmarks/runs/{id}/resume` | [Resumes](#resuming) a finished run. With `{"session": "same"}`, questions [go on in their sessions](#going-on-in-the-same-session) where they can. `"new"` or no body starts all of them over. `concurrency` changes how many are asked at the same time from now on. An active run is returned as it is |
+| `POST /api/benchmarks/runs/{id}/resume` | [Resumes](#resuming) a finished run. With `{"session": "same"}`, questions [go on in their sessions](#going-on-in-the-same-session) where they can. `"new"` or no body starts all of them over. `concurrency` changes how many are asked at the same time from now on, and `instance_ids` names the [questions to ask](#resuming), all by default. An active run is returned as it is |
 | `PATCH /api/benchmarks/runs/{id}` | `{"pinned"}` |
 | `DELETE /api/benchmarks/runs/{id}` | Deletes a finished run |
 | `GET /api/benchmarks/export` | [A file](#export-and-import) with the runs named by `run`, which can be repeated, or with every finished run |
@@ -479,7 +479,7 @@ The `GET` routes work for every [personal account](#accounts), except for those 
 all other routes need `run_benchmarks`.
 
 A run says how many of its questions a resumed run would ask (`resumable`) and how many of these still have their
-session (`continuable`). The list of runs
+session (`continuable`). In the report of one run, each of these questions, and no other, has a `continuable` of its own. The list of runs
 also says of each target how its questions ended (`results`),
 as pairs of a status and a count in the order of the questions.
 
@@ -518,6 +518,8 @@ that the boards of the ladder were filled from. Older suites stay readable only.
   interrupted or failed (`RESUMED` in [store.py](store.py)), and what an older
   version recorded as `model_timeout`. The new
   attempt has the kind `resumed`, or `continued` in the same session, and the first one stays on record.
+- **Chosen:** whoever resumes the run can leave some of these questions out. They keep their state and their session
+  and can be asked another time. The checks look only at the chosen questions and their targets.
 - **Kept:** every answer, right, wrong or out of time, also one that could not be graded, a page
   with or without a score, and what the target cannot be asked at all.
 - **Targets:** those with open questions go through the same check as a new plan.

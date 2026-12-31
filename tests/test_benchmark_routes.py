@@ -172,10 +172,16 @@ async def test_a_run_is_resumed_with_another_version_and_keeps_its_answers(bench
     bench.host.account = AccountStatus(SIGNED_OUT)
     assert await api.call("POST", f"{path}/resume") == (409, "account_signed_out")
     bench.host.account = AccountStatus(UNKNOWN)
-    for body in ({"session": "old"}, {"mode": "same"}, {"concurrency": 0}, {"concurrency": "2"}):
+    for body in ({"session": "old"}, {"mode": "same"}, {"concurrency": 0}, {"concurrency": "2"},
+                 {"instance_ids": []}, {"instance_ids": "x"}, {"instance_ids": [1]}):
         assert (await api.call("POST", f"{path}/resume", body))[0] == 400
-    status, resumed = await api.call("POST", f"{path}/resume", {"session": "same", "concurrency": 2})
+    first, second = (item for item in (await finished())["instances"] if "continuable" in item)
+    status, resumed = await api.call("POST", f"{path}/resume", {"session": "same", "concurrency": 2, "instance_ids": [second["id"]]})
     assert status == 200 and resumed["resumable"] == 0 and resumed["settings"]["concurrency"] == 2
+    report = await asyncio.wait_for(finished(), 20)
+    # The other question waits as it was.
+    assert [item for item in report["instances"] if "continuable" in item] == [first]
+    assert (await api.call("POST", f"{path}/resume"))[0] == 200
     report = await asyncio.wait_for(finished(), 20)
     assert prompts("codex") == asked
     assert (report["status"], report["resumable"]) == ("completed", 0)
