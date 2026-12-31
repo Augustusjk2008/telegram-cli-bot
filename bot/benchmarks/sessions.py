@@ -94,6 +94,8 @@ class KeptSession:
     session_id: str
     folder: str
     executable: str
+    # What the answer had said when it broke off.
+    written: str = ""
 
     @property
     def root(self) -> Path:

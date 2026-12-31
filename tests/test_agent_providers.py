@@ -13,7 +13,7 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 import pytest_asyncio
@@ -23,7 +23,7 @@ try:
 except ImportError:  # Python 3.10
     import tomli as tomllib
 
-from bot.agent_providers import accounts, choices, documents, jsonc, launch
+from bot.agent_providers import accounts, catalog, choices, documents, jsonc, launch
 from bot.agent_providers.accounts import AccountStatus
 from bot.agent_providers.choices import provider_catalog
 from bot.agent_providers.documents import MISSING, CodexTomlDocument, DshPatchDocument, Edit, assign
@@ -41,6 +41,7 @@ from bot.cluster.config import (
 from bot.deepseek_cli import resolve_dsh_runtime
 from bot.manager import MultiBotManager
 from bot.models import BotProfile, GitCommitMessageCliConfig
+from bot.opencode_cli import apply_opencode_runtime_env
 from bot.web import api_service
 from bot.web.api_common import WebApiError
 from bot.web.git_commit_message import build_git_commit_cli_config
@@ -587,6 +588,32 @@ async def test_an_agent_that_works_already_keeps_its_default(host, service, keys
     models = json.loads((host.home / ".config/opencode/opencode.json").read_text(encoding="utf-8"))["providers"]["gate"]["models"]
     assert [item["id"] for item in models["glm-5.4"]["variants"]] == ["low", "high", "max"]
     assert "variants" not in models["kimi-k3"]
+    # An answer may be as long as the model can write.
+    assert models["glm-5.4"]["limit"]["output"] == 128_000
+
+
+@pytest.mark.parametrize(("model", "most"), [
+    ("claude-opus-5-6", 128_000), ("~anthropic/claude-opus-latest", 128_000), ("claude-opus-4.8", 128_000), ("claude-haiku-4-5-20251001", 64_000),
+    ("openai/gpt-6.3-astra", 128_000), ("gpt-5-chat-latest", None), ("deepseek-v4.1-flash", 384_000), ("mystery", None),
+])
+def test_the_most_that_a_model_writes_is_what_its_vendor_says(model, most):
+    assert catalog.most_output(model) == most
+
+
+def test_an_opencode_chat_lifts_only_the_limit_that_an_earlier_link_wrote(host):
+    def limit(output):
+        return {"limit": {"context": 200_000, "output": output}}
+
+    seed(host.home, {".config/opencode/opencode.json": json.dumps({"providers": {
+        "gate": {"models": {"claude-opus-5-6": limit(32_000), "gpt-6.3-astra": limit(50_000), "mystery": limit(32_000), "glm-5.4": {}}},
+        "other": {"models": {"mystery": limit(32_000)}},
+    }})})
+    env = {"OPENCODE_CONFIG_CONTENT": json.dumps({"providers": {"mine": {"name": "Mine"}}})}
+    with patch("bot.opencode_cli.require_opencode_v2_executable"):
+        apply_opencode_runtime_env(env, {}, resolved_cli="opencode")
+    assert json.loads(env["OPENCODE_CONFIG_CONTENT"])["providers"] == {
+        "gate": {"models": {"claude-opus-5-6": {"limit": {"output": 128_000}}}}, "mine": {"name": "Mine"},
+    }
 
 
 def test_opencode_says_which_keys_it_has_and_how_to_take_them_away(monkeypatch):

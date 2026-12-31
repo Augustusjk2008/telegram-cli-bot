@@ -176,7 +176,7 @@ class BenchmarkHost:
         await self.start(account, run_id, {row["id"]: target for row, target in zip(rows, targets)})
         return run_id
 
-    async def resume(self, account: str, run_id: str, *, goes_on: bool = False) -> None:
+    async def resume(self, account: str, run_id: str, *, goes_on: bool = False, concurrency: int | None = None) -> None:
         """Ask again what a finished run has no answer to. Every answer stays, right or wrong.
 
         With ``goes_on``, a question whose session is still there continues in it. The others start over.
@@ -223,7 +223,7 @@ class BenchmarkHost:
         await (await self.coordinator()).settle(run_id)
         if await asyncio.to_thread(
             store.resume_run, account, run_id, {key: target.snapshot.capabilities for key, target in ready.items()},
-            {key: issue.code for key, issue in refused.items()},
+            {key: issue.code for key, issue in refused.items()}, concurrency=concurrency,
         ):
             await self.start(account, run_id, ready, goes_on=goes_on)
 

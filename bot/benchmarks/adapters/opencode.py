@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from bot.agent_providers import launch
 from bot.agent_providers.agents import OPENCODE_OUTPUT_TOKENS, opencode_config_dir
-from bot.agent_providers.catalog import is_own_model
+from bot.agent_providers.catalog import is_own_model, most_output
 from bot.agent_providers.failures import KIND_AUTH, KIND_BUSY, KIND_MODEL, KIND_USAGE_LIMIT
 from bot.agent_providers.store import ProviderError
 from bot.opencode_cli import format_opencode_model_spec, normalize_opencode_selection, opencode_name, opencode_reads_images
@@ -40,9 +40,8 @@ AGENT = "orbit-benchmark"
 _PROMPT = "Answer the user's request."
 # With names of their own, sessions of evaluations can be found whatever became of their call.
 _SESSION = "ses_orbitbenchmark"
-# Thinking models need more than the limit that Orbit writes for a linked model, and that OpenCode assumes for an
-# unknown one. Nearly every model that thinks takes this much, and OpenCode lets a cut answer go on twice.
-_OUTPUT_TOKENS = 64_000
+# OpenCode always states a limit for an answer, and never a higher one. A service refuses what is too much for its model.
+_MOST_OUTPUT = 256_000
 # It tries again on its own: for minutes, or for a day while the network is gone. The model cannot help that.
 WAIT_SECONDS = 180
 _START_MS = 60_000
@@ -134,8 +133,9 @@ def launch_environment(target: Target, root: Path, server: ToolServer | None = N
         name, entry = own
         limit = {}
         if (entry.get("limit") or {}).get("output") in (None, OPENCODE_OUTPUT_TOKENS):
-            limit["output"] = _OUTPUT_TOKENS
-        if long and is_assumed("opencode", provider, model):
+            limit["output"] = most_output(name) or _MOST_OUTPUT
+        # An assumed size would leave less for the answer. OpenCode makes room once the service calls a session too long.
+        if is_assumed("opencode", provider, model):
             limit["context"] = WINDOW
         if limit:
             settings["providers"] = {provider: {"models": {name: {"limit": limit}}}}

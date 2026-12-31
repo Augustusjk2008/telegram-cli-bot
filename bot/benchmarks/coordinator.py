@@ -310,6 +310,12 @@ class RunCoordinator:
             del run.calls[item["id"]]
         await accounting.record_cost(target, invocation, attempt_id=attempt, run_id=run.run_id, user=run.user)
         result, artifacts = await asyncio.to_thread(self._grade, target, question, invocation, work, limit)
+        if kept and kept.written and result.status == "format_error":
+            # The model went on where its answer was cut, so only both parts together are one.
+            whole = replace(invocation, answer=kept.written + invocation.answer)
+            joined = await asyncio.to_thread(self._grade, target, question, whole, work, limit)
+            if joined[0].status != "format_error":
+                result, artifacts = joined
         await asyncio.to_thread(self.store.finish_attempt, attempt, result,
                                 metrics=invocation.metrics, artifacts=artifacts)
         if invocation.metrics.error_code in _TARGET_FAILURES:
@@ -368,7 +374,8 @@ class RunCoordinator:
         finally:
             if root is not None:
                 await asyncio.to_thread(self._leave, KeptSession(
-                    run.run_id, item["id"], target.kind, session, str(root), target.executable), stays)
+                    run.run_id, item["id"], target.kind, session, str(root), target.executable,
+                    (kept.written if kept else "") + (invocation.written if invocation else "")), stays)
         return invocation, capture, files
 
     @staticmethod

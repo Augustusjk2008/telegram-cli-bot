@@ -25,7 +25,7 @@ from ..targets import Target
 from .antigravity import AGENT, IDLE_TOOLS, OUTPUT_LIMIT
 from .diagnostics import UNEXPLAINED, last_lines
 from .opencode import FAILURES, WAIT_SECONDS
-from .process import MAX_STREAM
+from .process import MAX_KEPT
 
 _PARSERS = {"codex": CodexJsonStreamParser, "claude": ClaudeJsonStreamParser, "deepseek": DeepSeekJsonStreamParser,
             "antigravity": AntigravityJsonStreamParser, "opencode": OpenCodeJsonStreamParser}
@@ -38,7 +38,7 @@ _NO_ROOM = re.compile(
     r"context[_ ](?:window|length|limit|overflow)|(?:prompt|input|request)\b.{0,60}(?:too long|too large|exceed|longer than)"
     r"|range of input length", re.IGNORECASE)
 # For an answer, and for hours of work with tools.
-_MAX_EVENTS, _MAX_WORK_EVENTS = 50_000, 5_000_000
+_MAX_EVENTS = 5_000_000
 
 
 @dataclass(frozen=True)
@@ -53,6 +53,8 @@ class Invocation:
     message: str = field(default="", repr=False)
     # Where the CLI could go on. Empty when it never opened a session.
     session_id: str = ""
+    # What an answer that broke off had said so far.
+    written: str = field(default="", repr=False)
 
 
 def number(value) -> int | None:
@@ -102,7 +104,7 @@ class Stream:
         self.emit = emit
         self.works = works
         self.least_input = least_input
-        self.parser = _PARSERS[target.kind](raw_tail_max_bytes=MAX_STREAM, final_text_max_bytes=MAX_STREAM)
+        self.parser = _PARSERS[target.kind](raw_tail_max_bytes=MAX_KEPT, final_text_max_bytes=MAX_KEPT)
         self.start = time.monotonic()
         self.first_response = None
         self.tools: dict[str, str] = {}
@@ -222,6 +224,7 @@ class Stream:
             # OpenCode lets an answer go on that reached the limit, and then the next step has the rest.
             cut = part["reason"] in ("length", "max_tokens")
             self.earlier = self.whole = self.earlier + self.step
+            self.step = ""
             self.terminal = not cut and part["reason"] != "tool-calls"
             if not cut:
                 self.earlier = ""
@@ -234,7 +237,7 @@ class Stream:
         if not line.strip():
             return
         self.count += 1
-        if self.count > (_MAX_WORK_EVENTS if self.works else _MAX_EVENTS):
+        if self.count > _MAX_EVENTS:
             raise BenchmarkError("benchmark_output_limit", "评测事件过多")
         try:
             event = json.loads(line)
@@ -306,7 +309,7 @@ class Stream:
         result = self.parser.result()
         own_end = not status
         answer = result.final_text if self.answered and result.final_text != "(无输出)" else ""
-        answer = "" if self.failed else self.whole.strip() or answer
+        answer = "" if self.failed else self.whole.rstrip() or answer
         self.truncated |= (result.truncated and self.target.kind != "deepseek") or error == "benchmark_output_limit"
         if not status:
             if self.limited:
@@ -369,4 +372,4 @@ class Stream:
             identity_mismatch=identity_mismatch(self.target, provider, model),
             cost_amount=format(round(Decimal(str(cost["total"])), 12), "f") if cost is not None else None,
             cost_currency=cost["currency"] if cost is not None else None,
-        ), cost, result, message, self.session_id)
+        ), cost, result, message, self.session_id, "" if status == "completed" else self.earlier + self.step or answer)

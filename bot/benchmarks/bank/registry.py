@@ -49,6 +49,8 @@ ORBIT_PINS = {
 # their own, in a folder below ORBIT, so that an update on disk disturbs no evaluation before the restart.
 ARCHIVES = {"space-facts@1.0": "space-facts", "projects@1.0": "projects", "attention@1.0": "attention", "summit@1.0": "summit",
             "summit@1.1": "summit-1.1"}
+# The very hard questions have longer than their manifests say, which are pinned and cannot change any more.
+_SECONDS = {"summit@1.0": 3600, "summit@1.1": 3600}
 # The boards of the ladder. Each has a suite of its own and is worth this much.
 BOARDS = {
     "reasoning@1.0": 10_000, "coding@1.0": 10_000, "seeing@1.0": 10_000, "instructions@1.0": 10_000,
@@ -202,7 +204,7 @@ def _definition(manifest: dict, row: dict, pin: str, source: Grader | None) -> Q
         requirements=tuple(requirements), grader=corrected_grader(kind), original_grader=source,
         reference_digest=digest([row["reference"]["sha256"], row.get("parameters", {}).get("sha256")]),
         document_sha256=row.get("document_sha256"), bins=tuple(row.get("bins", ())),
-        timeout_seconds=row.get("timeout_seconds", 900), project=Asset(**row["project"]) if "project" in row else None,
+        timeout_seconds=_SECONDS.get(manifest["suite_id"]) or row.get("timeout_seconds", 900), project=Asset(**row["project"]) if "project" in row else None,
         grading_mode="manual" if kind == "page" else "automatic",
     )
 

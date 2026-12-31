@@ -261,8 +261,8 @@ export interface BenchmarkClient {
   /** Null while the run still has the revision that is known already. */
   run(runId: string, knownRevision?: number): Promise<BenchmarkReport | null>;
   cancel(runId: string): Promise<BenchmarkReport>;
-  /** Asks again what has no answer, after a check of the CLIs. Every answer stays. */
-  resume(runId: string, session: BenchmarkSession): Promise<BenchmarkReport>;
+  /** Asks again what has no answer, after a check of the CLIs. Every answer stays. `concurrency` changes the setting of the run. */
+  resume(runId: string, session: BenchmarkSession, concurrency?: number): Promise<BenchmarkReport>;
   setPinned(runId: string, pinned: boolean): Promise<void>;
   remove(runId: string): Promise<void>;
   /** A file with these runs, or with every finished one. */
@@ -334,7 +334,7 @@ export function createBenchmarkClient(
       return "unchanged" in answer ? null : answer;
     },
     cancel: (id) => ask(`${run(id)}/cancel`, "POST"),
-    resume: (id, session) => ask(`${run(id)}/resume`, "POST", { session }),
+    resume: (id, session, concurrency) => ask(`${run(id)}/resume`, "POST", { session, concurrency }),
     setPinned: async (id, pinned) => { await ask(run(id), "PATCH", { pinned }); },
     remove: async (id) => { await ask(run(id), "DELETE"); },
     exportRuns: (ids) => download(`/api/benchmarks/export?${new URLSearchParams(ids.map((id) => ["run", id]))}`),

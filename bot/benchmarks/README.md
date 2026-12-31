@@ -155,7 +155,7 @@ and only the text grows. The builder accepts a program only under these conditio
 ### Very hard questions
 
 The questions of summit@1.1 are short, about 3,000 tokens at most, and hardly anybody answers one completely. Their points
-say how far a model came. They have a limit of 30 minutes, and no tools.
+say how far a model came. They have a limit of 60 minutes, so nothing is left after 120, and no tools.
 
 | Family | What makes it hard | What the best answer is known from |
 | --- | --- | --- |

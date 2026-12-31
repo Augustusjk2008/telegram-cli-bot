@@ -172,10 +172,10 @@ async def test_a_run_is_resumed_with_another_version_and_keeps_its_answers(bench
     bench.host.account = AccountStatus(SIGNED_OUT)
     assert await api.call("POST", f"{path}/resume") == (409, "account_signed_out")
     bench.host.account = AccountStatus(UNKNOWN)
-    for body in ({"session": "old"}, {"mode": "same"}):
+    for body in ({"session": "old"}, {"mode": "same"}, {"concurrency": 0}, {"concurrency": "2"}):
         assert (await api.call("POST", f"{path}/resume", body))[0] == 400
-    status, resumed = await api.call("POST", f"{path}/resume", {"session": "same"})
-    assert status == 200 and resumed["resumable"] == 0
+    status, resumed = await api.call("POST", f"{path}/resume", {"session": "same", "concurrency": 2})
+    assert status == 200 and resumed["resumable"] == 0 and resumed["settings"]["concurrency"] == 2
     report = await asyncio.wait_for(finished(), 20)
     assert prompts("codex") == asked
     assert (report["status"], report["resumable"]) == ("completed", 0)

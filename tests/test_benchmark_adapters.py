@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from bot.benchmarks.adapters.commands import CONTINUE, CONTINUE_ANSWER, build_command
+from bot.benchmarks.adapters.commands import build_command
 from bot.benchmarks.adapters.diagnostics import error_summary
 from bot.benchmarks.adapters.protocol import Stream, identity_mismatch
 from bot.benchmarks.adapters.runner import CliAdapter
@@ -112,13 +112,14 @@ def test_a_call_goes_on_in_its_session_without_the_question(tmp_path):
         "codex": ["resume", "s1", "-"], "claude": ["-r", "s1"], "deepseek": ["--session-id", "s1", "-"], "antigravity": ["--conversation", "s1"],
     }
     for kind, expected in ending.items():
-        for server, words in ((None, CONTINUE_ANSWER), (ToolServer("docker", ()), CONTINUE)):
+        for server in (None, ToolServer("docker", ())):
             with workspace() as root:
                 build_command(target(kind), IMAGE, root)
                 command = build_command(target(kind), IMAGE, root, server, "s1")
                 argv = " ".join(command.argv)
                 assert f" {' '.join(expected)}" in argv and "--image" not in argv and command.prompt_blocks is None
-                assert words in command.payload and "What" not in command.payload and "image" not in command.payload
+                sent = json.loads(command.payload)["message"]["content"] if kind in ("claude", "antigravity") else command.payload
+                assert (sent if isinstance(sent, str) else sent[0]["text"]).strip() == "Continue."
                 # Nothing about the tools of the model may change with the session.
                 assert ("docker" in argv + "".join(path.read_text() for path in root.rglob("*") if path.suffix in (".json", ".md"))) == bool(server)
 

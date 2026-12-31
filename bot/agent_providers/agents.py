@@ -31,6 +31,7 @@ from .catalog import (
     PROTOCOL_RESPONSES,
     ProviderModel,
     is_own_model,
+    most_output,
 )
 from .documents import (
     MISSING,
@@ -477,7 +478,7 @@ _OPENCODE_PACKAGES = {
 # These two take the depth of any model by the same setting; the vendors' own packages know their models.
 _OPENCODE_GENERAL_PACKAGES = frozenset({_OPENCODE_PACKAGES[PROTOCOL_CHAT], _OPENCODE_PACKAGES[PROTOCOL_RESPONSES]})
 _OPENCODE_KEY_DIR = "orbit-keys"
-# OpenCode assumes the same for a model that it does not know.
+# Written for a model whose own limit Orbit does not know. OpenCode assumes the same without any.
 OPENCODE_OUTPUT_TOKENS = 32_000
 
 
@@ -663,6 +664,16 @@ class OpenCodeAdapter(AgentAdapter):
             if isinstance(variants := _table(model).get("variants"), list)
         }
 
+    def full_answers(self, documents: Documents) -> dict[str, Any]:
+        """Settings that let models write all they can where an earlier link had set a lower limit."""
+        services = {
+            route: {name: {"limit": {"output": most}} for name, model in _table(_table(entry).get("models")).items()
+                    if _table(_table(model).get("limit")).get("output") == OPENCODE_OUTPUT_TOKENS
+                    and (most := most_output(name) or 0) > OPENCODE_OUTPUT_TOKENS}
+            for route, entry in _table(self._merged(documents, "providers")).items()
+        }
+        return {route: {"models": models} for route, models in services.items() if models}
+
     def _address(self, provider: Provider, package: str = "") -> str:
         """The address of a service for a package, which can be one of the user's own choice."""
         protocol = PROTOCOL_CHAT
@@ -686,7 +697,9 @@ class OpenCodeAdapter(AgentAdapter):
             model.id: {
                 "name": model.name or model.id,
                 **({"package": package} if package else {}),
-                "limit": {"context": model.context or DEFAULT_CONTEXT_WINDOW, "output": OPENCODE_OUTPUT_TOKENS},
+                "limit": {
+                    "context": model.context or DEFAULT_CONTEXT_WINDOW, "output": most_output(model.id) or OPENCODE_OUTPUT_TOKENS,
+                },
                 **({"variants": [
                     {"id": effort, "settings": {"reasoningEffort": effort}} for effort in model.efforts
                 ]} if general and model.efforts else {}),

@@ -9,7 +9,7 @@ import sqlite3
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from .artifacts import Artifact, check_artifacts
@@ -381,8 +381,10 @@ class BenchmarkStore:
                        ("paused" if paused else "running", run_id))
 
     def resume_run(self, account: str, run_id: str, capabilities: Mapping[str, Sequence[str]],
-                   refused: Mapping[str, str]) -> bool:
+                   refused: Mapping[str, str], *, concurrency: int | None = None) -> bool:
         """Queue what ended without an answer, for the targets that can run now. The others say why they cannot.
+
+        ``concurrency`` changes how many questions the run asks at the same time from now on.
 
         False when somebody else has resumed the run already.
         """
@@ -409,8 +411,11 @@ class BenchmarkStore:
                            ((refused.get(key), key, run_id) for key in (*capabilities, *refused)))
             now = self._clock()
             # The break does not count as time that the run took.
-            db.execute("""UPDATE benchmark_runs SET cancel_requested=0,stop_reason=NULL,started_at=started_at+?-finished_at
-                          WHERE id=?""", (now, run_id))
+            settings = RunSettings(**json.loads(run["settings_json"]))
+            if concurrency is not None:
+                settings = replace(settings, concurrency=concurrency)
+            db.execute("""UPDATE benchmark_runs SET cancel_requested=0,stop_reason=NULL,started_at=started_at+?-finished_at,
+                          settings_json=? WHERE id=?""", (now, _json(asdict(settings)), run_id))
             _refresh(db, run_id, now)
             return True
 

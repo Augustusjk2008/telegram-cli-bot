@@ -57,6 +57,13 @@ def test_an_order_is_worth_as_much_as_it_is_close_to_the_best_one():
     assert score(None).status == grade(asked, "C, G, Q").status == "format_error"
 
 
+def test_very_hard_questions_have_an_hour_before_they_lose_points():
+    for suite in (HARDER, "all@1.3"):
+        asked = [BANK.question(suite, name) for name in ("kiln-1", "scales-1", "mosaic-0", "crossword-0", "news-0")]
+        assert [question.timeout_seconds for question in asked] == [3600] * 5
+    assert [module._kept(minutes * 60_000, 3600) for minutes in (60, 90, 120)] == [1, 0.5, 0]
+
+
 def test_a_text_is_counted_as_it_was_given():
     asked = material("census")
     lines = json.loads(asked.reference)["answer"]["lines"]

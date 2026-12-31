@@ -138,9 +138,11 @@ def register(app: web.Application, server) -> None:
         account, run_id = await runner(request), request.match_info["run_id"]
         # Pages from before the choice send no body.
         body = await server._parse_json(request) if request.can_read_body else {}
-        if set(body) - {"session"} or body.get("session", "new") not in ("new", "same"):
+        concurrency = body.get("concurrency")
+        if (set(body) - {"session", "concurrency"} or body.get("session", "new") not in ("new", "same")
+                or concurrency is not None and (type(concurrency) is not int or not 1 <= concurrency <= 20)):
             raise _invalid()
-        await server.benchmarks.resume(account, run_id, goes_on=body.get("session") == "same")
+        await server.benchmarks.resume(account, run_id, goes_on=body.get("session") == "same", concurrency=concurrency)
         return await report(reports.run_report, account, run_id)
 
     async def update_run(request: web.Request) -> web.Response:

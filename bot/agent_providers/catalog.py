@@ -222,6 +222,21 @@ _KNOWN_MODELS: tuple[tuple[re.Pattern[str], int | None, tuple[str, ...]], ...] =
     (re.compile(r"minimax-m(?:4|3\.1)", re.IGNORECASE), 524_288, EFFORTS),
 )
 
+# The most that a model writes for one answer, thinking included, as its vendor publishes it. The first that fits counts.
+_MOST_OUTPUT: tuple[tuple[re.Pattern[str], int], ...] = tuple((re.compile(pattern, re.IGNORECASE), most) for pattern, most in (
+    (r"claude-opus-4[.-]1\b", 32_000),
+    (r"claude-(?:opus|sonnet|haiku)-4[.-]5\b", 64_000),
+    (r"claude-(?:(?:opus|sonnet)-4[.-][6-9]\b|(?:opus|sonnet|haiku|fable)-(?:5|latest)\b)", 128_000),
+    (r"gpt-(?:[56]\b(?!.*-chat)|(?:astra|sol|terra|luna)-latest)", 128_000),
+    (r"deepseek-(?:v4|flash|pro)", 384_000),
+    (r"glm-5", 128_000),
+    (r"kimi-k3", 1_048_576),
+    (r"minimax-m4", 262_144),
+    (r"minimax-m3", 524_288),
+    (r"gemini-(?:[34]|helium)", 65_536),
+    (r"qwen3\.[78]", 131_072),
+))
+
 # Models that answer chats, as opposed to the embedding, image and speech models that
 # services list next to them.
 _NON_CHAT_MODEL = re.compile(
@@ -241,6 +256,12 @@ def describe_model(
         if pattern.match(short):
             return ProviderModel(clean_id, name, context or known_context, efforts or known_efforts)
     return ProviderModel(clean_id, name, context, efforts)
+
+
+def most_output(model_id: str) -> int | None:
+    """The most tokens that a model writes for one answer, or ``None`` while Orbit does not know."""
+    short = str(model_id or "").rsplit("/", 1)[-1]
+    return next((most for pattern, most in _MOST_OUTPUT if pattern.match(short)), None)
 
 
 def is_chat_model(model_id: str) -> bool:

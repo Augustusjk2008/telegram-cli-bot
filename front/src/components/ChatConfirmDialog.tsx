@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 type Props = {
@@ -14,6 +14,8 @@ type Props = {
   onAlternate?: () => void;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Settings that go with the choice. */
+  children?: ReactNode;
 };
 
 /**
@@ -31,6 +33,7 @@ export function ChatConfirmDialog({
   onAlternate,
   onConfirm,
   onCancel,
+  children,
 }: Props) {
   const confirmButtonRef = useRef<HTMLButtonElement | null>(null);
   const onCancelRef = useRef(onCancel);
@@ -70,6 +73,7 @@ export function ChatConfirmDialog({
       >
         <h2 className="text-sm font-semibold text-[var(--text)]">{title}</h2>
         <p className="mt-2 text-sm text-[var(--muted)]">{description}</p>
+        {children ? <div className="mt-3">{children}</div> : null}
         <div className="mt-4 flex flex-wrap justify-end gap-2">
           <button
             type="button"

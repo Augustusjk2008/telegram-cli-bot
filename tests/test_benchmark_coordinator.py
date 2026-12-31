@@ -60,14 +60,14 @@ class Adapter:
         answer = self.host.answer if status == "completed" else ""
         cost = {"model": "demo", "currency": "USD", "total": 0.5, "is_partial": status != "completed"}
         return Invocation(status, answer, AttemptMetrics(error_code=error, error_summary=error and "as the CLI said", duration_ms=self.host.took, output_tokens=self.host.tokens, input_tokens=self.host.tokens, usage_complete=self.host.tokens is not None),
-                          cost, session_id=self.host.session)
+                          cost, session_id=self.host.session, written=self.host.written)
 
 
 @pytest.fixture
 def bench(tmp_path, monkeypatch):
     """A real store and coordinator over fake calls."""
     access = permissions(tmp_path)
-    host = SimpleNamespace(sent=[], timeouts=[], script={}, answer="ANSWER: 1", running=0, peak=0, costs=[], quotas=[], took=None, tokens=None, roots=[], sessions=[], session="",
+    host = SimpleNamespace(sent=[], timeouts=[], script={}, answer="ANSWER: 1", running=0, peak=0, costs=[], quotas=[], took=None, tokens=None, roots=[], sessions=[], session="", written="",
                            access=access, blocked=False, store=None, coordinator=None)
     host.store = BenchmarkStore(access, path=tmp_path / "bench" / "benchmark.sqlite3", blocked=lambda: host.blocked)
     host.coordinator = RunCoordinator(host.store)
@@ -402,16 +402,16 @@ async def test_host_shutdown_records_every_run_while_storage_is_blocked(bench):
         assert statuses(state) == ["interrupted"] * 3 and state["stop_reason"] == "host_interrupted"
 
 
-async def broken_off(bench, *, kind="claude", ends=("cli_error", "cli_failed"), key="run"):
+async def broken_off(bench, *, kind="claude", ends=("cli_error", "cli_failed"), key="run", questions=QUESTIONS[:1]):
     """A question whose call broke off, and what resumes its run."""
     bench.session, bench.script = "s1", {"*": ends}
-    run, targets = bench.create(questions=QUESTIONS[:1], key=key)
+    run, targets = bench.create(questions=questions, key=key)
     targets = {name: replace(target, choice=TargetChoice(kind)) for name, target in targets.items()}
     state = await bench.drain(run, targets)
     bench.script = {}
 
-    async def resume(goes_on):
-        assert bench.store.resume_run(OWNER, run, {name: target.snapshot.capabilities for name, target in targets.items()}, {})
+    async def resume(goes_on, **changes):
+        assert bench.store.resume_run(OWNER, run, {name: target.snapshot.capabilities for name, target in targets.items()}, {}, **changes)
         await asyncio.wait_for(bench.coordinator.start(OWNER, run, targets, goes_on=goes_on), 10)
         return bench.store.last_attempt(state["instances"][0]["id"])
 
@@ -431,6 +431,40 @@ async def test_a_question_that_goes_on_counts_with_all_of_its_session(bench, kin
     assert (attempt["attempt_kind"], attempt["duration_ms"], attempt["output_tokens"]) == ("continued", 500_000, tokens)
     assert bench.timeouts[1] == bench.timeouts[0] - 400
     assert not bench.roots[0].exists() and not bench.store.sessions.counts()
+
+
+@pytest.mark.asyncio
+async def test_the_clock_of_a_question_that_goes_on_shows_the_time_of_its_session(bench):
+    bench.took = 400_000
+    run, _, resume = await broken_off(bench)
+    for goes_on, spent in ((True, 400_000), (False, 0)):
+        bench.script = {"*": ("cli_error", "cli_failed")}
+        attempt = await resume(goes_on)
+        shown = reports.run_report(bench.store, OWNER, run)["instances"][0]["started_at"]
+        assert attempt["started_at"] - shown == spent
+
+
+@pytest.mark.asyncio
+async def test_a_run_goes_on_with_another_number_of_questions_at_the_same_time(bench):
+    run, targets = bench.create(models=("a", "b"))
+    bench.script = {"*": ("cli_error", "cli_failed")}
+    await bench.drain(run, targets)
+    assert bench.peak == 1
+    bench.script, asked = {"*": "hang"}, len(bench.sent)
+    assert bench.store.resume_run(OWNER, run, {name: target.snapshot.capabilities for name, target in targets.items()}, {}, concurrency=3)
+    bench.coordinator.start(OWNER, run, targets)
+    await bench.wait_sent(asked + 3)
+    await asyncio.wait_for(bench.coordinator.close(), 5)
+    assert bench.peak == 3 and bench.store.get_run(OWNER, run)["settings"]["concurrency"] == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rest, status", [("2.4, 3.0, 124.9", "passed"), ("ANSWER: 1, 1, 1, 1", "incorrect")])
+async def test_an_answer_that_was_cut_counts_with_its_second_part(bench, rest, status):
+    bench.written = "ANSWER: 130.0, 2"
+    _, _, resume = await broken_off(bench, questions=["dials-0"])
+    bench.answer = rest
+    assert (await resume(True))["status"] == status
 
 
 @pytest.mark.asyncio

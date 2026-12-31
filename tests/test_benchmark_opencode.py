@@ -34,10 +34,12 @@ CONFIG = {
     "mcp": {"servers": {"mine": {"type": "local", "command": ["mine"]}}},
     "providers": {"gate": {"package": GATE, "settings": {"baseURL": "https://gate.example/v1", "apiKey": "{file:orbit-keys/gate}"},
                            "models": {"flash": {"limit": {"context": 200_000, "output": 32_000}},
+                                      "claude-opus-5-6": {"limit": {"context": 1_000_000, "output": 32_000}},
                                       "own": {"limit": {"output": 8_000}, "capabilities": {"input": ["text"]}}}}},
 }
 LISTED = {"data": [
     {"providerID": "gate", "id": "flash", "variants": [{"id": "high"}, {"id": "max"}], "capabilities": {"input": ["text", "image"]}},
+    {"providerID": "gate", "id": "claude-opus-5-6", "variants": [{"id": "high"}], "capabilities": {"input": ["text", "image"]}},
     {"providerID": "gate", "id": "own", "variants": [], "capabilities": {"input": ["text"]}},
     {"providerID": "opencode", "id": "free", "variants": [], "capabilities": {"input": ["text", "image"]},
      "cost": [{"input": 1, "output": 2, "cache": {"read": 0, "write": 0}}]},
@@ -159,8 +161,11 @@ async def test_a_question_goes_to_an_agent_that_has_nothing_but_its_service(cli,
     # The user's services alone, with a key that is still found from another folder.
     assert set(own) == {"providers"}
     assert own["providers"]["gate"]["settings"]["apiKey"] == f"{{file:{(cli.home / '.config/opencode/orbit-keys/gate').as_posix()}}}"
-    # The limit that Orbit writes is too low for models that think. One that the user has set stays.
-    assert settings["providers"] == {"gate": {"models": {"flash": {"limit": {"output": 64_000}}}}}
+    # Orbit sets no limit of its own: a model may write all it can, and one that nobody knows as much as OpenCode allows.
+    assert settings["providers"] == {"gate": {"models": {"flash": {"limit": {"output": 256_000}}}}}
+    known = (await launched("standardized", model="claude-opus-5-6"))[1]
+    assert known["providers"]["gate"]["models"]["claude-opus-5-6"]["limit"]["output"] == 128_000
+    # One that the user has set stays.
     assert "providers" not in (await launched("standardized", model="own"))[1]
 
     # The other profile brings the user's own rules, and still no tools.
@@ -198,6 +203,16 @@ async def test_an_answer_is_read_and_its_session_forgotten(cli):
     assert (await ask(model="free", provider="opencode")).metrics.cost_amount == "0.000015000000"
     cli.install(START, step("tool-calls", 0.25), START, text("ANSWER: 1"), step(cost=0.5))
     assert (await ask()).metrics.cost_amount == "0.750000000000"
+
+
+@pytest.mark.asyncio
+async def test_the_parts_of_a_cut_answer_keep_their_spaces(cli):
+    cli.install(START, text("def f():\n"), step("length"), START, text("    if"), step("length"), failed("output-limit"))
+    cut = await ask()
+    assert (cut.answer, cut.written) == ("", "def f():\n    if")
+    cli.install(START, text("    return 1\n"), step())
+    rest = await ask()
+    assert (rest.answer, rest.written) == ("    return 1", "")
 
 
 @pytest.mark.asyncio

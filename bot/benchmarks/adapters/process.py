@@ -15,9 +15,9 @@ from bot.web import api_service as cli
 
 from ..errors import BenchmarkError
 
-MAX_STREAM = 16 * 1024 * 1024
-# Hours of work with tools. It is read line by line and not kept.
-MAX_WORK_STREAM = 1024 * 1024 * 1024
+# Only against a CLI that never stops. It is read line by line, and only MAX_KEPT of it stays.
+MAX_STREAM = 1024 * 1024 * 1024
+MAX_KEPT = 16 * 1024 * 1024
 MAX_LINE = 4 * 1024 * 1024
 
 

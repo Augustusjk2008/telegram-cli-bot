@@ -19,6 +19,7 @@ import { CustomOptionSelect } from "../CustomOptionSelect";
 import { AnswerSheet, Bubble } from "./AnswerSheet";
 import { cliName, letterOf, suiteBlocks, suiteName } from "./bank";
 import { addTarget, changeTarget, chooseSuite, gradedQuestions, leaveOut, planOf, testedQuestions, usualChoice, type Draft, type DraftTarget } from "./draft";
+import { CONCURRENCY, NumberField } from "./NumberField";
 import { TestedPicker } from "./TestedPicker";
 import { usePolling } from "./usePolling";
 
@@ -36,7 +37,6 @@ type Props = {
 };
 
 const REPETITIONS = [1, 2, 3, 5, 10];
-const CONCURRENCY = [1, 2, 3, 4];
 
 /** The blank sheet: who is asked, what, and under which conditions. Nothing is sent before it has been checked. */
 export function SetupView({ client, suites, runs, onMore, options, draft, onChange, onStarted }: Props) {
@@ -260,17 +260,6 @@ function Choice<T extends string>({ label, value, options, onChange }: {
         ))}
       </div>
     </div>
-  );
-}
-
-function NumberField({ label, value, options, onChange }: { label: string; value: number; options: number[]; onChange: (value: number) => void }) {
-  return (
-    <label className="bench-field">
-      <span>{label}</span>
-      <select className="bench-control" value={value} onChange={(event) => onChange(Number(event.target.value))}>
-        {[...new Set([...options, value])].sort((left, right) => left - right).map((item) => <option key={item} value={item}>{item}</option>)}
-      </select>
-    </label>
   );
 }
 

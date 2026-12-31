@@ -14,7 +14,7 @@ from ..targets import Target
 from .acp import AcpTurn
 from .commands import Command
 from .diagnostics import error_summary
-from .process import MAX_STREAM, MAX_WORK_STREAM, run_process
+from .process import run_process
 from .protocol import Invocation, Stream
 
 
@@ -43,8 +43,7 @@ class CliAdapter:
         else:
             turn = Stream(self.target, self.emit, works=command.works, least_input=command.least_input)
             work = run_process(command.argv, root, command.env, kind=self.target.kind, label=label,
-                               consume=turn.consume, payload=command.payload, folder=command.folder,
-                               limit=MAX_WORK_STREAM if command.works else MAX_STREAM)
+                               consume=turn.consume, payload=command.payload, folder=command.folder)
 
         def finish(code: int | None, stderr: str = "", **ends: str) -> Invocation:
             invocation = turn.finish(code, stderr, **ends)

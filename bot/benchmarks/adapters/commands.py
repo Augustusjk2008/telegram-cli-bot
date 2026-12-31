@@ -26,7 +26,6 @@ from .process import environment
 _START_SECONDS = 60
 # What a model hears in a session that broke off. An answer can have been cut anywhere, and only a whole one can be graded.
 CONTINUE = "Continue."
-CONTINUE_ANSWER = "Continue. End with the complete final answer, in the form that the question asks for."
 
 
 @dataclass(frozen=True)
@@ -171,7 +170,7 @@ def build_command(target: Target, inputs: QuestionInput, root: Path, server: Too
     # A long text has to reach the model as it is, however small a CLI takes the model to be.
     text, long = inputs.prompt, least_tokens(inputs.prompt) > 0
     if session:
-        inputs = replace(inputs, prompt=CONTINUE if server else CONTINUE_ANSWER, attachments=())
+        inputs = replace(inputs, prompt=CONTINUE, attachments=())
     else:
         inputs.write_to(root / "input")
     config = CliParamsConfig.from_dict(target.params.to_dict())

@@ -126,12 +126,12 @@ export function BenchmarkScreen({ client, canRun, onClose }: Props) {
       || known.kind === "compare" && known.picks.some((pick) => pick.runId === runId) ? home : known));
   }
 
-  async function resume(runId: string, session: BenchmarkSession) {
+  async function resume(runId: string, session: BenchmarkSession, concurrency?: number) {
     setChoosing("");
     setResuming(runId);
     setListError("");
     try {
-      const { revision } = await client.benchmarks.resume(runId, session);
+      const { revision } = await client.benchmarks.resume(runId, session, concurrency);
       refresh();
       show({ kind: "run", runId, resumed: revision });
     } catch (err) {
@@ -299,7 +299,7 @@ export function BenchmarkScreen({ client, canRun, onClose }: Props) {
         </nav>
         <main className="bench-main">{main}</main>
       </div>
-      {chosen ? <ResumeDialog run={chosen} onCancel={() => setChoosing("")} onChoose={(session) => void resume(chosen.id, session)} /> : null}
+      {chosen ? <ResumeDialog run={chosen} onCancel={() => setChoosing("")} onChoose={(session, concurrency) => void resume(chosen.id, session, concurrency)} /> : null}
       {removed ? (
         <ChatConfirmDialog label="删除评测" title="删除评测？" confirmLabel="删除" tone="danger"
           description={`${suiteName(removed.suiteId)}（${formatMoment(removed.createdAt)}）的题目结果和回答会一并删除，无法恢复。`}

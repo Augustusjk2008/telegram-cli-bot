@@ -293,6 +293,19 @@ def extract_opencode_extra_args(
     return user_args, [path for path in mcp_files if path], archived, disable_snapshots
 
 
+def _full_answers() -> dict[str, Any]:
+    # These modules need this one.
+    from bot.agent_providers import launch
+    from bot.agent_providers.store import ProviderError
+
+    try:
+        adapter = launch.get_adapter("opencode")
+        return adapter.full_answers(adapter.read())
+    except ProviderError:
+        # OpenCode itself says what is wrong with its configuration.
+        return {}
+
+
 def apply_opencode_runtime_env(
     env: dict[str, str],
     params: Mapping[str, Any],
@@ -338,6 +351,11 @@ def apply_opencode_runtime_env(
 
     if disable_snapshots or "tcb-remote" in mcp_servers:
         config_doc["snapshots"] = False
+
+    if raised := _full_answers():
+        services = dict(config_doc.get("providers") or {})
+        # Whatever the environment already says about a service stays.
+        config_doc["providers"] = {**raised, **services}
 
     existing_permissions = config_doc.get("permissions")
     permissions: list[dict[str, str]] = [

@@ -41,8 +41,8 @@ and all grading material outside the agent's reach.
 [Question and Grade](contracts.py) expose JSON-serializable `payload()` data
 for the host. Legacy difficulty is uncalibrated and remains null. The original
 level, seed, generator version, language-independent capability requirements
-and the timeout (900 seconds, 1800 for the harder Orbit questions, 3600 for a long program, up to 9000 for
-a project) are available separately. The timeout is not part of the question's identity, and
+and the timeout (900 seconds, 1800 for the harder Orbit questions, 3600 for a long program or a very hard
+question, up to 9000 for a project) are available separately. The timeout is not part of the question's identity, and
 [overtime costs points](#overtime). A modeling task still
 requires an isolated workspace and Blender to produce the requested file.
 Static grading of an existing OBJ file needs only the Python standard library.
@@ -302,10 +302,14 @@ from `OPENCODE_CONFIG_CONTENT`, which wins over the user's:
   of its own that holds only the user's services. Instructions, plugins, agents
   and MCP servers stay out. The logins are in OpenCode's database and stay in use.
   `existing` keeps all of it, and the tools still stay off.
-- **Output limit:** OpenCode caps an answer at 32,000 tokens for a model that Orbit
-  has linked or that it does not know. That is too little for models that think, so
-  a call raises it to 64,000. A limit that the user or OpenCode's own list sets
-  stays. OpenCode lets an answer that reached the limit go on twice, and Orbit joins the parts.
+- **Output limit:** Orbit sets none of its own, for any CLI. OpenCode always states one
+  to the service, and 32,000 tokens for a model that it does not know. A call therefore
+  names the most that the model's vendor publishes (`most_output` in
+  `bot/agent_providers/catalog.py`), and for any other model 256,000, OpenCode's own
+  ceiling; a service that allows less says so in its error. A size of the context that
+  Orbit only assumed is lifted too, because it would shorten the answer. A limit that
+  the user or OpenCode's own list sets stays. OpenCode lets an answer that reached the
+  limit go on twice, and Orbit joins the parts.
 - **Failing services:** OpenCode tries again on its own, for up to a day when the
   network is gone. Orbit ends the call after three minutes of waiting. A call that
   waits for its service when the time is up counts as a failure of the service
@@ -456,7 +460,7 @@ shows everything and leaves out what changes something.
 | `POST /api/benchmarks/runs` | Starts a checked plan. The body is its `{"revision"}` alone, and sending it again returns the same run |
 | `GET /api/benchmarks/runs/{id}` | One run with every question. With the known `revision` an unchanged run is not sent again |
 | `POST /api/benchmarks/runs/{id}/cancel` | Stops a run and keeps its results |
-| `POST /api/benchmarks/runs/{id}/resume` | [Resumes](#resuming) a finished run. With `{"session": "same"}`, questions [go on in their sessions](#going-on-in-the-same-session) where they can. `"new"` or no body starts all of them over. An active run is returned as it is |
+| `POST /api/benchmarks/runs/{id}/resume` | [Resumes](#resuming) a finished run. With `{"session": "same"}`, questions [go on in their sessions](#going-on-in-the-same-session) where they can. `"new"` or no body starts all of them over. `concurrency` changes how many are asked at the same time from now on. An active run is returned as it is |
 | `PATCH /api/benchmarks/runs/{id}` | `{"pinned"}` |
 | `DELETE /api/benchmarks/runs/{id}` | Deletes a finished run |
 | `GET /api/benchmarks/export` | [A file](#export-and-import) with the runs named by `run`, which can be repeated, or with every finished run |
@@ -532,10 +536,9 @@ Whoever resumes a run chooses between the sessions that broke off and new ones.
   its folder in place for seven days, of a project also the files as they were. After other errors the session lacks a
   part of the question or its tools, so that question starts over. The [index](sessions.py) is
   `benchmarks/sessions/` in the app data root.
-- **Message:** `Continue.`, and for a question without tools also the request to end with the complete final answer in the
-  form that the question asks for, because an answer can have been cut anywhere. The tools and all other
-  settings are those of a new call. Questions with pictures that started over ACP go on in the headless mode.
-- **Measurements:** the new attempt covers the whole session. Its time counts from the first call, without the break, and
+- **Message:** `Continue.` and nothing else. The tools and all other settings are those of a new call. An answer can have
+  been cut anywhere, so the index keeps what it had said. If the new part alone is a `format_error`, both parts together are graded. Questions with pictures that started over ACP go on in the headless mode.
+- **Measurements:** the new attempt covers the whole session. Its time counts from the first call, without the break, also on the page (`started_at` in the reports), and
   only the rest of the time limit is left, but at least a minute. Tool calls and tokens add up. Tokens are unknown when one
   part did not report them. Codex and Antigravity report the total of the session by themselves (`RUNNING_TOTALS`).
 - **Deleted:** with the result, when the question starts over, with the run, and after seven days.

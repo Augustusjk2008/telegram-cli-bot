@@ -12,6 +12,7 @@ import {
   type BenchmarkResult,
   type BenchmarkResultStatus,
   type BenchmarkRunSummary,
+  type BenchmarkSession,
   type BenchmarkSuite,
   type BenchmarkSandbox, type BenchmarkWork, type CliOptions,
   type BenchmarkLadder, type BenchmarkTarget, type LadderModel, type LadderStanding,
@@ -378,10 +379,11 @@ export class MockBenchmarks implements BenchmarkClient {
     return this.seen(report);
   }
 
-  async resume(runId: string) {
+  async resume(runId: string, _session: BenchmarkSession, concurrency?: number) {
     const run = this.find(runId);
     const { report } = run;
     if (!this.seen(report).resumable) throw new WebApiClientError("没有可以继续的题目", { status: 409, code: "benchmark_nothing_to_resume" });
+    if (concurrency) report.settings = { ...report.settings, concurrency };
     let answered = 0;
     for (const result of report.instances) {
       if (UNANSWERED.includes(result.status)) Object.assign(result, { status: "queued", startedAt: null, durationMs: null, outputTokens: null, costAmount: null, costCurrency: null, errorCode: null });

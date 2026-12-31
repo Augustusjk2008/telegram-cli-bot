@@ -371,9 +371,11 @@ test("a run that was stopped goes on in its sessions or in new ones, from the li
   expect(resume).not.toHaveBeenCalled();
   await choose(/^继续 2 题$/, "在原会话中继续");
   expect(await screen.findByRole("alert")).toHaveTextContent("Codex 尚未登录官方账号");
-  await choose(/^继续 完整 60 题/, "全部重新开始");
+  await user.click(screen.getByRole("button", { name: /^继续 完整 60 题/ }));
+  await user.selectOptions(within(screen.getByRole("dialog", { name: "继续评测" })).getByRole("combobox", { name: "同时作答" }), "3");
+  await user.click(screen.getByRole("button", { name: "全部重新开始" }));
   expect(await screen.findByRole("progressbar", { name: "进度" })).toBeInTheDocument();
-  expect(resume.mock.calls).toEqual([["stopped", "same"], ["stopped", "new"]]);
+  expect(resume.mock.calls).toEqual([["stopped", "same", undefined], ["stopped", "new", 3]]);
   expect(screen.queryByRole("button", { name: /^继续/ })).not.toBeInTheDocument();
 });
 

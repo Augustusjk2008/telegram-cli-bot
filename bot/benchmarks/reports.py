@@ -47,12 +47,16 @@ _RATED = f"round(s.score*coalesce({_KEPT},1),6)"
 # A work that the account has scored looks like every other graded question.
 _STATUS = f"""CASE WHEN s.score IS NULL THEN i.status WHEN {_RATED}=100 THEN 'passed'
                   WHEN {_RATED}=0 THEN 'incorrect' ELSE 'partial' END AS status"""
+# An attempt that goes on in a session has the time of the one before as well, but not the break between them.
+_BEGAN = """a.started_at-CASE a.attempt_kind WHEN 'continued' THEN coalesce((
+               SELECT p.duration_ms FROM benchmark_attempts p WHERE p.instance_id=a.instance_id AND p.rowid<a.rowid
+               ORDER BY p.rowid DESC LIMIT 1),0) ELSE 0 END"""
 # The newest attempt of a question and the newest grade of that attempt, or the score that the account gave it. Once a
 # question is queued again, its earlier attempt says nothing about it any more.
 RESULT = f"""
     SELECT i.id,i.target_id,i.question_id,i.family,i.repetition,{_STATUS},i.skip_reason,i.instance_digest AS comparison_key,
            i.max_score,coalesce({_RATED},g.score) AS score,g.diagnostic_score,{_KEPT} AS kept,
-           a.started_at,a.duration_ms,a.input_tokens,a.output_tokens,a.reasoning_tokens,
+           {_BEGAN} AS started_at,a.duration_ms,a.input_tokens,a.output_tokens,a.reasoning_tokens,
            a.cost_amount,a.cost_currency,a.error_code,a.identity_mismatch
     FROM benchmark_instances i
     LEFT JOIN benchmark_attempts a ON a.rowid=(SELECT max(rowid) FROM benchmark_attempts WHERE instance_id=i.id)
