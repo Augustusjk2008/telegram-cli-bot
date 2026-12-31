@@ -61,3 +61,4 @@ tmp/
 !/tools/language-servers/
 /tools/language-servers/*
 !/tools/language-servers/manifest.json
+.agents/mcp_config.json.lock

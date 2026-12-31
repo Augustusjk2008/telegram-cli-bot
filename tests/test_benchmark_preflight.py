@@ -115,6 +115,11 @@ async def test_projects_need_docker_and_a_recent_claude_code(bench, monkeypatch)
     bench.install("claude", help_text=f"{CLAUDE_HELP} --restricted --mcp-config --allowedTools")
     plan = await check("window-0", "landing-0")
     assert plan.ready and plan.calls == 4 and not any(report.warnings for report in plan.reports)
+    # A program is an answer like any other, and only its check runs in a container.
+    state = "no_image"
+    plan = await preflight.check(BANK, "summit@1.0", ["scales-0", "kiln-0"], chosen, settings)
+    assert codes(plan.problems) == ["docker_no_image"] and not plan.ready
+    assert (await preflight.check(BANK, "summit@1.0", ["kiln-0", "news-0"], chosen, settings)).ready
     # All other questions work with an older version as before.
     bench.install("claude", help_text=CLAUDE_HELP)
     assert (await bench.check(TargetChoice("claude"))).ready

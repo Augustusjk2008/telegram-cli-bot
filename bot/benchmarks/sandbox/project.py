@@ -28,6 +28,8 @@ PROJECT_TOOLS, FILE_TOOLS = "project_tools", "file_tools"
 SERVER = "project"
 # A call of a tool can take as long as its longest command, with some room.
 TOOL_SECONDS = 900
+# A program that a model wrote as its answer, for the hidden checks.
+PROGRAM = "answer.py"
 # The one file of a work that is judged by eye.
 PAGE = "index.html"
 # What a model had made of a project when its call failed.
@@ -148,16 +150,16 @@ def _unpacked(archive: bytes) -> dict[str, bytes]:
     return files
 
 
-def run_checks(material: GradingMaterial, project: bytes, work: Mapping[str, bytes]) -> bytes:
+def run_checks(material: GradingMaterial, project: bytes | None, work: Mapping[str, bytes]) -> bytes:
     """What the hidden checks observe in the finished project, in a new container. It decides nothing itself."""
     spec = json.loads(material.reference)
-    original = project_files(project)
+    original = project_files(project) if project else {}
     plan = [{"id": check["id"], "seconds": check["seconds"]} for check in spec["checks"]]
     seconds = sum(check["seconds"] for check in plan) + 120
     container = docker.Container(_ready_docker(), seconds, owner=0)
     try:
         container.put({"runner.py": docker.script("runner.py"), "checks.py": material.parameters}, docker.TOOLS)
-        container.put({**work, **{name: original[name] for name in spec["protected"]}}, docker.PROJECT)
+        container.put({**work, **{name: original[name] for name in spec.get("protected", ())}}, docker.PROJECT)
         return container.run(
             "python3", "-I", f"{docker.TOOLS}/runner.py", "run", f"{docker.TOOLS}/checks.py", docker.PROJECT,
             "--user", str(docker.USER), data=json.dumps(plan).encode("ascii"), seconds=seconds,

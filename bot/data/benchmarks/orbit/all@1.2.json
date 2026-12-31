@@ -1,0 +1,482 @@
+{
+ "suite_id": "all@1.2",
+ "generator_version": "1.0.0",
+ "questions": [
+  {
+   "from": "reasoning@1.0",
+   "question_id": "registers-0"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "gridpaths-0"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "machine-0"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "machine-3"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "conflict-0"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "conflict-3"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "journal-0"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "wiring-0"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "evidence-0"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "rotor-1"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "ricochet-1"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "towers-1"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "draft-0"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "twenty-0"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "ricochet-2"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "guests-0"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "flowshop-0"
+  },
+  {
+   "from": "reasoning@1.0",
+   "question_id": "unlock-0"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "exprvalue-0"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "repair-0"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "threads-0"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "threads-3"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "mutants-0"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "mutants-1"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "alias-0"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "alias-2"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "matches-1"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "steps-1"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "cipher-0"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "swaps-0"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "network-0"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "network-1"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "window-0"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "wal-0"
+  },
+  {
+   "from": "coding@1.0",
+   "question_id": "dunlin-0"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "shapes-0"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "dials-0"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "tangle-0"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "views-0"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "folding-0"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "circuit-0"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "circuit-3"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "maze-1"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "gears-1"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "differ-1"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "maze-2"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "differ-2"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "strands-0"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "strands-1"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "part-0"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "part-1"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "part-2"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "rebuild-0"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "rebuild-1"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "turn-0"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "turn-1"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "turn-2"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "twins-0"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "twins-1"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "assembly-0"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "assembly-1"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "assembly-2"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "snake-0"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "snake-1"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "shadow-0"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "shadow-1"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "links-0"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "links-1"
+  },
+  {
+   "from": "seeing@1.0",
+   "question_id": "slices-0"
+  },
+  {
+   "from": "instructions@1.0",
+   "question_id": "lines-0"
+  },
+  {
+   "from": "instructions@1.0",
+   "question_id": "lines-1"
+  },
+  {
+   "from": "instructions@1.0",
+   "question_id": "revisions-0"
+  },
+  {
+   "from": "instructions@1.0",
+   "question_id": "revisions-2"
+  },
+  {
+   "from": "instructions@1.0",
+   "question_id": "revisions-3"
+  },
+  {
+   "from": "instructions@1.0",
+   "question_id": "policy-0"
+  },
+  {
+   "from": "instructions@1.0",
+   "question_id": "policy-3"
+  },
+  {
+   "from": "instructions@1.0",
+   "question_id": "policy-4"
+  },
+  {
+   "from": "instructions@1.0",
+   "question_id": "records-0"
+  },
+  {
+   "from": "instructions@1.0",
+   "question_id": "records-3"
+  },
+  {
+   "from": "instructions@1.0",
+   "question_id": "typeset-1"
+  },
+  {
+   "from": "instructions@1.0",
+   "question_id": "vigil-0"
+  },
+  {
+   "from": "instructions@1.0",
+   "question_id": "scribe-0"
+  },
+  {
+   "from": "instructions@1.0",
+   "question_id": "scribe-1"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-zh-0"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-zh-1"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-zh-2"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-zh-3"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-zh-4"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-zh-5"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-zh-6"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-zh-7"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-zh-8"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-zh-9"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-en-0"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-en-1"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-en-2"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-en-3"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-en-4"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-en-5"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-en-6"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-en-7"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-en-8"
+  },
+  {
+   "from": "knowledge@1.0",
+   "question_id": "facts-en-9"
+  },
+  {
+   "from": "attention@1.0",
+   "question_id": "tarn-64k-0"
+  },
+  {
+   "from": "attention@1.0",
+   "question_id": "tarn-64k-1"
+  },
+  {
+   "from": "attention@1.0",
+   "question_id": "tarn-64k-2"
+  },
+  {
+   "from": "attention@1.0",
+   "question_id": "tarn-200k-0"
+  },
+  {
+   "from": "attention@1.0",
+   "question_id": "tarn-200k-1"
+  },
+  {
+   "from": "attention@1.0",
+   "question_id": "tarn-200k-2"
+  },
+  {
+   "from": "attention@1.0",
+   "question_id": "tarn-400k-0"
+  },
+  {
+   "from": "attention@1.0",
+   "question_id": "tarn-400k-1"
+  },
+  {
+   "from": "attention@1.0",
+   "question_id": "tarn-400k-2"
+  },
+  {
+   "from": "design@1.0",
+   "question_id": "landing-0"
+  },
+  {
+   "from": "design@1.0",
+   "question_id": "pelican-0"
+  },
+  {
+   "from": "summit@1.0",
+   "question_id": "kiln-0"
+  },
+  {
+   "from": "summit@1.0",
+   "question_id": "scales-0"
+  },
+  {
+   "from": "summit@1.0",
+   "question_id": "mosaic-0"
+  },
+  {
+   "from": "summit@1.0",
+   "question_id": "census-0"
+  },
+  {
+   "from": "summit@1.0",
+   "question_id": "news-0"
+  }
+ ]
+}

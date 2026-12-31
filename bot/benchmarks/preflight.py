@@ -28,7 +28,7 @@ from .adapters.process import environment, inspect_cli
 from .bank import QuestionBank
 from .bank.registry import BankError
 from .context import ROOM
-from .contracts import Question, QuestionInput
+from .contracts import PROGRAM_ANSWER, Question, QuestionInput
 from .errors import BenchmarkError
 from .records import RunSettings
 from .sandbox import docker
@@ -54,10 +54,10 @@ REQUIREMENTS = {
     **{name: f"所选模型的上下文窗口放不下 {name.removeprefix('context_').upper()} 长文" for name in ROOM},
 }
 _DOCKER = {
-    "missing": "项目题需要 Docker，本机尚未安装",
-    "stopped": "项目题需要 Docker，它没有运行，或当前账号无权使用",
-    "no_linux": "项目题需要 Docker 切换到 Linux 容器",
-    "no_image": "尚未下载项目题的运行环境",
+    "missing": "所选题目需要 Docker，本机尚未安装",
+    "stopped": "所选题目需要 Docker，它没有运行，或当前账号无权使用",
+    "no_linux": "所选题目需要 Docker 切换到 Linux 容器",
+    "no_image": "尚未下载所选题目的运行环境",
 }
 _LAST_FAILURES = {
     KIND_USAGE_LIMIT: "上次使用时额度已用完", KIND_BALANCE: "上次使用时余额不足",
@@ -153,7 +153,8 @@ async def check(bank: QuestionBank, suite_id: str, question_ids: Sequence[str] |
         by_cli.setdefault(report.choice.cli_type, []).append(report)
     policies = {question.tool_policy for question in questions}
     problems, *_ = await asyncio.gather(
-        asyncio.to_thread(_host_problems, bank, PROJECT_TOOLS in policies),
+        asyncio.to_thread(_host_problems, bank, PROJECT_TOOLS in policies or any(
+            question.output_type == PROGRAM_ANSWER for question in questions)),
         *(_check_cli(kind, group, settings.execution_profile, policies) for kind, group in by_cli.items()),
     )
     known: set[str] = set()

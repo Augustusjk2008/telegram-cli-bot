@@ -20,20 +20,22 @@ const FAMILY_NAMES: Record<string, string> = {
   shadow: "影子造型", links: "闭环相扣", slices: "斜切截面", "facts-zh": "中文知识", "facts-en": "英文知识",
   "tarn-64k": "长程序 64K", "tarn-200k": "长程序 200K", "tarn-400k": "长程序 400K",
   window: "会话窗口", wal: "预写日志", dunlin: "SQL 数据库", landing: "产品网页", pelican: "骑车的鹈鹕",
+  kiln: "窑炉排产", scales: "天平装车", mosaic: "十格细读", census: "自述文本", crossword: "纵横填字", news: "2026 时事",
 };
 
 const SUITE_NAMES: Record<string, string> = {
   quick: "快速 12 题", reasoning: "推理 18 题", coding: "编程 17 题", seeing: "视觉空间 34 题", instructions: "指令 14 题",
-  knowledge: "知识 20 题", attention: "注意力 9 题", design: "设计 2 题", all: "全部 114 题",
+  knowledge: "知识 20 题", attention: "注意力 9 题", design: "设计 2 题", summit: "挑战 5 题", all: "全部 119 题",
   // Only older runs have these.
-  full: "完整 60 题", "space-facts": "空间与知识 40 题", projects: "项目与网页 5 题", "all@1.0": "旧版全部 105 题",
+  full: "完整 60 题", "space-facts": "空间与知识 40 题", projects: "项目与网页 5 题", "all@1.0": "旧版全部 105 题", "all@1.1": "旧版全部 114 题",
+  "all@1.2": "旧版全部 119 题", "summit@1.0": "旧版挑战 5 题",
   "quick@1.0": "旧版快速 12 题", "full@1.0": "旧版完整 57 题",
-  core: "旧版 12 题", challenge: "挑战 41 题", "challenge@1.0": "挑战 27 题", "legacy-24": "旧版 24 题", "legacy-96": "旧版 96 题", "legacy-long": "长日志",
+  core: "旧版 12 题", challenge: "旧版挑战 41 题", "challenge@1.0": "旧版挑战 27 题", "legacy-24": "旧版 24 题", "legacy-96": "旧版 96 题", "legacy-long": "长日志",
 };
 
 /** The overall board comes first, and efficiency only counts there. */
 const BOARD_NAMES: Record<string, string> = {
-  overall: "总榜", reasoning: "推理", coding: "编程", seeing: "视觉空间", instructions: "指令", knowledge: "知识", attention: "注意力", design: "设计", efficiency: "效率",
+  overall: "总榜", reasoning: "推理", coding: "编程", seeing: "视觉空间", instructions: "指令", knowledge: "知识", attention: "注意力", design: "设计", summit: "挑战", efficiency: "效率",
 };
 
 const CLI_NAMES: Record<BenchmarkCli, string> = {
@@ -94,6 +96,9 @@ const CHECK_NAMES: Record<string, string> = {
   block: "主体", flange: "法兰", step: "台阶", slope: "斜面", left_bore: "左端孔", right_bore: "右端孔", top_bore: "顶孔", nothing_else: "没有多余部分",
   cube_count: "方块数", connected: "连成一体", along_x: "侧面影子", along_y: "正面影子", along_z: "顶面影子",
   triangles: "三角形", hexagons: "六边形", pieces: "块数",
+  circles: "圆", crossings: "交点", sheets: "叠纸次序", strands: "走线终点", gauges: "仪表", differences: "不同的格子", lengths: "曲线长短",
+  squares: "正方形", rings: "缺口环", inside: "圈内的字母", number: "字母计数", line: "整行",
+  runs: "行列皆成词", needed: "必用的词", apart: "不同用的词", initials: "交叉词首字母不同", long: "长词的交叉", balance: "横竖词数",
 };
 
 /** What was graded on its own: a position of the answer, a line, or one rule. */
@@ -101,7 +106,7 @@ export function checkName(check: string): string {
   // The checks of a project have whole titles, which can hold a point as well.
   const [, name, position] = /^(\w+)\.(\w+)$/.exec(check) || [];
   if (position) return `${checkName(name)} ${position}`;
-  return CHECK_NAMES[check] || (/^\d+$/.test(check) ? `第 ${check} 项` : check.replace(/^line_(\d+)$/, "第 $1 行"));
+  return CHECK_NAMES[check] || (/^\d+$/.test(check) ? `第 ${check} 项` : check.replace(/^line_(\d+)$/, "第 $1 行").replace(/^case_0?(\d+)$/, "用例 $1"));
 }
 
 const REASONS: Record<string, string> = {
@@ -116,7 +121,7 @@ const REASONS: Record<string, string> = {
   invalid_endpoint: "答案超出范围", expected_single_line: "答案不是单行", invalid_relevance_object: "答案不是要求的 JSON",
   expected_final_answer: "没有 ANSWER 行", expected_answer_object: "答案不是要求的 JSON", invalid_json: "答案不是有效的 JSON",
   duplicate_key: "答案有重复的字段", non_integer_number: "答案含有非整数",
-  expected_cubes: "答案不是方块坐标", expected_steps: "答案不是要求的步骤", expected_angles: "答案不是整数角度", expected_solids: "答案不是要求的实体列表",
+  expected_cubes: "答案不是方块坐标", expected_steps: "答案不是要求的步骤", expected_angles: "答案不是整数角度", expected_solids: "答案不是要求的实体列表", expected_program: "没有 Python 代码块",
   invalid_solid: "含有无效的实体", flat_solid: "含有没有厚度的实体", expected_whole_millimetres: "尺寸不是整数毫米",
   benchmark_cli_missing: "未安装 CLI", account_signed_out: "未登录官方账号", cli_options_rejected: "CLI 不接受评测所需的选项",
   benchmark_probe_failed: "无法检查 CLI", benchmark_version_unknown: "无法确认 CLI 版本", benchmark_policy_unavailable: "无法关闭 CLI 的工具",

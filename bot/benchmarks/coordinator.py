@@ -16,12 +16,12 @@ from .adapters.diagnostics import error_summary
 from .adapters.protocol import RUNNING_TOTALS, Invocation
 from .adapters.runner import CliAdapter
 from .artifacts import Artifact
-from .contracts import Grade, GradingMaterial, Question
+from .contracts import PROGRAM_ANSWER, Grade, GradingMaterial, Question
 from .errors import BenchmarkError
-from .graders import grade, grade_worker_results
+from .graders import grade, grade_worker_results, written_program
 from .records import AttemptMetrics
 from .sandbox.docker import DockerError
-from .sandbox.project import FILE_TOOLS, PAGE, PROJECT_TOOLS, Work, changes, open_work, run_checks
+from .sandbox.project import FILE_TOOLS, PAGE, PROGRAM, PROJECT_TOOLS, Work, changes, open_work, run_checks
 from .sessions import KeptSession
 from .store import BenchmarkStore
 from .targets import Target, renew
@@ -107,7 +107,7 @@ async def _enter(limit: asyncio.Semaphore, stopped: asyncio.Event) -> bool:
             waiting.cancel()  # Means nothing to the one that is done.
 
 
-def _observed(material: GradingMaterial, project: bytes, work: dict[str, bytes]) -> bytes:
+def _observed(material: GradingMaterial, project: bytes | None, work: dict[str, bytes]) -> bytes:
     for seconds in _CHECK_AGAIN_SECONDS:
         try:
             return run_checks(material, project, work)
@@ -422,7 +422,12 @@ class RunCoordinator:
                 page = work.get(PAGE, b"")
                 keep(PAGE, page)
                 return in_time(grade(material, page)), artifacts
-            return in_time(grade(material, answer, rule_violation=bool(invocation.metrics.tool_count))), artifacts
+            violation = bool(invocation.metrics.tool_count)
+            if question.output_type == PROGRAM_ANSWER:
+                program = written_program(invocation.answer)
+                results = _observed(material, None, {PROGRAM: program}) if program else b"{}"
+                return in_time(grade_worker_results(material, results, rule_violation=violation)), artifacts
+            return in_time(grade(material, answer, rule_violation=violation)), artifacts
         except DockerError as exc:
             # The work is lost with its container, so the question has to be asked again.
             return Grade.unscored(question, "sandbox_error", exc.code), artifacts

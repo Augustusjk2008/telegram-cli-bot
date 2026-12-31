@@ -53,19 +53,25 @@ def test_quick_suite_shares_its_anchors_with_older_runs():
         assert bank.grading(q) == replace(bank.grading(older), question=q)
     # A quick run is a part of the boards.
     quick, *boards, everything = ({q.question_id: q.instance_digest for q in bank.suite(name)} for name in OFFERED)
-    assert [len(board) for board in boards] == [18, 17, 34, 14, 20, 9, 2]
+    assert [len(board) for board in boards] == [18, 17, 34, 14, 20, 9, 2, 5]
     # No question counts twice, and earlier results count on the boards as well.
     asked = {name: digest for board in boards for name, digest in board.items()}
-    assert everything == asked and len(asked) == 114 and quick.items() <= asked.items()
+    assert everything == asked and len(asked) == 119 and quick.items() <= asked.items()
     former = {q.question_id: q.instance_digest for name in ("full@1.1", "space-facts@1.0", "projects@1.0") for q in bank.suite(name)}
-    # Only the long texts are new since then.
+    # Only the long texts and the challenge are new since then.
     assert former == {q.question_id: q.instance_digest for q in bank.suite("all@1.0")}
-    assert set(asked) - set(former) == {f"tarn-{length}k-{program}" for length in (64, 200, 400) for program in range(3)}
+    seven = {q.question_id: q.instance_digest for q in bank.suite("all@1.1")}
+    assert set(seven) - set(former) == {f"tarn-{length}k-{program}" for length in (64, 200, 400) for program in range(3)}
+    assert seven.items() <= asked.items() and set(asked) - set(seven) == {"kiln-1", "scales-1", "mosaic-0", "crossword-0", "news-0"}
+    # Three questions became harder after a first trial. The other two are the same ones.
+    first, second = ({q.question_id: q.instance_digest for q in bank.suite(name)} for name in ("summit@1.0", "summit@1.1"))
+    assert first.items() & second.items() == {(name, first[name]) for name in ("mosaic-0", "news-0")}
+    assert {q.question_id: q.instance_digest for q in bank.suite("all@1.2")} == seven | first
     # Only the projects need more than a model that reads images, and long texts one that they fit into.
     for suite_id in ORBIT_PINS:
         assert {r for q in bank.suite(suite_id) for r in q.requirements} - {"native_image"} == {
-            *(["project_tools"] if suite_id in ("projects@1.0", "coding@1.0", "design@1.0", "all@1.0", "all@1.1") else []),
-            *(["context_64k", "context_200k", "context_400k"] if suite_id in ("attention@1.0", "all@1.1") else [])}
+            *(["project_tools"] if suite_id in ("projects@1.0", "coding@1.0", "design@1.0", "all@1.0", "all@1.1", "all@1.2", "all@1.3") else []),
+            *(["context_64k", "context_200k", "context_400k"] if suite_id in ("attention@1.0", "all@1.1", "all@1.2", "all@1.3") else [])}
 
 
 def test_long_texts_have_the_same_questions_at_every_length_and_fit_into_a_message():

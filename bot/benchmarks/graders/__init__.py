@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ..contracts import Grade, GradingMaterial
+from .challenge import census, crossword, kiln, scales, written_program
 from .common import InvalidAnswer, InvalidReference, Result, read_text
 from .definitions import OBJ_LIMIT, PAGE_LIMIT, TEXT_LIMIT, WORKER_LIMIT, corrected_grader
 from .diagnostics import diagnostics
@@ -19,9 +20,9 @@ _DIRECT = {
     "exact": numbers, "tangle": numbers, "dials": dials,
     "lines": lines, "relevance": relevance, "solid": solid, "fields": fields,
     "pieces": pieces, "chain": chain, "outlines": outlines, "cubes": cubes, "turn": turn, "part": part, "facts": facts,
-    "diagnostics": diagnostics,
+    "diagnostics": diagnostics, "kiln": kiln, "census": census, "crossword": crossword,
 }
-_WORKERS = {"exprlang": check_outputs, "ledger": check_outputs, "project": project}
+_WORKERS = {"exprlang": check_outputs, "ledger": check_outputs, "project": project, "scales": scales}
 _LIMITS = {"solid": OBJ_LIMIT, "page": PAGE_LIMIT}
 
 
@@ -65,4 +66,4 @@ def grade_worker_results(material: GradingMaterial, results: bytes, *, rule_viol
     return _assess(material, results, worker=True, rule_violation=rule_violation)
 
 
-__all__ = ["grade", "grade_worker_results"]
+__all__ = ["grade", "grade_worker_results", "written_program"]

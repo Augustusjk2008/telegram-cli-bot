@@ -25,6 +25,19 @@ PART_FACE_SHARE = 0.9
 PART_IOU = 0.98
 FACTS_PASS = 0.6
 PAGE_LIMIT = 2 * 1024 * 1024
+# For an order that is allowed, for its cost stated correctly, and for how close it is to the best one.
+KILN_POINTS = (10, 10, 80)
+# Nothing is left of the last ones once the best cost is only 60 % of the own one. A question can be stricter (``slope``).
+KILN_SLOPE = 2.5
+# For a number, for all numbers, for a line, and for all lines. With twelve lines this makes 100.
+CENSUS_POINTS = (3, 12, 3, 16)
+# For a rule, for the crossings of the best known grid, and off for a mistake. A third of these crossings earns nothing yet, and
+# rules only count in a grid with some words.
+CROSSWORD_POINTS = (5, 70, 5)
+CROSSWORD_WORDS, CROSSWORD_LONG = 10, 7
+# For the imbalance of the reference program, and off for every doubling, unless the question says something else (``step``).
+SCALES_EQUAL, SCALES_STEP = 0.6, 0.15
+SCALES_PASS = 0.6
 
 # A change in semantics also requires a version bump, including for code-only fixes.
 _RULES = {
@@ -48,6 +61,16 @@ _RULES = {
     "diagnostics": {
         "verdicts": {"share": 0.6, "right": 1, "wrong": -1, "unanswered": 0},
         "reports": {"share": 0.4, "right": 1, "false": -1, "ignored": "functions that were to be judged"},
+    },
+    "kiln": {"points": KILN_POINTS, "slope": KILN_SLOPE, "credit": "allowed, cost stated, and closeness to the best cost"},
+    "census": {"points": CENSUS_POINTS, "credit": "per number that is true of the given text, per line, and for all of them"},
+    "crossword": {
+        "points": CROSSWORD_POINTS, "words": CROSSWORD_WORDS, "long": CROSSWORD_LONG,
+        "credit": "per rule and for the crossings against the best known grid, less per mistake",
+    },
+    "scales": {
+        "worker": "loadings", "equal": SCALES_EQUAL, "step": SCALES_STEP, "passed": SCALES_PASS,
+        "credit": "imbalance against the reference program, mean of all cases",
     },
     "project": {"worker": "observations", "match": "equal JSON", "credit": "broken checks repaired, minus working ones broken"},
     "page": {"file": "index.html", "limit": PAGE_LIMIT, "credit": "0 to 100, given by the account"},

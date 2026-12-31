@@ -97,6 +97,11 @@ diagnostic score while setting credited points to zero and pass to false.
 | Part | Up to 40 boxes, cylinders and prisms in whole millimetres that add or cut material. Only the finished shape counts. Each feature of the part is compared at its faces, which notices a deviation of 1 mm, and the overlap has to reach 0.98. |
 | Facts | Ten answers. Right minus wrong, but not less than zero, at 10 points each. `null`, an empty text or "unknown" is open and costs nothing. Passing requires 60 points. Case, accents and punctuation do not matter, a family name is enough for a person, and the order of atoms in a formula is free. |
 | Faults | The faults of a [long program](README.md#long-programs), as one JSON object. 60 points for the verdicts on named functions, right minus wrong, where `null` or a missing one costs nothing. 40 points for the other faults, found minus falsely reported. Neither part goes below zero, so guessing and reporting everything do not pay. Passing requires all of it. |
+| News | Like facts, with 20 answers at 5 points each. |
+| Order of batches | A string of batches and its cost. 10 points if the order keeps the rules, 10 more if the stated cost is its real one, and up to 80 for how low it is: `80 * (4 * best / cost - 3)`, not less than zero (in summit@1.0 `80 * (2.5 * best / cost - 1.5)`). Passing requires the best order with its cost. |
+| Crossword | The rows of a grid. 5 points for each of six rules, once the grid has ten words, and up to 70 for the crossings of words across and down: `70 * (1.5 * own / best - 0.5)`, not less than zero and never more than 70, where `best` is the best known grid. Each mistake costs 5: a run that is no word of the list, a word that appears again, a letter without a word and a row of another length. Passing requires all points. |
+| Text that counts itself | A list of up to 12 lines. Every number is held against the text as it was given. 3 points for each true number and 12 for all of them, 3 for each line that keeps its rules and 16 for all of them. Passing requires both. |
+| Program | The last Python code block of the answer. The checks play 30 hidden cases with it in a container, and the host compares the imbalance of each loading with that of a reference program: 60 points for the same, 10 less for every doubling (in summit@1.0 15, with a weaker program), and `100 - 40 * own / reference` for a smaller one. An answer without a block is `format_error`. Passing requires 60 points. |
 | Programming | Isolated worker required. Each case has equal weight after structural validation. |
 | Project | Isolated worker required. The share of the checks failing at first that pass in the end, minus the checks that passed at first and fail now, but not less than zero. The untouched project has 0 points. Passing requires every check. |
 | Page | A UTF-8 file `index.html` of up to 2 MiB. It gets the status `submitted` and no score, see [Projects and pages](#projects-and-pages). |
@@ -112,7 +117,8 @@ The entire array must have the correct length and shape. Each expression
 returns an integer or null. Each ledger result contains one boolean per event
 and integer balances. JSON booleans, floats and integers are distinct.
 A project works the same way: the worker only reports what each check has
-observed, and the host compares it with the expected values.
+observed, and the host compares it with the expected values. So does a question whose
+`output_type` is `program`. The model answers it without tools, and only the program in its answer goes into the container.
 
 ### Static geometry
 
@@ -406,9 +412,9 @@ one report for each target, in order:
 
 A blocked target blocks the whole plan. It is never left out and never replaced
 by another model. So do a damaged bank, less than 512 MiB of free disk space
-and more calls than `max_invocations`. With a project in the plan, Docker has to answer, run Linux
+and more calls than `max_invocations`. With a project or `scales` in the plan, Docker has to answer, run Linux
 containers and have the image (`docker_missing`, `docker_stopped`, `docker_no_linux`, `docker_no_image`), and
-Claude Code has to know `--restricted` (`cli_too_old`). Storage migration, a pending update and
+for a project Claude Code has to know `--restricted` (`cli_too_old`). Storage migration, a pending update and
 missing rights refuse the request.
 
 `warnings` do not block: a model or effort that the service does not list, as
@@ -584,16 +590,18 @@ only when somebody says so, one target of a finished run at a time.
 | Knowledge | knowledge@1.0 | 10,000, the same for each sheet |
 | Attention | attention@1.0 | 10,000: 2,000 for the programs of 64K, 3,500 for 200K and 4,500 for 400K |
 | Design | design@1.0 | 5,000, the same for each page |
+| Challenge | summit@1.1 | 10,000, the same for each question |
 
-The overall score is the sum of the boards and of up to 2,000 points for efficiency, 67,000 in all. The page shows
+The overall score is the sum of the boards and of up to 2,000 points for efficiency, 77,000 in all. The page shows
 it as a share of the first place, which is 100 %, and draws a [medal](../../front/src/components/benchmark/ladder.ts)
 for each board on which a model is among the first three. Medals have no points.
 
-- **What counts:** [projects, pages, long programs and sheets of facts](points.py) count by their score. Every
+- **What counts:** [projects, pages, long programs, sheets of facts and the very hard questions](points.py) count by their score. Every
   other question counts once it is solved, a [late one](#overtime) less, and partial credit adds
   nothing. Each repetition counts for its share of a question.
-- **Which results:** those of the boards' suites, of all@1.1, which has the questions of every board, of
-  all@1.0, which lacks attention, and of the three suites that the boards were filled from (`RANKED`). A question counts by its
+- **Which results:** those of the boards' suites, of all@1.3, which has the questions of every board, of
+  all@1.1, which lacks the challenge, of all@1.0, which lacks attention as well, of summit@1.0 and all@1.2, which share
+  two questions of the challenge with the newer suites, and of the three suites that the boards were filled from (`RANKED`). A question counts by its
   `instance_digest`, so it does not matter which of these suites asked it.
 - **Entry:** CLI, service, model and thinking depth together are one model. The questions that a
   board took from the same older suite form a part. Of each part the best entered result counts

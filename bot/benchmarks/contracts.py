@@ -15,6 +15,10 @@ def digest(value: object) -> str:
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
+# The type of an answer that is a program, which the host runs in a container to grade it.
+PROGRAM_ANSWER = "program"
+
+
 @dataclass(frozen=True)
 class Asset:
     name: str

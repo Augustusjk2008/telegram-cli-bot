@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Iterator
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
-from ..contracts import Asset, Grader, GradingMaterial, Question, QuestionInput, digest
+from ..contracts import PROGRAM_ANSWER, Asset, Grader, GradingMaterial, Question, QuestionInput, digest
 from ..graders.definitions import corrected_grader
 from ..sandbox.project import FILE_TOOLS, PROJECT_TOOLS
 
@@ -38,23 +38,29 @@ ORBIT_PINS = {
     "knowledge@1.0": "84b40781d0607ac01f3ee396ab0a4fa81e59fb7666a13c6c35eaf021fc643993",
     "attention@1.0": "b596bc663f6fa20fa63131cb91392dcbd1b3e84c1db278384fecfa43c9b136a8",
     "design@1.0": "7f2f2172a0e633cb35076f77cda1733524128d2e88210c2ef3156f971caf0c7f",
+    "summit@1.0": "a497d5ce6e6037601d7791e7f1163d66cd947f563b8167c6914338f24ceee085",
+    "summit@1.1": "e7245b606c1e4c267afd227ee16114a4f242c206c72e5e91dd8748128a075f3c",
     "all@1.0": "aef8c7382e9b1cf07526cad2884df9eb9f37768ffd21aca43914f0ae401d53fd",
     "all@1.1": "886425767c095501bb74f9341d36ce71582486d3eaca1f3053a7929c1857c37c",
+    "all@1.2": "018fdb6911e64cb5f87d059ad16705e0c09f4f133a11080617019499df34188c",
+    "all@1.3": "b4afdce4c1e169f767c13752ab0ea6517b019319ea1ffbbc8919fd170f6ff56f",
 }
 # A running host knows every file of an archive and refuses a changed one. New questions therefore come in archives of
 # their own, in a folder below ORBIT, so that an update on disk disturbs no evaluation before the restart.
-ARCHIVES = {"space-facts@1.0": "space-facts", "projects@1.0": "projects", "attention@1.0": "attention"}
+ARCHIVES = {"space-facts@1.0": "space-facts", "projects@1.0": "projects", "attention@1.0": "attention", "summit@1.0": "summit",
+            "summit@1.1": "summit-1.1"}
 # The boards of the ladder. Each has a suite of its own and is worth this much.
 BOARDS = {
     "reasoning@1.0": 10_000, "coding@1.0": 10_000, "seeing@1.0": 10_000, "instructions@1.0": 10_000,
     "knowledge@1.0": 10_000, "attention@1.0": 10_000, "design@1.0": 5_000,
+    "summit@1.1": 10_000,
 }
 # The questions of all boards together.
-EVERYTHING = "all@1.1"
+EVERYTHING = "all@1.3"
 # What a new run can choose from. The others stay for older runs and as the source of questions.
 OFFERED = ("quick@1.1", *BOARDS, EVERYTHING)
 # The boards took their questions from these, or were fewer then. A run of them can still be resumed and enter the ladder.
-_FORMER = ("full@1.1", "space-facts@1.0", "projects@1.0", "all@1.0")
+_FORMER = ("full@1.1", "space-facts@1.0", "projects@1.0", "all@1.0", "all@1.1", "summit@1.0", "all@1.2")
 RANKED = (*BOARDS, EVERYTHING, *_FORMER)
 RESUMABLE = (*OFFERED, *_FORMER)
 PINS = {
@@ -127,14 +133,20 @@ _DIMENSIONS = {
     "wal": ("project", "concurrency"),
     "dunlin": ("project", "debugging"),
     "tarn": ("attention", "static_analysis"),
+    "kiln": ("challenge", "optimization"),
+    "scales": ("challenge", "algorithms"),
+    "mosaic": ("challenge", "vision"),
+    "census": ("challenge", "writing"),
+    "crossword": ("challenge", "writing"),
+    "news": ("challenge", "recall"),
     "landing": ("design", "web"),
     "pelican": ("design", "web"),
 }
 _OUTPUTS = {
     "solid": "out.obj", "exprlang": "python_block", "ledger": "solution.py",
     "lines": "text", "relevance": "json", "fields": "json_fields",
-    **dict.fromkeys(("part", "cubes", "turn", "pieces", "chain", "outlines", "facts", "diagnostics"), "json_answer"),
-    "project": "project", "page": "index.html",
+    **dict.fromkeys(("part", "cubes", "turn", "pieces", "chain", "outlines", "facts", "diagnostics", "kiln", "census", "crossword"), "json_answer"),
+    "scales": PROGRAM_ANSWER, "project": "project", "page": "index.html",
 }
 
 

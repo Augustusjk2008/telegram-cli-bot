@@ -69,7 +69,8 @@ async def test_a_run_from_its_check_to_its_deletion(bench, api):  # noqa: F811
     # The page offers the first one.
     assert [(item["id"], item["points"]) for item in catalog["suites"]] == [
         ("quick@1.1", 0), ("reasoning@1.0", 10_000), ("coding@1.0", 10_000), ("seeing@1.0", 10_000), ("instructions@1.0", 10_000),
-        ("knowledge@1.0", 10_000), ("attention@1.0", 10_000), ("design@1.0", 5_000), ("all@1.1", 0)]
+        ("knowledge@1.0", 10_000), ("attention@1.0", 10_000), ("design@1.0", 5_000),
+        ("summit@1.1", 10_000), ("all@1.3", 0)]
     families = {item["id"]: item for item in catalog["suites"][3]["families"]}
     assert (families["dials"]["unavailable"], families["dials"]["image"], len(families["dials"]["question_ids"])) == (None, True, 1)
 

@@ -200,6 +200,10 @@ def instance_report(store: BenchmarkStore, account: str, instance_id: str) -> di
         "repaired": details.get("repaired"), "broken": details.get("broken"), "damaged": details.get("damaged"),
         # Of a program: how many faults were reported that are none.
         "misreported": details.get("misreported"),
+        # Of an order: what it costs, and the lowest cost that is possible.
+        "cost": details.get("value"), "best_cost": details.get("best"),
+        # Of a crossword: the crossings, those of the best known one, and the mistakes.
+        "crossings": details.get("crossings"), "most_crossings": details.get("most_crossings"), "mistakes": details.get("mistakes"),
         "grader_version": grade["grader_version"] if grade else stored["grader_version"],
         "attempt": attempt and {key: attempt[key] for key in (
             "started_at", "finished_at", "first_response_at", "reported_model", "reported_provider", "tool_count",

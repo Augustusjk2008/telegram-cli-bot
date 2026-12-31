@@ -279,7 +279,7 @@ test("only a plan that was checked as it stands can be started", async () => {
 test("a new evaluation leaves out what an older record of another suite has answered", async () => {
   const { client, user } = await openPage();
   const calls = () => Number(/(\d+) 次调用/.exec(document.querySelector(".bench-calls")!.textContent!)![1]);
-  await user.click(screen.getByRole("button", { name: "全部 114 题" }));
+  await user.click(screen.getByRole("button", { name: "全部 119 题" }));
   const all = calls();
   await user.click(screen.getByRole("button", { name: "去掉已测题目" }));
   const records = within(screen.getByRole("region", { name: "已测记录" }));
@@ -287,18 +287,18 @@ test("a new evaluation leaves out what an older record of another suite has answ
   await user.click(record);
   await waitFor(() => expect(record).toBeChecked());
   expect(record.closest("label")).toHaveTextContent("本套已测 60 题");
-  expect(calls()).toBe((all / 114) * 54);
+  expect(calls()).toBe((all / 119) * 59);
   expect(screen.getByRole("button", { name: "寄存器推演 1" })).toHaveAttribute("aria-pressed", "false");
 
   // Another suite is chosen with the same records.
   await user.click(screen.getByRole("button", { name: "编程 17 题" }));
-  expect(calls()).toBe((all / 114) * 3);
+  expect(calls()).toBe((all / 119) * 3);
   const check = vi.spyOn(client.benchmarks, "check");
   await user.click(screen.getByRole("button", { name: "检查" }));
   expect(check.mock.calls[0][0].questionIds).toEqual(["window-0", "wal-0", "dunlin-0"]);
   await waitFor(() => expect(record).toBeEnabled());
   await user.click(record);
-  expect(calls()).toBe((all / 114) * 17);
+  expect(calls()).toBe((all / 119) * 17);
 });
 
 test("a start that the host refuses needs a new check", async () => {

@@ -1633,6 +1633,156 @@ def tarn(prompt, _):
     return {**answer, "faulty": sorted(faults), "deadlocks": sorted([a, b] for a, b in nested if a <= b and (b, a) in nested)}
 
 
+def kiln(prompt, _):
+    """Batch by batch, hour by hour. What cannot get below the cost of a quick first search is left out."""
+    rows = {name: (glaze, int(hours), int(due), int(weight)) for name, glaze, hours, due, weight in re.findall(
+        r"^  ([A-R])      (\w+) +(\d+) +(\d+) +(\d+)$", prompt, re.M)}
+    glazes = re.search(r"needs no changeover\.\n\n +(.+)", prompt)[1].split()
+    change = {name: dict(zip(glazes, _numbers(hours))) for name, hours in re.findall(r"^  (\w+)((?: +\d+){5})$", prompt, re.M)}
+    bit = {name: 1 << i for i, name in enumerate(rows)}
+    first = dict.fromkeys(rows, 0)
+    for a, b in re.findall(r"([A-R]) before ([A-R])", prompt):
+        first[b] |= bit[a]
+
+    def search(limit, width):
+        """The cheapest order below the limit. With a width, only so many beginnings of each length go on."""
+        layer = {(0, "", 0): (0, "")}
+        for _ in rows:
+            found: dict = {}
+            for (done, last, time), (cost, order) in layer.items():
+                hour = time % 24
+                for name, (glaze, hours, due, weight) in rows.items():
+                    if done & bit[name] or first[name] & ~done:
+                        continue
+                    hours += change[last][glaze] if last else 0
+                    end = (time if hour + hours <= 16 else time - hour + 24) + hours
+                    key, total = (done | bit[name], glaze, end), cost + weight * max(0, end - due)
+                    if total <= limit and (key not in found or total < found[key][0]):
+                        found[key] = total, order + name
+            # Every batch that is left ends later than if it came next.
+            least = {key: way[0] + sum(weight * max(0, key[2] + hours - due) for name, (_, hours, due, weight) in rows.items()
+                                       if not key[0] & bit[name]) for key, way in found.items()}
+            going = sorted((key for key in found if least[key] <= limit), key=least.get)
+            layer = {key: found[key] for key in (going[:width] if width else going)}
+        return min(layer.values())
+
+    cost, order = search(search(math.inf, 500)[0], None)
+    return {"order": order, "cost": cost}
+
+
+def census(prompt, _, reference):
+    """Finding such a text takes a search of its own. That the known one follows the rules is checked from the question."""
+    lines = reference["answer"]["lines"]
+    words = [word for row in re.findall(r"^  (\w+(?:, \w+){8})$", prompt, re.M) for word in row.split(", ")]
+    table = {letter: (int(size), int(own), last) for letter, size, own, last in re.findall(
+        r"^  (\w) +(\d+) +(\d+) +(\w)$", prompt, re.M)}
+    assert sorted(word for line in lines for word in line.split()[2:]) == sorted(words) and len(set(words)) == 36
+    assert [line[0] for line in lines] == list(table) == re.findall(r"\b\w\b", re.search(r"begin with the letters (.+), in this", prompt)[1])
+    units = {name: i for i, name in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)}
+    units |= {"thirteen": 13, "fifteen": 15, "eighteen": 18, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50}
+    units |= {f"{name}teen": 10 + units[name] for name in ("four", "six", "seven", "nine")}
+    whole = " ".join(lines)
+    for line in lines:
+        letter, number, *three = line.split()
+        size, own, last = table[letter]
+        assert sum(units[part] for part in number.split("-")) == sum(c == letter for c in whole)
+        assert three[0] < three[1] < three[2] and three[2][-1] == last
+        assert len(re.findall("[a-z]", line)) == size and sum(c == letter for word in three for c in word) == own
+    return reference["answer"]
+
+
+def crossword(prompt, _, reference):
+    """Nobody can prove a grid to be the best. That the known one follows the rules is checked letter by letter."""
+    words = {word for row in re.findall(r"^  (\w+(?:, \w+){7})$", prompt, re.M) for word in row.split(", ")}
+    grid = reference["answer"]["grid"]
+    assert len(grid) == 13 and all(len(row) == 13 for row in grid)
+    # Every word where it stands, with an empty cell or the edge on both ends.
+    ways = [grid, ["".join(row[x] for row in grid) for x in range(13)]]
+    found = [{word: [(y, x) if way else (x, y) for x in range(at, at + len(word))] for y, row in enumerate(lines)
+              for at, word in ((part.start(), part[0]) for part in re.finditer(r"[^.]+", row)) if len(word) > 1} for way, lines in enumerate(ways)]
+    across, down = found
+    assert not across.keys() & down.keys() and across.keys() | down.keys() <= words
+    assert sum(len(re.findall(r"[^.]{2,}", row)) for lines in ways for row in lines) == len(across) + len(down)
+    cells = [{cell for places in side.values() for cell in places} for side in found]
+    assert len(cells[0] | cells[1]) == sum(c != "." for row in grid for c in row)
+    meet = {(a, b) for a, here in across.items() for b, there in down.items() if set(here) & set(there)}
+    assert len(meet) == len(cells[0] & cells[1]) == reference["best"]
+    group = [next(iter(across))]
+    for word in group:
+        group += {b if a == word else a for a, b in meet if word in (a, b)} - set(group)
+    used = across.keys() | down.keys()
+    assert used == set(group) and abs(len(across) - len(down)) <= 1
+    assert set(re.search(r"The words (.+) are in the grid", prompt)[1].replace(" and ", ", ").split(", ")) <= used
+    assert not {"lemon", "melon"} <= used and all(a[0] != b[0] for a, b in meet)
+    assert all(sum(word in pair for pair in meet) >= 3 for word in used if len(word) >= 7)
+    return reference["answer"]
+
+
+def news(prompt, _, reference):
+    """Events cannot be computed. At least two publishers must agree on every one of them."""
+    rows = re.findall(r"^\d+\. (.+)$", prompt, re.M)
+    sheet = json.loads(Path(__file__).with_name("news.json").read_text("utf-8"))
+    assert [fact["question"] for fact in sheet] == rows and len(set(rows)) == 20
+    for fact, key in zip(sheet, reference["facts"].values(), strict=True):
+        assert len({source.split("/")[0] for source in fact["sources"]}) >= 2, fact["question"]
+        assert key["accept"] == fact["accept"] and key.get("family") == fact.get("family")
+    return {name: value.upper() if isinstance(value, str) and key["kind"] == "text" else value
+            for (name, value), key in zip(reference["answer"].items(), reference["facts"].values())}
+
+
+def mosaic(prompt, source):
+    """Every frame again from what was drawn in it."""
+    found = {"circles": len({tuple(circle) for circle in source["circles"]})}
+
+    def side(p, q, x):
+        return (q[0] - p[0]) * (x[1] - p[1]) - (q[1] - p[1]) * (x[0] - p[0]) > 0
+
+    red, blue = (list(zip(line, line[1:])) for line in source["lines"])
+    found["crossings"] = sum(side(a, b, c) != side(a, b, d) and side(c, d, a) != side(c, d, b) for a, b in red for c, d in blue)
+
+    # Sheets: where two of them overlap and nothing hides it, the upper one is known. Sort by that alone.
+    sheets = source["sheets"]
+
+    def covers(corners, x, y):
+        sides = [side(a, b, (x, y)) for a, b in zip(corners, [*corners[1:], corners[0]])]
+        return all(sides) or not any(sides)
+
+    above = {(sheets[i][0], sheets[k][0]) for x in range(0, 470, 3) for y in range(0, 340, 3)
+             if len(on := [i for i, (_, corners) in enumerate(sheets) if covers(corners, x, y)]) > 1 for i, k in [on[-2:]]}
+    order, left = "", {letter for letter, _ in sheets}
+    while left:
+        (lowest,) = [name for name in left if not any((other, name) in above for other in left)]
+        order += lowest
+        left.remove(lowest)
+    found["sheets"] = order
+
+    ends = list(range(len(source["strands"][0])))
+    for goes in source["strands"]:
+        ends = [goes[place] for place in ends]
+    found["strands"] = "".join(chr(65 + end) for end in ends)
+    found["gauges"] = [top / 30 * tick for top, tick in source["gauges"]]
+    left_panel, right_panel = ({(row, col): rest for row, col, *rest in panel} for panel in source["panels"])
+    found["differences"] = [[f"{chr(65 + col)}{row + 1}" for row, col in left_panel if left_panel[row, col] != right_panel[row, col]]]
+    longs = {chr(65 + i): sum(math.hypot(a[0] - b[0], a[1] - b[1]) for a, b in zip(line, line[1:])) for i, line in enumerate(source["curls"])}
+    found["lengths"] = "".join(sorted(longs, key=longs.get))
+    gone = {tuple(piece) for piece in source["gone"]}
+    # Squares by their upper left corner: how far the border goes to the right and down from every point.
+    def reach(x, y, way):
+        steps = 0
+        while (x, y, way) not in gone and (x < 6 if way == "h" else y < 6):
+            x, y, steps = x + (way == "h"), y + (way == "v"), steps + 1
+        return steps
+    found["squares"] = sum(reach(x, y + n, "h") >= n <= reach(x + n, y, "v") for x in range(6) for y in range(6)
+                           for n in range(1, min(reach(x, y, "h"), reach(x, y, "v")) + 1) if x + n <= 6 and y + n <= 6)
+    way = {"lower right": 1, "lower left": 3, "upper left": 5, "upper right": 7}[re.search(r"their gap at the (\w+ \w+)\?", prompt)[1]]
+    found["rings"] = sum(ring == way for line in source["rings"] for ring in line)
+    # To the right of a point inside, the line is crossed an odd number of times.
+    loop = source["loop"]
+    found["inside"] = [[name for name, (x, y) in source["spots"].items() if sum(
+        a[0] == b[0] > x and min(a[1], b[1]) == y for a, b in zip(loop, [*loop[1:], loop[0]])) % 2]]
+    return found
+
+
 def _agrees(field, found) -> bool:
     accept = field["accept"]
     if field["shape"] == "set":
@@ -1650,9 +1800,9 @@ def main() -> int:
         threads, mutants, alias, policy, records,
         rotor, ricochet, towers, matches, steps, cipher, typeset, circuit, maze, gears, differ,
         draft, twenty, swaps, vigil, strands, guests, flowshop, unlock, network, scribe,
-        twins, links, slices, assembly, snake, turn, part, tarn)}
-    # Two of these need the key to look for a second answer, and facts cannot be worked out.
-    with_key = {f.__name__: f for f in (shadow, rebuild, facts)}
+        twins, links, slices, assembly, snake, turn, part, tarn, kiln, mosaic)}
+    # Two of these need the key to look for a second answer, two check it, and facts cannot be worked out.
+    with_key = {f.__name__: f for f in (shadow, rebuild, facts, census, crossword, news)}
     checked = set()
     for suite_id in ORBIT_PINS:
         for question in bank.suite(suite_id):

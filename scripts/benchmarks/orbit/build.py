@@ -121,8 +121,13 @@ def of_full(ability: str) -> list[dict]:
     return taken("full@1.1", *(f"{family}-{seed}" for family, seed in (*kept(ability), *DEEPER[ability])))
 
 
-# One set for each board of the ladder. Except for attention, every question is an older one, so earlier results count
-# there as well.
+# One very hard question from each of five areas. Hardly any answer is perfect, so they count by their score. In the first
+# version three of them were too easy.
+SUMMIT = [(name, 0) for name in ("kiln", "scales", "mosaic", "census", "news")]
+
+
+# One set for each board of the ladder. Except for attention and the challenge, every question is an older one, so earlier
+# results count there as well.
 BOARDS = {
     "reasoning@1.0": of_full("reasoning"),
     "coding@1.0": [*of_full("coding"), *taken("projects@1.0", "window-0", "wal-0", "dunlin-0")],
@@ -132,6 +137,7 @@ BOARDS = {
     "knowledge@1.0": taken("space-facts@1.0", *(f"facts-{language}-{sheet}" for language in ("zh", "en") for sheet in range(FACT_SHEETS // 2))),
     "attention@1.0": ATTENTION,
     "design@1.0": taken("projects@1.0", "landing-0", "pelican-0"),
+    "summit@1.1": [("kiln", 1), ("scales", 1), *taken("summit@1.0", "mosaic-0"), ("crossword", 0), *taken("summit@1.0", "news-0")],
 }
 
 
@@ -146,7 +152,7 @@ def named(family: str, seed: int) -> str:
 def together(*boards: str) -> list[dict]:
     """The questions of several boards, which a single run then puts a model on."""
     return [row for board in boards for row in taken(board, *(
-        named(*entry) if isinstance(entry, tuple) else entry["question_id"] for entry in BOARDS[board]))]
+        named(*entry) if isinstance(entry, tuple) else entry["question_id"] for entry in {**BOARDS, "summit@1.0": SUMMIT}[board]))]
 
 
 SUITES = {
@@ -167,9 +173,12 @@ SUITES = {
                         # Every other sheet is Chinese, the rest are English.
                         *(("facts", seed) for first in (0, 1) for seed in range(first, FACT_SHEETS, 2))],
     "projects@1.0": [(name, 0) for name in PROJECTS],
+    "summit@1.0": SUMMIT,
     **BOARDS,
-    "all@1.0": together(*(board for board in BOARDS if board != "attention@1.0")),
-    "all@1.1": together(*BOARDS),
+    "all@1.0": together(*(board for board in list(BOARDS)[:7] if board != "attention@1.0")),
+    "all@1.1": together(*list(BOARDS)[:7]),
+    "all@1.2": together(*list(BOARDS)[:7], "summit@1.0"),
+    "all@1.3": together(*BOARDS),
 }
 
 
@@ -189,6 +198,8 @@ def question(entry):
         item = import_module("scripts.benchmarks.orbit.guest").make(family)
     elif family in PROJECTS:
         item = import_module("scripts.benchmarks.orbit.projects.questions").make(family)
+    elif family == "scales":
+        item = import_module("scripts.benchmarks.orbit.scales.question").make(seed)
     else:
         item = import_module(f"scripts.benchmarks.orbit.{family}").make(seed)
     public = {"question.txt": item.prompt.encode()}
@@ -196,7 +207,9 @@ def question(entry):
     if item.image:
         public["image.png"] = item.image
     if item.project:
-        public["project.zip"], grading["checks.py"] = item.project, item.checks
+        public["project.zip"] = item.project
+    if item.checks:
+        grading["checks.py"] = item.checks
     if item.source is not None:
         # What the picture shows, so that a check needs no eyes.
         grading["source.json"] = packed(item.source)
@@ -208,7 +221,7 @@ def build() -> dict[str, bytes]:
     payloads: dict[str, dict[str, bytes]] = {}
     rows = {}
     entries = dict.fromkeys(e for suite in SUITES.values() for e in suite if isinstance(e, tuple))
-    folders = {e: f"{ARCHIVES[suite]}/" for suite in ARCHIVES for e in SUITES[suite]}
+    folders = {e: f"{ARCHIVES[suite]}/" for suite in ARCHIVES for e in SUITES[suite] if isinstance(e, tuple)}
     before = {e for name in ("core@1.0", "challenge@1.0", "challenge@1.1") for e in SUITES[name] if isinstance(e, tuple)}
     with ProcessPoolExecutor(6) as pool:
         for (family, seed), (task, public, grading) in zip(entries, pool.map(question, entries)):

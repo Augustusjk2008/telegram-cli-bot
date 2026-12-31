@@ -1,0 +1,79 @@
+{
+ "suite_id": "summit@1.1",
+ "generator_version": "1.0.0",
+ "questions": [
+  {
+   "question_id": "kiln-1",
+   "family": "kiln",
+   "level": null,
+   "seed": 1,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 2742,
+    "sha256": "c9ec38d4bf46346bd7eda561c81fe0715d893116fbf2e00e7e2b41a99839e404"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 1445,
+    "sha256": "94219d413c14f46094afb2e72f3050566f1a114233732dddffb1a516b3fcbdad"
+   },
+   "grader": "kiln",
+   "timeout_seconds": 1800
+  },
+  {
+   "question_id": "scales-1",
+   "family": "scales",
+   "level": null,
+   "seed": 1,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 2008,
+    "sha256": "4c1ee0fa7a4bdebd4ed4904a00078e70fff24a63724cc701ee062b0fd32a7ce4"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 9103,
+    "sha256": "4f3df46e78b0569016d13771d01fab27c8296908915ba49e96b69d56a11e2cd8"
+   },
+   "grader": "scales",
+   "timeout_seconds": 1800,
+   "parameters": {
+    "name": "checks.py",
+    "size": 11490,
+    "sha256": "753f6aaeecfb2758fe11adf0c00c4d0c6799eaaeaa1d5acd8c2579bc94e66e32"
+   }
+  },
+  {
+   "from": "summit@1.0",
+   "question_id": "mosaic-0"
+  },
+  {
+   "question_id": "crossword-0",
+   "family": "crossword",
+   "level": null,
+   "seed": 0,
+   "tool_policy": "no_tools",
+   "prompt": {
+    "name": "question.txt",
+    "size": 2226,
+    "sha256": "0974307280918712e83de26927582a9bba76a85d1060ea9560ce4b1560923bb1"
+   },
+   "attachments": [],
+   "reference": {
+    "name": "answer.json",
+    "size": 754,
+    "sha256": "eb564d0603af39c5d18649782dfbf5dfd4732210b61424e90a626936fb291b90"
+   },
+   "grader": "crossword",
+   "timeout_seconds": 1800
+  },
+  {
+   "from": "summit@1.0",
+   "question_id": "news-0"
+  }
+ ]
+}

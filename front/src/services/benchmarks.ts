@@ -170,6 +170,13 @@ export type BenchmarkAnswer = BenchmarkResult & {
   damaged?: string[] | null;
   /** Of a program: how many faults the model reported that are none. */
   misreported?: number | null;
+  /** Of an order: what it costs, and the lowest cost that is possible. The first is null if the order is not allowed. */
+  cost?: number | null;
+  bestCost?: number | null;
+  /** Of a crossword: its crossings, those of the best known one, and its mistakes. */
+  crossings?: number | null;
+  mostCrossings?: number | null;
+  mistakes?: number | null;
   /** What the model changed in a project, as a diff. */
   changes?: string | null;
   /** There is a page of the model to look at. */

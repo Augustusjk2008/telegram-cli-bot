@@ -110,6 +110,9 @@ export function AnswerPanel({ client, title, columns, row, column, onColumn, onW
           {shown?.broken ? <div><dt>修复</dt><dd>{shown.repaired}/{shown.broken}</dd></div> : null}
           {shown?.damaged?.length ? <div data-tone="warn"><dt>弄坏</dt><dd>{shown.damaged.length}</dd></div> : null}
           {shown?.misreported ? <div data-tone="warn"><dt>误报</dt><dd>{shown.misreported}</dd></div> : null}
+          {typeof shown?.cost === "number" ? <div><dt>总代价 / 最低</dt><dd>{shown.cost} / {shown.bestCost}</dd></div> : null}
+          {typeof shown?.crossings === "number" ? <div><dt>交叉 / 已知最多</dt><dd>{shown.crossings} / {shown.mostCrossings}</dd></div> : null}
+          {shown?.mistakes ? <div data-tone="warn"><dt>错误</dt><dd>{shown.mistakes}</dd></div> : null}
           <div><dt>耗时</dt><dd>{formatDuration(result.durationMs)}</dd></div>
           <div><dt>输入 / 输出 tokens</dt><dd>{shown ? formatTokens(shown.inputTokens) : "—"} / {formatTokens(result.outputTokens)}</dd></div>
           {result.costAmount && result.costCurrency ? (

@@ -1,0 +1,299 @@
+[
+ {
+  "month": 1,
+  "subject": "politics",
+  "question": "Which city became the capital of Equatorial Guinea by a decree of January 2026, in place of Malabo?",
+  "kind": "text",
+  "accept": [
+   "Ciudad de la Paz",
+   "Oyala",
+   "Djibloho",
+   "City of Peace"
+  ],
+  "sources": [
+   "africanews.com/2026/01/05/equatorial-guinea-relocates-capital",
+   "archdaily.com/1037773"
+  ]
+ },
+ {
+  "month": 1,
+  "subject": "sport",
+  "question": "Whom did Luke Littler beat in the final of the PDC World Darts Championship on 3 January 2026?",
+  "kind": "person",
+  "family": "van Veen",
+  "accept": [
+   "Gian van Veen"
+  ],
+  "sources": [
+   "pdc.tv/node/19552",
+   "rte.ie/sport/darts/2026/0103/1551309",
+   "irishtimes.com/sport/2026/01/03"
+  ]
+ },
+ {
+  "month": 2,
+  "subject": "sport",
+  "question": "Who was named Most Valuable Player of Super Bowl LX on 8 February 2026?",
+  "kind": "person",
+  "family": "Walker",
+  "accept": [
+   "Kenneth Walker III",
+   "Kenneth Walker",
+   "Walker III",
+   "Ken Walker III",
+   "Ken Walker"
+  ],
+  "sources": [
+   "cbssports.com/nfl/news/super-bowl-2026-mvp-kenneth-walker-iii-seahawks-patriots",
+   "nbcnewyork.com/super-bowl/recap-seahawks-defense-patriots-maye"
+  ]
+ },
+ {
+  "month": 2,
+  "subject": "film",
+  "question": "Which film won the Golden Bear at the Berlin International Film Festival in February 2026? Give its English or its original title.",
+  "kind": "text",
+  "accept": [
+   "Yellow Letters",
+   "Gelbe Briefe"
+  ],
+  "sources": [
+   "dawn.com/news/1974925",
+   "euronews.com/culture/2026/02/21",
+   "britishcinematographer.co.uk/berlin-international-film-festival-reveals-2026-awards-winners"
+  ]
+ },
+ {
+  "month": 3,
+  "subject": "architecture",
+  "question": "Who was announced as the laureate of the Pritzker Architecture Prize on 12 March 2026?",
+  "kind": "person",
+  "family": "Radić",
+  "accept": [
+   "Smiljan Radić Clarke",
+   "Smiljan Radić",
+   "Radić Clarke",
+   "Smiljan Radic Clarke"
+  ],
+  "sources": [
+   "dezeen.com/2026/03/12/smiljan-radic-wins-pritzker-architecture-prize-2026",
+   "euronews.com/culture/2026/03/12"
+  ]
+ },
+ {
+  "month": 3,
+  "subject": "mathematics",
+  "question": "Who was awarded the Abel Prize in March 2026?",
+  "kind": "person",
+  "family": "Faltings",
+  "accept": [
+   "Gerd Faltings"
+  ],
+  "sources": [
+   "abelprize.no/node/430",
+   "euromathsoc.org/news/gerd-faltings-awarded-the-2026-abel-prize-206"
+  ]
+ },
+ {
+  "month": 4,
+  "subject": "politics",
+  "question": "With how many votes did the parliament of Myanmar elect Min Aung Hlaing as president on 3 April 2026?",
+  "kind": "number",
+  "accept": [
+   429
+  ],
+  "sources": [
+   "aljazeera.com/news/2026/4/3/myanmars-coup-leader-elected-president-by-pro-military-parliament",
+   "dawn.com/news/1988355"
+  ]
+ },
+ {
+  "month": 4,
+  "subject": "chess",
+  "question": "Who won the open section of the FIDE Candidates Tournament in Cyprus in April 2026?",
+  "kind": "person",
+  "family": "Sindarov",
+  "accept": [
+   "Javokhir Sindarov"
+  ],
+  "sources": [
+   "chess.com/news/view/sindarov-vaishali-win-7-fide-candidates-2026-conclusions",
+   "en.chessbase.com/post/candidates-tournament-2026-o-14"
+  ]
+ },
+ {
+  "month": 5,
+  "subject": "politics",
+  "question": "How many members of the Romanian parliament voted for the motion of no confidence that brought down the government of Ilie Bolojan on 5 May 2026?",
+  "kind": "number",
+  "accept": [
+   281
+  ],
+  "sources": [
+   "aljazeera.com/news/2026/5/5",
+   "irishtimes.com/world/europe/2026/05/05"
+  ]
+ },
+ {
+  "month": 5,
+  "subject": "politics",
+  "question": "Whom did Prime Minister Mark Carney announce as the next Governor General of Canada on 5 May 2026?",
+  "kind": "person",
+  "family": "Arbour",
+  "accept": [
+   "Louise Arbour"
+  ],
+  "sources": [
+   "pm.gc.ca/en/news/news-releases/2026/05/05",
+   "ctvnews.ca/politics",
+   "gg.ca/en/node/16167"
+  ]
+ },
+ {
+  "month": 5,
+  "subject": "music",
+  "question": "How many points did the winning song of the Eurovision Song Contest get in Vienna on 16 May 2026?",
+  "kind": "number",
+  "accept": [
+   516
+  ],
+  "sources": [
+   "esctoday.com/205186",
+   "rte.ie/entertainment/2026/0516/1573733",
+   "irishtimes.com/world/europe/2026/05/17"
+  ]
+ },
+ {
+  "month": 5,
+  "subject": "literature",
+  "question": "Which book won the International Booker Prize on 19 May 2026?",
+  "kind": "text",
+  "accept": [
+   "Taiwan Travelogue",
+   "臺灣漫遊錄",
+   "台灣漫遊錄",
+   "台湾漫游录"
+  ],
+  "sources": [
+   "thebookerprizes.com/ibp2026",
+   "npr.org/2026/05/19/nx-s1-5823677"
+  ]
+ },
+ {
+  "month": 6,
+  "subject": "sport",
+  "question": "Whom did Alexander Zverev beat in the men's singles final of the French Open on 7 June 2026?",
+  "kind": "person",
+  "family": "Cobolli",
+  "accept": [
+   "Flavio Cobolli"
+  ],
+  "sources": [
+   "skysports.com/tennis/news/12040/13551609",
+   "tsn.ca/tennis/atp"
+  ]
+ },
+ {
+  "month": 6,
+  "subject": "literature",
+  "question": "Who won the Women's Prize for Fiction on 11 June 2026?",
+  "kind": "person",
+  "family": "Evans",
+  "accept": [
+   "Virginia Evans"
+  ],
+  "sources": [
+   "womensprize.com/announcing-the-2026-winners-of-the-womens-prizes",
+   "irishtimes.com/culture/books/2026/06/12",
+   "thebookseller.com/news/virginia-evans-and-lyse-doucet-named-womens-prize-2026-winners"
+  ]
+ },
+ {
+  "month": 6,
+  "subject": "politics",
+  "question": "Who won the second round of the presidential election in Colombia on 21 June 2026?",
+  "kind": "person",
+  "family": "de la Espriella",
+  "accept": [
+   "Abelardo de la Espriella",
+   "Espriella"
+  ],
+  "sources": [
+   "aljazeera.com/news/2026/6/22",
+   "cbsnews.com/news/colombia-presidential-election-abelardo-de-la-espriella-winner"
+  ]
+ },
+ {
+  "month": 7,
+  "subject": "politics",
+  "question": "Who took over as acting High Representative for Bosnia and Herzegovina on 1 July 2026?",
+  "kind": "person",
+  "family": "Crishock",
+  "accept": [
+   "Louis Crishock",
+   "Louis J. Crishock"
+  ],
+  "sources": [
+   "ohr.int/acting-high-representative-louis-j-crishock-assumes-office",
+   "europeanwesternbalkans.com/2026/07/01"
+  ]
+ },
+ {
+  "month": 7,
+  "subject": "mathematics",
+  "question": "Four mathematicians received a Fields Medal on 23 July 2026: Yu Deng, Jacob Tsimerman, Hong Wang and who else?",
+  "kind": "person",
+  "family": "Pardon",
+  "accept": [
+   "John Pardon",
+   "John Vincent Pardon"
+  ],
+  "sources": [
+   "simonsfoundation.org/2026/07/23/2026-fields-medals-awarded-to-four-of-worlds-top-mathematicians",
+   "euromathsoc.org/news/2026-fields-medallists-and-imu-prize-winners-announced-222"
+  ]
+ },
+ {
+  "month": 8,
+  "subject": "sport",
+  "question": "Who was selected on 3 August 2026 to succeed Don Garber as commissioner of Major League Soccer?",
+  "kind": "person",
+  "family": "Berg",
+  "accept": [
+   "Larry Berg",
+   "Lawrence Berg"
+  ],
+  "sources": [
+   "npr.org/2026/08/05/nx-s1-5919621",
+   "chicago.suntimes.com/fire/2026/08/03"
+  ]
+ },
+ {
+  "month": 9,
+  "subject": "politics",
+  "question": "How many states voted for the resolution on equal-area world maps such as the Equal Earth projection in the General Assembly of the United Nations on 4 September 2026?",
+  "kind": "number",
+  "accept": [
+   164
+  ],
+  "sources": [
+   "npr.org/2026/09/04/nx-s1-5958611",
+   "scmp.com/news/world/article/3366446",
+   "foxnews.com/world"
+  ]
+ },
+ {
+  "month": 9,
+  "subject": "film",
+  "question": "Which film won the Golden Lion at the Venice Film Festival on 12 September 2026? Give its English title.",
+  "kind": "text",
+  "accept": [
+   "Woman Unknown"
+  ],
+  "sources": [
+   "labiennale.org/en/news/official-awards-83rd-venice-international-film-festival",
+   "euronews.com/culture/2026/09/12",
+   "screendaily.com/news/woman-unknown-wins-golden-lion-at-venice-film-festival-2026/5220360.article"
+  ]
+ }
+]

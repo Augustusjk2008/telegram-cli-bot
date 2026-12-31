@@ -26,13 +26,14 @@ def test_references_and_mutants_across_all_suites():
         "quick@1.1": 12, "full@1.1": 60, "space-facts@1.0": 40, "projects@1.0": 5,
         "reasoning@1.0": 18, "coding@1.0": 17, "seeing@1.0": 34, "instructions@1.0": 14, "knowledge@1.0": 20, "design@1.0": 2,
         "attention@1.0": 9, "all@1.0": 105, "all@1.1": 114,
+        "summit@1.0": 5, "all@1.2": 119, "summit@1.1": 5, "all@1.3": 119,
         "legacy-24@1.0": 24, "legacy-96@1.0": 96, "legacy-long@1.0": 16,
     }
 
 
 def test_new_questions_have_exactly_the_stored_answers():
     """Solved again from the text alone, by other means than the generators."""
-    assert solve.main() == 136
+    assert solve.main() == 142
 
 
 def test_neither_guessing_nor_reporting_everything_pays_in_a_program_with_faults(material):

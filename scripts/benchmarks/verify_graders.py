@@ -43,7 +43,20 @@ def _examples(material: GradingMaterial):
         first = next(check["id"] for check in checks if check["broken"])
         return grade_worker_results, json.dumps(good).encode(), json.dumps({**good, first: {"error": "wrong"}}).encode()
 
-    if kind in ("part", "cubes", "outlines", "pieces", "chain", "turn", "facts", "diagnostics"):
+    if kind == "scales":
+        spec = json.loads(material.reference)
+        good, bad = {}, {}
+        for check, case in zip(spec["checks"], spec["cases"], strict=True):
+            # The largest one always goes where most is missing. Everything on one truck is a loading as well.
+            load, trucks = [0.0] * len(case["shares"]), {}
+            for i in sorted(range(len(case["weights"])), key=lambda i: -case["weights"][i]):
+                trucks[i] = min(range(len(load)), key=lambda t: load[t] - sum(case["weights"]) * case["shares"][t] / sum(case["shares"]))
+                load[trucks[i]] += case["weights"][i]
+            good[check["id"]] = {"value": [trucks[i] for i in range(len(trucks))]}
+            bad[check["id"]] = {"value": [0] * len(trucks)}
+        return grade_worker_results, json.dumps(good).encode(), json.dumps(bad).encode()
+
+    if kind in ("part", "cubes", "outlines", "pieces", "chain", "turn", "facts", "diagnostics", "kiln", "census", "crossword"):
         good = model_answer(material.reference)
         answer = json.loads(good.removeprefix("ANSWER: "))
         if kind == "chain":
@@ -52,9 +65,14 @@ def _examples(material: GradingMaterial):
         elif kind == "turn":
             answer["z"] += 90
         elif kind == "facts":
-            answer |= {name: None for name in list(answer)[:5]}
+            answer |= {name: None for name in list(answer)[:len(answer) // 2]}
         elif kind == "diagnostics":
             answer["faulty"].pop()
+        elif kind == "kiln":
+            answer["cost"] += 1
+        elif kind == "crossword":
+            # The first letter of the grid is another one.
+            answer["grid"] = json.loads(re.sub(r'[a-z]', lambda c: "x" if c[0] != "x" else "y", json.dumps(answer["grid"]), count=1))
         else:
             next(iter(answer.values())).pop()
         return grade, good, "ANSWER: " + json.dumps(answer)

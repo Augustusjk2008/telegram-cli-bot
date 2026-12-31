@@ -7,7 +7,7 @@ keep their original identifiers and grading rules.
 ## Orbit suites
 
 The [Orbit bank](../data/benchmarks/orbit/) holds the project's own questions.
-All except the [projects](#projects-and-pages) can be graded without running a program. Too few models
+All except the [projects](#projects-and-pages) and `scales` can be graded without running a program. Too few models
 have tried them to say how hard they are, so `difficulty` stays null.
 
 | Suite | Questions | PNGs | Contents |
@@ -20,13 +20,14 @@ have tried them to say how hard they are, so `difficulty` stays null.
 | knowledge@1.0 | 20 | 0 | Sheets of facts from memory |
 | attention@1.0 | 9 | 0 | Three programs of 64K, 200K and 400K tokens each, whose faults have to be found by reading |
 | design@1.0 | 2 | 0 | Web pages that the account scores itself |
-| all@1.1 | 114 | 24 | The questions of the seven suites above |
+| summit@1.1 | 5 | 1 | One [very hard question](#very-hard-questions) each for reasoning, coding, seeing, following instructions and knowledge |
+| all@1.3 | 119 | 25 | The questions of the eight suites above |
 
 Each suite but the first and the last fills one board of the [ladder](PROTOCOL.md#ladder).
 
 A new run can choose only these. The suites below, like the Legacy ones, stay
 for older runs and as the source of the questions, which are the same ones and
-therefore stay comparable. Results of the last four still count on the ladder.
+therefore stay comparable. Results of the last seven still count on the ladder.
 
 | Older suite | Questions | Contents |
 | --- | ---: | --- |
@@ -38,7 +39,10 @@ therefore stay comparable. Results of the last four still count on the ladder.
 | full@1.1 | 60 | 26 older questions, which weaker models can solve too, 22 harder ones and 12 that go deepest. Contains quick@1.1 |
 | space-facts@1.0 | 40 | 20 questions about space and 20 sheets of facts. No model had tried them when they were finished |
 | projects@1.0 | 5 | Three projects and two web pages. No model had tried them when they were finished |
-| all@1.0 | 105 | The questions of all@1.1 without attention@1.0 |
+| all@1.0 | 105 | The questions of all@1.3 without attention@1.0 and summit@1.1 |
+| all@1.1 | 114 | The questions of all@1.3 without summit@1.1 |
+| summit@1.0 | 5 | The first [very hard questions](#very-hard-questions), three of which turned out to be too easy. The other two are those of summit@1.1 |
+| all@1.2 | 119 | The questions of all@1.1 and summit@1.0 |
 
 Which model solved a question before must not decide whether a suite contains it.
 
@@ -95,6 +99,12 @@ Which model solved a question before must not decide whether a suite contains it
 | tarn | Find the faults of a long program that only show when distant modules are put together |
 | landing | Make the home page of a lamp, whose colour and time of day a visitor can change |
 | pelican | Draw a pelican that rides a bicycle, as an animated page |
+| kiln | Find the cheapest order of 18 batches in a kiln with changeovers, due hours and closing time |
+| scales | Write a program that loads trucks evenly and learns about the weights only from a balance |
+| mosaic | Read ten small pictures of different kinds in one |
+| crossword | Fill a grid with words of a list, with as many crossings as possible and six rules |
+| census | Write a text that states its own numbers of letters, by twelve lines of rules. Only in summit@1.0 |
+| news | Twenty short questions about events of 2026, answered from memory |
 
 The 12 deepest questions are those of the last six families and the largest question of `ricochet`,
 `maze` and `differ`. Their size was tried out on two models with other seeds, so no question was chosen
@@ -141,6 +151,28 @@ and only the text grows. The builder accepts a program only under these conditio
 - **Independent:** without one of the faults, exactly this one is gone.
 - **Far apart:** no planted fault shows to somebody who sees only the fifth of the text before it and the fifth after it.
 - **No giveaway:** the named functions without a fault look like the faulty ones and reach equally deep.
+
+### Very hard questions
+
+The questions of summit@1.1 are short, about 3,000 tokens at most, and hardly anybody answers one completely. Their points
+say how far a model came. They have a limit of 30 minutes, and no tools.
+
+| Family | What makes it hard | What the best answer is known from |
+| --- | --- | --- |
+| kiln | 34 million million orders keep the rules, and taking the most urgent batch each time costs 1.7 times as much as the best order | The [generator](../../scripts/benchmarks/orbit/kiln.py) goes through all subsets. `solve.py` finds the same cost by another search |
+| scales | A comparison says only which side is heavier, there are few of them, and the program cannot be tried out | Nobody knows it. The points compare with the [reference program](../../scripts/benchmarks/orbit/scales/reference.py), which estimates every weight from all comparisons, and a better one gets more than its 60 |
+| mosaic | Ten kinds of reading in a row, and each counts only if it is completely right | The [generator](../../scripts/benchmarks/orbit/mosaic.py) drew it, and `solve.py` reads its source again by other means |
+| crossword | Many crossings need words that close loops, and one wrong letter spoils a row and a column | Nobody knows it. The points compare with the best grid of a long search, which the [generator](../../scripts/benchmarks/orbit/crossword.py) holds and `solve.py` checks by other means |
+| news | Some models were finished before the events | [news.json](../../scripts/benchmarks/orbit/news.json) names at least two publishers for each fact |
+
+The first version, summit@1.0, had its size set by programs, before any model had seen it. In a trial Claude Opus 5.6 got 84 %
+of the points and DeepSeek V4.1 Flash 36 %, so three questions became harder:
+
+- **kiln:** the same batches, and a detour costs more points.
+- **scales:** the same cases, and a much better reference program.
+- **crossword** took the place of `census`, a text that states its own numbers of letters, which Opus had solved completely.
+
+They became harder because of what Opus could do, so its results on them may look a little worse than they otherwise would. The knowledge question measures as well how recent a model is.
 
 ### Projects and pages
 
