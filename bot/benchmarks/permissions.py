@@ -1,4 +1,4 @@
-"""Authorize against current Web account state. An evaluation belongs to an account, not to a Bot."""
+"""Authorize against current Web account state. Evaluations belong to no Bot and no account."""
 
 from __future__ import annotations
 

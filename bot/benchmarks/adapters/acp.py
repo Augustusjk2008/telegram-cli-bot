@@ -349,4 +349,4 @@ class AcpTurn:
             output_truncated=error in {"model_token_limit", "benchmark_output_limit"},
             reported_model=model, reported_provider=provider,
             identity_mismatch=identity_mismatch(self.target, provider, model),
-        ), message=message)
+        ), message=message, session_id=self.session_id)

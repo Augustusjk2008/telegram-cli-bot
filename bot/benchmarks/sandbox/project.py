@@ -30,6 +30,8 @@ SERVER = "project"
 TOOL_SECONDS = 900
 # The one file of a work that is judged by eye.
 PAGE = "index.html"
+# What a model had made of a project when its call failed.
+_SAVED = "project.tar"
 # The container outlives the longest time for the project, so that the result can still be read.
 _MARGIN = 600
 _MAX_DIFF_FILE = 400_000
@@ -47,7 +49,9 @@ class PageWork:
 
     def __init__(self, root: Path, seconds: float):
         self._folder, self._ready = root / "project", root / "tools-ready"
-        self._folder.mkdir(mode=0o700)
+        # A call that goes on finds its page here.
+        self._folder.mkdir(mode=0o700, exist_ok=True)
+        self._ready.unlink(missing_ok=True)
         self.server = ToolServer(sys.executable, (
             "-I", "-u", str(Path(__file__).parent / "tools.py"), str(self._folder),
             "--seconds", str(int(seconds)), "--ready", str(self._ready),
@@ -61,6 +65,9 @@ class PageWork:
             return {PAGE: Artifact.collect(self._folder, PAGE).data}
         except (OSError, BenchmarkError):
             return {}
+
+    def save(self, root: Path) -> None:
+        """The page already is in the folder of the call."""
 
     def close(self) -> None:
         """The folder goes with the call it was made for."""
@@ -88,10 +95,16 @@ class ProjectWork:
     def was_opened(self) -> bool:
         return self._container.has(self._ready)
 
-    def collect(self) -> dict[str, bytes]:
+    def _export(self) -> bytes:
         self._container.stop_commands()
-        return _unpacked(self._container.run(
-            "python3", "-I", f"{docker.TOOLS}/runner.py", "export", docker.PROJECT, user=docker.USER))
+        return self._container.run("python3", "-I", f"{docker.TOOLS}/runner.py", "export", docker.PROJECT, user=docker.USER)
+
+    def collect(self) -> dict[str, bytes]:
+        return _unpacked(self._export())
+
+    def save(self, root: Path) -> None:
+        """For a call that goes on, which gets a new container."""
+        (root / _SAVED).write_bytes(self._export())
 
     def close(self) -> None:
         self._container.remove()
@@ -100,10 +113,12 @@ class ProjectWork:
 Work = PageWork | ProjectWork
 
 
-def open_work(question: Question, inputs: QuestionInput, root: Path, seconds: float, longest: float) -> Work | None:
+def open_work(question: Question, inputs: QuestionInput, root: Path, seconds: float, longest: float,
+              goes_on: bool = False) -> Work | None:
     """The model is told of ``seconds``. After that every minute costs points, until ``longest``."""
     if question.tool_policy == PROJECT_TOOLS:
-        return ProjectWork(project_files(inputs.project), seconds, longest)
+        files = _unpacked((root / _SAVED).read_bytes()) if goes_on else project_files(inputs.project)
+        return ProjectWork(files, seconds, longest)
     return PageWork(root, seconds) if question.tool_policy == FILE_TOOLS else None
 
 

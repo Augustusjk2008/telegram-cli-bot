@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from bot.agent_providers import launch
@@ -24,6 +24,9 @@ from .antigravity import LONG_MESSAGE, define_agent, headless_command
 from .process import environment
 
 _START_SECONDS = 60
+# What a model hears in a session that broke off. An answer can have been cut anywhere, and only a whole one can be graded.
+CONTINUE = "Continue."
+CONTINUE_ANSWER = "Continue. End with the complete final answer, in the form that the question asks for."
 
 
 @dataclass(frozen=True)
@@ -46,8 +49,8 @@ def _quoted(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def _codex(target: Target, inputs: QuestionInput, root: Path, server: ToolServer | None) -> list[str]:
-    args = ["--ephemeral", "--sandbox", "read-only"]
+def _codex(target: Target, inputs: QuestionInput, root: Path, server: ToolServer | None, long: bool) -> list[str]:
+    args = ["--sandbox", "read-only"]
     overrides = [
         'approval_policy="never"', "agents.enabled=false", "features.multi_agent=false",
         "features.multi_agent_v2=false", "features.shell_tool=false", 'web_search="disabled"',
@@ -68,7 +71,7 @@ def _codex(target: Target, inputs: QuestionInput, root: Path, server: ToolServer
             "required": True, "startup_timeout_sec": _START_SECONDS, "tool_timeout_sec": TOOL_SECONDS,
         }.items())
         overrides.append("skills.include_instructions=false")
-    if least_tokens(inputs.prompt):
+    if long:
         # Codex uses a third of what its models take. It lowers a window that is too large for the model.
         overrides += [f"model_context_window={WINDOW}", f"model_auto_compact_token_limit={WINDOW}"]
     for option in overrides:
@@ -80,7 +83,7 @@ def _codex(target: Target, inputs: QuestionInput, root: Path, server: ToolServer
 
 def _claude(target: Target, inputs: QuestionInput, root: Path, server: ToolServer | None) -> tuple[list[str], str]:
     args = [
-        "--no-session-persistence", "--input-format", "stream-json", "--strict-mcp-config",
+        "--input-format", "stream-json", "--strict-mcp-config",
         "--tools", "", "--permission-mode", "dontAsk", "--disable-slash-commands",
     ]
     if server:
@@ -156,21 +159,26 @@ def _enlarge_claude(argv: list[str], root: Path) -> None:
     argv[place] = str(path)
 
 
-def build_command(target: Target, inputs: QuestionInput, root: Path, server: ToolServer | None = None) -> Command:
+def build_command(target: Target, inputs: QuestionInput, root: Path, server: ToolServer | None = None,
+                  session: str = "") -> Command:
     """Only the verified input and a host-created policy reach the fresh working directory.
 
-    With ``server``, its tools are the only ones that the model has. Without, there are none.
+    With ``server``, its tools are the only ones that the model has. Without, there are none. With ``session``, the
+    question is already in it, and in ``root`` as well.
     """
     if inputs.attachments and "native_image" not in target.snapshot.capabilities:
         raise BenchmarkError("benchmark_image_unsupported", "该工具的当前协议不支持原生图片")
-    inputs.write_to(root / "input")
+    # A long text has to reach the model as it is, however small a CLI takes the model to be.
+    text, long = inputs.prompt, least_tokens(inputs.prompt) > 0
+    if session:
+        inputs = replace(inputs, prompt=CONTINUE if server else CONTINUE_ANSWER, attachments=())
+    else:
+        inputs.write_to(root / "input")
     config = CliParamsConfig.from_dict(target.params.to_dict())
     env = environment(root)
-    payload, folder, session = inputs.prompt, None, None
-    # A long text has to reach the model as it is, however small a CLI takes the model to be.
-    long = least_tokens(inputs.prompt) > 0
+    payload, folder, known = inputs.prompt, None, session or None
     if target.kind == "codex":
-        args = _codex(target, inputs, root, server)
+        args = _codex(target, inputs, root, server, long)
     elif target.kind == "claude":
         args, payload = _claude(target, inputs, root, server)
         if server:
@@ -188,11 +196,11 @@ def build_command(target: Target, inputs: QuestionInput, root: Path, server: Too
                                     *(_uncompacted_harness(target) if long else ()))]
     elif target.kind == "antigravity":
         # A chat turn has its prompt among the arguments, where Windows allows only 32,767 characters.
-        message = {"event": "user", "message": {"content": LONG_MESSAGE if long else inputs.prompt}}
-        return Command(headless_command(target, root, server, inputs.prompt if long else ""), env, json.dumps(message, ensure_ascii=False) + "\n",
-                       works=server is not None, least_input=least_tokens(inputs.prompt))
+        message = {"event": "user", "message": {"content": LONG_MESSAGE if long and not session else inputs.prompt}}
+        return Command(headless_command(target, root, server, text if long else "", session), env, json.dumps(message, ensure_ascii=False) + "\n",
+                       works=server is not None, least_input=least_tokens(text))
     elif target.kind == "opencode":
-        folder, session = shared_folder("opencode"), opencode.session_of(root)
+        folder, known = shared_folder("opencode"), opencode.session_of(root)
         # Without a title of its own, a session would cost another model call.
         args = ["--archived", "--agent", opencode.AGENT, "--title", opencode.AGENT]
         for name, _ in inputs.attachments:
@@ -202,7 +210,7 @@ def build_command(target: Target, inputs: QuestionInput, root: Path, server: Too
     config.set_param(target.kind, "extra_args", args)
     argv, use_stdin = build_cli_command(
         target.kind, target.executable, inputs.prompt, env, config, json_output=True,
-        session_id=session, resume_session=False, working_dir=str(folder or root / "work"),
+        session_id=known, resume_session=bool(session), working_dir=str(folder or root / "work"),
     )
     if not use_stdin:
         raise BenchmarkError("benchmark_invalid_command", "评测仅允许标准输入")
@@ -216,4 +224,4 @@ def build_command(target: Target, inputs: QuestionInput, root: Path, server: Too
             env.pop("OPENCODE_CONFIG", None)
         # Instead of the rules of a chat, which leave some tools.
         env.update(opencode.launch_environment(target, root, server, long=long), PWD=str(folder))
-    return Command(argv, env, payload, works=server is not None, folder=folder, least_input=least_tokens(inputs.prompt))
+    return Command(argv, env, payload, works=server is not None, folder=folder, least_input=least_tokens(text))

@@ -105,6 +105,34 @@ test("what went wrong stands in place of the missing answer", async () => {
   expect(await answers(/^A · .* 3 · 通过/)).toEqual(["没有保存的回答", null]);
 });
 
+test("without the right to run evaluations everything can be seen and nothing changed", async () => {
+  const client = new MockWebBotClient();
+  await client.login({ username: "127.0.0.1", password: "x" });
+  const options = vi.spyOn(client.benchmarks, "options");
+  render(<BenchmarkScreen client={client} canRun={false} onClose={() => undefined} />);
+  const user = userEvent.setup();
+  const forbidden = /^(新评测|再测一次|继续 .*|停止|固定|取消固定|删除.*|加入天梯|加入成绩|移出天梯|补测|评测.*|开始评测|评分 .*|清除 .*)$/;
+  const nothing = () => {
+    expect(screen.queryAllByRole("button", { name: forbidden })).toEqual([]);
+    expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+  };
+
+  await user.click(await screen.findByRole("button", { name: "天梯" }));
+  const places = await screen.findByRole("list", { name: "排名" });
+  await user.click(within(places).getAllByRole("button")[0]);
+  await user.click(screen.getAllByRole("button", { name: "答题卡" })[0]);
+  await screen.findByRole("article", { name: "评测结果" });
+  nothing();
+  await user.click(screen.getByRole("button", { name: "天梯" }));
+  await user.click(within(await screen.findByRole("list", { name: "排名" })).getAllByRole("button")[0]);
+  await screen.findByRole("list", { name: "入榜成绩" });
+  nothing();
+  await user.click(screen.getByRole("button", { name: "作品" }));
+  expect((await screen.findAllByRole("button", { name: /^打开 / })).length).toBeGreaterThan(0);
+  nothing();
+  expect(options).not.toHaveBeenCalled();
+});
+
 test("a run of an older suite is asked again with the questions that are left of it", () => {
   const run = report("a", [{ "machine-0": ["passed"], "machine-1": ["incorrect"], "machine-9": ["passed"] }]);
   run.suiteId = "challenge@1.0";
@@ -224,7 +252,7 @@ test("an older host has no boards and says so", async () => {
 
 async function openPage(client = new MockWebBotClient()) {
   await client.login({ username: "127.0.0.1", password: "x" });
-  render(<BenchmarkScreen client={client} onClose={() => undefined} />);
+  render(<BenchmarkScreen client={client} canRun onClose={() => undefined} />);
   await screen.findByRole("list", { name: "评测对象" });
   return { client, user: userEvent.setup() };
 }
@@ -296,7 +324,7 @@ test("a run fills in while it is under way, can be stopped and asked again", asy
   vi.spyOn(client.benchmarks, "run").mockImplementation(async (_id, known) => (known === 1 ? null : running));
   const cancel = vi.spyOn(client.benchmarks, "cancel").mockResolvedValue(done);
   await client.login({ username: "127.0.0.1", password: "x" });
-  render(<BenchmarkScreen client={client} onClose={() => undefined} />);
+  render(<BenchmarkScreen client={client} canRun onClose={() => undefined} />);
   const user = userEvent.setup();
 
   // The run under way is what the page opens with.
@@ -314,14 +342,14 @@ test("a run fills in while it is under way, can be stopped and asked again", asy
   expect(screen.getByText("至多", { exact: false })).toHaveTextContent("至多 3 次调用");
 });
 
-test("a run that was stopped goes on with one click, from the list or from its page", async () => {
+test("a run that was stopped goes on in its sessions or in new ones, from the list or from its page", async () => {
   const { client, user } = await openPage();
   const [entered] = (await client.benchmarks.runs()).runs.filter((run) => run.suiteId === "full@1.1");
   const stopped = (await client.benchmarks.run(entered.id))!;
   const [first, second] = stopped.instances;
   Object.assign(first, { status: "provider_error", score: null });
   Object.assign(second, { status: "cancelled", score: null });
-  Object.assign(stopped, { id: "stopped", status: "cancelled", resumable: 2, targets: stopped.targets.map((target) => ({ ...target, stopReason: "cli_usage_limit" })) });
+  Object.assign(stopped, { id: "stopped", status: "cancelled", resumable: 2, continuable: 1, targets: stopped.targets.map((target) => ({ ...target, stopReason: "cli_usage_limit" })) });
   const going = { ...structuredClone(stopped), status: "running" as const, finishedAt: null, resumable: 0, revision: 99 };
   Object.assign(going.instances[0], { status: "queued" });
   let current: BenchmarkReport = stopped;
@@ -330,16 +358,22 @@ test("a run that was stopped goes on with one click, from the list or from its p
   const resume = vi.spyOn(client.benchmarks, "resume").mockRejectedValueOnce(new WebApiClientError("Codex 尚未登录官方账号", { status: 409, code: "account_signed_out" }))
     .mockImplementation(async () => (current = going));
   cleanup();
-  render(<BenchmarkScreen client={client} onClose={() => undefined} />);
+  render(<BenchmarkScreen client={client} canRun onClose={() => undefined} />);
   await user.click(await screen.findByRole("button", { name: /^完整 60 题/ }));
   // A reason that all targets share needs no names.
   expect(await screen.findByText("额度已用完")).toBeInTheDocument();
 
-  await user.click(screen.getByRole("button", { name: "继续 2 题" }));
+  const choose = async (opener: RegExp, choice: string) => {
+    await user.click(screen.getByRole("button", { name: opener }));
+    await user.click(within(screen.getByRole("dialog", { name: "继续评测" })).getByRole("button", { name: choice }));
+  };
+  await choose(/^继续 2 题$/, "取消");
+  expect(resume).not.toHaveBeenCalled();
+  await choose(/^继续 2 题$/, "在原会话中继续");
   expect(await screen.findByRole("alert")).toHaveTextContent("Codex 尚未登录官方账号");
-  await user.click(screen.getByRole("button", { name: /^继续 完整 60 题/ }));
+  await choose(/^继续 完整 60 题/, "全部重新开始");
   expect(await screen.findByRole("progressbar", { name: "进度" })).toBeInTheDocument();
-  expect(resume.mock.calls).toEqual([["stopped"], ["stopped"]]);
+  expect(resume.mock.calls).toEqual([["stopped", "same"], ["stopped", "new"]]);
   expect(screen.queryByRole("button", { name: /^继续/ })).not.toBeInTheDocument();
 });
 
@@ -389,7 +423,7 @@ test("targets of one run can be reduced to the questions that all of them were a
 test("an older host is reported instead of an empty page", async () => {
   const client = new MockWebBotClient();
   vi.spyOn(client.benchmarks, "suites").mockRejectedValue(new Error("后端还是旧版本，重启后端后即可使用"));
-  render(<BenchmarkScreen client={client} onClose={() => undefined} />);
+  render(<BenchmarkScreen client={client} canRun onClose={() => undefined} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("后端还是旧版本");
   await waitFor(() => expect(screen.getByRole("button", { name: "重试" })).toBeEnabled());
   await act(async () => undefined);
@@ -562,7 +596,7 @@ test("a run that falls behind the ladder says so", async () => {
   vi.spyOn(client.benchmarks, "runs").mockResolvedValue({ more: false, runs: [{ ...runs[0], ...now, targets: now.targets.map((target) => ({ ...target, counts: {} })) }, ...runs] });
   const read = client.benchmarks.run.bind(client.benchmarks);
   vi.spyOn(client.benchmarks, "run").mockImplementation(async (id, known) => (id === "now" ? now : read(id, known)));
-  render(<BenchmarkScreen client={client} onClose={() => undefined} />);
+  render(<BenchmarkScreen client={client} canRun onClose={() => undefined} />);
   const user = userEvent.setup();
   await user.click((await within(screen.getByRole("navigation")).findAllByRole("button", { name: /^完整 60 题/ }))[0]);
 

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from bot.benchmarks.adapters.commands import build_command
+from bot.benchmarks.adapters.commands import CONTINUE, CONTINUE_ANSWER, build_command
 from bot.benchmarks.adapters.diagnostics import error_summary
 from bot.benchmarks.adapters.protocol import Stream, identity_mismatch
 from bot.benchmarks.adapters.runner import CliAdapter
@@ -105,6 +105,22 @@ def test_commands_reuse_orbit_builders_and_keep_input_out_of_argv(tmp_path):
                 assert command.prompt_blocks[1]["type"] == "image"
                 assert command.prompt_blocks[1]["mimeType"] == "image/png"
                 assert command.env["DSH_PERMISSION_MODE"] == "read-only"
+
+
+def test_a_call_goes_on_in_its_session_without_the_question(tmp_path):
+    ending = {
+        "codex": ["resume", "s1", "-"], "claude": ["-r", "s1"], "deepseek": ["--session-id", "s1", "-"], "antigravity": ["--conversation", "s1"],
+    }
+    for kind, expected in ending.items():
+        for server, words in ((None, CONTINUE_ANSWER), (ToolServer("docker", ()), CONTINUE)):
+            with workspace() as root:
+                build_command(target(kind), IMAGE, root)
+                command = build_command(target(kind), IMAGE, root, server, "s1")
+                argv = " ".join(command.argv)
+                assert f" {' '.join(expected)}" in argv and "--image" not in argv and command.prompt_blocks is None
+                assert words in command.payload and "What" not in command.payload and "image" not in command.payload
+                # Nothing about the tools of the model may change with the session.
+                assert ("docker" in argv + "".join(path.read_text() for path in root.rglob("*") if path.suffix in (".json", ".md"))) == bool(server)
 
 
 def test_a_project_brings_its_own_tools_and_leaves_all_others_out(tmp_path):
@@ -349,9 +365,9 @@ def test_only_old_leftovers_of_evaluations_are_removed(tmp_path, harness_home, m
     crashed = harness_session(harness_home, "--tmp-orbit-benchmark-old-work--", "crashed")
     running = harness_session(harness_home, "--tmp-orbit-benchmark-new-work--", "running")
     chat = harness_session(harness_home, "--home-user-project--", "chat")
-    three_days_ago = time.time() - 3 * 86_400
+    last_week = time.time() - 8 * 86_400
     for path in (*old, kept[1], crashed[0].parent, chat[0].parent):
-        os.utime(path, (three_days_ago, three_days_ago))
+        os.utime(path, (last_week, last_week))
     clear_leftovers()
     assert not any(path.exists() for path in (*old, *crashed))
     assert all(path.exists() for path in (*kept, *running, *chat))

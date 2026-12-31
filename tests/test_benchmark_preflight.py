@@ -49,7 +49,7 @@ async def test_plan_lists_the_questions_and_calls_of_the_run_without_sending_a_p
 @pytest.mark.asyncio
 async def test_a_target_that_cannot_run_blocks_the_plan_and_stays_in_it(bench):  # noqa: F811
     bench.host.account = AccountStatus(SIGNED_OUT)
-    bench.install("codex", account=ACCOUNT, models=MODELS, rejects="--ephemeral")
+    bench.install("codex", account=ACCOUNT, models=MODELS, rejects="--ignore-rules")
     plan = await bench.check(TargetChoice("claude"), TargetChoice("deepseek"), TargetChoice("codex"))
     assert not plan.ready
     assert [codes(report.problems) for report in plan.reports] == [

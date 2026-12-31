@@ -88,15 +88,15 @@ def catalog(bank: QuestionBank) -> dict:
     return {"suites": suites}
 
 
-def list_runs(store: BenchmarkStore, owner: str, *, limit: int = 50, offset: int = 0) -> dict:
+def list_runs(store: BenchmarkStore, account: str, *, limit: int = 50, offset: int = 0) -> dict:
     """Newest first, with how the questions of each target ended."""
-    store.permissions.account(owner)
+    store.permissions.account(account)
     if store.database.is_empty():
         return {"runs": [], "more": False}
     with store.database.transaction() as db:
         runs = [read_row(row) for row in db.execute(
-            f"SELECT {_RUN} FROM benchmark_runs WHERE owner_account_id=? ORDER BY created_at DESC,id LIMIT ? OFFSET ?",
-            (owner, limit + 1, offset),
+            f"SELECT {_RUN} FROM benchmark_runs ORDER BY created_at DESC,id LIMIT ? OFFSET ?",
+            (limit + 1, offset),
         )]
         shown = {run["id"]: run for run in runs[:limit]}
         marks = ",".join("?" * len(shown))
@@ -118,8 +118,10 @@ def list_runs(store: BenchmarkStore, owner: str, *, limit: int = 50, offset: int
             if run["suite_id"] in BOARDS:
                 own = [target for target in targets.values() if target["run_id"] == run["id"]]
                 _add_points(store.bank, run["suite_id"], own, db.execute(f"{RESULT} WHERE i.run_id=?", (run["id"],)))
+    kept = store.sessions.counts()
     for run in shown.values():
         run["targets"] = [target for target in targets.values() if target["run_id"] == run["id"]]
+        run["continuable"] = min(kept[run["id"]], run["resumable"])
     return {"runs": list(shown.values()), "more": len(runs) > limit}
 
 
@@ -133,13 +135,13 @@ def _add_points(bank: QuestionBank, suite_id: str, targets: list[dict], rows: It
         target["points"] = round(sum(item.points for item in measure(bank, target, own, (suite_id,))), 2)
 
 
-def run_report(store: BenchmarkStore, owner: str, run_id: str, *, known_revision: int | None = None) -> dict:
+def run_report(store: BenchmarkStore, account: str, run_id: str, *, known_revision: int | None = None) -> dict:
     """The state of every question. A page that already has this revision gets no more than that."""
-    store.permissions.account(owner)
+    store.permissions.account(account)
     if store.database.is_empty():
         raise not_found()
     with store.database.transaction() as db:
-        row = db.execute(f"SELECT {_RUN} FROM benchmark_runs WHERE owner_account_id=? AND id=?", (owner, run_id)).fetchone()
+        row = db.execute(f"SELECT {_RUN} FROM benchmark_runs WHERE id=?", (run_id,)).fetchone()
         if row is None:
             raise not_found()
         if row["revision"] == known_revision:
@@ -149,12 +151,13 @@ def run_report(store: BenchmarkStore, owner: str, run_id: str, *, known_revision
         results = db.execute(f"{RESULT} WHERE i.run_id=? ORDER BY i.ordinal", (run_id,)).fetchall()
         if row["suite_id"] in BOARDS:
             _add_points(store.bank, row["suite_id"], targets, results)
-        return {**read_row(row), "targets": targets, "instances": [read_row(item) for item in results]}
+        return {**read_row(row), "continuable": min(store.sessions.counts()[run_id], row["resumable"]),
+                "targets": targets, "instances": [read_row(item) for item in results]}
 
 
-def works(store: BenchmarkStore, owner: str) -> dict:
-    """The pages that models have made, newest first, for the account to look at and to score."""
-    store.permissions.account(owner)
+def works(store: BenchmarkStore, account: str) -> dict:
+    """The pages that models have made, newest first, to look at and to score."""
+    store.permissions.account(account)
     if store.database.is_empty():
         return {"works": []}
     with store.database.transaction() as db:
@@ -167,15 +170,15 @@ def works(store: BenchmarkStore, owner: str) -> dict:
                JOIN benchmark_attempts a ON a.instance_id=i.id AND a.status=i.status
                JOIN benchmark_artifacts f ON f.attempt_id=a.id AND f.logical_name=?
                LEFT JOIN benchmark_ratings s ON s.attempt_id=a.id
-               WHERE r.owner_account_id=? AND i.status='submitted'
-               ORDER BY r.created_at DESC,r.id,i.ordinal LIMIT ?""", (PAGE, owner, _MAX_WORKS))]}
+               WHERE i.status='submitted'
+               ORDER BY r.created_at DESC,r.id,i.ordinal LIMIT ?""", (PAGE, _MAX_WORKS))]}
 
 
-def instance_report(store: BenchmarkStore, owner: str, instance_id: str) -> dict:
+def instance_report(store: BenchmarkStore, account: str, instance_id: str) -> dict:
     """One question with its input, the answer and how it was graded."""
     if store.database.is_empty():
         raise not_found()
-    stored = store.get_instance(owner, instance_id)
+    stored = store.get_instance(account, instance_id)
     with store.database.transaction() as db:
         result = read_row(db.execute(f"{RESULT} WHERE i.id=?", (instance_id,)).fetchone())
         suite_id = db.execute("SELECT suite_id FROM benchmark_runs WHERE id=?", (stored["run_id"],)).fetchone()[0]
@@ -187,8 +190,8 @@ def instance_report(store: BenchmarkStore, owner: str, instance_id: str) -> dict
     return {
         **result,
         "question": _question(store.bank, suite_id, stored),
-        "answer": _text(store, owner, artifacts.get("response.txt")),
-        "changes": (_text(store, owner, artifacts.get("changes.diff")) or "")[:_MAX_CHANGES] or None,
+        "answer": _text(store, account, artifacts.get("response.txt")),
+        "changes": (_text(store, account, artifacts.get("changes.diff")) or "")[:_MAX_CHANGES] or None,
         "has_work": PAGE in artifacts,
         "checks": details.get("checks"), "reason": details.get("reason"),
         # In the words of the CLI. Older attempts have only a reason.
@@ -237,21 +240,21 @@ def _expected(bank: QuestionBank, question: Question) -> str | None:
     return reference.decode("utf-8", "replace")
 
 
-def _text(store: BenchmarkStore, owner: str, artifact_id: str | None) -> str | None:
+def _text(store: BenchmarkStore, account: str, artifact_id: str | None) -> str | None:
     """Nothing once the file has expired. The result stays."""
     if artifact_id is None:
         return None
     try:
-        return store.read_artifact(owner, artifact_id)[1].decode("utf-8", "replace")
+        return store.read_artifact(account, artifact_id)[1].decode("utf-8", "replace")
     except (BenchmarkError, OSError):
         return None
 
 
-def read_work(store: BenchmarkStore, owner: str, instance_id: str) -> bytes:
+def read_work(store: BenchmarkStore, account: str, instance_id: str) -> bytes:
     """The page that a model has made."""
     if not store.database.is_empty():
-        stored = store.get_instance(owner, instance_id)
+        stored = store.get_instance(account, instance_id)
         for artifact in reversed(stored["artifacts"]):
             if artifact["logical_name"] == PAGE and stored["status"] == "submitted":
-                return store.read_artifact(owner, artifact["id"])[1]
+                return store.read_artifact(account, artifact["id"])[1]
     raise not_found()

@@ -9,13 +9,11 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..errors import BenchmarkError
+from ..sessions import forget_session
 from ..targets import Target
-from ..workspace import forget_harness_session, shared_folder
 from .acp import AcpTurn
-from .antigravity import forget_call
 from .commands import Command
 from .diagnostics import error_summary
-from .opencode import forget_sessions, session_of
 from .process import MAX_STREAM, MAX_WORK_STREAM, run_process
 from .protocol import Invocation, Stream
 
@@ -36,7 +34,8 @@ class CliAdapter:
             if self._process is not None:
                 self._process.cancel()
 
-    async def run_turn(self, command: Command, root: Path, label: str, timeout: float) -> Invocation:
+    async def run_turn(self, command: Command, root: Path, label: str, timeout: float, *, keep: bool = False) -> Invocation:
+        """With ``keep``, the session stays with its CLI, and the caller has to forget it."""
         turn: AcpTurn | Stream
         if command.prompt_blocks is not None:
             turn = AcpTurn(self.target, command, root, self.emit, label)
@@ -72,9 +71,5 @@ class CliAdapter:
             return finish(None, status="cli_error", error="cli_launch_failed", message=str(exc))
         finally:
             self._process = None
-            if self.target.kind == "deepseek":
-                await asyncio.to_thread(forget_harness_session, root)
-            elif self.target.kind == "antigravity":
-                await asyncio.to_thread(forget_call, root, turn.session_id)
-            elif self.target.kind == "opencode":
-                await asyncio.to_thread(forget_sessions, [session_of(root)], shared_folder("opencode"), self.target.executable)
+            if not keep:
+                await asyncio.to_thread(forget_session, self.target.kind, root, turn.session_id, self.target.executable)

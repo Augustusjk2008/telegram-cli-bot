@@ -1,4 +1,4 @@
-"""Web host lifetime for the private benchmark store. No work on import or startup."""
+"""Web host lifetime for the benchmark store that all accounts share. No work on import or startup."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ _MAX_REVISIONS = 32
 
 @dataclass(frozen=True)
 class _Checked:
-    owner: str
+    account: str
     plan: Plan
     expires: float
 
@@ -58,6 +58,7 @@ class BenchmarkHost:
             if store.interrupt_unfinished():
                 docker.remove_leftovers()
             store.expire_artifacts()
+        store.sessions.forget()
         return store
 
     async def store(self) -> BenchmarkStore:
@@ -96,29 +97,29 @@ class BenchmarkHost:
             self._coordinator = RunCoordinator(store)
         return self._coordinator
 
-    async def cli_options(self, owner: str) -> dict[str, dict | None]:
+    async def cli_options(self, account: str) -> dict[str, dict | None]:
         """What each CLI of this computer offers. None for one that cannot tell, so that the others still can."""
         from bot.benchmarks.targets import SUPPORTED, cli_options
 
-        await asyncio.to_thread(self.permissions.require_run, owner)
+        await asyncio.to_thread(self.permissions.require_run, account)
         return dict(zip(SUPPORTED, await asyncio.gather(*(asyncio.to_thread(cli_options, kind) for kind in SUPPORTED))))
 
-    async def sandbox(self, owner: str) -> dict:
+    async def sandbox(self, account: str) -> dict:
         """Whether projects can run on this computer, and how the download of what they need is going."""
         from bot.benchmarks.sandbox import docker
 
-        await asyncio.to_thread(self.permissions.require_run, owner)
+        await asyncio.to_thread(self.permissions.require_run, account)
         downloading = self._download is not None and not self._download.done()
         state = "no_image" if downloading else (await asyncio.to_thread(docker.inspect)).state
         return {"state": state, "downloading": downloading, "error": self._download_error}
 
-    async def download_sandbox(self, owner: str) -> dict:
+    async def download_sandbox(self, account: str) -> dict:
         """Goes on without the page. A second request joins the first one."""
-        await asyncio.to_thread(self.permissions.require_run, owner)
+        await asyncio.to_thread(self.permissions.require_run, account)
         if self._download is None or self._download.done():
             self._download_error = None
             self._download = asyncio.create_task(self._pull(), name="benchmark-sandbox")
-        return await self.sandbox(owner)
+        return await self.sandbox(account)
 
     async def _pull(self) -> None:
         from bot.benchmarks.sandbox import docker
@@ -131,16 +132,16 @@ class BenchmarkHost:
             logger.exception("无法下载项目题的运行环境")
             self._download_error = "运行环境下载失败"
 
-    async def preflight(self, owner: str, suite_id: str, question_ids: Sequence[str] | None,
+    async def preflight(self, account: str, suite_id: str, question_ids: Sequence[str] | None,
                         chosen: Sequence[TargetChoice], settings: RunSettings) -> dict:
         """Check a plan without sending a prompt or creating the database. Only a ready plan gets a revision."""
         from bot.benchmarks.preflight import check
 
-        self.permissions.require_run(owner)
+        self.permissions.require_run(account)
         store = await self.store()
         async with self._checking:  # Each check starts several programs.
             plan = await check(store.bank, suite_id, question_ids, chosen, settings)
-        self.permissions.require_run(owner)
+        self.permissions.require_run(account)
         result = {**plan.payload(), "revision": None, "expires_in_seconds": None}
         if plan.ready:
             now = time.monotonic()
@@ -148,18 +149,18 @@ class BenchmarkHost:
                 if item.expires <= now or len(self._checked) >= _MAX_REVISIONS:
                     del self._checked[revision]
             revision = secrets.token_urlsafe(24)
-            self._checked[revision] = _Checked(owner, plan, now + _REVISION_SECONDS)
+            self._checked[revision] = _Checked(account, plan, now + _REVISION_SECONDS)
             result.update(revision=revision, expires_in_seconds=_REVISION_SECONDS)
         return result
 
-    async def start_checked(self, owner: str, revision: str) -> str:
+    async def start_checked(self, account: str, revision: str) -> str:
         """Start exactly what was checked, once. Asking again returns the run that was started."""
         from bot.benchmarks.targets import renew
 
         checked = self._checked.get(revision)
-        if checked is None or checked.owner != owner or checked.expires <= time.monotonic():
+        if checked is None or checked.account != account or checked.expires <= time.monotonic():
             raise BenchmarkError("benchmark_preflight_expired", "检查结果已失效，请重新检查")
-        self.permissions.require_run(owner)
+        self.permissions.require_run(account)
         store, plan = await self.store(), checked.plan
         try:
             targets = [await renew(target) for target in plan.targets]
@@ -167,17 +168,18 @@ class BenchmarkHost:
             self._checked.pop(revision, None)
             raise
         run_id = await asyncio.to_thread(
-            store.create_run, owner, plan.suite_id, [target.snapshot for target in targets],
+            store.create_run, account, plan.suite_id, [target.snapshot for target in targets],
             request_key=revision, question_ids=[question.question_id for question in plan.questions],
             settings=plan.settings,
         )
-        rows = (await asyncio.to_thread(store.get_run, owner, run_id))["targets"]
-        await self.start(owner, run_id, {row["id"]: target for row, target in zip(rows, targets)})
+        rows = (await asyncio.to_thread(store.get_run, account, run_id))["targets"]
+        await self.start(account, run_id, {row["id"]: target for row, target in zip(rows, targets)})
         return run_id
 
-    async def resume(self, owner: str, run_id: str) -> None:
+    async def resume(self, account: str, run_id: str, *, goes_on: bool = False) -> None:
         """Ask again what a finished run has no answer to. Every answer stays, right or wrong.
 
+        With ``goes_on``, a question whose session is still there continues in it. The others start over.
         A target that cannot run now keeps its questions for later, and the others go on.
         """
         from bot.benchmarks.bank.registry import RESUMABLE
@@ -186,9 +188,9 @@ class BenchmarkHost:
         from bot.benchmarks.store import RESUMED
         from bot.benchmarks.targets import stored_target
 
-        await asyncio.to_thread(self.permissions.require_run, owner)
+        await asyncio.to_thread(self.permissions.require_run, account)
         store = await self.store()
-        run = await asyncio.to_thread(store.get_run, owner, run_id)
+        run = await asyncio.to_thread(store.get_run, account, run_id)
         if run["finished_at"] is None:
             return
         if run["suite_id"] not in RESUMABLE:
@@ -220,14 +222,14 @@ class BenchmarkHost:
             raise BenchmarkError(next(iter(refused.values())).code, "；".join(messages))
         await (await self.coordinator()).settle(run_id)
         if await asyncio.to_thread(
-            store.resume_run, owner, run_id, {key: target.snapshot.capabilities for key, target in ready.items()},
+            store.resume_run, account, run_id, {key: target.snapshot.capabilities for key, target in ready.items()},
             {key: issue.code for key, issue in refused.items()},
         ):
-            await self.start(owner, run_id, ready)
+            await self.start(account, run_id, ready, goes_on=goes_on)
 
-    async def start(self, owner: str, run_id: str, targets: dict[str, Target]) -> asyncio.Task:
-        return (await self.coordinator()).start(owner, run_id, targets)
+    async def start(self, account: str, run_id: str, targets: dict[str, Target], *, goes_on: bool = False) -> asyncio.Task:
+        return (await self.coordinator()).start(account, run_id, targets, goes_on=goes_on)
 
-    async def cancel(self, owner: str, run_id: str, *, target_id: str | None = None,
+    async def cancel(self, account: str, run_id: str, *, target_id: str | None = None,
                      instance_id: str | None = None) -> None:
-        await (await self.coordinator()).cancel(owner, run_id, target_id=target_id, instance_id=instance_id)
+        await (await self.coordinator()).cancel(account, run_id, target_id=target_id, instance_id=instance_id)

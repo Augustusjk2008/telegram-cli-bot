@@ -107,9 +107,14 @@ export type BenchmarkRun = {
   pinned: boolean;
   /** How many questions have no answer yet and can still be asked. Missing from an older host. */
   resumable?: number;
+  /** How many of them still have the session that broke off. Missing on older hosts. */
+  continuable?: number;
   /** Its results can enter the ladder. Missing from an older host. */
   ranked?: boolean;
 };
+
+/** Whether questions go on in the sessions that broke off or start over in new ones. */
+export type BenchmarkSession = "same" | "new";
 
 export type BenchmarkRunSummary = BenchmarkRun & {
   targets: (BenchmarkTarget & {
@@ -248,7 +253,7 @@ export interface BenchmarkClient {
   run(runId: string, knownRevision?: number): Promise<BenchmarkReport | null>;
   cancel(runId: string): Promise<BenchmarkReport>;
   /** Asks again what has no answer, after a check of the CLIs. Every answer stays. */
-  resume(runId: string): Promise<BenchmarkReport>;
+  resume(runId: string, session: BenchmarkSession): Promise<BenchmarkReport>;
   setPinned(runId: string, pinned: boolean): Promise<void>;
   remove(runId: string): Promise<void>;
   answer(resultId: string): Promise<BenchmarkAnswer>;
@@ -315,7 +320,7 @@ export function createBenchmarkClient(
       return "unchanged" in answer ? null : answer;
     },
     cancel: (id) => ask(`${run(id)}/cancel`, "POST"),
-    resume: (id) => ask(`${run(id)}/resume`, "POST"),
+    resume: (id, session) => ask(`${run(id)}/resume`, "POST", { session }),
     setPinned: async (id, pinned) => { await ask(run(id), "PATCH", { pinned }); },
     remove: async (id) => { await ask(run(id), "DELETE"); },
     answer: (id) => ask(instance(id)),

@@ -205,6 +205,9 @@ class Work:
     def was_opened(self):
         return self.bench.opened
 
+    def save(self, root):
+        (root / "saved").write_text("half done", encoding="utf-8")
+
     def collect(self):
         return {"a.py": b"changed"}
 
@@ -223,10 +226,11 @@ class Adapter:
         if not self.stop.done():
             self.stop.set_result((status, reason))
 
-    async def run_turn(self, server, root, _label, _timeout):
+    async def run_turn(self, server, root, _label, _timeout, *, keep):
         page = root / "project"
         self.bench.sent.append("page" if page.is_dir() else "project")
         if page.is_dir():
+            self.bench.found = [path.name for path in page.iterdir()]
             if self.bench.page is not None:
                 (page / "index.html").write_bytes(self.bench.page)
             if self.bench.opened:
@@ -236,7 +240,7 @@ class Adapter:
             return Invocation(status, "", AttemptMetrics(error_code=reason))
         status, reason = self.bench.ends
         return Invocation(status, "Done." if status == "completed" else "", AttemptMetrics(
-            error_code=reason, tool_count=3, duration_ms=self.bench.took))
+            error_code=reason, tool_count=3, duration_ms=self.bench.took), session_id="s1")
 
 
 @pytest.fixture
@@ -254,7 +258,7 @@ def bench(tmp_path, monkeypatch):
 
     real = module.open_work
     monkeypatch.setattr(module, "CliAdapter", lambda _target, _emit: Adapter(state))
-    monkeypatch.setattr(module, "build_command", lambda _target, _inputs, _root, server: server)
+    monkeypatch.setattr(module, "build_command", lambda _target, _inputs, _root, server, _session: server)
     monkeypatch.setattr(module, "renew", unchanged)
     monkeypatch.setattr(module, "open_work", lambda question, *more: (
         Work(state) if question.tool_policy == PROJECT_TOOLS else real(question, *more)))
@@ -388,3 +392,21 @@ async def test_pages_go_first_while_the_containers_are_in_use_and_cancelling_wai
     # Every place is free again.
     bench.hang = False
     assert [item["status"] for item in (await bench.ask("window", "wal", key="last"))["instances"]] == ["partial", "grader_error"]
+
+
+@pytest.mark.asyncio
+async def test_a_page_that_broke_off_is_still_there_when_its_session_goes_on(bench):
+    bench.ends = ("provider_error", "cli_failed")
+    run = await bench.ask("landing", suite="design@1.0")
+    page, = run["instances"]
+    assert (run["resumable"], run["continuable"], page["status"]) == (1, 1, "provider_error")
+    bench.ends, bench.page = ("completed", None), None
+    target, = run["targets"]
+    assert bench.store.resume_run(OWNER, run["id"], {target["id"]: CAPABILITIES}, {})
+    snapshot = replace(TARGET, effective_model="m0", capabilities=CAPABILITIES)
+    await asyncio.wait_for(bench.coordinator.start(OWNER, run["id"], {
+        target["id"]: Target(TargetChoice("codex"), snapshot, "standardized", "codex", CliParamsConfig(), True)}, goes_on=True), 10)
+    assert bench.found == ["index.html"]
+    assert reports.run_report(bench.store, OWNER, run["id"])["instances"][0]["status"] == "submitted"
+    assert reports.read_work(bench.store, OWNER, page["id"]) == PAGE
+    assert bench.store.last_attempt(page["id"])["tool_count"] == 6

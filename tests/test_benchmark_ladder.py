@@ -271,6 +271,9 @@ def test_only_finished_runs_of_a_known_model_enter_and_stay_protected(tmp_path):
 
     target, = finished(store, MODEL, retention_days=0)
     ladder.enter(store, OWNER, target)
+    # There is one ladder for everybody.
+    admin = store.permissions.accounts.create_admin("admin", "demo-pw").account.account_id
+    assert ladder.read(store, admin) == ladder.read(store, OWNER) and ladder.read(store, admin)["models"]
     run = next(item for item in reports.list_runs(store, OWNER)["runs"] if item["targets"][0]["on_ladder"])
     refused("benchmark_run_protected", store.delete_run, OWNER, run["id"])
     ladder.leave(store, OWNER, target)
@@ -279,24 +282,23 @@ def test_only_finished_runs_of_a_known_model_enter_and_stay_protected(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_each_account_has_its_own_ladder(bench, api):  # noqa: F811
+async def test_everybody_sees_the_ladder_and_changes_it_with_the_right_to_run_evaluations(bench, api):  # noqa: F811
     store = await bench.benchmarks.store()
     target, = finished(store, MODEL)
     path = f"/api/benchmarks/ladder/targets/{target}"
     for body in ({}, {"accept_unanswered": 1}, {"accept_unanswered": True, "score": 100}):
         assert await api.call("PUT", path, body) == (400, "benchmark_invalid_selection")
-    # The right to start evaluations is not needed for one's own results.
-    api.auth = api.auth.with_capabilities({CAP_CHAT_SEND})
+    mine = api.auth
     assert (await api.call("PUT", path, {"accept_unanswered": False}))[0] == 200
     status, state = await api.call("GET", "/api/benchmarks/ladder")
     assert status == 200 and [item["suite_id"] for item in state["boards"]] == list(BOARDS)
     assert [result["id"] for item in state["models"] for result in item["results"]] == [target]
 
-    mine = api.auth
     other = bench.access.accounts.create_admin("admin", "demo-pw").account.account_id
-    api.auth = type(mine)(user_id=2, token_used=True, account_id=other, is_local_admin=True, capabilities=mine.capabilities)
-    assert (await api.call("GET", "/api/benchmarks/ladder"))[1]["models"] == []
-    assert await api.call("PUT", path, {"accept_unanswered": True}) == (404, "benchmark_not_found")
-    assert await api.call("DELETE", path) == (404, "benchmark_not_found")
-    api.auth = mine
+    api.auth = type(mine)(user_id=2, token_used=True, account_id=other, capabilities={CAP_CHAT_SEND})
+    assert await api.call("GET", "/api/benchmarks/ladder") == (200, state)
+    assert (await api.call("PUT", path, {"accept_unanswered": True}))[0] == (await api.call("DELETE", path))[0] == 403
+    api.auth = api.auth.with_capabilities(mine.capabilities)
     assert (await api.call("DELETE", path))[0] == 200
+    api.auth = mine
+    assert (await api.call("GET", "/api/benchmarks/ladder"))[1]["models"] == []

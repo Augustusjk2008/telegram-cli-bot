@@ -11,11 +11,14 @@ import { formatMoment } from "./format";
 import { runsBefore, shortfall, standardsOf } from "./ladder";
 import { buildSheet, isActive, rowCount, RUN_NAMES, totalsOf } from "./results";
 import { ResultSheet } from "./ResultSheet";
+import { ResumeDialog } from "./ResumeDialog";
 import { useEntry } from "./useEntry";
 import { usePolling } from "./usePolling";
 
 type Props = {
   client: WebBotClient;
+  /** May change the run and start others. */
+  canRun: boolean;
   runId: string;
   /** The known runs, to judge this one together with those before it. */
   runs: BenchmarkRunSummary[];
@@ -75,15 +78,18 @@ function stopReasons({ stopReason, targets }: BenchmarkReport) {
 }
 
 /** One run, filled in while it is under way. */
-export function RunView({ client, runId, runs, suites, onWork, onAgain, onCompare, onChanged, onRemove }: Props) {
+export function RunView({ client, canRun, runId, runs, suites, onWork, onAgain, onCompare, onChanged, onRemove }: Props) {
   const [run, setRun] = useState<BenchmarkReport | null>(null);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [resuming, setResuming] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const [behind, setBehind] = useState<Behind[]>([]);
   const active = !run || isActive(run.status);
   const status = run?.status;
+  // Somebody else has resumed it, scored a page or changed its place on the ladder.
+  const outdated = Boolean(run && runs.some(({ id, revision }) => id === runId && revision > run.revision));
 
   usePolling(async () => {
     try {
@@ -94,7 +100,7 @@ export function RunView({ client, runId, runs, suites, onWork, onAgain, onCompar
     } catch (err) {
       setError(getErrorMessage(err, "加载评测失败"));
     }
-  }, 2000, active);
+  }, 2000, active || outdated);
 
   useEffect(() => { if (status) onChanged(); }, [status]);
 
@@ -161,7 +167,7 @@ export function RunView({ client, runId, runs, suites, onWork, onAgain, onCompar
           {run.settings.repetitions > 1 ? <span>重复 {run.settings.repetitions} 次</span> : null}
         </p>
         <div className="bench-result-actions">
-          {active ? (
+          {!canRun ? null : active ? (
             <button type="button" className="orbit-btn orbit-btn--secondary" disabled={busy || run.status === "cancelling"} onClick={() => setConfirming(true)}>
               <Square className="h-3.5 w-3.5" aria-hidden="true" />停止
             </button>
@@ -173,10 +179,7 @@ export function RunView({ client, runId, runs, suites, onWork, onAgain, onCompar
                 </button>
               ) : null}
               {run.resumable ? (
-                <button type="button" className={`orbit-btn orbit-btn--${totals.waiting ? "secondary" : "primary"}`} disabled={busy} onClick={() => {
-                  setResuming(true);
-                  void act(async () => { setRun(await client.benchmarks.resume(run.id)); }, "继续失败").finally(() => setResuming(false));
-                }}>
+                <button type="button" className={`orbit-btn orbit-btn--${totals.waiting ? "secondary" : "primary"}`} disabled={busy} onClick={() => setChoosing(true)}>
                   {resuming ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Play className="h-4 w-4" aria-hidden="true" />}
                   继续 {run.resumable} 题
                 </button>
@@ -214,7 +217,7 @@ export function RunView({ client, runId, runs, suites, onWork, onAgain, onCompar
         sheet={sheet}
         shared={shared}
         onWork={onWork}
-        action={(target) => (target.onLadder || !active && run.ranked ? (
+        action={(target) => (canRun && (target.onLadder || !active && run.ranked) ? (
           <button type="button" className="bench-key" aria-pressed={Boolean(target.onLadder)} disabled={busy}
             onClick={() => void (target.onLadder ? leave(target) : enter([target]))}>
             <ChartBarDecreasing className="h-3.5 w-3.5" aria-hidden="true" />{target.onLadder ? "移出天梯" : "加入天梯"}
@@ -222,6 +225,13 @@ export function RunView({ client, runId, runs, suites, onWork, onAgain, onCompar
         ) : null)}
       />
       {question}
+      {choosing ? (
+        <ResumeDialog run={run} onCancel={() => setChoosing(false)} onChoose={(session) => {
+          setChoosing(false);
+          setResuming(true);
+          void act(async () => { setRun(await client.benchmarks.resume(run.id, session)); }, "继续失败").finally(() => setResuming(false));
+        }} />
+      ) : null}
       {confirming ? (
         <ChatConfirmDialog label="停止评测" title="停止评测？" description={`还有 ${totals.open} 次调用未完成，已有的结果会保留。`} confirmLabel="停止" cancelLabel="继续评测" tone="danger"
           onCancel={() => setConfirming(false)}

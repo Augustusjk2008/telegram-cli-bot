@@ -1,4 +1,4 @@
-"""Routes of Orbit Benchmark. Runs and their results belong to the account that started them."""
+"""Routes of Orbit Benchmark. All personal accounts share the runs, their results and the ladder."""
 
 from __future__ import annotations
 
@@ -55,20 +55,21 @@ def _number(request: web.Request, name: str, default: int | None, limit: int) ->
 
 
 def register(app: web.Application, server) -> None:
-    async def owner(request: web.Request) -> str:
-        """Reading, stopping and deleting one's own runs stays possible without the right to start one."""
+    async def reader(request: web.Request) -> str:
+        """Everybody with a personal account can look at everything."""
         account = (await server._with_auth(request)).account_id
         await asyncio.to_thread(server.benchmarks.permissions.account, account)
         return account
 
     async def runner(request: web.Request) -> str:
+        """Whoever may run evaluations may also change what is there, no matter who started it."""
         return (await server._with_capability(request, CAP_RUN_BENCHMARKS)).account_id
 
     async def report(read, *args: Any, **options: Any) -> web.Response:
         return _ok(await asyncio.to_thread(read, await server.benchmarks.store(), *args, **options))
 
     async def catalog(request: web.Request) -> web.Response:
-        await owner(request)
+        await reader(request)
         store = await server.benchmarks.store()
         return _ok(reports.catalog(store.bank))
 
@@ -92,25 +93,25 @@ def register(app: web.Application, server) -> None:
 
     async def list_runs(request: web.Request) -> web.Response:
         limit, offset = _number(request, "limit", 50, 200), _number(request, "offset", 0, 10**6)
-        return await report(reports.list_runs, await owner(request), limit=limit, offset=offset)
+        return await report(reports.list_runs, await reader(request), limit=limit, offset=offset)
 
     async def get_run(request: web.Request) -> web.Response:
         known = _number(request, "revision", None, 2**53)
-        return await report(reports.run_report, await owner(request), request.match_info["run_id"], known_revision=known)
+        return await report(reports.run_report, await reader(request), request.match_info["run_id"], known_revision=known)
 
     async def get_instance(request: web.Request) -> web.Response:
-        return await report(reports.instance_report, await owner(request), request.match_info["instance_id"])
+        return await report(reports.instance_report, await reader(request), request.match_info["instance_id"])
 
     async def list_works(request: web.Request) -> web.Response:
-        return await report(reports.works, await owner(request))
+        return await report(reports.works, await reader(request))
 
     async def get_work(request: web.Request) -> web.Response:
-        account, store = await owner(request), await server.benchmarks.store()
+        account, store = await reader(request), await server.benchmarks.store()
         page = await asyncio.to_thread(reports.read_work, store, account, request.match_info["instance_id"])
         return web.Response(body=page, content_type="text/html", charset="utf-8", headers=_WORK_HEADERS)
 
     async def rate_work(request: web.Request) -> web.Response:
-        account, instance_id = await owner(request), request.match_info["instance_id"]
+        account, instance_id = await runner(request), request.match_info["instance_id"]
         body = await server._parse_json(request)
         store = await server.benchmarks.store()
         try:
@@ -126,17 +127,21 @@ def register(app: web.Application, server) -> None:
         return _ok(await server.benchmarks.download_sandbox(await runner(request)))
 
     async def cancel_run(request: web.Request) -> web.Response:
-        account, run_id = await owner(request), request.match_info["run_id"]
+        account, run_id = await runner(request), request.match_info["run_id"]
         await server.benchmarks.cancel(account, run_id)
         return await report(reports.run_report, account, run_id)
 
     async def resume_run(request: web.Request) -> web.Response:
         account, run_id = await runner(request), request.match_info["run_id"]
-        await server.benchmarks.resume(account, run_id)
+        # Pages from before the choice send no body.
+        body = await server._parse_json(request) if request.can_read_body else {}
+        if set(body) - {"session"} or body.get("session", "new") not in ("new", "same"):
+            raise _invalid()
+        await server.benchmarks.resume(account, run_id, goes_on=body.get("session") == "same")
         return await report(reports.run_report, account, run_id)
 
     async def update_run(request: web.Request) -> web.Response:
-        account, run_id = await owner(request), request.match_info["run_id"]
+        account, run_id = await runner(request), request.match_info["run_id"]
         body = await server._parse_json(request)
         if set(body) != {"pinned"} or not isinstance(body["pinned"], bool):
             raise _invalid()
@@ -145,16 +150,16 @@ def register(app: web.Application, server) -> None:
         return await report(reports.run_report, account, run_id)
 
     async def delete_run(request: web.Request) -> web.Response:
-        account, run_id = await owner(request), request.match_info["run_id"]
+        account, run_id = await runner(request), request.match_info["run_id"]
         store = await server.benchmarks.store()
         await asyncio.to_thread(store.delete_run, account, run_id)
         return _ok({"id": run_id})
 
     async def get_ladder(request: web.Request) -> web.Response:
-        return await report(ladder.read, await owner(request))
+        return await report(ladder.read, await reader(request))
 
     async def change_ladder(request: web.Request) -> web.Response:
-        account, target_id = await owner(request), request.match_info["target_id"]
+        account, target_id = await runner(request), request.match_info["target_id"]
         store = await server.benchmarks.store()
         if request.method == "DELETE":
             await asyncio.to_thread(ladder.leave, store, account, target_id)

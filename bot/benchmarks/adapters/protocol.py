@@ -29,6 +29,8 @@ from .process import MAX_STREAM
 
 _PARSERS = {"codex": CodexJsonStreamParser, "claude": ClaudeJsonStreamParser, "deepseek": DeepSeekJsonStreamParser,
             "antigravity": AntigravityJsonStreamParser, "opencode": OpenCodeJsonStreamParser}
+# In a session that goes on, their last usage is that of all its turns together.
+RUNNING_TOTALS = {"codex", "antigravity"}
 _ASSISTANT = {"agent_message", "assistant_message", "reasoning", "todo_list", "message", "error"}
 _TOOL_TYPES = {"tool_use", "server_tool_use", "mcp_tool_use"}
 # How the CLIs say that a text does not fit, in their own words or in those of the service.
@@ -49,6 +51,8 @@ class Invocation:
     parsed: Any = field(default=None, repr=False)
     # Why it failed, just as the CLI said it. Only its ``error_summary`` may be stored.
     message: str = field(default="", repr=False)
+    # Where the CLI could go on. Empty when it never opened a session.
+    session_id: str = ""
 
 
 def number(value) -> int | None:
@@ -285,7 +289,8 @@ class Stream:
             if self.target.kind == "opencode" and (cost := estimate_opencode_catalog_cost(
                     usage, model=model, provider=self.target.snapshot.provider_identity)):
                 return cost
-            # An ephemeral Codex thread has exactly one turn, so its running total is this turn's own usage.
+            # A Codex thread has one turn that completed. Its running total also covers those that failed before, and
+            # they reported nothing.
             return estimate_usage_cost(model, usage, protocol=self.target.kind, scope="turn")
         # Codex reports nothing before the end of a turn.
         return self.turn_cost.estimate_partial("") if self.target.kind == "claude" else None
@@ -364,4 +369,4 @@ class Stream:
             identity_mismatch=identity_mismatch(self.target, provider, model),
             cost_amount=format(round(Decimal(str(cost["total"])), 12), "f") if cost is not None else None,
             cost_currency=cost["currency"] if cost is not None else None,
-        ), cost, result, message)
+        ), cost, result, message, self.session_id)

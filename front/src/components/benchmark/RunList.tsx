@@ -12,6 +12,8 @@ type Props = {
   more: boolean;
   openRunId: string;
   picks: Pick[];
+  /** May resume and delete runs. */
+  canRun: boolean;
   /** The run that is being resumed. */
   resuming: string;
   onOpen: (runId: string) => void;
@@ -23,7 +25,7 @@ type Props = {
 };
 
 /** Every run with its scores. Ticked targets, of any runs, can be put side by side. */
-export function RunList({ runs, more, openRunId, picks, resuming, onOpen, onResume, onRemove, onPick, onCompare, onMore }: Props) {
+export function RunList({ runs, more, openRunId, picks, canRun, resuming, onOpen, onResume, onRemove, onPick, onCompare, onMore }: Props) {
   const picked = new Set(picks.map((pick) => pick.targetId));
   return (
     <>
@@ -47,14 +49,14 @@ export function RunList({ runs, more, openRunId, picks, resuming, onOpen, onResu
                       <span data-status={run.status}>{isActive(run.status) ? `${all - open}/${all}` : RUN_NAMES[run.status]}</span>
                     )}
                   </button>
-                  {run.resumable ? (
+                  {canRun && run.resumable ? (
                     <button type="button" className="bench-list-act" title={`继续 ${run.resumable} 题`} disabled={Boolean(resuming)}
                       aria-label={`继续 ${suiteName(run.suiteId)}，${formatMoment(run.createdAt)}`} onClick={() => onResume(run.id)}>
                       {resuming === run.id ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
                     </button>
                   ) : null}
                   {/* A run that is pinned, on the ladder or under way has to be released or stopped first. */}
-                  {run.pinned || onLadder || isActive(run.status) ? null : (
+                  {!canRun || run.pinned || onLadder || isActive(run.status) ? null : (
                     <button type="button" className="bench-list-act" data-tone="danger" title="删除" aria-label={`删除 ${suiteName(run.suiteId)}，${formatMoment(run.createdAt)}`}
                       onClick={() => onRemove(run.id)}>
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />

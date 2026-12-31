@@ -1,6 +1,6 @@
-"""The ladder of an account: one board for each set of questions, and an overall one that adds them up.
+"""The ladder that everybody shares: one board for each set of questions, and an overall one that adds them up.
 
-Only the account decides which results enter. No other rule adds or removes one."""
+Only people who may run evaluations decide which results enter. No other rule adds or removes one."""
 
 from __future__ import annotations
 
@@ -81,8 +81,8 @@ def _merit(item: Standing) -> tuple[float, float, float]:
             -math.inf if item.duration_ms is None else -item.duration_ms)
 
 
-def read(store: BenchmarkStore, owner: str) -> dict:
-    store.permissions.account(owner)
+def read(store: BenchmarkStore, account: str) -> dict:
+    store.permissions.account(account)
     models: dict[tuple, list] = {}
     if not store.database.is_empty():
         with store.database.transaction() as db:
@@ -91,8 +91,8 @@ def read(store: BenchmarkStore, owner: str) -> dict:
                            (SELECT suite_id FROM benchmark_runs WHERE id=run_id) AS suite_id
                     FROM benchmark_targets
                     WHERE id IN (SELECT l.target_id FROM benchmark_ladder l JOIN benchmark_runs r ON r.id=l.run_id
-                                 WHERE r.owner_account_id=? AND r.suite_id IN ({",".join("?" * len(RANKED))}))
-                    ORDER BY created_at DESC,id""", (owner, *RANKED)).fetchall():
+                                 WHERE r.suite_id IN ({",".join("?" * len(RANKED))}))
+                    ORDER BY created_at DESC,id""", RANKED).fetchall():
                 target = read_row(row)
                 # Another thinking depth is another model.
                 key = tuple(target[name] for name in ("cli_type", "provider", "model", "effort"))
@@ -104,20 +104,19 @@ def read(store: BenchmarkStore, owner: str) -> dict:
     }
 
 
-def _target(db: sqlite3.Connection, owner: str, target_id: str) -> tuple[dict, sqlite3.Row]:
+def _target(db: sqlite3.Connection, target_id: str) -> tuple[dict, sqlite3.Row]:
     run = db.execute(
-        """SELECT * FROM benchmark_runs WHERE owner_account_id=?
-           AND id=(SELECT run_id FROM benchmark_targets WHERE id=?)""", (owner, target_id)).fetchone()
+        "SELECT * FROM benchmark_runs WHERE id=(SELECT run_id FROM benchmark_targets WHERE id=?)", (target_id,)).fetchone()
     if run is None:
         raise not_found()
     return read_row(db.execute(f"SELECT {TARGET} FROM benchmark_targets WHERE id=?", (target_id,)).fetchone()), run
 
 
-def enter(store: BenchmarkStore, owner: str, target_id: str, *, accept_unanswered: bool = False) -> None:
-    """Questions without a result of the model count as unsolved, which the account has to accept."""
-    store.permissions.account(owner)
+def enter(store: BenchmarkStore, account: str, target_id: str, *, accept_unanswered: bool = False) -> None:
+    """Questions without a result of the model count as unsolved, which has to be accepted."""
+    store.permissions.require_run(account)
     with store.database.transaction(write=True) as db:
-        target, run = _target(db, owner, target_id)
+        target, run = _target(db, target_id)
         if run["finished_at"] is None:
             raise BenchmarkError("benchmark_run_busy", "评测还没有结束")
         if run["suite_id"] not in RANKED:
@@ -131,9 +130,9 @@ def enter(store: BenchmarkStore, owner: str, target_id: str, *, accept_unanswere
         db.execute("UPDATE benchmark_runs SET revision=revision+1 WHERE id=?", (run["id"],))
 
 
-def leave(store: BenchmarkStore, owner: str, target_id: str) -> None:
-    store.permissions.account(owner)
+def leave(store: BenchmarkStore, account: str, target_id: str) -> None:
+    store.permissions.require_run(account)
     with store.database.transaction(write=True) as db:
-        _, run = _target(db, owner, target_id)
+        _, run = _target(db, target_id)
         db.execute("DELETE FROM benchmark_ladder WHERE target_id=?", (target_id,))
         db.execute("UPDATE benchmark_runs SET revision=revision+1 WHERE id=?", (run["id"],))

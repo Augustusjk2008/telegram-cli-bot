@@ -12,15 +12,16 @@ from pathlib import Path
 from typing import Iterator
 
 from bot.agent_providers.agents import dsh_home
+from bot.codex_usage.claude_rate_limits import claude_config_dir
 from bot.runtime_paths import get_benchmark_root
 
 from .adapters import opencode
 from .adapters.antigravity import find_conversations, forget_conversations, forget_folders
 from .errors import BenchmarkError
 
-_PREFIX = "orbit-benchmark-"
-# Longer than any call may take, so nothing this old is still in use, whichever host made it.
-_LEFTOVER_SECONDS = 2 * 86_400
+PREFIX = "orbit-benchmark-"
+# How long a failed call can still go on. No call takes that long, so nothing older is in use, whichever host made it.
+KEPT_SECONDS = 7 * 86_400
 
 
 def _parents() -> tuple[Path, Path]:
@@ -39,7 +40,7 @@ def _parent() -> Path:
 
 def shared_folder(name: str) -> Path:
     """One folder for all calls of a CLI that would list each folder as another project of the user. It stays empty."""
-    folder = _parent() / f"{_PREFIX}{name}"
+    folder = _parent() / f"{PREFIX}{name}"
     folder.mkdir(mode=0o700, exist_ok=True)
     found = folder.lstat()
     if not stat.S_ISDIR(found.st_mode) or hasattr(os, "getuid") and found.st_uid != os.getuid():
@@ -49,16 +50,27 @@ def shared_folder(name: str) -> Path:
     return folder
 
 
+def new_folder() -> Path:
+    """A new empty folder for one call."""
+    root = Path(tempfile.mkdtemp(prefix=PREFIX, dir=_parent()))
+    (root / "work").mkdir(mode=0o700)
+    (root / "output").mkdir(mode=0o700)
+    return root
+
+
+def remove_folder(root: Path) -> None:
+    """A leftover file must not cost an answer that has been paid for."""
+    shutil.rmtree(root, ignore_errors=True)
+
+
 @contextmanager
 def workspace() -> Iterator[Path]:
     """A new empty folder for one call, deleted after it."""
-    parent = _parent()
-    # A leftover file must not cost an answer that has been paid for.
-    with tempfile.TemporaryDirectory(prefix=_PREFIX, dir=parent, ignore_cleanup_errors=True) as directory:
-        root = Path(directory)
-        (root / "work").mkdir(mode=0o700)
-        (root / "output").mkdir(mode=0o700)
+    root = new_folder()
+    try:
         yield root
+    finally:
+        remove_folder(root)
 
 
 def forget_harness_session(root: Path) -> None:
@@ -80,10 +92,11 @@ def _forget_sessions(folder: Path) -> None:
 
 def clear_leftovers() -> None:
     """Remove what a crashed host or a locked file left behind. Every call removes its own files."""
-    oldest = time.time() - _LEFTOVER_SECONDS
+    oldest = time.time() - KEPT_SECONDS
     for pattern, parents, remove in (
-        (f"{_PREFIX}*", _parents(), lambda path: shutil.rmtree(path, ignore_errors=True)),
-        (f"*-{_PREFIX}*-work--", (dsh_home() / "sessions",), _forget_sessions),
+        (f"{PREFIX}*", _parents(), remove_folder),
+        (f"*-{PREFIX}*-work--", (dsh_home() / "sessions",), _forget_sessions),
+        (f"*-{PREFIX}*-work", (claude_config_dir(None) / "projects",), remove_folder),
     ):
         for path in [path for parent in parents for path in parent.glob(pattern)]:
             try:
@@ -91,8 +104,8 @@ def clear_leftovers() -> None:
                     remove(path)
             except OSError:
                 continue
-    forget_conversations(find_conversations(_PREFIX, before=oldest))
-    forget_folders(_PREFIX)
+    forget_conversations(find_conversations(PREFIX, before=oldest))
+    forget_folders(PREFIX)
     if sessions := opencode.find_sessions(oldest):
         opencode.forget_sessions(sessions, shared_folder("opencode"))
 

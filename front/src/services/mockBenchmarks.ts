@@ -276,7 +276,9 @@ export class MockBenchmarks implements BenchmarkClient {
     if (suite && new Set(seen.instances.map(({ questionId }) => questionId)).size === suite.families.flatMap(({ questionIds }) => questionIds).length) {
       for (const target of seen.targets) target.points = measure(target, seen).reduce((sum, { points }) => sum + points, 0);
     }
-    return { ...seen, ranked: isRanked(report.suiteId), resumable: offered ? report.instances.filter((result) => UNANSWERED.includes(result.status)).length : 0 };
+    const open = offered ? report.instances.filter((result) => UNANSWERED.includes(result.status)) : [];
+    // A question that was never asked has no session.
+    return { ...seen, ranked: isRanked(report.suiteId), resumable: open.length, continuable: open.filter(({ startedAt }) => startedAt).length };
   }
 
   private find(runId: string) {

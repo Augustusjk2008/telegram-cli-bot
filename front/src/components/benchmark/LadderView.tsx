@@ -14,6 +14,8 @@ import { useEntry } from "./useEntry";
 
 type Props = {
   client: WebBotClient;
+  /** May choose the results and start evaluations. */
+  canRun: boolean;
   runs: BenchmarkRunSummary[];
   /** Reads older runs. Missing once all are here. */
   onMore?: () => void;
@@ -25,7 +27,7 @@ type Props = {
 };
 
 /** An overall board and one for each ability, every one in a colour of its own. A model is a name, a bar and a score. */
-export function LadderView({ client, runs, onMore, onOpen, onStart, onChanged }: Props) {
+export function LadderView({ client, canRun, runs, onMore, onOpen, onStart, onChanged }: Props) {
   const [ladder, setLadder] = useState<BenchmarkLadder | null>(null);
   const [board, setBoard] = useState(OVERALL);
   const [error, setError] = useState("");
@@ -43,7 +45,9 @@ export function LadderView({ client, runs, onMore, onOpen, onStart, onChanged }:
       setError(getErrorMessage(err, "加载天梯失败"));
     }
   }, [client]);
-  useEffect(() => { void load(); }, [load]);
+  // Others choose results as well, and every change raises the revision of its run.
+  const entered = runs.filter((run) => run.targets.some((target) => target.onLadder)).map(({ id, revision }) => `${id} ${revision}`).join();
+  useEffect(() => { void load(); }, [entered, load]);
 
   const rungs = useMemo(() => (ladder ? climb(ladder, board) : []), [board, ladder]);
   const top = ladder ? topOf(ladder, board) : 0;
@@ -68,8 +72,8 @@ export function LadderView({ client, runs, onMore, onOpen, onStart, onChanged }:
     onChanged();
   });
   const candidates = useMemo(
-    () => (ladder ? candidatesOf(runs, new Set(ladder.models.flatMap(({ results }) => results.map(({ id }) => id)))) : []),
-    [ladder, runs],
+    () => (ladder && canRun ? candidatesOf(runs, new Set(ladder.models.flatMap(({ results }) => results.map(({ id }) => id)))) : []),
+    [canRun, ladder, runs],
   );
   const leave = (result: LadderResult) => act(async () => {
     await client.benchmarks.leaveLadder(result.id);
@@ -81,7 +85,7 @@ export function LadderView({ client, runs, onMore, onOpen, onStart, onChanged }:
   const list = (shown: Rung[]) => shown.map((rung) => (
     <Row key={rung.key} rung={rung} ladder={ladder!} board={board} top={top} places={places} open={open === rung.key}
       onToggle={() => setOpen(open === rung.key ? "" : rung.key)} onOpen={onOpen}
-      onFill={() => onStart(suiteId, rung)} onLeave={(result) => void leave(result)} />
+      onFill={canRun ? () => onStart(suiteId, rung) : undefined} onLeave={canRun ? (result) => void leave(result) : undefined} />
   ));
   const unplaced = rungs.filter(({ rank }) => !rank);
   return (
@@ -127,7 +131,7 @@ export function LadderView({ client, runs, onMore, onOpen, onStart, onChanged }:
             <div className="bench-ladder-empty">
               <ChartBarDecreasing className="h-8 w-8" aria-hidden="true" />
               <p>还没有成绩</p>
-              <button type="button" className="bench-key" onClick={() => onStart(suiteId)}>评测{suiteName(suiteId)}</button>
+              {canRun ? <button type="button" className="bench-key" onClick={() => onStart(suiteId)}>评测{suiteName(suiteId)}</button> : null}
             </div>
           )}
         </div>
@@ -147,8 +151,8 @@ function Row({ rung, ladder, board, top, places, open, onToggle, onOpen, onFill,
   open: boolean;
   onToggle: () => void;
   onOpen: (runId: string) => void;
-  onFill: () => void;
-  onLeave: (result: LadderResult) => void;
+  onFill?: () => void;
+  onLeave?: (result: LadderResult) => void;
 }) {
   const { model } = rung;
   const service = targetDetails({ ...model, effort: null });
@@ -183,7 +187,7 @@ function Row({ rung, ladder, board, top, places, open, onToggle, onOpen, onFill,
           ))}
         </span>
       </button>
-      {rung.rank ? null : <button type="button" className="bench-key bench-fill" onClick={onFill}>补测</button>}
+      {rung.rank || !onFill ? null : <button type="button" className="bench-key bench-fill" onClick={onFill}>补测</button>}
       {open ? (
         <div className="bench-behind">
           {board === OVERALL ? (
@@ -221,7 +225,7 @@ function Row({ rung, ladder, board, top, places, open, onToggle, onOpen, onFill,
                   <time dateTime={new Date(result.createdAt).toISOString()}>{formatMoment(result.createdAt)}</time>
                 </span>
                 <button type="button" className="bench-key" onClick={() => onOpen(result.runId)}>答题卡</button>
-                <button type="button" className="bench-key" onClick={() => onLeave(result)}>移出天梯</button>
+                {onLeave ? <button type="button" className="bench-key" onClick={() => onLeave(result)}>移出天梯</button> : null}
               </li>
             ))}
           </ul>

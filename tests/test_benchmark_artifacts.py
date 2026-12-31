@@ -81,12 +81,12 @@ def test_collection_failure_rolls_back_grade_and_files(tmp_path, monkeypatch):
 
     monkeypatch.setattr(store.database.files, "write", fail_second)
     with pytest.raises(OSError, match="disk full"):
-        store.finish_attempt(OWNER, attempt, result(), artifacts=[first, second])
+        store.finish_attempt(attempt, result(), artifacts=[first, second])
     detail = store.get_instance(OWNER, instance)
     assert detail["grades"] == detail["artifacts"] == []
     assert detail["status"] == "running"
     assert not list(store.database.files.root.rglob("*.blob"))
-    store.finish_attempt(OWNER, attempt, result(), artifacts=[first])
+    store.finish_attempt(attempt, result(), artifacts=[first])
 
 
 def test_expiration_and_durable_unlinks_leave_summary_and_grades(tmp_path, monkeypatch):

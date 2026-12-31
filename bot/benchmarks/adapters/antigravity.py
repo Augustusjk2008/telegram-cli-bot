@@ -116,7 +116,7 @@ def define_agent(target: Target, root: Path, server: ToolServer | None = None, t
     return ["--agent", AGENT, "--log-file", str(root / "agy.log")]
 
 
-def headless_command(target: Target, root: Path, server: ToolServer | None = None, text: str = "") -> list[str]:
+def headless_command(target: Target, root: Path, server: ToolServer | None = None, text: str = "", session: str = "") -> list[str]:
     """Ends before any model is called when the agent, the model or the depth does not exist."""
     argv = [
         *build_executable_invocation(target.executable), "--input-format", "stream-json", "--output-format", "stream-json",
@@ -125,6 +125,8 @@ def headless_command(target: Target, root: Path, server: ToolServer | None = Non
     for flag, value in (("--model", target.snapshot.effective_model), ("--effort", target.snapshot.effective_effort)):
         if value:
             argv += [flag, value]
+    if session:
+        argv += ["--conversation", session]
     if server:
         settings = root / "agy-settings.json"
         settings.write_text(json.dumps({"permissions": {"allow": [f"mcp({SERVER}/*)"]}}), encoding="utf-8")

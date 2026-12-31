@@ -377,6 +377,7 @@ test("guest session exposes browsing but withholds member and admin entry points
   expect(listBots).toHaveBeenCalledWith({ includeArchived: false });
   expect(listBots).not.toHaveBeenCalledWith({ includeArchived: true });
   expect(screen.queryByRole("button", { name: "智能体管理" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "模型评测" })).not.toBeInTheDocument();
 });
 
 test("a remote desktop opens chat history before requesting the file tree", async () => {
@@ -476,7 +477,7 @@ test.each([true, false])("portrait Plugins tab opens catalog views full-page, or
   expect(screen.getByTestId("plugins-catalog").closest("[inert]")).toBeNull();
 });
 
-test.each([["127.0.0.1", true], ["member", false]])("the evaluation page lies over the workbench of an account that may run evaluations (%s)", async (account, allowed) => {
+test.each([["127.0.0.1", true], ["member", false]])("the evaluation page lies over the workbench, and only some accounts may run evaluations (%s)", async (account, allowed) => {
   const user = userEvent.setup();
   render(<App />);
   await user.type(screen.getByLabelText("访问口令"), account);
@@ -489,14 +490,11 @@ test.each([["127.0.0.1", true], ["member", false]])("the evaluation page lies ov
   await user.type(composer, "还没发送");
   await user.click(switchButton);
   const switcher = within(await screen.findByRole("dialog", { name: "智能体切换" }));
-  if (!allowed) {
-    expect(switcher.queryByRole("button", { name: "模型评测" })).not.toBeInTheDocument();
-    return;
-  }
   await user.click(switcher.getByRole("button", { name: "模型评测" }));
 
   const page = within(await screen.findByRole("dialog", { name: "模型评测" }));
   expect(composer.closest("[inert]")).not.toBeNull();
+  expect(page.queryAllByRole("button", { name: "新评测" })).toHaveLength(allowed ? 1 : 0);
   await user.click(page.getByRole("button", { name: "返回" }));
   expect(screen.queryByRole("dialog", { name: "模型评测" })).not.toBeInTheDocument();
   expect(composer.closest("[inert]")).toBeNull();

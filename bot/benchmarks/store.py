@@ -19,6 +19,7 @@ from .database import Database
 from .errors import BenchmarkError, not_found
 from .permissions import BenchmarkPermissions
 from .records import AttemptMetrics, RunSettings, TargetSnapshot
+from .sessions import KeptSessions
 
 _GRADED = {"passed", "incorrect", "partial", "format_error", "rule_violation"}
 # A finished work that only the account can judge.
@@ -59,20 +60,24 @@ def _payload(row: sqlite3.Row) -> dict:
     return data
 
 
-def _owned(db: sqlite3.Connection, owner: str, run_id: str) -> sqlite3.Row:
-    row = db.execute("SELECT * FROM benchmark_runs WHERE owner_account_id=? AND id=?", (owner, run_id)).fetchone()
+def _run(db: sqlite3.Connection, run_id: str) -> sqlite3.Row:
+    row = db.execute("SELECT * FROM benchmark_runs WHERE id=?", (run_id,)).fetchone()
     if row is None:
         raise not_found()
     return row
 
 
 class BenchmarkStore:
-    """Host callers supply the authenticated Web account ID, never the shared chat user ID."""
+    """Everybody shares the runs. Reading takes a personal account, and changing something the right to run evaluations.
+
+    Host callers supply the authenticated Web account ID, never the shared chat user ID.
+    """
 
     def __init__(self, permissions: BenchmarkPermissions, *, path: Path | None = None,
                  blocked: Callable[[], bool] | None = None, clock: Callable[[], int] = _now):
         self.permissions = permissions
         self.database = Database(path, blocked=blocked)
+        self.sessions = KeptSessions(self.database.path.parent / "sessions")
         self._clock = clock
         self.bank = QuestionBank()
 
@@ -153,40 +158,37 @@ class BenchmarkStore:
                 )
         return run_id
 
-    def list_runs(self, owner: str, *, limit: int = 100, offset: int = 0) -> list[dict]:
-        self.permissions.account(owner)
+    def list_runs(self, account: str, *, limit: int = 100, offset: int = 0) -> list[dict]:
+        self.permissions.account(account)
         if type(limit) is not int or type(offset) is not int or not 1 <= limit <= 500 or offset < 0:
             raise ValueError("invalid history page")
         with self.database.transaction() as db:
             return [_payload(row) for row in db.execute(
                 """SELECT id,title,suite_id,suite_version,suite_digest,execution_profile,
                           status,created_at,started_at,finished_at,revision,pinned,cancel_requested
-                   FROM benchmark_runs WHERE owner_account_id=? ORDER BY created_at DESC,id LIMIT ? OFFSET ?""",
-                (owner, limit, offset),
+                   FROM benchmark_runs ORDER BY created_at DESC,id LIMIT ? OFFSET ?""",
+                (limit, offset),
             )]
 
-    def get_run(self, owner: str, run_id: str) -> dict:
-        self.permissions.account(owner)
+    def get_run(self, account: str, run_id: str) -> dict:
+        self.permissions.account(account)
         with self.database.transaction() as db:
-            result = _payload(_owned(db, owner, run_id))
+            result = _payload(_run(db, run_id))
             for key in ("targets", "instances"):
                 result[key] = [_payload(row) for row in db.execute(
                     f"SELECT * FROM benchmark_{key} WHERE run_id=? ORDER BY ordinal", (run_id,)
                 )]
             return result
 
-    def run_status(self, owner: str, run_id: str) -> str:
-        self.permissions.account(owner)
+    def run_status(self, account: str, run_id: str) -> str:
+        self.permissions.account(account)
         with self.database.transaction() as db:
-            return _owned(db, owner, run_id)["status"]
+            return _run(db, run_id)["status"]
 
-    def get_instance(self, owner: str, instance_id: str) -> dict:
-        self.permissions.account(owner)
+    def get_instance(self, account: str, instance_id: str) -> dict:
+        self.permissions.account(account)
         with self.database.transaction() as db:
-            instance = db.execute(
-                """SELECT i.* FROM benchmark_instances i JOIN benchmark_runs r ON r.id=i.run_id
-                   WHERE i.id=? AND r.owner_account_id=?""", (instance_id, owner),
-            ).fetchone()
+            instance = db.execute("SELECT * FROM benchmark_instances WHERE id=?", (instance_id,)).fetchone()
             if instance is None:
                 raise not_found()
             result = _payload(instance)
@@ -196,24 +198,33 @@ class BenchmarkStore:
                 )]
             return result
 
-    def read_artifact(self, owner: str, artifact_id: str) -> tuple[dict, bytes]:
-        self.permissions.account(owner)
+    def read_artifact(self, account: str, artifact_id: str) -> tuple[dict, bytes]:
+        self.permissions.account(account)
         with self.database.transaction() as db:
-            row = db.execute(
-                """SELECT a.* FROM benchmark_artifacts a JOIN benchmark_runs r ON r.id=a.run_id
-                   WHERE a.id=? AND r.owner_account_id=?""", (artifact_id, owner),
-            ).fetchone()
+            row = db.execute("SELECT * FROM benchmark_artifacts WHERE id=?", (artifact_id,)).fetchone()
             if row is None:
                 raise not_found()
             return _payload(row), self.database.files.read(row)
 
-    def claim_attempt(self, owner: str, run_id: str, instance_id: str, *, cli_version: str | None = None) -> str | None:
-        """Only one writer can change this scheduled invocation from queued to running."""
+    def last_attempt(self, instance_id: str) -> dict:
+        with self.database.transaction() as db:
+            row = db.execute("SELECT * FROM benchmark_attempts WHERE instance_id=? ORDER BY rowid DESC LIMIT 1", (instance_id,)).fetchone()
+            if row is None:
+                raise not_found()
+            return _payload(row)
+
+    def claim_attempt(self, account: str, run_id: str, instance_id: str, *, cli_version: str | None = None,
+                      goes_on: bool = False) -> str | None:
+        """Only one writer can change this scheduled invocation from queued to running.
+
+        ``account`` is who started or resumed the run and pays for its calls. An attempt that ``goes_on`` does so in the
+        session of the one before, and its measurements cover both.
+        """
         with self.database.transaction(write=True) as db:
-            run = _owned(db, owner, run_id)
+            run = _run(db, run_id)
             if run["status"] not in ("queued", "running") or run["cancel_requested"]:
                 return None
-            self.permissions.require_run(owner)
+            self.permissions.require_run(account)
             claimed = db.execute(
                 """UPDATE benchmark_instances SET status='running'
                    WHERE run_id=? AND id=? AND status='queued'""", (run_id, instance_id),
@@ -224,8 +235,9 @@ class BenchmarkStore:
             db.execute(
                 """INSERT INTO benchmark_attempts
                    (id,run_id,instance_id,stage_id,attempt_number,attempt_kind,status,started_at)
-                   SELECT ?,?,?,'',count(*)+1,CASE count(*) WHEN 0 THEN 'initial' ELSE 'resumed' END,'running',?
-                   FROM benchmark_attempts WHERE instance_id=?""", (attempt_id, run_id, instance_id, now, instance_id),
+                   SELECT ?,?,?,'',count(*)+1,CASE count(*) WHEN 0 THEN 'initial' ELSE ? END,'running',?
+                   FROM benchmark_attempts WHERE instance_id=?""", (attempt_id, run_id, instance_id,
+                                                                              "continued" if goes_on else "resumed", now, instance_id),
             )
             db.execute(
                 """UPDATE benchmark_runs SET status='running',started_at=coalesce(started_at,?),revision=revision+1
@@ -268,19 +280,18 @@ class BenchmarkStore:
         )
 
     @staticmethod
-    def _attempt(db: sqlite3.Connection, owner: str, attempt_id: str) -> sqlite3.Row:
+    def _attempt(db: sqlite3.Connection, attempt_id: str) -> sqlite3.Row:
         row = db.execute(
             """SELECT a.*,i.target_id,i.instance_digest,i.input_digest,i.question_id,i.max_score,
                       i.grader_digest,i.grader_version FROM benchmark_attempts a
-               JOIN benchmark_instances i ON i.id=a.instance_id JOIN benchmark_runs r ON r.id=a.run_id
-               WHERE a.id=? AND r.owner_account_id=?""", (attempt_id, owner),
+               JOIN benchmark_instances i ON i.id=a.instance_id WHERE a.id=?""", (attempt_id,),
         ).fetchone()
         if row is None:
             raise not_found()
         return row
 
     def finish_attempt(
-        self, owner: str, attempt_id: str, grade: Grade, *, metrics: AttemptMetrics = AttemptMetrics(),
+        self, attempt_id: str, grade: Grade, *, metrics: AttemptMetrics = AttemptMetrics(),
         artifacts: Sequence[Artifact] = (),
     ) -> None:
         """Trusted completion, even if permission to start the next attempt has been revoked."""
@@ -289,7 +300,7 @@ class BenchmarkStore:
         keys = tuple(_id("art") for _ in artifacts)
         if keys:
             with self.database.transaction(write=True, finishing=True) as db:
-                row = self._attempt(db, owner, attempt_id)
+                row = self._attempt(db, attempt_id)
                 if row["status"] != "running":
                     raise BenchmarkError("benchmark_attempt_finished", "此调用已结束")
                 db.executemany(
@@ -298,7 +309,7 @@ class BenchmarkStore:
                 )
         try:
             with self.database.transaction(write=True, finishing=True) as db:
-                row = self._attempt(db, owner, attempt_id)
+                row = self._attempt(db, attempt_id)
                 if row["status"] != "running":
                     raise BenchmarkError("benchmark_attempt_finished", "此调用已结束")
                 if (grade.instance_digest != row["instance_digest"] or grade.grader_digest != row["grader_digest"]
@@ -327,12 +338,12 @@ class BenchmarkStore:
                 self.database.retry_unlinks(abandoned=keys)
             raise
 
-    def append_regrade(self, owner: str, attempt_id: str, grade: Grade) -> None:
+    def append_regrade(self, account: str, attempt_id: str, grade: Grade) -> None:
         """An updated grader can append a result for the very same input, never overwrite the original."""
-        self.permissions.account(owner)
+        self.permissions.require_run(account)
         with self.database.transaction(write=True) as db:
-            row = self._attempt(db, owner, attempt_id)
-            run = _owned(db, owner, row["run_id"])
+            row = self._attempt(db, attempt_id)
+            run = _run(db, row["run_id"])
             question = self.bank.question(run["suite_id"], row["question_id"])
             if (row["status"] == "running" or question.input_digest != row["input_digest"]
                     or grade.instance_digest != question.instance_digest
@@ -341,13 +352,13 @@ class BenchmarkStore:
             self._insert_grade(db, row, grade, self._clock())
             db.execute("UPDATE benchmark_runs SET revision=revision+1 WHERE id=?", (row["run_id"],))
 
-    def request_cancel(self, owner: str, run_id: str, *, target_id: str | None = None,
+    def request_cancel(self, account: str, run_id: str, *, target_id: str | None = None,
                        instance_id: str | None = None) -> None:
-        self.permissions.account(owner)
+        self.permissions.require_run(account)
         if target_id is not None and instance_id is not None:
             raise ValueError("select one cancellation scope")
         with self.database.transaction(write=True) as db:
-            if _owned(db, owner, run_id)["status"] not in _ACTIVE:
+            if _run(db, run_id)["status"] not in _ACTIVE:
                 return
             condition, args = "run_id=?", [run_id]
             if target_id is not None or instance_id is not None:
@@ -360,28 +371,26 @@ class BenchmarkStore:
             db.execute(f"UPDATE benchmark_instances SET status='cancelled' WHERE {condition} AND status='queued'", args)
             _refresh(db, run_id, self._clock())
 
-    def set_paused(self, owner: str, run_id: str, paused: bool) -> None:
-        self.permissions.account(owner)
+    def set_paused(self, account: str, run_id: str, paused: bool) -> None:
+        self.permissions.require_run(account)
         with self.database.transaction(write=True) as db:
-            run = _owned(db, owner, run_id)
+            run = _run(db, run_id)
             if run["status"] not in (("running", "queued") if paused else ("paused",)):
                 raise BenchmarkError("benchmark_state", "当前评测状态不允许此操作")
-            if not paused:
-                self.permissions.require_run(owner)
             db.execute("UPDATE benchmark_runs SET status=?, revision=revision+1 WHERE id=?",
                        ("paused" if paused else "running", run_id))
 
-    def resume_run(self, owner: str, run_id: str, capabilities: Mapping[str, Sequence[str]],
+    def resume_run(self, account: str, run_id: str, capabilities: Mapping[str, Sequence[str]],
                    refused: Mapping[str, str]) -> bool:
         """Queue what ended without an answer, for the targets that can run now. The others say why they cannot.
 
         False when somebody else has resumed the run already.
         """
         with self.database.transaction(write=True) as db:
-            run = _owned(db, owner, run_id)
+            run = _run(db, run_id)
             if run["status"] in _ACTIVE:
                 return False
-            self.permissions.require_run(owner)
+            self.permissions.require_run(account)
             queued = []
             for row in db.execute(
                 f"SELECT * FROM benchmark_instances WHERE run_id=? AND status IN ({','.join('?' * len(RESUMED))})",
@@ -405,9 +414,9 @@ class BenchmarkStore:
             _refresh(db, run_id, now)
             return True
 
-    def stop_pending(self, owner: str, run_id: str, reason: str, *, status: str = "interrupted",
+    def stop_pending(self, run_id: str, reason: str, *, status: str = "interrupted",
                      target_id: str | None = None, running: bool = False) -> None:
-        """Host-side stop after revocation, timeout or shutdown, including for a disabled owner.
+        """Host-side stop after revocation, timeout or shutdown, including for a disabled account.
 
         A call in progress ends through ``finish_attempt``. ``running`` also closes attempts whose
         process is known to be gone.
@@ -415,7 +424,7 @@ class BenchmarkStore:
         if status not in _UNSCORED or not re.fullmatch(r"[a-z0-9_]{1,80}", reason):
             raise ValueError("invalid stop reason")
         with self.database.transaction(write=True, finishing=True) as db:
-            if _owned(db, owner, run_id)["status"] not in _ACTIVE:
+            if _run(db, run_id)["status"] not in _ACTIVE:
                 return
             if target_id is None:
                 db.execute("UPDATE benchmark_runs SET stop_reason=? WHERE id=?", (reason, run_id))
@@ -434,7 +443,7 @@ class BenchmarkStore:
             _refresh(db, run_id, self._clock())
 
     def interrupt_unfinished(self) -> int:
-        """Startup recovery only, before admission opens. Only the account resumes a run."""
+        """Startup recovery only, before admission opens. Only somebody's request resumes a run."""
         if not self.database.path.exists():
             return 0
         with self.database.transaction(write=True) as db:
@@ -454,17 +463,16 @@ class BenchmarkStore:
                 _refresh(db, row["id"], now)
             return len(rows)
 
-    def rate(self, owner: str, instance_id: str, score: int | None) -> None:
-        """The score that the account gives a work. Without one, the work waits for it again."""
-        self.permissions.account(owner)
+    def rate(self, account: str, instance_id: str, score: int | None) -> None:
+        """The one score that a work has for everybody. Without it, the work waits for one again."""
+        self.permissions.require_run(account)
         if score is not None and (type(score) is not int or not 0 <= score <= 100):
             raise ValueError("invalid score")
         with self.database.transaction(write=True) as db:
             row = db.execute(
                 """SELECT a.id,a.run_id FROM benchmark_attempts a JOIN benchmark_instances i ON i.id=a.instance_id
-                   JOIN benchmark_runs r ON r.id=a.run_id
-                   WHERE i.id=? AND r.owner_account_id=? AND i.status=? AND a.status=i.status
-                   ORDER BY a.rowid DESC LIMIT 1""", (instance_id, owner, _SUBMITTED),
+                   WHERE i.id=? AND i.status=? AND a.status=i.status
+                   ORDER BY a.rowid DESC LIMIT 1""", (instance_id, _SUBMITTED),
             ).fetchone()
             if row is None:
                 raise not_found()
@@ -475,23 +483,24 @@ class BenchmarkStore:
                            (row["id"], instance_id, row["run_id"], score, self._clock()))
             db.execute("UPDATE benchmark_runs SET revision=revision+1 WHERE id=?", (row["run_id"],))
 
-    def set_pinned(self, owner: str, run_id: str, pinned: bool) -> None:
-        self.permissions.account(owner)
+    def set_pinned(self, account: str, run_id: str, pinned: bool) -> None:
+        self.permissions.require_run(account)
         if type(pinned) is not bool:
             raise ValueError("expected boolean pin flag")
         with self.database.transaction(write=True) as db:
-            _owned(db, owner, run_id)
+            _run(db, run_id)
             db.execute("UPDATE benchmark_runs SET pinned=?,revision=revision+1 WHERE id=?", (int(pinned), run_id))
 
-    def delete_run(self, owner: str, run_id: str) -> None:
-        self.permissions.account(owner)
+    def delete_run(self, account: str, run_id: str) -> None:
+        self.permissions.require_run(account)
         with self.database.transaction(write=True) as db:
-            run = _owned(db, owner, run_id)
+            run = _run(db, run_id)
             if run["status"] in _ACTIVE:
                 raise BenchmarkError("benchmark_run_busy", "请先停止评测")
             if run["pinned"] or _referenced(db, run_id):
                 raise BenchmarkError("benchmark_run_protected", "请先解除固定，或移出天梯")
             db.execute("DELETE FROM benchmark_runs WHERE id=?", (run_id,))
+        self.sessions.forget(run_id=run_id)
         self.database.retry_unlinks()
 
     def expire_artifacts(self) -> int:

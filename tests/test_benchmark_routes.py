@@ -115,16 +115,20 @@ async def test_a_run_from_its_check_to_its_deletion(bench, api):  # noqa: F811
     assert sorted(set(details[1]["checks"].values())) == [False, True]
     assert details[1]["question"]["images"][0].startswith("data:image/png;base64,iVBOR")
 
-    # Others see nothing of it, whatever their rights.
+    # Others see all of it, and without the right to run evaluations they change nothing.
+    seen = [await api.call("GET", route) for route in (RUNS, path, f"/api/benchmarks/instances/{first['id']}", "/api/benchmarks/ladder")]
     mine, other = api.auth, bench.access.accounts.create_admin("admin", "demo-pw").account.account_id
-    api.auth = AuthContext(user_id=2, token_used=True, account_id=other, is_local_admin=True, capabilities=mine.capabilities)
-    assert (await api.call("GET", "/api/benchmarks/runs"))[1]["runs"] == []
-    for method, target, body in (("GET", path, None), ("GET", f"/api/benchmarks/instances/{first['id']}", None),
-                                 ("POST", f"{path}/cancel", None), ("PATCH", path, {"pinned": True}), ("DELETE", path, None)):
-        assert await api.call(method, target, body) == (404, "benchmark_not_found")
+    api.auth = AuthContext(user_id=2, token_used=True, account_id=other, capabilities={CAP_CHAT_SEND})
+    assert seen == [await api.call("GET", route) for route in (RUNS, path, f"/api/benchmarks/instances/{first['id']}", "/api/benchmarks/ladder")]
+    entry = f"/api/benchmarks/ladder/targets/{report['targets'][0]['id']}"
+    for method, target, body in (("POST", f"{path}/cancel", None), ("PATCH", path, {"pinned": True}), ("DELETE", path, None),
+                                 ("PUT", entry, {"accept_unanswered": True}), ("DELETE", entry, None),
+                                 ("PUT", f"/api/benchmarks/instances/{first['id']}/rating", {"score": 1})):
+        assert (await api.call(method, target, body))[0] == 403
+    assert (await api.call("GET", path))[1] == report
 
-    # The owner keeps the results without the right to start another run.
-    api.auth = mine.with_capabilities(set())
+    # With it they treat the run like their own.
+    api.auth = api.auth.with_capabilities(mine.capabilities)
     assert (await api.call("PATCH", path, {"pinned": True}))[1]["pinned"] is True
     assert await api.call("DELETE", path) == (409, "benchmark_run_protected")
     assert (await api.call("PATCH", path, {"pinned": False}))[0] == 200
@@ -167,7 +171,9 @@ async def test_a_run_is_resumed_with_another_version_and_keeps_its_answers(bench
     bench.host.account = AccountStatus(SIGNED_OUT)
     assert await api.call("POST", f"{path}/resume") == (409, "account_signed_out")
     bench.host.account = AccountStatus(UNKNOWN)
-    status, resumed = await api.call("POST", f"{path}/resume")
+    for body in ({"session": "old"}, {"mode": "same"}):
+        assert (await api.call("POST", f"{path}/resume", body))[0] == 400
+    status, resumed = await api.call("POST", f"{path}/resume", {"session": "same"})
     assert status == 200 and resumed["resumable"] == 0
     report = await asyncio.wait_for(finished(), 20)
     assert prompts("codex") == asked
@@ -179,7 +185,7 @@ async def test_a_run_is_resumed_with_another_version_and_keeps_its_answers(bench
 
 
 @pytest.mark.asyncio
-async def test_a_page_is_shown_apart_from_orbit_and_scored_by_its_owner(bench, api):  # noqa: F811
+async def test_a_page_is_shown_apart_from_orbit_and_has_one_score_for_everybody(bench, api):  # noqa: F811
     store, page = await bench.benchmarks.store(), "<!doctype html><title>鹈鹕</title><script>1</script>"
     run = store.create_run(OWNER, "projects@1.0", [replace(TARGET, capabilities=CAPABILITIES)], request_key="page",
                            question_ids=["pelican-0"], settings=RunSettings())
@@ -187,7 +193,7 @@ async def test_a_page_is_shown_apart_from_orbit_and_scored_by_its_owner(bench, a
     path = f"/api/benchmarks/instances/{instance}"
     assert await api.call("GET", f"{path}/work") == (404, "benchmark_not_found")
     material = store.bank.grading(store.bank.question("projects@1.0", "pelican-0"))
-    store.finish_attempt(OWNER, store.claim_attempt(OWNER, run, instance), grade(material, page.encode()),
+    store.finish_attempt(store.claim_attempt(OWNER, run, instance), grade(material, page.encode()),
                          artifacts=[Artifact("index.html", page.encode())])
 
     response = await api.client.get(f"{path}/work")
@@ -205,9 +211,10 @@ async def test_a_page_is_shown_apart_from_orbit_and_scored_by_its_owner(bench, a
     assert [(item["id"], item["score"]) for item in (await api.call("GET", "/api/benchmarks/works"))[1]["works"]] == [(instance, 88)]
     mine, other = api.auth, bench.access.accounts.create_admin("admin", "demo-pw").account.account_id
     api.auth = AuthContext(user_id=2, token_used=True, account_id=other, is_local_admin=True, capabilities=mine.capabilities)
-    assert await api.call("GET", "/api/benchmarks/works") == (200, {"works": []})
-    assert await api.call("GET", f"{path}/work") == (404, "benchmark_not_found")
-    assert await api.call("PUT", f"{path}/rating", {"score": 1}) == (404, "benchmark_not_found")
+    assert (await api.client.get(f"{path}/work")).status == 200
+    assert await api.call("PUT", f"{path}/rating", {"score": 60}) == (200, {"id": instance})
+    api.auth = mine
+    assert [item["score"] for item in (await api.call("GET", "/api/benchmarks/works"))[1]["works"]] == [60]
 
 
 @pytest.mark.asyncio

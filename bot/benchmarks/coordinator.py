@@ -7,11 +7,13 @@ import logging
 import time
 from collections import deque
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
+from pathlib import Path
 
 from . import accounting
 from .adapters.commands import build_command
 from .adapters.diagnostics import error_summary
-from .adapters.protocol import Invocation
+from .adapters.protocol import RUNNING_TOTALS, Invocation
 from .adapters.runner import CliAdapter
 from .artifacts import Artifact
 from .contracts import Grade, GradingMaterial, Question
@@ -19,10 +21,11 @@ from .errors import BenchmarkError
 from .graders import grade, grade_worker_results
 from .records import AttemptMetrics
 from .sandbox.docker import DockerError
-from .sandbox.project import FILE_TOOLS, PAGE, PROJECT_TOOLS, changes, open_work, run_checks
+from .sandbox.project import FILE_TOOLS, PAGE, PROJECT_TOOLS, Work, changes, open_work, run_checks
+from .sessions import KeptSession
 from .store import BenchmarkStore
 from .targets import Target, renew
-from .workspace import clear_leftovers, workspace
+from .workspace import clear_leftovers, new_folder, remove_folder
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +37,11 @@ _OVERTIME = 2
 _OWN_ENDS = {"model_token_limit"}
 # The most that a vendor lets its model write for one answer, thinking included. The settings of a CLI can allow less.
 _MOST_OUTPUT = {"deepseek-flash": 393_216, "deepseek-v4.1-flash": 393_216, "deepseek-v4-pro": 393_216}
+# A call that ended like this, or by its service or the host, can go on in its session. After any other error the
+# session lacks a part of the question or its tools.
+_BROKEN_OFF = {"cli_failed", "incomplete_protocol", "model_token_limit"}
+# However late a call goes on, it gets this long.
+_LEAST_SECONDS = 60
 # Each container may use two processors and two gigabytes.
 _MAX_CONTAINERS = 2
 # The work of an hour is worth another try when Docker does not answer.
@@ -60,6 +68,34 @@ def _used_up(target: Target, invocation: Invocation) -> bool:
     return metrics.error_code == "model_token_limit" and most is not None and (metrics.output_tokens or 0) >= most
 
 
+def _broke_off(invocation: Invocation) -> bool:
+    return invocation.status in {"provider_error", "cancelled", "interrupted"} or (
+        invocation.status == "cli_error" and invocation.metrics.error_code in _BROKEN_OFF)
+
+
+def _joined(before: dict, after: AttemptMetrics, kind: str) -> AttemptMetrics:
+    """What a question took in all of its session. Unknown as soon as one part is."""
+    tokens = {name: getattr(after, name) for name in ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_tokens")}
+    cost, currency = after.cost_amount, after.cost_currency
+    complete = after.usage_complete
+    if kind not in RUNNING_TOTALS:
+        complete = complete and before["usage_complete"]
+        tokens = {name: before[name] + value if complete and None not in (before[name], value) else None
+                  for name, value in tokens.items()}
+        if cost is not None and before["cost_amount"] is not None and before["cost_currency"] == currency:
+            cost = format(Decimal(before["cost_amount"]) + Decimal(cost), "f")
+        else:
+            cost = currency = None
+    return replace(
+        after, **tokens, usage_complete=complete, cost_amount=cost, cost_currency=currency,
+        first_response_at=before["first_response_at"] or after.first_response_at,
+        duration_ms=(before["duration_ms"] or 0) + (after.duration_ms or 0),
+        tool_count=(before["tool_count"] or 0) + (after.tool_count or 0),
+        tool_categories=tuple(sorted({*before["tool_categories"], *after.tool_categories})),
+        identity_mismatch=before["identity_mismatch"] or after.identity_mismatch,
+    )
+
+
 async def _enter(limit: asyncio.Semaphore, stopped: asyncio.Event) -> bool:
     """Wait for a place, but no longer than the run goes on."""
     place, stop = asyncio.ensure_future(limit.acquire()), asyncio.ensure_future(stopped.wait())
@@ -82,7 +118,8 @@ def _observed(material: GradingMaterial, project: bytes, work: dict[str, bytes])
 
 @dataclass
 class _Run:
-    owner: str
+    # Whoever started or resumed the run. Its calls need the rights of this account and count for it.
+    account: str
     run_id: str
     targets: dict[str, Target]
     task: asyncio.Task | None = None
@@ -94,9 +131,11 @@ class _Run:
     calls: dict[str, tuple[str, CliAdapter]] = field(default_factory=dict)
     renewing: asyncio.Lock = field(default_factory=asyncio.Lock)
     stopped: asyncio.Event = field(default_factory=asyncio.Event)
-    # Why the host ends the run. Empty when its owner cancelled it, which the store already knows.
+    # Why the host ends the run. Empty when somebody cancelled it, which the store already knows.
     halt: tuple[str, str] | None = None
     again: bool = False
+    # Whether questions continue in the sessions that they still have.
+    goes_on: bool = False
 
 
 class RunCoordinator:
@@ -113,13 +152,13 @@ class RunCoordinator:
     def is_busy(self) -> bool:
         return bool(self._runs)
 
-    def start(self, owner: str, run_id: str, targets: dict[str, Target]) -> asyncio.Task:
+    def start(self, account: str, run_id: str, targets: dict[str, Target], *, goes_on: bool = False) -> asyncio.Task:
         """Work on a run until nothing is queued. Call it again once a paused run may go on."""
         run = self._runs.get(run_id)
         if run is not None:
             run.again = True
             return run.task
-        run = self._runs[run_id] = _Run(owner, run_id, dict(targets))
+        run = self._runs[run_id] = _Run(account, run_id, dict(targets), goes_on=goes_on)
         run.task = asyncio.create_task(self._drain(run), name=f"benchmark-{run_id}")
         return run.task
 
@@ -128,10 +167,10 @@ class RunCoordinator:
         if run := self._runs.get(run_id):
             await asyncio.wait([run.task])
 
-    async def cancel(self, owner: str, run_id: str, *, target_id: str | None = None,
+    async def cancel(self, account: str, run_id: str, *, target_id: str | None = None,
                      instance_id: str | None = None) -> None:
         """Stop a run, one target or one question, including calls in progress."""
-        await asyncio.to_thread(self.store.request_cancel, owner, run_id, target_id=target_id, instance_id=instance_id)
+        await asyncio.to_thread(self.store.request_cancel, account, run_id, target_id=target_id, instance_id=instance_id)
         run = self._runs.get(run_id)
         if run is None:
             return
@@ -162,7 +201,7 @@ class RunCoordinator:
         try:
             while not run.stopped.is_set():
                 run.again = False
-                state = await asyncio.to_thread(self.store.get_run, run.owner, run.run_id)
+                state = await asyncio.to_thread(self.store.get_run, run.account, run.run_id)
                 run.queue = deque(item for item in state["instances"] if item["status"] == "queued")
                 if state["status"] not in ("queued", "running") or not run.queue:
                     if run.again:
@@ -170,7 +209,7 @@ class RunCoordinator:
                     break
                 settings = state["settings"]
                 run.suite_id, run.timeout = state["suite_id"], settings["timeout_seconds"]
-                run.user = await asyncio.to_thread(self.store.permissions.accounts.username_of, run.owner)
+                run.user = await asyncio.to_thread(self.store.permissions.accounts.username_of, run.account)
                 if timer is None and settings["run_timeout_seconds"]:
                     timer = asyncio.get_running_loop().call_later(
                         settings["run_timeout_seconds"], self._halt, run, "interrupted", "run_timeout",
@@ -190,12 +229,13 @@ class RunCoordinator:
             try:
                 if run.halt is not None:
                     status, reason = run.halt
-                    await asyncio.to_thread(self.store.stop_pending, run.owner, run.run_id, reason, status=status, running=True)
+                    await asyncio.to_thread(self.store.stop_pending, run.run_id, reason, status=status, running=True)
             except Exception:
                 # The next start of the host marks what is left as interrupted.
                 logger.exception("无法记录模型评测的停止原因 %s", run.run_id)
             finally:
                 self._runs.pop(run.run_id, None)
+            await asyncio.to_thread(self.store.sessions.forget)
             await asyncio.to_thread(clear_leftovers)
 
     def _take(self, run: _Run) -> dict:
@@ -255,52 +295,100 @@ class RunCoordinator:
         adapter = CliAdapter(target, lambda _: None)
         run.calls[item["id"]] = item["target_id"], adapter
         try:
-            attempt = await asyncio.to_thread(self.store.claim_attempt, run.owner, run.run_id, item["id"],
-                                              cli_version=target.snapshot.cli_version)
+            kept = await asyncio.to_thread(self.store.sessions.find, item["id"]) if run.goes_on else None
+            before = await asyncio.to_thread(self.store.last_attempt, item["id"]) if kept else None
+            attempt = await asyncio.to_thread(self.store.claim_attempt, run.account, run.run_id, item["id"],
+                                              cli_version=target.snapshot.cli_version, goes_on=kept is not None)
             if attempt is None:
                 return None
             question = await asyncio.to_thread(self.store.bank.question, run.suite_id, item["question_id"])
             limit = run.timeout or question.timeout_seconds
-            invocation, capture, work = await self._invoke(target, adapter, question, limit)
+            if kept is None:
+                await asyncio.to_thread(self.store.sessions.forget, instance_id=item["id"])
+            invocation, capture, work = await self._invoke(run, item, target, adapter, question, limit, kept, before)
         finally:
             del run.calls[item["id"]]
         await accounting.record_cost(target, invocation, attempt_id=attempt, run_id=run.run_id, user=run.user)
         result, artifacts = await asyncio.to_thread(self._grade, target, question, invocation, work, limit)
-        await asyncio.to_thread(self.store.finish_attempt, run.owner, attempt, result,
+        await asyncio.to_thread(self.store.finish_attempt, attempt, result,
                                 metrics=invocation.metrics, artifacts=artifacts)
         if invocation.metrics.error_code in _TARGET_FAILURES:
             await self._drop(run, item["target_id"], "provider_error", invocation.metrics.error_code)
         return target, capture, invocation
 
-    async def _invoke(self, target: Target, adapter: CliAdapter, question: Question,
-                      limit: float) -> tuple[Invocation, object, dict[str, bytes] | None]:
-        """The call, and the files that the model has made if the question gave it tools."""
-        invocation = capture = files = work = None
+    async def _invoke(
+        self, run: _Run, item: dict, target: Target, adapter: CliAdapter, question: Question, limit: float,
+        kept: KeptSession | None, before: dict | None,
+    ) -> tuple[Invocation, object, dict[str, bytes] | None]:
+        """The call, and the files that the model has made if the question gave it tools.
+
+        A call that broke off leaves its folder and session to the store, and with ``kept`` this one goes on there.
+        """
+        invocation = capture = files = work = root = None
+        session, stays = kept.session_id if kept else "", False
+        spent = (before["duration_ms"] or 0) / 1000 if before else 0
+        limits = [max(_LEAST_SECONDS, seconds - spent) if kept else seconds for seconds in (limit, limit * _OVERTIME)]
         try:
-            with workspace() as root:
-                inputs = await asyncio.to_thread(self.store.bank.inputs, question)
-                try:
-                    work = await asyncio.to_thread(open_work, question, inputs, root, limit, limit * _OVERTIME)
-                    command = await asyncio.to_thread(build_command, target, inputs, root, work and work.server)
-                    capture = await accounting.start_quota(target, command)
-                    invocation = await adapter.run_turn(command, root, f"benchmark.{target.kind}", limit * _OVERTIME)
-                    timed_out = invocation.status == "model_timeout"
-                    if work and (invocation.status == "completed" or timed_out or invocation.metrics.error_code in _OWN_ENDS):
-                        if not await asyncio.to_thread(work.was_opened):
-                            invocation = _failed(invocation, "cli_error", "tools_unavailable")
-                        elif not timed_out:  # Otherwise its work is worth nothing any more.
-                            files = await asyncio.to_thread(work.collect)
-                finally:
-                    if work:
-                        await asyncio.to_thread(work.close)
+            root = kept.root if kept else await asyncio.to_thread(new_folder)
+            await asyncio.to_thread(self.store.sessions.release, item["id"])
+            inputs = await asyncio.to_thread(self.store.bank.inputs, question)
+            try:
+                work = await asyncio.to_thread(open_work, question, inputs, root, *limits, kept is not None)
+                command = await asyncio.to_thread(build_command, target, inputs, root, work and work.server,
+                                                  kept.session_id if kept else "")
+                capture = await accounting.start_quota(target, command)
+                invocation = await adapter.run_turn(command, root, f"benchmark.{target.kind}", limits[1], keep=True)
+                session = invocation.session_id or session
+                timed_out = invocation.status == "model_timeout"
+                if not work and _used_up(target, invocation):
+                    invocation = replace(invocation, status="model_exhausted")
+                if before:
+                    invocation = replace(invocation, metrics=_joined(before, invocation.metrics, target.kind))
+                if work and (invocation.status == "completed" or timed_out or invocation.metrics.error_code in _OWN_ENDS):
+                    if not await asyncio.to_thread(work.was_opened):
+                        invocation = _failed(invocation, "cli_error", "tools_unavailable")
+                    elif not timed_out:  # Otherwise its work is worth nothing any more.
+                        files = await asyncio.to_thread(work.collect)
+                elif session and _broke_off(invocation):
+                    stays = work is None or await asyncio.to_thread(self._saved, work, root)
+            finally:
+                if work:
+                    await asyncio.to_thread(work.close)
         except (BenchmarkError, OSError, ValueError) as exc:
             logger.warning("模型评测调用未能完成 %s: %s", question.question_id, type(exc).__name__)
             code, message = (exc.code, exc.message) if isinstance(exc, BenchmarkError) else ("workspace_failed", error_summary(str(exc), {}))
             if invocation is None:
-                invocation = Invocation("sandbox_error", "", AttemptMetrics(error_code=code, error_summary=message))
+                metrics = AttemptMetrics(error_code=code, error_summary=message)
+                if before:  # The model was not asked, so the session is as it was.
+                    nothing = replace(metrics, input_tokens=0, cached_input_tokens=0, output_tokens=0, reasoning_tokens=0, usage_complete=True)
+                    metrics, stays = _joined(before, nothing, target.kind), True
+                invocation = Invocation("sandbox_error", "", metrics)
             elif work and files is None:
                 invocation = _failed(invocation, "sandbox_error", code, message)
+        finally:
+            if root is not None:
+                await asyncio.to_thread(self._leave, KeptSession(
+                    run.run_id, item["id"], target.kind, session, str(root), target.executable), stays)
         return invocation, capture, files
+
+    @staticmethod
+    def _saved(work: Work, root: Path) -> bool:
+        try:
+            work.save(root)
+            return True
+        except (BenchmarkError, OSError) as exc:
+            logger.warning("无法保留项目的进度: %s", type(exc).__name__)
+            return False
+
+    def _leave(self, session: KeptSession, stays: bool) -> None:
+        """Keep a session that broke off. Delete every other one with its folder."""
+        if stays:
+            try:
+                self.store.sessions.keep(session)
+                return
+            except OSError as exc:
+                logger.warning("无法保留模型评测的会话: %s", type(exc).__name__)
+        session.forget()
 
     def _grade(self, target: Target, question: Question, invocation: Invocation,
                work: dict[str, bytes] | None, limit: float) -> tuple[Grade, list[Artifact]]:
@@ -315,7 +403,7 @@ class RunCoordinator:
                     logger.warning("模型评测回答未保存 %s: %s", question.question_id, exc.code)
 
         keep("response.txt", answer)
-        if invocation.status == "model_timeout" or not work and _used_up(target, invocation):
+        if invocation.status in ("model_timeout", "model_exhausted"):
             return Grade.failed(question, invocation.metrics.error_code or "question_timeout"), artifacts
         if invocation.status != "completed" and not work:
             return Grade.unscored(question, invocation.status, invocation.metrics.error_code or invocation.status), artifacts
@@ -345,4 +433,4 @@ class RunCoordinator:
     async def _drop(self, run: _Run, target_id: str, status: str, reason: str) -> None:
         """Leave out the rest of one target. The others continue."""
         run.dropped.add(target_id)
-        await asyncio.to_thread(self.store.stop_pending, run.owner, run.run_id, reason, status=status, target_id=target_id)
+        await asyncio.to_thread(self.store.stop_pending, run.run_id, reason, status=status, target_id=target_id)

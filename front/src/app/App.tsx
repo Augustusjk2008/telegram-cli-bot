@@ -332,7 +332,9 @@ function AppContent() {
   const canRunUnsafeCli = hasCapability(session, "run_unsafe_cli") || hasCapability(session, "admin_ops");
   const canOpenAdminCenter = hasCapability(session, "admin_ops");
   const canManageEnvConfig = hasCapability(session, "admin_ops");
-  const canRunBenchmarks = hasCapability(session, "run_benchmarks") && !isGuest(session);
+  // Everybody shares the results. Starting an evaluation or changing something takes its own right.
+  const canViewBenchmarks = !isGuest(session);
+  const canRunBenchmarks = canViewBenchmarks && hasCapability(session, "run_benchmarks") && hasCapability(session, "chat_send");
   const canManageRegisterCodes = hasCapability(session, "manage_register_codes");
   const displayBots = useMemo(() => buildDisplayBots(bots, unreadBots, botActivityOverrides), [botActivityOverrides, bots, unreadBots]);
   const botSummaryByAlias = useMemo(() => new Map(displayBots.map((bot) => [bot.alias, bot] as const)), [displayBots]);
@@ -1262,7 +1264,7 @@ function AppContent() {
         onOpenInviteManager={() => {
           openAdminCenter();
         }}
-        onOpenBenchmark={canRunBenchmarks ? openBenchmark : undefined}
+        onOpenBenchmark={canViewBenchmarks ? openBenchmark : undefined}
         onClose={closeBotSwitcher}
       />
     ) : (
@@ -1286,14 +1288,14 @@ function AppContent() {
         onOpenInviteManager={() => {
           openAdminCenter();
         }}
-        onOpenBenchmark={canRunBenchmarks ? openBenchmark : undefined}
+        onOpenBenchmark={canViewBenchmarks ? openBenchmark : undefined}
         onClose={closeBotSwitcher}
       />
     )
   ) : null;
   const benchmark = showBenchmark ? (
     <Suspense fallback={<div className="fixed inset-0 z-[60] bg-[var(--bg)]">{lazyFallback}</div>}>
-      <BenchmarkScreen client={client} onClose={() => setShowBenchmark(false)} />
+      <BenchmarkScreen client={client} canRun={canRunBenchmarks} onClose={() => setShowBenchmark(false)} />
     </Suspense>
   ) : null;
   if (effectiveLayoutMode === "desktop") {

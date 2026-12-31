@@ -65,10 +65,10 @@ def test_multiple_connections_cannot_duplicate_a_run_or_claim(tmp_path):
     s = stores[0]
     attempt = next(c for c in claims if c)
     with pytest.raises(ValueError, match="claimed instance"):
-        s.finish_attempt(OWNER, attempt, replace(result(), instance_digest="x"))
-    s.finish_attempt(OWNER, attempt, result(), metrics=AttemptMetrics(input_tokens=0, duration_ms=250))
+        s.finish_attempt(attempt, replace(result(), instance_digest="x"))
+    s.finish_attempt(attempt, result(), metrics=AttemptMetrics(input_tokens=0, duration_ms=250))
     with pytest.raises(BenchmarkError, match="已结束"):
-        s.finish_attempt(OWNER, attempt, result(wrong=True))
+        s.finish_attempt(attempt, result(wrong=True))
     assert not s.claim_attempt(OWNER, *runs[0])
     data = s.get_instance(OWNER, runs[0][1])
     assert len(data["attempts"]) == len(data["grades"]) == 1
@@ -91,7 +91,7 @@ def test_regrading_preserves_historical_outcomes(tmp_path):
     with store.database.transaction(write=True) as db:
         db.execute("UPDATE benchmark_instances SET grader_version=?, grader_digest=?, instance_digest=?",
                    (old.grader_version, old.grader_digest, old.instance_digest))
-    store.finish_attempt(OWNER, attempt, old)
+    store.finish_attempt(attempt, old)
     store.append_regrade(OWNER, attempt, result())
     detail = store.get_instance(OWNER, instance)
     assert detail["status"] == "incorrect"
@@ -104,7 +104,7 @@ def test_cancellation_and_interruption_never_replay_completed_or_busy_attempts(t
     store = BenchmarkStore(permissions(tmp_path))
     run = store.create_run(OWNER, SUITE, [TARGET], request_key="one", question_ids=["dials-0", "lines-1"])
     first, second = [item["id"] for item in store.get_run(OWNER, run)["instances"]]
-    store.finish_attempt(OWNER, store.claim_attempt(OWNER, run, first), result())
+    store.finish_attempt(store.claim_attempt(OWNER, run, first), result())
     assert store.claim_attempt(OWNER, run, second)
     assert store.interrupt_unfinished() == 1
     assert store.interrupt_unfinished() == 0
@@ -133,7 +133,7 @@ def test_resuming_asks_again_only_what_has_no_answer(tmp_path):
             grade = Grade.unscored(question, status, "why")
             if points:
                 grade = replace(grade, score=points[0], diagnostic_score=points[0], passed=points[1])
-            store.finish_attempt(OWNER, store.claim_attempt(OWNER, run, item["id"], cli_version="1"), grade)
+            store.finish_attempt(store.claim_attempt(OWNER, run, item["id"], cli_version="1"), grade)
     now[0] += 5_000
     store.request_cancel(OWNER, run)
     before = store.get_run(OWNER, run)
@@ -153,7 +153,7 @@ def test_resuming_asks_again_only_what_has_no_answer(tmp_path):
     dials = next(item["id"] for item in after["instances"] if item["target_id"] == here and item["question_id"] == "dials-0")
     shown = next(item for item in run_report(store, OWNER, run)["instances"] if item["id"] == dials)
     assert (shown["status"], shown["started_at"], shown["error_code"]) == ("queued", None, None)
-    store.finish_attempt(OWNER, store.claim_attempt(OWNER, run, dials, cli_version="2"), result())
+    store.finish_attempt(store.claim_attempt(OWNER, run, dials, cli_version="2"), result())
     detail = store.get_instance(OWNER, dials)
     assert [(a["attempt_number"], a["attempt_kind"], a["status"]) for a in detail["attempts"]] == [
         (1, "initial", "provider_error"), (2, "resumed", "passed")]
@@ -164,7 +164,7 @@ def test_resuming_asks_again_only_what_has_no_answer(tmp_path):
     # The break before it was resumed does not count.
     assert after["finished_at"] - after["started_at"] == 7_000
 
-    store.stop_pending(OWNER, run, "x")
+    store.stop_pending(run, "x")
     for capabilities, code in (({}, "benchmark_nothing_to_resume"), ({"target_x": TARGET.capabilities}, "benchmark_nothing_to_resume")):
         with pytest.raises(BenchmarkError) as exc:
             store.resume_run(OWNER, run, capabilities, {})

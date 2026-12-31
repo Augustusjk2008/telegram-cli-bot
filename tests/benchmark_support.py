@@ -35,6 +35,6 @@ def result(*, wrong=False):
 def completed(store: BenchmarkStore, *, wrong=False, **kwargs):
     run, instance = one(store, **kwargs)
     attempt = store.claim_attempt(OWNER, run, instance)
-    store.finish_attempt(OWNER, attempt, result(wrong=wrong), artifacts=[Artifact("作品.svg", b"<svg/>")])
+    store.finish_attempt(attempt, result(wrong=wrong), artifacts=[Artifact("作品.svg", b"<svg/>")])
     artifact = store.get_instance(OWNER, instance)["artifacts"][0]
     return run, instance, artifact["id"]

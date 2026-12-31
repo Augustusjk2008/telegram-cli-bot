@@ -291,7 +291,7 @@ async def test_only_old_sessions_of_evaluations_are_forgotten(cli):
     clear_leftovers()  # Nobody has used OpenCode yet.
     await ask()
     now = int(time.time() * 1000)
-    cli.sessions(("ses_orbitbenchmark1", now - 3 * 86_400_000), ("ses_orbitbenchmark2", now), ("ses_mine", 0))
+    cli.sessions(("ses_orbitbenchmark1", now - 8 * 86_400_000), ("ses_orbitbenchmark2", now), ("ses_mine", 0))
     clear_leftovers()
     assert cli.sessions() == {"ses_orbitbenchmark2", "ses_mine"}
     assert opencode.find_sessions(0) == []

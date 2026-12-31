@@ -34,7 +34,7 @@ async def record_quota(target: Target, capture: Any, invocation: Invocation) -> 
     if target.kind == "claude":
         await record_claude_rate_limit_capture(capture, invocation.parsed)
     else:
-        # An ephemeral Codex thread leaves no rollout to search, so only the account itself is asked.
+        # The thread is deleted after its call, so only the account itself is asked.
         await record_codex_rate_limit_capture(capture, SimpleNamespace(session_id=None))
 
 

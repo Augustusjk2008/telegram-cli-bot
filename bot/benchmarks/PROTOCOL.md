@@ -142,26 +142,31 @@ from the prompts and test inputs. It never imports reference programs, runs
 submissions or calls a model. The [inventory](README.md) includes source
 comparison and focused test commands.
 
-## Private run storage
+## Run storage
 
 [BenchmarkHost](../web/benchmark_host.py) opens a single
 [BenchmarkStore](store.py) lazily per Web host. The store is synchronous.
 Run its operations off the event loop.
 
-### Account boundaries
+### Accounts
+
+All personal accounts share the runs, the works with their scores and one [ladder](#ladder). Reading
+needs no further right. Guests get nothing. Everything that changes something needs `run_benchmarks` and `chat_send`, no matter who
+started the run: starting, resuming, stopping, pinning and deleting runs, scoring pages and choosing
+the results of the ladder.
 
 Supply the account ID from the authenticated Web context. Never read this ID
 from a request body or substitute the shared chat user ID. The store checks
-the current Web role and capabilities again for each claim. `chat_send` and
-`run_benchmarks` are both required. An evaluation belongs to no Bot, so neither
+the current Web role and capabilities again for each claim. The calls of a run
+need the rights of the account that started it, or of the one that resumed it last,
+and count for that account. An evaluation belongs to no Bot, so neither
 Bot access nor a Bot's settings, workspace or changes matter to it. The host
 blocks admission during updates, restarts and storage maintenance. Runs from
 before 2026-12-29 still name their Bot in the database, and nothing reads it.
 
-Owners retain their history and cancellation rights after execution privileges
-are revoked. A disabled account cannot open its records. Completion of work
-already claimed by the host can still preserve its results. An administrator
-cannot read another account's private run by supplying its ID. Host limits
+The runs of an account stay when it loses its rights or is disabled, and
+completion of work already claimed by the host can still preserve its results.
+`owner_account_id` only records who started a run. Nothing is selected by it. Host limits
 require `admin_ops`. An official edition additionally requires its designated
 administrator curator.
 
@@ -183,7 +188,7 @@ administrator curator.
   transaction. The store records unknown measurements as null. A result and
   its files become visible together. Regrading appends a separate record for
   a matching input and leaves the first grade intact. Startup marks unfinished
-  work interrupted and never starts it automatically. The account can
+  work interrupted and never starts it automatically. Somebody can
   [resume](#resuming) it.
 - [Artifact collection](artifacts.py) accepts bounded bytes or one named file
   from a stopped, disposable workspace. Each attempt allows up to 64 files,
@@ -193,7 +198,7 @@ administrator curator.
 - New files have a durable cleanup entry until the result transaction commits.
   Expiry or deletion queues physical removal in the same transaction that
   removes file metadata. Host recovery retries pending cleanup. A locked file
-  can be retried later without blocking other accounts' history.
+  can be retried later without blocking the other runs.
 - `RunSettings.retention_days` defaults to 30 days from completion. Use
   `None` to retain files until manual deletion. The host checks expiry when
   opening existing storage. `expire_artifacts()` can also run as maintenance.
@@ -225,6 +230,9 @@ different service, model, effort or set of capabilities stops the target.
 service, model and effort. It includes the configuration digest only
 while the model is unknown. Rows from before 2026-12-29 still have the version
 in it, so nothing compares the stored value.
+
+Every CLI saves the session of a call. Orbit deletes it with the folder once the question has its result, a Codex
+thread by `codex delete`. After a call that broke off, both stay so that it can [go on](#going-on-in-the-same-session).
 
 Both execution profiles run in an empty temporary folder, with read-only or
 no-approval settings, no cluster injection and no tools of the CLI. `standardized` also
@@ -337,7 +345,7 @@ lists files. What else the server can do depends on the question's `tool_policy`
   the Harness through a row of its patch, Antigravity through its agent and OpenCode through its settings. Claude's `--safe-mode` would leave the server out, so
   `--restricted` takes its place. OpenCode waits only two seconds for a server and then asks the model without it. If the model never
   had the tools, that is `tools_unavailable` as well.
-- **Pages:** only the account can judge them. The gallery 作品 shows the pages of one run side by side
+- **Pages:** only people can judge them, and a page has one score for everybody. The gallery 作品 shows the pages of one run side by side
   and hides the models until all of them have a score from 0 to 100. A score can be changed or taken
   back at any time and is kept apart from the grades (`benchmark_ratings`). A page is served with a
   content security policy that gives it an origin of its own, scripts and no network.
@@ -358,7 +366,7 @@ OpenCode files a session, which Orbit deletes through `opencode session delete`.
 starts in as a project, so all of its calls start in the same empty folder `orbit-benchmark-opencode`, and their files lie
 in the folder of the call. What stays is that one project and one or two notes of a few hundred bytes per call with the date and the system, but nothing of the question.
 After each run, Orbit also removes
-folders, Harness and OpenCode sessions and Antigravity conversations of evaluations that are older than two days, which
+folders, Claude Code, Harness and OpenCode sessions and Antigravity conversations of evaluations that are older than seven days, which
 only a crash or a locked file can leave behind, and the entries of deleted folders in Antigravity's list. A container is removed after its use. One that
 outlives a crash of the host goes with the next start, or ends by itself soon after the time for its project.
 
@@ -410,18 +418,19 @@ another version of its CLI does not.
 ### Web API and page
 
 [The routes](../web/routes/benchmark_routes.py) serve the 模型评测 page, which
-opens from the Bot switcher for an account with `run_benchmarks`.
+opens from the Bot switcher for every personal account. Without `run_benchmarks` and `chat_send` it
+shows everything and leaves out what changes something.
 
 | Route | Purpose |
 | --- | --- |
 | `GET /api/benchmarks/catalog` | Suites and their questions, without prompts or answers |
 | `GET /api/benchmarks/clis` | What each installed CLI offers: services, models, efforts and the usual choice. Null for one that cannot tell |
 | `POST /api/benchmarks/preflight` | Checks a plan |
-| `GET /api/benchmarks/runs` | The account's runs, newest first (`limit`, `offset`) |
+| `GET /api/benchmarks/runs` | All runs, newest first (`limit`, `offset`) |
 | `POST /api/benchmarks/runs` | Starts a checked plan. The body is its `{"revision"}` alone, and sending it again returns the same run |
 | `GET /api/benchmarks/runs/{id}` | One run with every question. With the known `revision` an unchanged run is not sent again |
 | `POST /api/benchmarks/runs/{id}/cancel` | Stops a run and keeps its results |
-| `POST /api/benchmarks/runs/{id}/resume` | [Resumes](#resuming) a finished run. No body. An active run is returned as it is |
+| `POST /api/benchmarks/runs/{id}/resume` | [Resumes](#resuming) a finished run. With `{"session": "same"}`, questions [go on in their sessions](#going-on-in-the-same-session) where they can. `"new"` or no body starts all of them over. An active run is returned as it is |
 | `PATCH /api/benchmarks/runs/{id}` | `{"pinned"}` |
 | `DELETE /api/benchmarks/runs/{id}` | Deletes a finished run |
 | `GET /api/benchmarks/instances/{id}` | Question, images, answer, reference and grade of one call. Of a project also the checks and the model's changes as a diff |
@@ -434,10 +443,11 @@ opens from the Bot switcher for an account with `run_benchmarks`.
 | `PUT /api/benchmarks/ladder/targets/{id}` | Enters the result of one target. The body is `{"accept_unanswered"}` |
 | `DELETE /api/benchmarks/ladder/targets/{id}` | Takes it off the ladder again |
 
-Reading what the CLIs offer, checking, starting, resuming and the two routes of the sandbox need `run_benchmarks`.
-Reading, stopping and deleting one's own runs, scoring pages and changing one's ladder work without it. Another account's run is reported as missing.
+The `GET` routes work for every [personal account](#accounts), except for those of the CLIs and the sandbox. These and
+all other routes need `run_benchmarks`.
 
-A run says how many of its questions a resumed run would ask (`resumable`). The list of runs
+A run says how many of its questions a resumed run would ask (`resumable`) and how many of these still have their
+session (`continuable`). The list of runs
 also says of each target how its questions ended (`results`),
 as pairs of a status and a count in the order of the questions.
 
@@ -469,13 +479,13 @@ never retries it by itself.
 
 ### Resuming
 
-The account can resume a finished run of a suite in `RESUMABLE`: the offered ones, and those
+Everybody who may run evaluations can resume a finished run of a suite in `RESUMABLE`: the offered ones, and those
 that the boards of the ladder were filled from. Older suites stay readable only.
 
 - **Asked again:** every question that ended without a final answer: stopped,
   interrupted or failed (`RESUMED` in [store.py](store.py)), and what an older
   version recorded as `model_timeout`. The new
-  attempt has the kind `resumed`, and the first one stays on record.
+  attempt has the kind `resumed`, or `continued` in the same session, and the first one stays on record.
 - **Kept:** every answer, right, wrong or out of time, also one that could not be graded, a page
   with or without a score, and what the target cannot be asked at all.
 - **Targets:** those with open questions go through the same check as a new plan.
@@ -484,6 +494,23 @@ that the boards of the ladder were filled from. Older suites stay readable only.
   reason as `stop_reason`, while the others go on. If none can run, nothing changes.
 - **Time:** the break does not count as time that the run took.
 - **Ladder:** an entered result stays entered and takes in the new answers.
+
+#### Going on in the same session
+
+Whoever resumes a run chooses between the sessions that broke off and new ones.
+
+- **Kept:** a call that its service, the host or a person ended, or that failed with `cli_failed`,
+  `incomplete_protocol` or `model_token_limit` (`_BROKEN_OFF` in [coordinator.py](coordinator.py)), leaves its session and
+  its folder in place for seven days, of a project also the files as they were. After other errors the session lacks a
+  part of the question or its tools, so that question starts over. The [index](sessions.py) is
+  `benchmarks/sessions/` in the app data root.
+- **Message:** `Continue.`, and for a question without tools also the request to end with the complete final answer in the
+  form that the question asks for, because an answer can have been cut anywhere. The tools and all other
+  settings are those of a new call. Questions with pictures that started over ACP go on in the headless mode.
+- **Measurements:** the new attempt covers the whole session. Its time counts from the first call, without the break, and
+  only the rest of the time limit is left, but at least a minute. Tool calls and tokens add up. Tokens are unknown when one
+  part did not report them. Codex and Antigravity report the total of the session by themselves (`RUNNING_TOTALS`).
+- **Deleted:** with the result, when the question starts over, with the run, and after seven days.
 
 ### Results
 
@@ -518,13 +545,13 @@ service was the slow one, and resuming does not ask it again.
 A late result has the share that is left in its details (`kept`). `diagnostic_score` is
 what the answer was worth without the deduction, and a late right answer is `partial`.
 Where the ladder counts only solved questions, a late right one counts for its share. The
-score that the account gives a page stays as it is, and the deduction applies to its points.
+score that people give a page stays as it is, and the deduction applies to its points.
 
 ### Ladder
 
-Each account has [a ladder](ladder.py) with one board for each ability and an overall one. A
+Everybody shares [one ladder](ladder.py) with one board for each ability and an overall one. A
 board has a suite of its own (`BOARDS` in [registry.py](bank/registry.py)). A result enters
-only when the account says so, one target of a finished run at a time.
+only when somebody says so, one target of a finished run at a time.
 
 | Board | Suite | Points |
 | --- | --- | --- |
@@ -562,7 +589,7 @@ The overall score is the sum of the boards and of up to 5,000 points for efficie
   quarter, so nothing is left from 64,000 on. The result is multiplied by the share of
   these questions that were solved, because few tokens for a wrong answer are no merit.
   Questions with pictures do not count, because the Harness reports no tokens for them.
-- **Pages without a score:** they have no points until the account has scored them. The result can enter
+- **Pages without a score:** they have no points until somebody has scored them. The result can enter
   before that and takes in the scores by itself.
 - **No result:** a failed or stopped call, a question that the run left out of a part, an answer of
   another model, and pictures that the Harness or a third-party service could not pass on.
@@ -585,7 +612,7 @@ The overall score is the sum of the boards and of up to 5,000 points for efficie
 statistics, under the same switches and rules:
 
 - The Cost page lists the Codex and Claude calls as 模型评测 beside the Bots,
-  under the account that owns the run. Their rows have the Bot name `@benchmark`,
+  under the account that started the run, or resumed it for these calls. Their rows have the Bot name `@benchmark`,
   which no Bot can have, the run as their conversation and the attempt as their
   turn. Rows from before 2026-12-29 stay with the Bot they were recorded for.
   Third-party services, DeepSeek, Antigravity and OpenCode have no rows, as in chats. The evaluation

@@ -1212,6 +1212,7 @@ ul[aria-label="未测完"] .bench-piece { background: color-mix(in srgb, var(--h
 @media (min-width: 861px) {
   .bench-viewer .bench-judge { grid-template-columns: auto auto minmax(0, 1fr) 62px 26px; max-width: 1240px; min-height: 60px; margin: 0 auto; padding: 0; }
   .bench-viewer .bench-judge > .bench-rung-name { max-width: 330px; }
+  .bench-viewer .bench-judge > .bench-blind { width: 150px; }
   .bench-viewer .bench-judge > .bench-scale { grid-row: 1; grid-column: 3; height: 46px; }
   .bench-viewer .bench-judge > :is(small, .bench-digits:not(.bench-rank)) { grid-row: 1; grid-column: 4; justify-self: end; }
 }

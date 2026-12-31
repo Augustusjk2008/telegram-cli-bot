@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -42,7 +43,7 @@ def test_benchmark_grant_is_opt_in_and_cannot_be_delegated_by_someone_without_it
     server._assert_delegate_can_issue_grant(delegate, {"capabilities": [CAP_RUN_BENCHMARKS], "allowed_bots": []})
 
 
-def test_private_results_do_not_follow_admin_authority(tmp_path):
+def test_everybody_reads_the_same_runs_and_only_the_right_to_run_changes_them(tmp_path):
     access = permissions(tmp_path)
     member = _member(access)
     admin = access.accounts.create_admin("admin", "demo-pw").account.account_id
@@ -50,21 +51,38 @@ def test_private_results_do_not_follow_admin_authority(tmp_path):
     run, instance, artifact = completed(store)
     attempt = store.get_instance(OWNER, instance)["attempts"][0]["id"]
     pending, item = one(store, key="pending")
-    for other in (member, admin):
-        access.require_run(other)
-        assert store.list_runs(other) == []
-        for read_or_change in (
-            lambda: store.get_run(other, run), lambda: store.get_instance(other, instance),
-            lambda: store.read_artifact(other, artifact), lambda: store.set_pinned(other, run, True),
-            lambda: store.claim_attempt(other, pending, item), lambda: store.append_regrade(other, attempt, result()),
-            lambda: store.request_cancel(other, pending), lambda: store.delete_run(other, run),
-        ):
-            with pytest.raises(BenchmarkError) as exc:
-                read_or_change()
-            assert exc.value.status == 404
-    assert store.get_run(OWNER, pending)["status"] == "queued"
-    # The member's idempotency namespace is independent of the administrator.
-    assert one(store, owner=member)[0] != run
+    changes = (
+        lambda: store.set_pinned(member, run, True), lambda: store.set_pinned(member, run, False),
+        lambda: store.append_regrade(member, attempt, replace(result(), grader_version="x")), lambda: store.rate(member, instance, 1),
+        lambda: store.claim_attempt(member, pending, item), lambda: store.request_cancel(member, pending),
+        lambda: store.delete_run(member, run),
+    )
+
+    def refusals():
+        for change in changes:
+            try:
+                change()
+            except BenchmarkError as exc:
+                yield exc.status
+            except ValueError:
+                pass
+
+    access.accounts.update_member(member, capabilities=[CAP_CHAT_SEND])
+    for reader in (OWNER, member, admin):
+        assert {item["id"] for item in store.list_runs(reader)} == {run, pending}
+        assert store.get_run(reader, run)["status"] == "completed" and store.read_artifact(reader, artifact)[1] == b"<svg/>"
+        assert store.get_instance(reader, instance)["grades"][0]["passed"]
+    assert list(refusals()) == [403] * len(changes)
+    for stranger in ("guest", "", "nobody"):
+        with pytest.raises(BenchmarkError):
+            store.list_runs(stranger)
+
+    access.accounts.update_member(member, capabilities=[CAP_CHAT_SEND, CAP_RUN_BENCHMARKS])
+    # Nothing but the score: this question is no page that somebody could score.
+    assert list(refusals()) == [404]
+    assert [item["id"] for item in store.list_runs(OWNER)] == [pending]
+    # Request keys of two accounts never meet.
+    assert one(store, owner=member, key="pending")[0] != pending
     access.accounts.update_member(member, capabilities=[CAP_ADMIN_OPS])
     access.require_admin(member)
     access.require_curator(admin, admin)
@@ -87,8 +105,8 @@ def test_claim_rechecks_the_account_and_its_capabilities(tmp_path):
         with pytest.raises(BenchmarkError):
             store.claim_attempt(member, run, instance)
         assert store.get_instance(member, instance)["attempts"] == []
-    # Revocation blocks new execution without taking the owner's results or cancellation away.
-    store.request_cancel(member, run)
+    # The results stay readable, and somebody else can stop what is left.
+    store.request_cancel(OWNER, run)
     assert store.get_run(member, run)["status"] == "cancelled"
 
 

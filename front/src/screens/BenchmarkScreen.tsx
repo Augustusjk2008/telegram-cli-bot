@@ -7,18 +7,21 @@ import { suiteName } from "../components/benchmark/bank";
 import { formatMoment } from "../components/benchmark/format";
 import { isActive } from "../components/benchmark/results";
 import { LadderView } from "../components/benchmark/LadderView";
+import { ResumeDialog } from "../components/benchmark/ResumeDialog";
 import { RunList } from "../components/benchmark/RunList";
 import { RunView } from "../components/benchmark/RunView";
 import { SetupView } from "../components/benchmark/SetupView";
 import { WorksView } from "../components/benchmark/WorksView";
 import { usePolling } from "../components/benchmark/usePolling";
 import "../components/benchmark/benchmark.css";
-import type { BenchmarkRunSummary, BenchmarkSuite, CliOptions } from "../services/benchmarks";
+import type { BenchmarkRunSummary, BenchmarkSession, BenchmarkSuite, CliOptions } from "../services/benchmarks";
 import type { WebBotClient } from "../services/webBotClient";
 import { getErrorMessage } from "../utils/errorMessage";
 
 type Props = {
   client: WebBotClient;
+  /** Everybody sees the same records and the same ladder. Without the right to run evaluations that is all. */
+  canRun: boolean;
   onClose: () => void;
 };
 
@@ -26,19 +29,21 @@ type View = { kind: "setup" } | { kind: "ladder" } | { kind: "works"; workId?: s
   | { kind: "run"; runId: string; resumed?: number } | { kind: "compare"; picks: Pick[] };
 
 /** Puts the questions of the bank to the installed CLIs and compares what they answered. */
-export function BenchmarkScreen({ client, onClose }: Props) {
+export function BenchmarkScreen({ client, canRun, onClose }: Props) {
+  const home: View = canRun ? { kind: "setup" } : { kind: "ladder" };
   const [suites, setSuites] = useState<BenchmarkSuite[] | null>(null);
   const [error, setError] = useState("");
   const [options, setOptions] = useState<CliOptions>();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [runs, setRuns] = useState<BenchmarkRunSummary[]>([]);
   const [more, setMore] = useState(false);
-  const [view, setView] = useState<View>({ kind: "setup" });
+  const [view, setView] = useState<View>(home);
   const [picks, setPicks] = useState<Pick[]>([]);
   /** Narrow pages show either the list or what is next to it. */
   const [listOpen, setListOpen] = useState(false);
   const [removing, setRemoving] = useState("");
   const [resuming, setResuming] = useState("");
+  const [choosing, setChoosing] = useState("");
   const [listError, setListError] = useState("");
   const pageRef = useRef<HTMLDivElement>(null);
 
@@ -59,17 +64,17 @@ export function BenchmarkScreen({ client, onClose }: Props) {
     setError("");
     try {
       // The CLIs take longest to answer, and the older runs do not have to wait for them.
-      void client.benchmarks.options().then(setOptions, (err) => setError(getErrorMessage(err, "读取 CLI 失败")));
+      if (canRun) void client.benchmarks.options().then(setOptions, (err) => setError(getErrorMessage(err, "读取 CLI 失败")));
       const [bank, page] = await Promise.all([client.benchmarks.suites(), loadRuns()]);
       setSuites(bank);
       setMore(page.more);
       const active = page.runs.find((run) => isActive(run.status));
       // Whoever has gone elsewhere in the meantime stays there.
-      if (active) setView((known) => (known.kind === "setup" ? { kind: "run", runId: active.id } : known));
+      if (active) setView((known) => (known.kind === home.kind ? { kind: "run", runId: active.id } : known));
     } catch (err) {
       setError(getErrorMessage(err, "加载模型评测失败"));
     }
-  }, [client, loadRuns]);
+  }, [canRun, client, loadRuns]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -77,7 +82,8 @@ export function BenchmarkScreen({ client, onClose }: Props) {
     if (!draft && suites?.length && options) setDraft(newDraft(suites[0], options, runs[0]));
   }, [draft, options, runs, suites]);
 
-  usePolling(async () => { await loadRuns().catch(() => undefined); }, 5000, runs.some((run) => isActive(run.status)));
+  // Others start and change evaluations as well.
+  usePolling(async () => { await loadRuns().catch(() => undefined); }, runs.some((run) => isActive(run.status)) ? 5000 : 30_000, Boolean(suites));
 
   useEffect(() => {
     pageRef.current?.focus();
@@ -112,14 +118,15 @@ export function BenchmarkScreen({ client, onClose }: Props) {
       Object.fromEntries(Object.entries(known.tested).filter(([id]) => !gone.has(id)))));
     // A comparison that shows the run goes with it.
     setView((known) => (known.kind === "run" && known.runId === runId
-      || known.kind === "compare" && known.picks.some((pick) => pick.runId === runId) ? { kind: "setup" } : known));
+      || known.kind === "compare" && known.picks.some((pick) => pick.runId === runId) ? home : known));
   }
 
-  async function resume(runId: string) {
+  async function resume(runId: string, session: BenchmarkSession) {
+    setChoosing("");
     setResuming(runId);
     setListError("");
     try {
-      const { revision } = await client.benchmarks.resume(runId);
+      const { revision } = await client.benchmarks.resume(runId, session);
       refresh();
       show({ kind: "run", runId, resumed: revision });
     } catch (err) {
@@ -129,6 +136,7 @@ export function BenchmarkScreen({ client, onClose }: Props) {
     }
   }
   const removed = runs.find((run) => run.id === removing);
+  const chosen = runs.find((run) => run.id === choosing);
   const pages = new Set(suites?.flatMap((suite) => suite.families.filter((family) => family.toolPolicy === "file_tools").map(({ id }) => id)));
   const unscored = runs.flatMap((run) => run.targets).reduce((sum, target) => sum + (target.counts.submitted || 0), 0);
   const readOlder = () => void loadRuns(runs.length).catch((err) => setError(getErrorMessage(err, "加载记录失败")));
@@ -146,6 +154,7 @@ export function BenchmarkScreen({ client, onClose }: Props) {
       <RunView
         key={`${view.runId} ${view.resumed ?? ""}`}
         client={client}
+        canRun={canRun}
         runId={view.runId}
         runs={runs}
         suites={suites || []}
@@ -160,13 +169,14 @@ export function BenchmarkScreen({ client, onClose }: Props) {
     main = <CompareView client={client} suites={suites || []} picks={view.picks} onWork={openWork} />;
   } else if (view.kind === "works") {
     main = (
-      <WorksView key={view.workId} client={client} families={[...pages]} workId={view.workId} onOpenRun={openRun} onChanged={refresh}
+      <WorksView key={view.workId} client={client} canRun={canRun} families={[...pages]} workId={view.workId} onOpenRun={openRun} onChanged={refresh}
         onStart={() => prepare((known, all) => chooseSuite(known, all, all.find((suite) => suite.families.some(({ id }) => pages.has(id)))!))} />
     );
   } else if (view.kind === "ladder") {
     main = (
       <LadderView
         client={client}
+        canRun={canRun}
         runs={runs}
         onMore={more ? readOlder : undefined}
         onOpen={openRun}
@@ -206,12 +216,14 @@ export function BenchmarkScreen({ client, onClose }: Props) {
         </button>
         {pages.size ? (
           <button type="button" className="orbit-btn orbit-btn--secondary" aria-pressed={view.kind === "works" && !listOpen} onClick={() => openWork()}>
-            <PanelsTopLeft className="h-4 w-4" aria-hidden="true" />作品{unscored ? <b className="bench-count" aria-label={`${unscored} 件待评分`}>{unscored}</b> : null}
+            <PanelsTopLeft className="h-4 w-4" aria-hidden="true" />作品{canRun && unscored ? <b className="bench-count" aria-label={`${unscored} 件待评分`}>{unscored}</b> : null}
           </button>
         ) : null}
-        <button type="button" className="orbit-btn orbit-btn--secondary" aria-pressed={view.kind === "setup" && !listOpen} onClick={() => show({ kind: "setup" })}>
-          <Plus className="h-4 w-4" aria-hidden="true" />新评测
-        </button>
+        {canRun ? (
+          <button type="button" className="orbit-btn orbit-btn--secondary" aria-pressed={view.kind === "setup" && !listOpen} onClick={() => show({ kind: "setup" })}>
+            <Plus className="h-4 w-4" aria-hidden="true" />新评测
+          </button>
+        ) : null}
       </header>
       <div className="bench-body">
         <nav className="bench-runs" aria-label="评测记录">
@@ -222,8 +234,9 @@ export function BenchmarkScreen({ client, onClose }: Props) {
               more={more}
               openRunId={view.kind === "run" ? view.runId : ""}
               picks={picks}
+              canRun={canRun}
               resuming={resuming}
-              onResume={(runId) => void resume(runId)}
+              onResume={setChoosing}
               onOpen={openRun}
               onRemove={setRemoving}
               onPick={setPicks}
@@ -234,6 +247,7 @@ export function BenchmarkScreen({ client, onClose }: Props) {
         </nav>
         <main className="bench-main">{main}</main>
       </div>
+      {chosen ? <ResumeDialog run={chosen} onCancel={() => setChoosing("")} onChoose={(session) => void resume(chosen.id, session)} /> : null}
       {removed ? (
         <ChatConfirmDialog label="删除评测" title="删除评测？" confirmLabel="删除" tone="danger"
           description={`${suiteName(removed.suiteId)}（${formatMoment(removed.createdAt)}）的题目结果和回答会一并删除，无法恢复。`}

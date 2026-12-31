@@ -13,6 +13,8 @@ import { WorkViewer } from "./WorkViewer";
 
 type Props = {
   client: WebBotClient;
+  /** May score the pages. */
+  canRun: boolean;
   /** Of the questions whose answers are pages. */
   families: string[];
   /** The work to open at once. */
@@ -24,8 +26,8 @@ type Props = {
   onChanged: () => void;
 };
 
-/** A wall with the pages that models have made. Nobody else can score them, and until all of a batch have a score, no names are shown. */
-export function WorksView({ client, families, workId, onOpenRun, onStart, onChanged }: Props) {
+/** A wall with the pages that models have made. People score them, once for everybody, and until all of a batch have a score, no names are shown. */
+export function WorksView({ client, canRun, families, workId, onOpenRun, onStart, onChanged }: Props) {
   const [works, setWorks] = useState<BenchmarkWork[] | null>(null);
   const [error, setError] = useState("");
   const [family, setFamily] = useState(families[0]);
@@ -69,7 +71,7 @@ export function WorksView({ client, families, workId, onOpenRun, onStart, onChan
     }));
   });
   const at = shown.findIndex(({ work }) => work.id === open);
-  const caption = ({ work, ...rest }: typeof shown[number]) => <Caption key={work.id} work={work} {...rest} onRate={(score) => void rate(work, score)} />;
+  const caption = ({ work, ...rest }: typeof shown[number]) => <Caption key={work.id} work={work} {...rest} onRate={canRun ? (score) => void rate(work, score) : undefined} />;
   return (
     <article className="bench-result" aria-label="作品">
       <header className="bench-result-head">
@@ -122,7 +124,7 @@ export function WorksView({ client, families, workId, onOpenRun, onStart, onChan
         <div className="bench-reader bench-ladder-empty">
           <PanelsTopLeft className="h-8 w-8" aria-hidden="true" />
           <p>还没有作品</p>
-          <button type="button" className="bench-key" onClick={onStart}>开始评测</button>
+          {canRun ? <button type="button" className="bench-key" onClick={onStart}>开始评测</button> : null}
         </div>
       ) : null}
       {at >= 0 ? (
@@ -152,7 +154,8 @@ function Caption({ work, number, hidden, best, title, onRate }: {
   /** No other work of its batch has a better score. */
   best: boolean;
   title: string;
-  onRate: (score: number | null) => void;
+  /** Missing without the right to score. */
+  onRate?: (score: number | null) => void;
 }) {
   const [moved, setMoved] = useState<number | null>(null);
   const wasHidden = useRef(hidden);
@@ -169,10 +172,10 @@ function Caption({ work, number, hidden, best, title, onRate }: {
         </span>
       )}
       {score === null ? <small>待评分</small> : <Digits value={score} places={3} />}
-      {work.score === null ? null : (
+      {work.score === null || !onRate ? null : (
         <button type="button" className="bench-key" aria-label={`清除 ${title} 的评分`} title="清除评分" onClick={() => onRate(null)}><X aria-hidden="true" /></button>
       )}
-      <ScoreScale label={`${title} 的评分`} score={work.score} onMove={setMoved} onScore={onRate} />
+      {onRate ? <ScoreScale label={`${title} 的评分`} score={work.score} onMove={setMoved} onScore={onRate} /> : null}
     </div>
   );
 }

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import sqlite3
+import time
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -13,6 +16,7 @@ from bot.benchmarks.adapters.protocol import Invocation
 from bot.benchmarks.coordinator import RunCoordinator
 from bot.benchmarks.errors import BenchmarkError
 from bot.benchmarks.records import AttemptMetrics, RunSettings, TargetSnapshot
+from bot.benchmarks.sessions import forget_session
 from bot.benchmarks.store import BenchmarkStore
 from bot.benchmarks.targets import Target, TargetChoice
 from bot.cli_params import CliParamsConfig
@@ -38,7 +42,8 @@ class Adapter:
         if not self.stop.done():
             self.stop.set_result((status, reason))
 
-    async def run_turn(self, question, _root, _label, timeout):
+    async def run_turn(self, question, root, _label, timeout, *, keep):
+        self.host.roots.append(root)
         self.host.sent.append((self.target.snapshot.effective_model, question))
         self.host.timeouts.append(timeout)
         self.host.running += 1
@@ -54,14 +59,15 @@ class Adapter:
             self.host.running -= 1
         answer = self.host.answer if status == "completed" else ""
         cost = {"model": "demo", "currency": "USD", "total": 0.5, "is_partial": status != "completed"}
-        return Invocation(status, answer, AttemptMetrics(error_code=error, error_summary=error and "as the CLI said", duration_ms=self.host.took, output_tokens=self.host.tokens), cost)
+        return Invocation(status, answer, AttemptMetrics(error_code=error, error_summary=error and "as the CLI said", duration_ms=self.host.took, output_tokens=self.host.tokens, input_tokens=self.host.tokens, usage_complete=self.host.tokens is not None),
+                          cost, session_id=self.host.session)
 
 
 @pytest.fixture
 def bench(tmp_path, monkeypatch):
     """A real store and coordinator over fake calls."""
     access = permissions(tmp_path)
-    host = SimpleNamespace(sent=[], timeouts=[], script={}, answer="ANSWER: 1", running=0, peak=0, costs=[], quotas=[], took=None, tokens=None,
+    host = SimpleNamespace(sent=[], timeouts=[], script={}, answer="ANSWER: 1", running=0, peak=0, costs=[], quotas=[], took=None, tokens=None, roots=[], sessions=[], session="",
                            access=access, blocked=False, store=None, coordinator=None)
     host.store = BenchmarkStore(access, path=tmp_path / "bench" / "benchmark.sqlite3", blocked=lambda: host.blocked)
     host.coordinator = RunCoordinator(host.store)
@@ -76,8 +82,11 @@ def bench(tmp_path, monkeypatch):
         return None
 
     monkeypatch.setattr(module, "CliAdapter", lambda target, _emit: Adapter(host, target))
-    monkeypatch.setattr(module, "build_command",
-                        lambda _target, inputs, _root, _server: host.names[inputs.prompt, inputs.attachments])
+    def command(_target, inputs, _root, _server, session):
+        host.sessions.append(session)
+        return host.names[inputs.prompt, inputs.attachments]
+
+    monkeypatch.setattr(module, "build_command", command)
     monkeypatch.setattr(module, "renew", unchanged)
     monkeypatch.setattr(module.accounting, "record_cost", cost)
     monkeypatch.setattr(module.accounting, "record_quota", quota)
@@ -216,6 +225,19 @@ async def test_failing_service_stops_its_target_and_a_failing_question_only_itse
     answers = [reports.instance_report(bench.store, OWNER, item["id"]) for item in state["instances"]]
     # The last one was never asked.
     assert [answer["error_message"] for answer in answers] == ["as the CLI said", "as the CLI said", None]
+
+
+@pytest.mark.asyncio
+async def test_whoever_resumes_a_run_pays_for_the_rest_of_it(bench):
+    bench.script["registers-1"] = ("provider_error", "cli_busy")
+    run, targets = bench.create()
+    await bench.drain(run, targets)
+    admin = bench.access.accounts.create_admin("admin", "demo-pw").account.account_id
+    bench.script.clear()
+    assert bench.store.resume_run(admin, run, {key: target.snapshot.capabilities for key, target in targets.items()}, {})
+    await asyncio.wait_for(bench.coordinator.start(admin, run, targets), 10)
+    assert [cost["user"] for cost in bench.costs] == [bench.access.accounts.username_of(OWNER)] * 3 + ["admin"]
+    assert "provider_error" not in statuses(bench.store.get_run(OWNER, run))
 
 
 @pytest.mark.asyncio
@@ -378,3 +400,98 @@ async def test_host_shutdown_records_every_run_while_storage_is_blocked(bench):
     for run in runs:
         state = after.get_run(OWNER, run)
         assert statuses(state) == ["interrupted"] * 3 and state["stop_reason"] == "host_interrupted"
+
+
+async def broken_off(bench, *, kind="claude", ends=("cli_error", "cli_failed"), key="run"):
+    """A question whose call broke off, and what resumes its run."""
+    bench.session, bench.script = "s1", {"*": ends}
+    run, targets = bench.create(questions=QUESTIONS[:1], key=key)
+    targets = {name: replace(target, choice=TargetChoice(kind)) for name, target in targets.items()}
+    state = await bench.drain(run, targets)
+    bench.script = {}
+
+    async def resume(goes_on):
+        assert bench.store.resume_run(OWNER, run, {name: target.snapshot.capabilities for name, target in targets.items()}, {})
+        await asyncio.wait_for(bench.coordinator.start(OWNER, run, targets, goes_on=goes_on), 10)
+        return bench.store.last_attempt(state["instances"][0]["id"])
+
+    return run, state["instances"][0]["id"], resume
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind, tokens", [("claude", 30), ("codex", 20)])
+async def test_a_question_that_goes_on_counts_with_all_of_its_session(bench, kind, tokens):
+    bench.took, bench.tokens = 400_000, 10
+    run, instance, resume = await broken_off(bench, kind=kind)
+    assert bench.roots[0].is_dir() and bench.store.sessions.counts() == {run: 1}
+    bench.took, bench.tokens = 100_000, 20
+    attempt = await resume(True)
+    assert bench.sessions == ["", "s1"] and bench.roots[0] == bench.roots[1]
+    # Codex tells the total of the thread by itself.
+    assert (attempt["attempt_kind"], attempt["duration_ms"], attempt["output_tokens"]) == ("continued", 500_000, tokens)
+    assert bench.timeouts[1] == bench.timeouts[0] - 400
+    assert not bench.roots[0].exists() and not bench.store.sessions.counts()
+
+
+@pytest.mark.asyncio
+async def test_a_question_that_starts_over_leaves_nothing_of_its_session(bench):
+    bench.took = 400_000
+    _, _, resume = await broken_off(bench)
+    bench.took = 100_000
+    attempt = await resume(False)
+    assert bench.sessions == ["", ""] and (attempt["attempt_kind"], attempt["duration_ms"]) == ("resumed", 100_000)
+    assert not any(root.exists() for root in bench.roots) and not bench.store.sessions.counts()
+
+
+@pytest.mark.asyncio
+async def test_only_a_session_with_the_whole_question_is_kept(bench):
+    for index, (ends, kept) in enumerate([
+        (("provider_error", "cli_usage_limit"), True), (("cli_error", "model_token_limit"), True), (("cancelled", "cancelled"), True),
+        (("cli_error", "context_shortened"), False), (("cli_error", "tools_unavailable"), False), (("model_timeout", "question_timeout"), False),
+        (("completed", None), False),
+    ]):
+        run, _, _ = await broken_off(bench, ends=ends, key=f"run{index}")
+        assert (bench.store.sessions.counts()[run], bench.roots[-1].exists()) == (kept, kept), ends
+    # Deleting a run takes its session along, and an old one goes by itself.
+    runs = list(bench.store.sessions.counts())
+    bench.store.delete_run(OWNER, runs[0])
+    assert len(bench.store.sessions.counts()) == 2 and sum(root.exists() for root in bench.roots) == 2
+    left = [root for root in bench.roots if root.exists()]
+    os.utime(left[0], (time.time() - 8 * 86_400,) * 2)
+    bench.store.sessions.forget()
+    assert not left[0].exists() and left[1].exists()
+    bench.store.sessions.forget(run_id=next(iter(bench.store.sessions.counts())))
+    assert not left[1].exists()
+
+
+@pytest.mark.asyncio
+async def test_a_session_survives_when_the_model_could_not_be_asked(bench, monkeypatch):
+    bench.took = 400_000
+    run, _, resume = await broken_off(bench)
+    build = module.build_command
+    monkeypatch.setattr(module, "build_command", lambda *_args: (_ for _ in ()).throw(BenchmarkError("benchmark_policy_unavailable", "no")))
+    attempt = await resume(True)
+    assert (attempt["status"], attempt["duration_ms"]) == ("sandbox_error", 400_000) and bench.store.sessions.counts() == {run: 1}
+    monkeypatch.setattr(module, "build_command", build)
+    assert (await resume(True))["duration_ms"] == 800_000 and bench.sessions[-1] == "s1"
+
+
+def test_what_codex_and_claude_keep_of_a_call_is_deleted(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    root = tmp_path / "orbit-benchmark-a_b"
+    root.mkdir()
+    day = tmp_path / "codex" / "sessions" / time.strftime("%Y/%m/%d")
+    day.mkdir(parents=True)
+    own, other = (day / f"rollout-2026-12-31T00-00-00-{digit * 8}-0000-7000-8000-{digit * 12}.jsonl" for digit in "12")
+    projects = [tmp_path / "claude" / "projects" / name for name in ("-tmp-orbit-benchmark-a-b-work", "-home-me")]
+    for session_id in ("", own.stem[-36:], f"../{own.stem[-36:]}"):
+        own.write_text(json.dumps({"cwd": str(root / "work")}) + "\n")
+        other.write_text(json.dumps({"cwd": "/home/me"}) + "\n")
+        forget_session("codex", root, session_id, "/nonexistent/codex")
+        # A thread is found by its folder when nobody knows its name, and a strange name deletes nothing.
+        assert own.exists() == session_id.startswith("..") and other.exists()
+    for folder in projects:
+        folder.mkdir(parents=True)
+    forget_session("claude", root, "s1", "claude")
+    assert [folder.exists() for folder in projects] == [False, True]

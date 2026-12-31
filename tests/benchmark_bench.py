@@ -16,7 +16,7 @@ from tests.benchmark_support import BANK, SUITE, permissions
 from tests.test_agent_providers import host, seed  # noqa: F401
 
 CLAUDE_HELP = """--print --output-format --verbose --model --effort --settings --include-partial-messages
---no-session-persistence --input-format --strict-mcp-config --tools --permission-mode --disable-slash-commands
+--input-format --strict-mcp-config --tools --permission-mode --disable-slash-commands
 --safe-mode --setting-sources"""
 ACCOUNT = {"type": "chatgpt", "planType": "pro"}
 MODELS = [
