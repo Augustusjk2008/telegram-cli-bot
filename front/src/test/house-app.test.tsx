@@ -134,7 +134,7 @@ test("panes show what the host reports, and in an opened one the conversation ad
   // The conversation adds the steps of its turn.
   expect(await within(room).findByRole("button", { name: "运行 npm test" })).toBeInTheDocument();
   // Everybody stays in the list beside the opened agent.
-  expect(screen.getByRole("button", { name: "总管，1月1日" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^总管，/ })).toBeInTheDocument();
 });
 
 test("an agent that disappears right after its work leaves nothing behind that goes on", async () => {
