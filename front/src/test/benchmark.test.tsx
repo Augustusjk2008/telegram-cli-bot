@@ -75,6 +75,36 @@ test("a run over several boards counts each apart, and a fact can stay open", as
   expect(within(checks).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["第 1 项正确", "第 2 项错误", "第 3 项未作答"]);
 });
 
+test("what went wrong stands in place of the missing answer", async () => {
+  const client = new MockWebBotClient();
+  const run = report("a", [{ "turn-0": ["cli_error"], "turn-1": ["provider_error"], "turn-2": ["passed"] }]);
+  run.suiteId = "space-facts@1.0";
+  run.targets[0].stopReason = "cli_usage_limit";
+  const { instances, ...summary } = run;
+  instances[0].errorCode = "cli_failed";
+  vi.spyOn(client.benchmarks, "runs").mockResolvedValue({ more: false, runs: [{ ...summary, targets: [{ ...run.targets[0], counts: { passed: 1 } }] }] });
+  vi.spyOn(client.benchmarks, "run").mockResolvedValue(run);
+  vi.spyOn(client.benchmarks, "answer").mockImplementation(async (id) => {
+    const result = instances.find((item) => item.id === id)!;
+    return { ...result, inputTokens: 1, reasoningTokens: null, identityMismatch: false, question: null, answer: null, checks: null, reason: result.errorCode,
+      errorMessage: result.errorCode && "stream disconnected", attempt: null };
+  });
+  const { user } = await openPage(client);
+  await user.click(await screen.findByRole("button", { name: /^空间与知识 40 题.*1970/ }));
+  const answers = async (name: RegExp) => {
+    await user.click(screen.getByRole("button", { name }));
+    const heading = await screen.findByRole("heading", { name: "回答" });
+    return [heading.nextElementSibling!.textContent, heading.nextElementSibling!.getAttribute("data-tone")];
+  };
+  await screen.findByRole("button", { name: /^A · .* 1 · CLI 出错/ });
+  expect(await answers(/^A · .* 1 · CLI 出错/)).toEqual(["CLI 异常退出\nstream disconnected", "danger"]);
+  expect(screen.getAllByText(/CLI 异常退出/)).toHaveLength(1);
+  // Never asked, because an earlier question had used up the quota.
+  expect(await answers(/^A · .* 2 · 服务出错/)).toEqual(["额度已用完", "danger"]);
+  // The answer has expired.
+  expect(await answers(/^A · .* 3 · 通过/)).toEqual(["没有保存的回答", null]);
+});
+
 test("a run of an older suite is asked again with the questions that are left of it", () => {
   const run = report("a", [{ "machine-0": ["passed"], "machine-1": ["incorrect"], "machine-9": ["passed"] }]);
   run.suiteId = "challenge@1.0";

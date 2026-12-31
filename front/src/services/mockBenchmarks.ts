@@ -260,7 +260,7 @@ export class MockBenchmarks implements BenchmarkClient {
       outputTokens: 400 + Math.round(chance(`${text}o`) * 4_000),
       costAmount: UNPRICED.has(target.cliType) ? null : (0.02 + chance(`${text}c`) * 0.12).toFixed(6),
       costCurrency: UNPRICED.has(target.cliType) ? null : "USD",
-      errorCode: status === "cli_error" ? "model_token_limit" : null,
+      errorCode: status === "cli_error" ? "cli_failed" : null,
     });
   }
 
@@ -499,6 +499,7 @@ export class MockBenchmarks implements BenchmarkClient {
       checks: result.score === null ? null
         : Object.fromEntries([1, 2, 3, 4].map((item) => [String(item), item <= right || (result.family === "facts" && item === 4 ? null : false)])),
       reason: null,
+      errorMessage: result.errorCode ? "stream disconnected before completion: error sending request (connection reset by peer)" : null,
       attempt: result.durationMs === null ? null : { startedAt: report.createdAt, reportedModel: target.model, toolCount: 0, outputTruncated: false },
     };
   }

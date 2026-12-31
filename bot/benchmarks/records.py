@@ -100,6 +100,8 @@ class AttemptMetrics:
     tool_count: int | None = None
     tool_policy_status: str = "unverified"
     error_code: str | None = None
+    # What the CLI or the host said about it, after ``diagnostics.error_summary``.
+    error_summary: str | None = None
     tool_categories: tuple[str, ...] = ()
     reported_model: str | None = None
     reported_provider: str | None = None

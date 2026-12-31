@@ -123,6 +123,8 @@ const REASONS: Record<string, string> = {
   benchmark_provider_unavailable: "服务已不可用", provider_unavailable: "服务已不可用", benchmark_invalid_target: "CLI 配置有误",
   benchmark_unsupported: "无法作答剩余的题目", benchmark_model_required: "没有指定模型", provider_model_required: "没有指定模型",
   cancelled: "已停止", workspace_failed: "无法创建临时目录", coordinator_failed: "评测意外中断",
+  cli_launch_failed: "CLI 无法启动", handshake_timeout: "CLI 没有响应", model_refusal: "模型拒绝作答", grader_failed: "评分程序出错",
+  benchmark_model_unavailable: "CLI 没有所选的模型", benchmark_effort_unavailable: "CLI 没有所选的思考深度",
   line_count: "行数不符", invalid_word: "含有无效的词", empty_line: "含有空行",
 };
 

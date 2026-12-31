@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 
 from . import accounting
 from .adapters.commands import build_command
+from .adapters.diagnostics import error_summary
 from .adapters.protocol import Invocation
 from .adapters.runner import CliAdapter
 from .artifacts import Artifact
@@ -47,9 +48,9 @@ def _kept(duration_ms: int | None, limit: float) -> float:
     return round(1 - min(1.0, max(0.0, late)), 4)
 
 
-def _failed(invocation: Invocation, status: str, reason: str) -> Invocation:
+def _failed(invocation: Invocation, status: str, reason: str, message: str | None = None) -> Invocation:
     """The call has cost what it has cost, but its result says nothing about the model."""
-    return replace(invocation, status=status, metrics=replace(invocation.metrics, error_code=reason))
+    return replace(invocation, status=status, metrics=replace(invocation.metrics, error_code=reason, error_summary=message))
 
 
 def _used_up(target: Target, invocation: Invocation) -> bool:
@@ -294,11 +295,11 @@ class RunCoordinator:
                         await asyncio.to_thread(work.close)
         except (BenchmarkError, OSError, ValueError) as exc:
             logger.warning("模型评测调用未能完成 %s: %s", question.question_id, type(exc).__name__)
-            code = exc.code if isinstance(exc, BenchmarkError) else "workspace_failed"
+            code, message = (exc.code, exc.message) if isinstance(exc, BenchmarkError) else ("workspace_failed", error_summary(str(exc), {}))
             if invocation is None:
-                invocation = Invocation("sandbox_error", "", AttemptMetrics(error_code=code))
+                invocation = Invocation("sandbox_error", "", AttemptMetrics(error_code=code, error_summary=message))
             elif work and files is None:
-                invocation = _failed(invocation, "sandbox_error", code)
+                invocation = _failed(invocation, "sandbox_error", code, message)
         return invocation, capture, files
 
     def _grade(self, target: Target, question: Question, invocation: Invocation,

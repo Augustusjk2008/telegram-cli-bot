@@ -23,6 +23,7 @@ from ..records import AttemptMetrics
 from ..sandbox.project import SERVER
 from ..targets import Target
 from .antigravity import AGENT, IDLE_TOOLS, OUTPUT_LIMIT
+from .diagnostics import UNEXPLAINED, last_lines
 from .opencode import FAILURES, WAIT_SECONDS
 from .process import MAX_STREAM
 
@@ -46,6 +47,8 @@ class Invocation:
     # What a chat turn hands to the Cost page and the quota curve.
     cost: dict[str, Any] | None = None
     parsed: Any = field(default=None, repr=False)
+    # Why it failed, just as the CLI said it. Only its ``error_summary`` may be stored.
+    message: str = field(default="", repr=False)
 
 
 def number(value) -> int | None:
@@ -287,7 +290,8 @@ class Stream:
         # Codex reports nothing before the end of a turn.
         return self.turn_cost.estimate_partial("") if self.target.kind == "claude" else None
 
-    def finish(self, code: int | None, stderr: str = "", *, status: str = "", error: str | None = None) -> Invocation:
+    def finish(self, code: int | None, stderr: str = "", *, status: str = "", error: str | None = None,
+               message: str = "") -> Invocation:
         if self.waiting and status in ("cli_error", "model_timeout"):
             # Its service could not be reached, as if it had given up itself. The model never got to answer.
             event = {"type": "error", "error": self.waiting[1]}
@@ -295,6 +299,7 @@ class Stream:
             self._opencode(event)
             status, error = "", None
         result = self.parser.result()
+        own_end = not status
         answer = result.final_text if self.answered and result.final_text != "(无输出)" else ""
         answer = "" if self.failed else self.whole.strip() or answer
         self.truncated |= (result.truncated and self.target.kind != "deepseek") or error == "benchmark_output_limit"
@@ -305,7 +310,7 @@ class Stream:
                 status, error = "cli_error", "benchmark_output_limit"
             elif (code != 0 or self.failed or result.terminal_status == "failed" or not self.terminal
                   or not answer and not self.works):
-                # Never classify a model's answer, or persist raw CLI diagnostics.
+                # Never classify a model's answer.
                 startup = stderr if not result.session_id and not answer and code and 0 < code < 128 else ""
                 failure = classify_failure(result.terminal_error, startup)
                 reason = failure.kind if failure else FAILURES.get(self.error_type)
@@ -336,6 +341,14 @@ class Stream:
         arrived = max(filter(None, calls), default=whole)
         if status == "completed" and arrived is not None and arrived < self.least_input:
             status, error = "cli_error", "context_shortened"
+            message = f"服务收到 {arrived:,} tokens，题目至少有 {self.least_input:,} tokens"
+        if status == "completed":
+            message = ""
+        elif own_end or message:
+            # A stop by the host needs no other explanation.
+            message = result.terminal_error or message
+            if not message and error in UNEXPLAINED:
+                message = last_lines(stderr) or (f"退出代码 {code}" if code else "")
         cost = self._cost(result, usage, complete, model) if self.target.priced else None
         if cost is not None and status != "completed":
             cost = {**cost, "is_partial": True}
@@ -351,4 +364,4 @@ class Stream:
             identity_mismatch=identity_mismatch(self.target, provider, model),
             cost_amount=format(round(Decimal(str(cost["total"])), 12), "f") if cost is not None else None,
             cost_currency=cost["currency"] if cost is not None else None,
-        ), cost, result)
+        ), cost, result, message)

@@ -25,6 +25,7 @@ from ..records import AttemptMetrics
 from ..targets import Target
 from .antigravity import IDLE_TOOLS, OUTPUT_LIMIT, check_start, failure_notice, headless_command
 from .commands import Command, acp_command
+from .diagnostics import UNEXPLAINED, last_lines
 from .process import MAX_LINE, MAX_STREAM, inspect_cli
 from .protocol import Invocation, identity_mismatch, model_name, number, provider_name
 
@@ -95,6 +96,11 @@ class _AcpProcess:
         )
         if not breakaway:
             await asyncio.to_thread(resume_suspended_process, self.process, self.lifecycle.process_tree)
+
+    @property
+    def stderr(self) -> str:
+        reader = getattr(self.lifecycle, "stderr_reader", None)
+        return reader.text if reader else ""
 
     def _write(self, encoded: str) -> None:
         self.process.stdin.write(encoded)
@@ -222,6 +228,7 @@ class AcpTurn:
         self.session_id = ""
         self.usage: dict[str, Any] = {}
         self.outcome: tuple[str, str | None] = ("cli_error", "incomplete_protocol")
+        self.message = ""
 
     def _update(self, update: dict[str, Any]) -> None:
         kind = update.get("sessionUpdate")
@@ -299,22 +306,31 @@ class AcpTurn:
             elif stop in _STOPS:
                 self.outcome = ("cli_error", _STOPS[stop])
         except AcpError as exc:
-            self.outcome = _failed(str(exc))
+            self.message = str(exc)
+            self.outcome = _failed(self.message)
         finally:
             await self.client.close(self.session_id)
         return 0, ""
 
-    def finish(self, _code: int | None, _stderr: str = "", *, status: str = "", error: str | None = None) -> Invocation:
+    def finish(self, _code: int | None, _stderr: str = "", *, status: str = "", error: str | None = None,
+               message: str = "") -> Invocation:
         answer = next(reversed(self.messages.values()), "")
         notice = failure_notice(answer) if self.target.kind == "antigravity" else ""
         if notice:
             answer = ""
-        if not status:
+        own_end = not status
+        if own_end:
             status, error = self.outcome
             if status == "completed" and notice:
                 status, error = ("cli_error", "model_token_limit") if OUTPUT_LIMIT in notice else _failed(notice)
             if status == "completed" and not answer.strip():
                 status, error = "cli_error", "incomplete_protocol"
+        if status == "completed":
+            message = ""
+        elif own_end or message:
+            message = self.message or notice or message
+            if not self.message and not notice and error in UNEXPLAINED:
+                message = "\n".join(filter(None, (message, last_lines(self.client.stderr))))
         provider, model = self.route
         # Only Antigravity reports it.
         tokens = {name: number(self.usage.get(key)) for name, key in (
@@ -333,4 +349,4 @@ class AcpTurn:
             output_truncated=error in {"model_token_limit", "benchmark_output_limit"},
             reported_model=model, reported_provider=provider,
             identity_mismatch=identity_mismatch(self.target, provider, model),
-        ))
+        ), message=message)

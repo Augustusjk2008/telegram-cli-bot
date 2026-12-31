@@ -56,6 +56,8 @@ export const RUN_NAMES: Record<BenchmarkRunStatus, string> = {
 /** The model answered, or took too long. Whatever else ended a question leaves it untested, as on the ladder of the host. */
 export const isAnswered = (status: string) => status === "model_timeout" || ["passed", "partial", "missed", "waiting"].includes(KIND_OF[status as BenchmarkResultStatus]);
 export const isGraded = (result: BenchmarkResult) => GRADED.has(KIND_OF[result.status]);
+/** It ended without a result that says anything about the model. */
+export const hasFailed = (result: BenchmarkResult) => ["error", "stopped"].includes(KIND_OF[result.status]);
 export const isActive = (status: BenchmarkRunStatus) => status === "queued" || status === "running" || status === "cancelling";
 
 function credit(result: BenchmarkResult) {

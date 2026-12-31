@@ -8,7 +8,7 @@ import { GitDiffViewer } from "../GitDiffViewer";
 import { Bubble } from "./AnswerSheet";
 import { checkName, letterOf, reasonName } from "./bank";
 import { formatDuration, formatTokens, targetName } from "./format";
-import { isGraded, RESULT_NAMES, type Column } from "./results";
+import { hasFailed, isGraded, RESULT_NAMES, type Column } from "./results";
 import { WorkPicture } from "./WorkFrame";
 
 type Props = {
@@ -128,18 +128,23 @@ export function AnswerPanel({ client, title, columns, row, column, onColumn, onW
           <WorkPicture src={client.benchmarks.workUrl(shown.id)} title={title} />
         </button>
       ) : null}
-      {shown ? <AnswerBody answer={shown} /> : null}
+      {shown ? <AnswerBody answer={shown} stopReason={columns[column].target.stopReason || columns[column].run.stopReason} /> : null}
     </aside>
   );
 }
 
-function AnswerBody({ answer }: { answer: BenchmarkAnswer }) {
+/** ``stopReason`` is why the rest of the questions were not asked any more. */
+function AnswerBody({ answer, stopReason }: { answer: BenchmarkAnswer; stopReason: string | null }) {
   const { question, checks } = answer;
-  const reason = answer.reason || answer.errorCode;
+  const failed = Boolean(answer.errorCode) || hasFailed(answer);
+  const reason = answer.reason || answer.errorCode || (failed ? stopReason : null);
+  const explanation = [reason ? reasonName(reason) : failed ? RESULT_NAMES[answer.status] : "", answer.errorMessage].filter(Boolean).join("\n");
+  // Without an answer, what went wrong stands in its place.
+  const inPlace = failed && answer.answer === null;
   const finished = answer.status !== "queued" && answer.status !== "running" && answer.status !== "unsupported";
   return (
     <>
-      {reason ? <p className="bench-note" data-tone={isGraded(answer) ? "warning" : "danger"}>{reasonName(reason)}</p> : null}
+      {explanation && !inPlace ? <p className="bench-note" data-tone={isGraded(answer) ? "warning" : "danger"}>{explanation}</p> : null}
       {checks && answer.broken ? <ProjectChecks checks={checks} damaged={answer.damaged || []} />
         : checks && Object.keys(checks).length > 1 ? <Checks label="判分项" checks={Object.entries(checks)} /> : null}
       {answer.changes ? (
@@ -151,7 +156,8 @@ function AnswerBody({ answer }: { answer: BenchmarkAnswer }) {
       {finished ? (
         <section>
           <h3>回答{answer.attempt?.outputTruncated ? "（不完整）" : ""}</h3>
-          <pre>{answer.answer ?? "没有保存的回答"}</pre>
+          {inPlace ? <pre data-tone={answer.status === "cancelled" ? undefined : "danger"}>{explanation}</pre>
+            : <pre>{answer.answer ?? "没有保存的回答"}</pre>}
         </section>
       ) : null}
       {question?.expected ? <section><h3>参考答案</h3><pre>{question.expected}</pre></section> : null}

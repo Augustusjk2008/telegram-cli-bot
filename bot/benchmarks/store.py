@@ -312,12 +312,12 @@ class BenchmarkStore:
                     """UPDATE benchmark_attempts SET status=?,finished_at=?,first_response_at=?,duration_ms=?,
                        input_tokens=?,cached_input_tokens=?,output_tokens=?,reasoning_tokens=?,cost_amount=?,
                        cost_currency=?,usage_complete=?,tool_count=?,tool_policy_status=?,error_code=?,
-                       reported_model=?,reported_provider=?,identity_mismatch=?,output_truncated=?,tool_categories_json=?
+                       error_summary=?,reported_model=?,reported_provider=?,identity_mismatch=?,output_truncated=?,tool_categories_json=?
                        WHERE id=?""",
                     (grade.status, now, metrics.first_response_at, metrics.duration_ms, metrics.input_tokens,
                      metrics.cached_input_tokens, metrics.output_tokens, metrics.reasoning_tokens, metrics.cost_amount,
                      metrics.cost_currency, metrics.usage_complete, metrics.tool_count, metrics.tool_policy_status,
-                     metrics.error_code, metrics.reported_model, metrics.reported_provider, metrics.identity_mismatch,
+                     metrics.error_code, metrics.error_summary, metrics.reported_model, metrics.reported_provider, metrics.identity_mismatch,
                      metrics.output_truncated, _json(metrics.tool_categories), attempt_id),
                 )
                 db.execute("UPDATE benchmark_instances SET status=? WHERE id=?", (grade.status, row["instance_id"]))

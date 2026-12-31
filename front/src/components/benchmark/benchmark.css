@@ -109,6 +109,11 @@
   border-left: 3px solid var(--note, var(--muted));
 }
 
+.bench-panel .bench-note {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
 .bench-note[data-tone="danger"] { --note: var(--status-danger); }
 .bench-note[data-tone="warning"] { --note: var(--status-warning); }
 
@@ -1537,6 +1542,11 @@ ul[aria-label="未测完"] .bench-piece { background: color-mix(in srgb, var(--h
   line-height: 1.6;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.bench-panel pre[data-tone="danger"] {
+  background: var(--status-danger-bg);
+  color: var(--status-danger);
 }
 
 .bench-panel img {

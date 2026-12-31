@@ -499,7 +499,10 @@ CLI's own error events, never from an answer. Over ACP Antigravity has no such e
 every failure, a used up quota as well, in a message of its own that starts with `⚠` and then ends the
 turn normally, so such a message counts as the error and not as the answer. The store keeps the answer, the
 grade and the measurements, of a project also the diff of its changes and of a
-page the file, but no raw output and no reasoning. Unknown
+page the file, but no raw output and no reasoning. Of a failed call it also keeps what the CLI
+said about it (`error_summary`): its error event, or else the last lines of its error output, without
+credentials and at most 2,000 characters ([diagnostics.py](adapters/diagnostics.py)). The page shows
+that in place of the missing answer. Unknown
 measurements stay null. A reported model or service that differs from the
 target sets `identity_mismatch`. Aliases and dated versions of the same model
 do not.

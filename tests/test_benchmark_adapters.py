@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from bot.benchmarks.adapters.commands import build_command
+from bot.benchmarks.adapters.diagnostics import error_summary
 from bot.benchmarks.adapters.protocol import Stream, identity_mismatch
 from bot.benchmarks.adapters.runner import CliAdapter
 from bot.benchmarks.contracts import QuestionInput
@@ -171,6 +172,39 @@ def test_answer_cut_off_by_the_model_limit_is_not_graded(kind, events):
     assert result.metrics.output_truncated
 
 
+@pytest.mark.parametrize(("kind", "events", "code", "stderr", "message"), [
+    ("codex", [*codex_events()[:1], {"type": "turn.failed", "error": {"message": "stream disconnected"}}], 1, "noise", "stream disconnected"),
+    ("codex", codex_events()[:1], 1, "start\n\nerror: unexpected argument\n", "start\nerror: unexpected argument"),
+    ("codex", codex_events()[:1], 3, "", "退出代码 3"),
+    # The reason says it all, and an answer needs none.
+    ("claude", claude_events(stop_reason="max_tokens"), 0, "noise", ""),
+    ("codex", codex_events(), 0, "noise", ""),
+])
+def test_a_failed_call_says_why_in_the_words_of_the_cli(kind, events, code, stderr, message):
+    assert finish(target(kind), events, code, stderr).message == message
+
+
+def test_a_stored_failure_holds_no_credentials_and_is_never_long():
+    env = {"SOME_API_KEY": "plainvalue", "HOME": "/home/someone"}
+    text = ("\x1b[31m401\x1b[0m plainvalue at /home/someone\nIncorrect API key provided: ab12cd34ef56.xy, see sk-proj-abcdefgh1234\n"
+            "Authorization: Bearer abcdefgh.ijkl\nhttps://user:pass@host/v1?api_key=short1 {\"apiKey\": \"q1w2e3r4t5\"}\nlimit 200000 tokens: 215,000")
+    kept = error_summary(text, env)
+    for secret in ("plainvalue", "ab12cd34", "abcdefgh", "ijkl", "user:pass", "short1", "q1w2e3", "\x1b"):
+        assert secret not in kept
+    assert "401" in kept and "at /home/someone" in kept and "limit 200000 tokens: 215,000" in kept
+    long = error_summary("first " + "x" * 9_000 + " last", {})
+    assert len(long) < 2_100 and long.startswith("first") and long.endswith("last")
+    assert error_summary(" \n", {}) is None
+
+
+@pytest.mark.asyncio
+async def test_what_the_cli_said_goes_with_the_measurements(tmp_path):
+    failed = [*codex_events()[:1], {"type": "turn.failed", "error": {"message": "refused key sk-abcdefgh1234"}}]
+    assert (await ask(tmp_path, target("codex", write_fake_cli(tmp_path, "codex", events=failed)))).metrics.error_summary == "refused key [REDACTED]"
+    missing = await ask(tmp_path, target("codex", tmp_path / "gone"))
+    assert missing.metrics.error_code == "cli_launch_failed" and "gone" in missing.metrics.error_summary
+
+
 def test_harness_output_counts_as_cut_off_only_when_its_answer_is():
     events = deepseek_events()
     # The Harness prints at most a part of a long reasoning.
@@ -241,6 +275,7 @@ async def test_acp_turn_that_did_not_end_well_is_never_graded(tmp_path, options,
     cli = write_fake_acp_cli(tmp_path, **options)
     result = await ask(tmp_path, target("deepseek", cli), IMAGE)
     assert (result.status, result.metrics.error_code) == expected
+    assert result.metrics.error_summary == options.get("error")
     if options == {"image": False}:
         assert "session/prompt" not in [message.get("method") for message in acp_log(cli)]
 

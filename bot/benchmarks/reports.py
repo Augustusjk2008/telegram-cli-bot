@@ -191,6 +191,8 @@ def instance_report(store: BenchmarkStore, owner: str, instance_id: str) -> dict
         "changes": (_text(store, owner, artifacts.get("changes.diff")) or "")[:_MAX_CHANGES] or None,
         "has_work": PAGE in artifacts,
         "checks": details.get("checks"), "reason": details.get("reason"),
+        # In the words of the CLI. Older attempts have only a reason.
+        "error_message": attempt["error_summary"] if attempt else None,
         # Of a project: how many of its faulty checks are right now, and which of the others are wrong now.
         "repaired": details.get("repaired"), "broken": details.get("broken"), "damaged": details.get("damaged"),
         # Of a program: how many faults were reported that are none.

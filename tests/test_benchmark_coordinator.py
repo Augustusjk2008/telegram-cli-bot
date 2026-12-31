@@ -54,7 +54,7 @@ class Adapter:
             self.host.running -= 1
         answer = self.host.answer if status == "completed" else ""
         cost = {"model": "demo", "currency": "USD", "total": 0.5, "is_partial": status != "completed"}
-        return Invocation(status, answer, AttemptMetrics(error_code=error, duration_ms=self.host.took, output_tokens=self.host.tokens), cost)
+        return Invocation(status, answer, AttemptMetrics(error_code=error, error_summary=error and "as the CLI said", duration_ms=self.host.took, output_tokens=self.host.tokens), cost)
 
 
 @pytest.fixture
@@ -213,6 +213,9 @@ async def test_failing_service_stops_its_target_and_a_failing_question_only_itse
     assert [name for _, name in bench.sent] == ["registers-0", "registers-1"]
     assert statuses(state) == ["provider_error"] * 3
     assert state["targets"][0]["stop_reason"] == "cli_usage_limit"
+    answers = [reports.instance_report(bench.store, OWNER, item["id"]) for item in state["instances"]]
+    # The last one was never asked.
+    assert [answer["error_message"] for answer in answers] == ["as the CLI said", "as the CLI said", None]
 
 
 @pytest.mark.asyncio

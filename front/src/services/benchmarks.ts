@@ -157,6 +157,8 @@ export type BenchmarkAnswer = BenchmarkResult & {
   /** Null in place of an answer that the model left open. */
   checks: Record<string, boolean | null> | null;
   reason: string | null;
+  /** What the CLI itself said about its failure. Missing from an older host. */
+  errorMessage?: string | null;
   /** Of a project: how many of its faulty checks are right now, and which of the others are wrong now. */
   repaired?: number | null;
   broken?: number | null;
