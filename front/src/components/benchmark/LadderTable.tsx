@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
 import type { BenchmarkLadder } from "../../services/benchmarks";
-import { boardName, cliName } from "./bank";
+import { boardName } from "./bank";
 import { formatPoints } from "./format";
-import { OVERALL, placeBy, shownShare, TOKENS, type Rung } from "./ladder";
+import { OVERALL, placeBy, shownShare, sourcesOf, TOKENS, type Rung } from "./ladder";
 import { EASE, isStill } from "./motion";
 import { fillOf, vendorOf } from "./vendors";
 import { useSize } from "./WorkFrame";
@@ -99,15 +99,14 @@ function Row({ rung, ladder, place, plain, onOpen }: {
   onOpen: (row: HTMLElement) => void;
 }) {
   const { model, share } = rung;
-  const clis = [...new Set(model.results.filter(({ boards }) => boards.length).map(({ cliType }) => cliType))];
   return (
     <button type="button" className="ladder-row" data-open={!rung.rank || undefined} style={colorsOf(model.model)} aria-haspopup="dialog"
-      aria-label={[rung.rank ? `第 ${rung.rank} 名` : "未测完", model.model, model.effort, `${shownShare(share)}%`].filter(Boolean).join(" ")}
+      aria-label={[rung.rank ? `第 ${rung.rank} 名` : "未测完", model.model, `${shownShare(share)}%`].filter(Boolean).join(" ")}
       onClick={(event) => onOpen(event.currentTarget)}>
       <span className="ladder-rank">{place && place <= 3 && !plain ? <Medal place={place} /> : place ?? "–"}</span>
       <span className="ladder-name">
         <b>{model.model}</b>
-        <small>{model.effort}{rung.rank ? null : <span> · 未测完</span>}{clis.map((cli) => ` · ${cliName(cli)}`)}</small>
+        <small>{rung.rank ? null : <span data-state>未测完</span>}{sourcesOf(model).map((source) => <span key={source}>{source}</span>)}</small>
       </span>
       <span className="ladder-total">
         <span className="ladder-value"><b>{shownShare(share)}%</b><small>{formatPoints(model.points)}</small></span>

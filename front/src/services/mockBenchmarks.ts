@@ -143,15 +143,17 @@ function chance(text: string) {
 }
 
 /** What a result says about each part of the boards that it was asked about. */
-function measure(target: BenchmarkTarget, { instances }: BenchmarkReport) {
+/** Tasks, programs, facts and the very hard questions count by their score, everything else once it is solved. */
+const share = (result: BenchmarkResult) => (worthOf(result.questionId) || result.family === "facts" || HARD[result.family] ? (result.score ?? 0) / 100 : Number(result.status === "passed"));
+const isOpen = (result: BenchmarkResult) => result.score === null && result.status !== "submitted";
+
+function measure(target: Pick<BenchmarkTarget, "id">, { instances }: Pick<BenchmarkReport, "instances">) {
   const own = new Map(instances.filter((result) => result.targetId === target.id).map((result) => [result.questionId, result]));
   return boardIds.flatMap((board) => BOARDS[board].flatMap((questionIds, part) => {
     const results = questionIds.map((id) => own.get(id));
     if (!results.some(Boolean)) return [];
     const all = BOARDS[board].flat();
     const usual = (POINTS(board) - all.reduce((sum, id) => sum + (worthOf(id) ?? 0), 0)) / Math.max(1, all.filter((id) => !worthOf(id)).length);
-    // Tasks, programs, facts and the very hard questions count by their score, everything else once it is solved.
-    const share = (result: BenchmarkResult) => (worthOf(result.questionId) || result.family === "facts" || HARD[result.family] ? (result.score ?? 0) / 100 : Number(result.status === "passed"));
     const text = results.filter((result) => result && ["reasoning", "coding", "instructions"].includes(board) && !TASKS[result.family]) as BenchmarkResult[];
     const points = (counting: typeof results) => counting.reduce((sum, result) => sum + (result ? share(result) * (worthOf(result.questionId) ?? usual) : 0), 0);
     const total = (name: "durationMs" | "outputTokens", counting: typeof results) => (counting.every((result) => result?.[name])
@@ -162,7 +164,7 @@ function measure(target: BenchmarkTarget, { instances }: BenchmarkReport) {
       marks: (board === "summit" ? questionIds.map((id) => [id]) : [questionIds]).map((ids) => {
         const counting = ids.map((id) => own.get(id));
         const full = ids.reduce((sum, id) => sum + (worthOf(id) ?? usual), 0);
-        const open = counting.reduce((sum, result, index) => sum + (!result || (result.score === null && result.status !== "submitted") ? worthOf(ids[index]) ?? usual : 0), 0);
+        const open = counting.reduce((sum, result, index) => sum + (!result || isOpen(result) ? worthOf(ids[index]) ?? usual : 0), 0);
         return {
           area: CHALLENGES[ids[0]] ?? board, hard: board === "summit", points: points(counting), full, open,
           outputTokens: total("outputTokens", counting), durationMs: total("durationMs", counting),
@@ -171,7 +173,7 @@ function measure(target: BenchmarkTarget, { instances }: BenchmarkReport) {
       lengths: board !== "attention" ? [] : Object.entries(PROGRAMS).map(([length, [full]]) => ({
         tokens: parseInt(length.slice(5)), full, points: points(results.filter((result) => result?.questionId.startsWith(length))),
       })),
-      unanswered: results.filter((result) => !result || (result.score === null && result.status !== "submitted")).length,
+      unanswered: results.filter((result) => !result || isOpen(result)).length,
       waiting: results.some((result) => result?.status === "submitted"),
       tokens: text.flatMap((result) => result.outputTokens ?? []),
     }];
@@ -441,13 +443,12 @@ export class MockBenchmarks implements BenchmarkClient {
   }
 
   async ladder(): Promise<BenchmarkLadder> {
-    const models = new Map<string, { target: BenchmarkTarget; report: BenchmarkReport; parts: ReturnType<typeof measure> }[]>();
+    const models = new Map<string | null, { target: BenchmarkTarget; report: BenchmarkReport }[]>();
     for (const { report } of this.held) {
       const seen = this.seen(report);
       for (const target of seen.targets) {
         if (!target.onLadder) continue;
-        const key = JSON.stringify([target.model, target.effort]);
-        models.set(key, [...(models.get(key) || []), { target, report: seen, parts: measure(target, seen) }]);
+        models.set(target.model, [...(models.get(target.model) || []), { target, report: seen }]);
       }
     }
     return structuredClone({
@@ -455,10 +456,19 @@ export class MockBenchmarks implements BenchmarkClient {
       boards: boardIds.map((id) => ({ id, suiteId: `${id}@1.${Number(id === "summit")}`, points: POINTS(id) })),
       areas: AREAS.map((id) => ({ id, points: POINTS(id) + (Object.values(CHALLENGES).includes(id) ? 2_000 : 0) })),
       models: [...models.values()].map((entries): LadderModel => {
-        // Of all results, the best one of each part counts. The host also fills in what it left open.
-        const best = boardIds.flatMap((board) => BOARDS[board].flatMap((_, part) => entries
-          .flatMap(({ target, parts }) => parts.filter((item) => item.board === board && item.part === part).map((item) => ({ ...item, id: target.id })))
-          .sort((left, right) => right.points - left.points).slice(0, 1)));
+        // Of all results, the best answer to each question counts.
+        const answers = new Map<string, BenchmarkResult>();
+        const merit = (result: BenchmarkResult) => [share(result), Number(!isOpen(result)), -(result.outputTokens ?? Number.MAX_VALUE)];
+        for (const { target, report } of entries) {
+          for (const result of report.instances) {
+            const known = answers.get(result.questionId);
+            if (result.targetId !== target.id) continue;
+            const gain = known ? merit(result).map((value, index) => value - merit(known)[index]).find(Boolean) ?? 0 : 1;
+            if (gain > 0) answers.set(result.questionId, result);
+          }
+        }
+        const best = measure({ id: "best" }, { instances: [...answers.values()].map((result) => ({ ...result, targetId: "best" })) });
+        const counted = (targetId: string, board: string) => BOARDS[board].flat().filter((id) => answers.get(id)?.targetId === targetId && !isOpen(answers.get(id)!)).length;
         const boards = Object.fromEntries(boardIds.map((id): [string, LadderStanding] => {
           const counting = best.filter(({ board }) => board === id);
           return [id, {
@@ -488,8 +498,8 @@ export class MockBenchmarks implements BenchmarkClient {
           cliType, provider, model, effort, boards, areas, tokensPerQuestion: mean,
           points: Object.values(boards).reduce((sum, { points }) => sum + points, 0),
           results: entries.map(({ target, report }) => ({
-            id: target.id, runId: report.id, suiteId: report.suiteId, createdAt: report.createdAt, cliType: target.cliType, cliVersion: target.cliVersion, provider: target.provider,
-            boards: [...new Set(best.filter(({ id }) => id === target.id).map(({ board }) => board))],
+            id: target.id, runId: report.id, suiteId: report.suiteId, createdAt: report.createdAt, cliType: target.cliType, cliVersion: target.cliVersion, provider: target.provider, effort: target.effort,
+            boards: boardIds.filter((id) => counted(target.id, id)), questions: boardIds.reduce((sum, id) => sum + counted(target.id, id), 0),
           })),
         };
       }),

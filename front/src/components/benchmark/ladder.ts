@@ -1,5 +1,6 @@
 /** The places of the tested models on the ladder. Pure functions. */
 import type { BenchmarkLadder, BenchmarkRun, BenchmarkRunSummary, BenchmarkTarget, LadderModel } from "../../services/benchmarks";
+import { cliName } from "./bank";
 import { buildSheet, countTotals, isActive, isSolved, reachOf } from "./results";
 
 /** What the models can be sorted by, beside the areas. */
@@ -22,7 +23,7 @@ export type Rung = {
   missing: string[];
 };
 
-/** Another thinking depth is another model, another CLI is not. The same as on the host. */
+/** What is compared with each other. On the ladder, all thinking depths of a model share one place. */
 export const identity = ({ model, effort }: Pick<BenchmarkTarget, "model" | "effort">) => JSON.stringify([model, effort]);
 
 /** Only a full score reads as one. */
@@ -36,13 +37,15 @@ const before = (left: Spent, right: Spent) => right.points - left.points
 
 /** The models by score, each with a place of its own. Those that were not asked everything come last and have no rank yet. */
 export function climb({ areas, models }: BenchmarkLadder): Rung[] {
+  // Until its restart, a host from before this page has a row for each thinking depth.
+  const keyOf = ({ model, effort }: LadderModel) => (models.filter((other) => other.model === model).length > 1 ? `${model} ${effort}` : `${model}`);
   const known = models.map((model) => {
     const total = (name: "outputTokens" | "durationMs") => areas.reduce<number | null>((sum, { id }) => {
       const value = model.areas[id][name];
       return sum === null || value === null ? null : sum + value;
     }, 0);
     return {
-      key: identity(model), model, missing: Object.values(model.boards).flatMap(({ missing }) => missing),
+      key: keyOf(model), model, missing: Object.values(model.boards).flatMap(({ missing }) => missing),
       spent: { points: model.points, outputTokens: total("outputTokens"), durationMs: total("durationMs") },
     };
   }).sort((left, right) => Number(left.missing.length > 0) - Number(right.missing.length > 0) || before(left.spent, right.spent) || (left.key < right.key ? -1 : 1));
@@ -73,9 +76,20 @@ export function sortBy(rungs: Rung[], by: string): Rung[] {
 /** Whom a model is compared with: the first place, and that one with the second. */
 export const rivalOf = (rungs: Rung[], { key }: Rung): Rung | null => rungs.find((rung) => rung.rank && rung.key !== key) ?? null;
 
-/** The results of the same model that count on the ladder, unless this very one is among them. */
+/** What the score of a model comes from, the most answers first. */
+export function sourcesOf({ results }: LadderModel) {
+  const counts = new Map<string, number>();
+  for (const { boards, cliType, effort, questions } of results) {
+    const name = [cliName(cliType), effort].filter(Boolean).join(" ");
+    if (boards.length) counts.set(name, (counts.get(name) || 0) + questions);
+  }
+  return [...counts].sort(([, left], [, right]) => right - left).map(([name]) => name);
+}
+
+/** The results of the same model and thinking depth that count on the ladder, unless this very one is among them. */
 export function standardsOf(ladder: BenchmarkLadder, target: BenchmarkTarget) {
-  const counting = ladder.models.find((model) => identity(model) === identity(target))?.results.filter(({ boards }) => boards.length) || [];
+  const counting = ladder.models.filter(({ model }) => model === target.model)
+    .flatMap(({ results }) => results.filter(({ boards, effort }) => boards.length && effort === target.effort));
   return counting.some(({ id }) => id === target.id) ? [] : counting;
 }
 

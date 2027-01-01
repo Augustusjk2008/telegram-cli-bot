@@ -216,15 +216,17 @@ export type LadderArea = {
 };
 
 /** One result that the account has entered. */
-export type LadderResult = Pick<BenchmarkTarget, "id" | "cliType" | "cliVersion" | "provider"> & {
+export type LadderResult = Pick<BenchmarkTarget, "id" | "cliType" | "cliVersion" | "provider" | "effort"> & {
   runId: string;
   suiteId: string;
   createdAt: number;
-  /** Where it counts. Empty once other results of the model are better and answer everything. */
+  /** Where it counts. Empty once other results of the model are better everywhere. */
   boards: string[];
+  /** How many of its answers count. */
+  questions: number;
 };
 
-/** Another thinking depth is another model. The CLI and the service are those of the newest result. */
+/** The best answers of all results of a model. The CLI, the service and the thinking depth are those of the newest one. */
 export type LadderModel = Pick<BenchmarkTarget, "cliType" | "provider" | "model" | "effort"> & {
   /** All boards together. */
   points: number;
@@ -359,7 +361,9 @@ export function createBenchmarkClient(
     ladder: async () => {
       const ladder = await ask<BenchmarkLadder>("/api/benchmarks/ladder");
       if (!ladder.areas) throw new Error("重启 Orbit 后显示新的天梯");
-      return ladder;
+      // Until its restart, a host from before this page has no such numbers, and each thinking depth is a model of its own.
+      const models = ladder.models.map((model) => ({ ...model, results: model.results.map((result) => ({ ...result, effort: result.effort ?? model.effort, questions: result.questions ?? 0 })) }));
+      return { ...ladder, models };
     },
     enterLadder: async (id, acceptUnanswered) => { await ask(rung(id), "PUT", { accept_unanswered: acceptUnanswered }); },
     leaveLadder: async (id) => { await ask(rung(id), "DELETE"); },

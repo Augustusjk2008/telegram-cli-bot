@@ -612,11 +612,11 @@ on a model compares its areas with those of the first place, and those of the fi
   all@1.1, which lacks the challenge, of all@1.0, which lacks attention as well, of summit@1.0 and all@1.2, which share
   two questions of the challenge with the newer suites, and of the three suites that the boards were filled from (`RANKED`). A question counts by its
   `instance_digest`, so it does not matter which of these suites asked it.
-- **Entry:** the name of the model and the thinking depth together are one model, whichever CLI or service
-  answered. The questions that a board took from the same older suite form a part. Of each part the best
-  entered result counts, and of equally good ones the one with fewer tokens, then the faster one. The other
-  results of the model only answer the questions that this one has no result for. They never replace an answer,
-  so nobody can pick the best answer to each question.
+- **Entry:** the name alone makes a model, whichever CLI, service or thinking depth answered. Of all its entered
+  results the best answer to each question counts, and of equally good ones the one with fewer tokens, then the
+  faster one. A model with more results therefore had more tries. Each result says how many of its answers
+  count (`questions`) and on which boards, and the page names the CLIs and thinking depths that a score comes from.
+  The questions that a board took from the same older suite form a part, and a part that was asked counts as a whole.
 - **Rank:** only a model that was asked every part of every board has a rank. The others stand below
   without one, with what they earned so far, and the page can set up a run with just the
   questions they miss. In an area, every model that has answered something of it has a place, and what is open
@@ -639,7 +639,7 @@ on a model compares its areas with those of the first place, and those of the fi
   (`benchmark_ladder_unanswered` otherwise). Questions with pictures count as
   unsolved without asking when the vendor itself says that the model reads none, and long texts when its
   published window is too small. If only the service or the CLI is too small, they stay open.
-- **Falling behind:** a finished run is compared with an entered result of the same model, the one that
+- **Falling behind:** a finished run is compared with an entered result of the same model and thinking depth, the one that
   counts and shares the most questions with it. The page says so when chance explains the loss in
   5 % of cases at most: were the model as good as ever, the entry would be a random
   one of all its results of a question. For one run this is a sign test over the

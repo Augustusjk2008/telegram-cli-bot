@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { BenchmarkLadder, LadderModel, LadderResult } from "../../services/benchmarks";
 import { boardName, cliName, suiteName } from "./bank";
 import { formatMoment, formatPoints, targetDetails } from "./format";
-import { shownShare, type Rung } from "./ladder";
+import { shownShare, sourcesOf, type Rung } from "./ladder";
 import { colorsOf, shownPercent, shownTokens } from "./LadderTable";
 import { EASE, isStill } from "./motion";
 import { Radar } from "./Radar";
@@ -85,8 +85,7 @@ export function LadderSheet({ ladder, rung, rival, from, error, busy, onStep, on
   const shown = (item: Rung, area: BenchmarkLadder["areas"][number]) => (taken(item, area.id) ? (
     <>{item.model.areas[area.id].open ? <s title="未测完" /> : null}{shownPercent(percentOf(item.model, area))}</>
   ) : "—");
-  const nameOf = ({ model: item }: Rung) => [item.model, item.effort].filter(Boolean).join(" ");
-  const clis = [...new Set(model.results.filter(({ boards }) => boards.length).map(({ cliType }) => cliName(cliType)))];
+  const nameOf = ({ model: item }: Rung) => item.model ?? "";
   return (
     <dialog
       ref={dialogRef}
@@ -111,7 +110,7 @@ export function LadderSheet({ ladder, rung, rival, from, error, busy, onStep, on
           <button type="button" className="ladder-round" aria-label="下一个" title="下一个" onClick={() => onStep(1)}><ChevronRight aria-hidden="true" /></button>
           <div className="ladder-title">
             <h2>{model.model}</h2>
-            <p>{[rung.rank ? `第 ${rung.rank} 名` : "未测完", model.effort, ...clis].filter(Boolean).join(" · ")}{rung.reach === null ? null : <> · <Reach className="ladder-reach" tokens={rung.reach} /></>}</p>
+            <p>{[rung.rank ? `第 ${rung.rank} 名` : "未测完", sourcesOf(model).join(" + ")].filter(Boolean).join(" · ")}{rung.reach === null ? null : <> · <Reach className="ladder-reach" tokens={rung.reach} /></>}</p>
           </div>
           <p className="ladder-score"><b>{shownShare(rung.share)}%</b><span>{formatPoints(model.points)} 分</span></p>
           <button type="button" className="ladder-round" aria-label="关闭" title="关闭" onClick={() => void close()}><X aria-hidden="true" /></button>
@@ -155,8 +154,9 @@ export function LadderSheet({ ladder, rung, rival, from, error, busy, onStep, on
               <li key={result.id} data-off={!result.boards.length || undefined}>
                 <span>
                   <b>{suiteName(result.suiteId)}</b>
-                  <span>{[cliName(result.cliType), targetDetails({ provider: result.provider, effort: null })].filter(Boolean).join(" · ")}</span>
+                  <span>{[cliName(result.cliType), targetDetails(result)].filter(Boolean).join(" · ")}</span>
                   <time dateTime={new Date(result.createdAt).toISOString()}>{formatMoment(result.createdAt)}</time>
+                  {result.questions ? <span>计入 {result.questions} 题</span> : null}
                 </span>
                 <button type="button" onClick={() => onOpenRun(result.runId)}>答题卡</button>
                 {onLeave ? <button type="button" disabled={busy} onClick={() => onLeave(result)}>移出天梯</button> : null}

@@ -3,11 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { changeTarget, draftOf, leaveOut, newDraft, testedQuestions, type Draft } from "../components/benchmark/draft";
 import { Elapsed } from "../components/benchmark/Elapsed";
-import { climb, OVERALL, rivalOf, runsBefore, shortfall, shownShare, sortBy, TOKENS } from "../components/benchmark/ladder";
+import { climb, OVERALL, rivalOf, runsBefore, shortfall, shownShare, sortBy, sourcesOf, standardsOf, TOKENS } from "../components/benchmark/ladder";
 import { boardsOf, buildSheet, columnResults, isSplit, reachOf, totalsOf } from "../components/benchmark/results";
 import { BenchmarkScreen } from "../screens/BenchmarkScreen";
 import {
-  createBenchmarkClient, type BenchmarkLadder, type BenchmarkReport, type BenchmarkResult, type BenchmarkResultStatus, type BenchmarkRunSummary,
+  createBenchmarkClient, type BenchmarkLadder, type BenchmarkReport, type BenchmarkResult, type BenchmarkResultStatus, type BenchmarkRunSummary, type BenchmarkTarget,
 } from "../services/benchmarks";
 import { MockWebBotClient } from "../services/mockWebBotClient";
 import { RealWebBotClient } from "../services/realWebBotClient";
@@ -453,7 +453,7 @@ function ladderOf(...models: [model: string, coding: number | null, design: numb
         cliType: "claude", provider: "official", model, effort: "high", points: (coding ?? 0) + (design ?? 0), tokensPerQuestion: tokens,
         boards: Object.fromEntries(points.map(([id, value]) => [id, { points: value ?? 0, waiting: false, lengths: [], missing: value === null ? [`${id}-0`] : [] }])),
         areas: Object.fromEntries(points.map(([id, value]) => [id, { points: value ?? 0, open: value === null ? full[id] : 0, outputTokens: tokens, durationMs: 1, challenge: null }])),
-        results: [{ id: `t${index}`, runId: `r${index}`, suiteId: "all@1.3", createdAt: index, cliType: "claude", provider: "official", cliVersion: "1", boards: ["coding"] }],
+        results: [{ id: `t${index}`, runId: `r${index}`, suiteId: "all@1.3", createdAt: index, cliType: "claude", provider: "official", cliVersion: "1", effort: "high", boards: ["coding"], questions: 2 }],
       };
     }),
   };
@@ -488,6 +488,16 @@ test("no two models share a place: of equal scores, the one with fewer output to
   expect(names()).toEqual(["1 1 x", "2 2 y"]);
   twins.models.reverse();
   expect(names()).toEqual(["1 1 x", "2 2 y"]);
+});
+
+test("the score of a model comes from several CLIs and thinking depths, and a run is compared with its own depth only", () => {
+  const ladder = ladderOf(["opus", 9_000, 4_000], ["gpt", 8_000, 4_000]);
+  const [{ results }] = ladder.models;
+  results.push({ ...results[0], id: "max", cliType: "opencode", effort: "max", questions: 3 }, { ...results[0], id: "again", questions: 2 },
+    { ...results[0], id: "beaten", effort: "low", boards: [], questions: 0 });
+  expect(sourcesOf(ladder.models[0])).toEqual(["Claude Code high", "OpenCode max"]);
+  const against = (id: string, effort: string) => standardsOf(ladder, { id, model: "opus", effort } as BenchmarkTarget).map((result) => result.id);
+  expect([against("new", "high"), against("new", "max"), against("new", "low"), against("again", "high")]).toEqual([["t0", "again"], ["max"], [], []]);
 });
 
 test("the longest text at which a model still scores nearly as much", () => {
@@ -555,23 +565,23 @@ test("the table sorts by an area, and the sheet of a model compares it and asks 
   const rows = () => within(screen.getByRole("list", { name: "排名" })).getAllByRole("button");
   await user.click(screen.getByRole("button", { name: "天梯" }));
   await screen.findByRole("list", { name: "排名" });
-  expect(rows().map((row) => row.getAttribute("aria-label")!.split(" ")[0])).toEqual(["第", "第", "未测完", "未测完", "未测完"]);
+  expect(rows().map((row) => row.getAttribute("aria-label")!.split(" ")[0])).toEqual(["第", "第", "未测完", "未测完"]);
   const [first, second] = rows().map((row) => row.getAttribute("aria-label")!.split(" ")[3]);
 
   // The arrow keys step through the models in the order of the table.
   await user.click(rows()[0]);
-  const dialog = () => screen.getByRole("dialog", { name: / high$/ });
-  expect(within(dialog()).getByRole("img")).toHaveAccessibleName(`${first} high 与 ${second} high 的能力对比`);
+  const dialog = () => screen.getByRole("dialog", { name: /^(claude|gpt|deepseek)-/ });
+  expect(within(dialog()).getByRole("img")).toHaveAccessibleName(`${first} 与 ${second} 的能力对比`);
   await user.keyboard("{ArrowRight}");
-  expect(within(dialog()).getByRole("img")).toHaveAccessibleName(`${second} high 与 ${first} high 的能力对比`);
+  expect(within(dialog()).getByRole("img")).toHaveAccessibleName(`${second} 与 ${first} 的能力对比`);
   expect(within(dialog()).getByRole("row", { name: /^推理/ })).toHaveTextContent(/挑战题 [\d.]+/);
   expect(within(dialog()).getByRole("row", { name: /^注意力/ })).toHaveTextContent(/64K [\d.]+ · 200K [\d.]+ · 400K [\d.]+/);
   await user.click(within(dialog()).getByRole("button", { name: "关闭" }));
-  expect(screen.queryByRole("dialog", { name: / high$/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("dialog", { name: /^(claude|gpt|deepseek)-/ })).not.toBeInTheDocument();
   expect(rows()[1]).toHaveFocus();
 
   await user.click(screen.getAllByRole("button", { name: "视觉空间" })[0]);
-  expect(rows()).toHaveLength(5);
+  expect(rows()).toHaveLength(4);
   const values = rows().map((row) => Number(row.querySelectorAll(".ladder-cell")[2].querySelector("b")?.textContent ?? 0));
   expect(values).toEqual([...values].sort((left, right) => right - left));
 
@@ -579,8 +589,8 @@ test("the table sorts by an area, and the sheet of a model compares it and asks 
   await user.click(rows().find((row) => row.textContent!.includes("deepseek"))!);
   for (const button of within(dialog()).getAllByRole("button", { name: "移出天梯" }).slice(1)) await user.click(button);
   await user.click(within(dialog()).getByRole("button", { name: "移出天梯" }));
-  await waitFor(() => expect(rows()).toHaveLength(4));
-  expect(screen.queryByRole("dialog", { name: / high$/ })).not.toBeInTheDocument();
+  await waitFor(() => expect(rows()).toHaveLength(3));
+  expect(screen.queryByRole("dialog", { name: /^(claude|gpt|deepseek)-/ })).not.toBeInTheDocument();
 
   // Its run is still there, and the questions without a result have to be accepted.
   await user.click(within(screen.getByRole("navigation")).getAllByRole("button", { name: /^完整 60 题/ }).at(-1)!);

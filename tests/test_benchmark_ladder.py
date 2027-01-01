@@ -201,14 +201,14 @@ def test_the_time_of_an_area_is_that_of_its_answered_questions(tmp_path):
     assert times()["reasoning"] == 17 * 15_000 + 20_000
 
 
-def test_the_best_result_of_each_part_counts_and_what_was_never_asked_is_missing(tmp_path):
+def test_the_best_answer_to_each_question_counts_and_what_was_never_asked_is_missing(tmp_path):
     store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
     full, = finished(store, MODEL, key="full")
     change(store, full, "registers-0", "incorrect")
     projects, = finished(store, MODEL, key="projects", suite="projects@1.0", status="incorrect")
     grade(store, projects, "wal-0", "passed", 100)
     better, = finished(store, MODEL, key="better", suite="reasoning@1.0")
-    # Of a run with a few questions, the others of the same part were not solved. The rest of the board stays as it was.
+    # A run with a few questions leaves the others of the same part as they were. Of equal answers, the newest counts.
     few, = finished(store, MODEL, key="few", suite="coding@1.0", questions=["repair-0"])
     refused("benchmark_ladder_unanswered", ladder.enter, store, OWNER, few)
     for target in (full, projects, better, few):
@@ -219,20 +219,21 @@ def test_the_best_result_of_each_part_counts_and_what_was_never_asked_is_missing
         "reasoning": 10_000, "coding": 4_000 + 1_500, "seeing": round(10_000 * 14 / 34, 2), "instructions": 10_000, "knowledge": 0, "attention": 0,
         "design": 0, "summit": 0}
     assert {result["id"]: result["boards"] for result in found["results"]} == {
-        full: ["coding", "seeing", "instructions"], projects: ["coding", "design"], better: ["reasoning"], few: []}
+        full: ["coding", "seeing", "instructions"], projects: ["coding", "design"], better: ["reasoning"], few: ["coding"]}
+    assert {result["id"]: result["questions"] for result in found["results"] if result["id"] in (better, few)} == {better: 18, few: 1}
     missing = {name: board["missing"] for name, board in found["boards"].items() if board["missing"]}
     assert {name: len(questions) for name, questions in missing.items()} == {"seeing": 20, "knowledge": 20, "attention": 9, "summit": 5}
     assert missing["seeing"][0] == "part-0"
-    # Another thinking depth is another model.
-    finished_low, = finished(store, replace(MODEL, effective_effort="low"), key="low", suite="knowledge@1.0")
-    ladder.enter(store, OWNER, finished_low)
+    # Only another name is another model.
+    other, = finished(store, replace(MODEL, effective_model="other"), key="other", suite="knowledge@1.0")
+    ladder.enter(store, OWNER, other)
     assert len(ladder.read(store, OWNER)["models"]) == 2
 
 
-def test_another_cli_answers_what_the_same_model_left_open_and_nothing_else(tmp_path):
+def test_results_with_any_cli_and_thinking_depth_are_one_model_with_its_best_answers(tmp_path):
     store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
     asked = ("kiln-1", "scales-1", "mosaic-0", "crossword-0", "news-0")
-    first, = finished(store, replace(MODEL, cli_type="opencode", provider_identity="anthropic-api"), key="first", suite="summit@1.1", status="incorrect")
+    first, = finished(store, replace(MODEL, cli_type="opencode", provider_identity="anthropic-api", effective_effort="max"), key="first", suite="summit@1.1", status="incorrect")
     for question, score in zip(asked[1:], (100, 80, 70, 90), strict=True):
         grade(store, first, question, "passed" if score == 100 else "partial", score, tokens=1_000)
     change(store, first, "kiln-1", "cli_error")
@@ -245,17 +246,18 @@ def test_another_cli_answers_what_the_same_model_left_open_and_nothing_else(tmp_
     assert areas["coding"] == {"points": 2_000, "open": 10_000, "output_tokens": 1_000, "duration_ms": None, "challenge": {"points": 2_000, "full": 2_000}}
     assert areas["design"] == {"points": 0, "open": 5_000, "output_tokens": None, "duration_ms": None, "challenge": None}
 
-    # What the first result has answered already needs no consent, and a better answer to it changes nothing.
-    second, = finished(store, MODEL, key="second", suite="summit@1.1", questions=["kiln-1", "news-0"], ended=2)
+    # What the first result has answered already needs no consent. Only the better answers count, whichever result they are from.
+    second, = finished(store, replace(MODEL, effective_effort="high"), key="second", suite="summit@1.1", questions=["kiln-1", "news-0", "mosaic-0"], ended=2)
+    grade(store, second, "mosaic-0", "partial", 20, tokens=1)
     grade(store, second, "kiln-1", "partial", 88, tokens=500)
     grade(store, second, "news-0", "passed", 100, tokens=500)
     ladder.enter(store, OWNER, second)
     found = model(store)
-    assert found["boards"]["summit"]["points"] == 8_560
+    assert found["boards"]["summit"]["points"] == 8_760
     assert found["areas"]["reasoning"]["challenge"]["points"] == 1_760
     assert sum(area["points"] for area in found["areas"].values()) == found["points"]
-    assert {(item["id"], item["cli_type"], item["provider"], *item["boards"]) for item in found["results"]} == {
-        (first, "opencode", "anthropic-api", "summit"), (second, MODEL.cli_type, MODEL.provider_identity, "summit")}
+    assert {(item["id"], item["cli_type"], item["provider"], item["effort"], item["questions"], *item["boards"]) for item in found["results"]} == {
+        (first, "opencode", "anthropic-api", "max", 3, "summit"), (second, MODEL.cli_type, MODEL.provider_identity, "high", 2, "summit")}
 
     # The order of entry does not matter, and without its answer the question is open again.
     ladder.leave(store, OWNER, first)
@@ -292,7 +294,7 @@ def test_what_says_nothing_about_the_model_has_to_be_accepted(tmp_path):
     store = BenchmarkStore(permissions(tmp_path), path=tmp_path / "benchmark.sqlite3")
     blind = replace(MODEL, capabilities=("text",))
     vendor, harness, other = finished(
-        store, blind, replace(blind, cli_type="deepseek", provider_identity="x", effective_model="served"), replace(MODEL, effective_effort="low"))
+        store, blind, replace(blind, cli_type="deepseek", provider_identity="x", effective_model="served"), replace(MODEL, effective_model="other"))
     # Codex knows that its own model reads no pictures. The Harness may be wrong about it.
     ladder.enter(store, OWNER, vendor)
     refused("benchmark_ladder_unanswered", ladder.enter, store, OWNER, harness)

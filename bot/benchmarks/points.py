@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from .bank import QuestionBank
 from .bank.registry import BOARDS
@@ -40,12 +40,6 @@ class Mark:
     tokens: tuple[int, ...]
 
 
-def _total(values: Iterable[float | None]) -> float | None:
-    """What was never answered would look fast and frugal."""
-    known = list(values)
-    return None if None in known else sum(known)
-
-
 @dataclass(frozen=True)
 class Standing:
     """What the results of a target say about one part of a board."""
@@ -67,15 +61,6 @@ class Standing:
         return any(mark.waiting for mark in self.marks.values())
 
     @property
-    def duration_ms(self) -> float | None:
-        """The answering time of all questions together."""
-        return _total(mark.duration_ms for mark in self.marks.values())
-
-    @property
-    def output_tokens(self) -> float | None:
-        return _total(mark.output_tokens for mark in self.marks.values())
-
-    @property
     def lengths(self) -> dict[int, float]:
         """What was scored at each length, where the texts have several."""
         found: dict[int, float] = {}
@@ -87,15 +72,6 @@ class Standing:
     @property
     def tokens(self) -> list[int]:
         return [count for mark in self.marks.values() for count in mark.tokens]
-
-    def filled(self, other: Standing) -> Standing:
-        """The same with the answers of ``other`` to what is still open. Whatever was answered stays, and no points are lost."""
-        def fits(mark: Mark, found: Mark) -> bool:
-            return mark.open and not found.open and found.points >= mark.points
-
-        return replace(self, marks={
-            question: other.marks[question] if fits(mark, other.marks[question]) else mark for question, mark in self.marks.items()
-        })
 
 
 def is_text(question: Question) -> bool:
