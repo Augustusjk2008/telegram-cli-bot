@@ -68,6 +68,7 @@ class CliStreamParseResult:
     error_text: Optional[str]
     raw_tail: str
     total_bytes: int
+    # Anything that was kept, the copy of the raw output included. ``final_truncated`` is about ``final_text`` alone.
     truncated: bool
     terminal_usage: Optional[Dict[str, Any]] = None
     terminal_status: Optional[str] = None
@@ -84,6 +85,7 @@ class CliStreamParseResult:
     context_windows: Optional[Dict[str, int]] = None
     # Claude Code's own cost for this invocation: ``{"models": [...], "total": USD}``.
     reported_cost: Optional[Dict[str, Any]] = None
+    final_truncated: bool = False
 
 
 class DeepSeekJsonStreamParser:
@@ -222,7 +224,8 @@ class DeepSeekJsonStreamParser:
             elif self.terminal_status != "completed":
                 error = "DeepSeek Harness 未返回成功结束状态"
         text = self.preview_text or "(无输出)"
-        if self._has_final and self._final.truncated:
+        final_truncated = self._has_final and self._final.truncated
+        if final_truncated:
             text = f"[回复前部已截断]\n{text}"
         usage = self.terminal_usage
         # 可选缓存桶在部分步骤缺失时，公共字段仍可显示，但不足以生成完整费用。
@@ -245,6 +248,7 @@ class DeepSeekJsonStreamParser:
             model=self.model,
             provider=self.provider,
             terminal_usage_complete=usage_complete,
+            final_truncated=final_truncated,
         )
 
 
@@ -406,7 +410,8 @@ class OpenCodeJsonStreamParser:
             elif self.terminal_status != "completed":
                 error = "OpenCode 未返回成功结束状态"
         text = self.preview_text or "(无输出)"
-        if self._latest_nonempty_step_text.truncated or self._current_step_text.truncated:
+        final_truncated = self._latest_nonempty_step_text.truncated or self._current_step_text.truncated
+        if final_truncated:
             text = f"[回复前部已截断]\n{text}"
         reported_cost = (
             {
@@ -434,6 +439,7 @@ class OpenCodeJsonStreamParser:
             provider=self.provider,
             terminal_usage_complete=self.terminal_usage is not None,
             reported_cost=reported_cost,
+            final_truncated=final_truncated,
         )
 
 
@@ -626,7 +632,8 @@ class CodexJsonStreamParser:
             None,
         )
         final_text = selected.text.strip() if selected is not None else "(无输出)"
-        if selected is not None and selected.truncated:
+        final_truncated = selected is not None and selected.truncated
+        if final_truncated:
             final_text = f"[回复前部已截断]\n{final_text}"
         error_text = self._errors.text.strip() or self._retry.text.strip() or self._plain.text.strip() or None
         if error_text and (self._errors.truncated or self._retry.truncated or self._plain.truncated):
@@ -643,6 +650,7 @@ class CodexJsonStreamParser:
                 for item in (self._raw_tail, self._completed, self._delta, self._errors, self._retry, self._plain)
             ),
             terminal_error=self._errors.text.strip() or self._retry.text.strip() or None,
+            final_truncated=final_truncated,
         )
 
 
@@ -837,7 +845,8 @@ class ClaudeJsonStreamParser:
             None,
         )
         final_text = selected[0].strip() if selected is not None else "(无输出)"
-        if selected is not None and selected[1].truncated:
+        final_truncated = selected is not None and selected[1].truncated
+        if final_truncated:
             final_text = f"[回复前部已截断]\n{final_text}"
         # 普通文本行（合并进来的 stderr 警告等）只在 result 没有说明原因时作为错误。
         error_text = self._errors.text.strip() or ("" if self._result_error else self._plain.text.strip()) or None
@@ -859,6 +868,7 @@ class ClaudeJsonStreamParser:
             context_windows=dict(self.context_windows) if self.context_windows else None,
             reported_cost=self.reported_cost,
             terminal_error=self._result_error or self._errors.text.strip() or None,
+            final_truncated=final_truncated,
         )
 
 
@@ -1210,7 +1220,8 @@ class AntigravityJsonStreamParser:
             None,
         )
         final_text = selected.text.strip() if selected is not None else "(无输出)"
-        if selected is not None and selected.truncated:
+        final_truncated = selected is not None and selected.truncated
+        if final_truncated:
             final_text = f"[回复前部已截断]\n{final_text}"
         error_text = self._errors.text.strip() or self._plain.text.strip() or None
         if self.terminal_error and self.terminal_error not in (error_text or ""):
@@ -1228,6 +1239,7 @@ class AntigravityJsonStreamParser:
             terminal_error=self.terminal_error,
             denied_actions=list(self.denied_actions) or None,
             truncated=any(item.truncated for item in (self._raw_tail, self._completed, self._delta, self._errors, self._plain)),
+            final_truncated=final_truncated,
         )
 
 

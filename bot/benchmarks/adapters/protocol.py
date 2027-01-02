@@ -310,7 +310,8 @@ class Stream:
         own_end = not status
         answer = result.final_text if self.answered and result.final_text != "(无输出)" else ""
         answer = "" if self.failed else self.whole.rstrip() or answer
-        self.truncated |= (result.truncated and self.target.kind != "deepseek") or error == "benchmark_output_limit"
+        # Long thinking can fill the copy of the raw output, which says nothing about the answer.
+        self.truncated |= result.final_truncated or error == "benchmark_output_limit"
         if not status:
             if self.limited:
                 status, error = "cli_error", "model_token_limit"

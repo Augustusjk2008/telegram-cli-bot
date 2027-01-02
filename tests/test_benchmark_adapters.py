@@ -234,6 +234,20 @@ def test_harness_output_counts_as_cut_off_only_when_its_answer_is():
     assert cut.metrics.output_truncated
 
 
+@pytest.mark.parametrize(("kind", "events", "thought"), [
+    ("codex", codex_events, {"type": "item.completed", "item": {"type": "reasoning", "text": "Hm. " * 200}}),
+    ("claude", claude_events, {"type": "stream_event", "event": {
+        "type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "Hm. " * 200}}}),
+])
+def test_only_a_cut_in_the_answer_itself_voids_it_however_long_the_model_thinks(monkeypatch, kind, events, thought):
+    monkeypatch.setattr("bot.benchmarks.adapters.protocol.MAX_KEPT", 2_000)
+    first, *rest = events()
+    result = finish(target(kind), [first, *[thought] * 10, *rest])
+    assert (result.status, result.answer, result.metrics.output_truncated) == ("completed", "ANSWER: 1", False)
+    cut = finish(target(kind), events("x" * 3_000))
+    assert (cut.status, cut.metrics.error_code, cut.metrics.output_truncated) == ("cli_error", "benchmark_output_limit", True)
+
+
 @pytest.mark.parametrize(("wanted", "actual", "differs"), [
     ("opus", "claude-opus-5-6", False), ("opus", "claude-sonnet-5-6", True), ("default", "claude-opus-5-6", False),
     ("claude-opus-5-6[1m]", "claude-opus-5-6", False), ("claude-haiku-5-5", "claude-haiku-5-5-20261101", False),
