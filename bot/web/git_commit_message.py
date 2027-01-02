@@ -9,6 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from bot.agent_providers.choices import settings_form
+from bot.agent_providers.codex_models import cached_codex_native_models, is_codex_official_default
 from bot.cli_params import (
     CliParamsConfig,
     get_cli_model_options,
@@ -264,7 +265,14 @@ def parse_commit_message_reply(raw: str) -> str:
 def _apply_cli_model_options(schema: dict[str, Any], cli_type: str) -> dict[str, Any]:
     next_schema = copy.deepcopy(schema)
     model_field = next_schema.get("model")
-    model_options = get_cli_model_options(CLI_MODEL_OPTIONS, cli_type) or normalize_cli_model_options([])
+    if (
+        cli_type in ("codex", "codex_server")
+        and is_codex_official_default()
+        and (native := cached_codex_native_models())
+    ):
+        model_options = normalize_cli_model_options([model.id for model in native])
+    else:
+        model_options = get_cli_model_options(CLI_MODEL_OPTIONS, cli_type) or normalize_cli_model_options([])
     if isinstance(model_field, dict) and model_options:
         model_field["enum"] = model_options
     return next_schema

@@ -121,6 +121,46 @@ test("cluster model tiers select a CLI and expose its parameter namespace", asyn
   expect(onTierConfigChange).toHaveBeenLastCalledWith("low", { ...low, provider: "official", model: "", reasoningEffort: "" });
 });
 
+test("cluster model tiers do not leak parent fallback models when a provider has an empty model list", () => {
+  const props = {
+    value: { low: "", medium: "", high: "", professional: "" },
+    reasoningEfforts: { low: "", medium: "", high: "", professional: "" },
+    modelOptions: ["glm-5.4", "kimi-k3"],
+    reasoningOptions: ["high", "low"],
+    tierConfigs: {
+      low: { cliType: "codex", cliPath: "", provider: "official", model: "", reasoningEffort: "" },
+      medium: { cliType: "", cliPath: "", provider: "", model: "", reasoningEffort: "" },
+      high: { cliType: "", cliPath: "", provider: "", model: "", reasoningEffort: "" },
+      professional: { cliType: "", cliPath: "", provider: "", model: "", reasoningEffort: "" },
+    },
+    inheritedCliType: "codex",
+    cliParamsByType: {
+      codex: {
+        cliType: "codex",
+        params: { provider: "gate", model: "glm-5.4" },
+        defaults: {},
+        schema: { model: { type: "string", enum: ["glm-5.4", "kimi-k3"] } },
+        selectedProvider: "gate",
+        providerOptions: [
+          { id: "official", label: "ChatGPT 账号", reasoningEfforts: ["high", "low"] },
+          { id: "gate", label: "Gate", reasoningEfforts: ["high", "low"] },
+        ],
+        modelOptionsByProvider: {
+          official: [],
+          gate: [{ id: "glm-5.4" }, { id: "kimi-k3" }],
+        },
+      },
+    },
+    onTierConfigChange: vi.fn(),
+    onChange: vi.fn(),
+    onReasoningChange: vi.fn(),
+  } as ComponentProps<typeof ClusterModelTiersPanel>;
+
+  render(<ClusterModelTiersPanel {...props} />);
+  const lowModels = within(screen.getByLabelText("低档模型")).getAllByRole("option").slice(1).map((option) => option.textContent);
+  expect(lowModels).toEqual([]);
+});
+
 test("bot manager cluster edits wait for the save button and survive the enable toggle", async () => {
   const user = userEvent.setup();
   const client = new MockWebBotClient();

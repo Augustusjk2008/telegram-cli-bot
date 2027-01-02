@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from bot.cli_params import (
-    DEEPSEEK_REASONING_EFFORT_OPTIONS, PROVIDER_CHOSEN_FOR_KEY, PROVIDER_MEMORY_KEY, CliParamsConfig, get_default_params,
+    DEEPSEEK_REASONING_EFFORT_OPTIONS, PROVIDER_CHOSEN_FOR_KEY, PROVIDER_MEMORY_KEY, CliParamsConfig,
     get_params_schema, visible_params,
 )
 from bot.opencode_cli import (
@@ -23,8 +23,9 @@ from bot.opencode_cli import (
 from .agents import DSH_OFFICIAL_ROUTE
 from .catalog import AGENT_BY_CLI_TYPE, AGENTS, MANAGED_CLI_TYPES, OFFICIAL, ProviderModel, is_own_model
 from .launch import (
-    FOLLOW, Selection, agent_executable, chosen_for, default_by_name, effort_key, fitting_effort, get_adapter,
-    normalize_provider_choice, official_models, provider_of_route, read_default, remembered, route_in_use, select,
+    FOLLOW, Selection, agent_executable, chosen_for, configured_cli_models, default_by_name, effort_key,
+    fitting_effort, get_adapter, normalize_provider_choice, official_default_model_and_effort,
+    official_model_catalog, provider_of_route, read_default, remembered, route_in_use, select,
 )
 from .store import Provider, ProviderError, get_provider_store
 
@@ -58,8 +59,7 @@ def _start_values(
     model, effort = (last.get("model"), last.get("effort")) if last is not None else (None, None)
     if provider is None:
         if last is None and service == OFFICIAL:
-            usual = get_default_params(cli_type)
-            return usual["model"], usual[effort_key(agent_id)]
+            return official_default_model_and_effort(cli_type)
         # Otherwise the agent's own configuration names them.
         return model, effort
     listed = provider.model(model)
@@ -84,11 +84,23 @@ def provider_catalog(cli_type: str, params: Mapping[str, Any]) -> dict[str, Any]
         return None
     default = read_default(agent_id, state)
     official_efforts = _effort_options(cli_type, agent_id)
-    own_models = official_models(cli_type)
+    own_catalog = official_model_catalog(cli_type)
+    follow_models = [ProviderModel(name) for name in configured_cli_models(cli_type)]
 
     options: list[dict[str, Any]] = []
     rich: dict[str, list[dict[str, Any]]] = {}
     model_efforts: dict[str, dict[str, list[str]]] = {}
+
+    if any(model.efforts for model in own_catalog):
+        model_efforts[OFFICIAL] = {
+            model.id: (list(reversed(model.efforts)) if model.efforts else list(official_efforts))
+            for model in own_catalog
+        }
+        official_shared_efforts = list(dict.fromkeys(
+            effort for efforts in model_efforts[OFFICIAL].values() for effort in efforts
+        )) or list(official_efforts)
+    else:
+        official_shared_efforts = list(official_efforts)
 
     def add(key: str, label: str, models: list[ProviderModel], efforts: list[str], provider: Provider | None) -> None:
         model, effort = _start_values(cli_type, provider, params, key)
@@ -102,8 +114,8 @@ def provider_catalog(cli_type: str, params: Mapping[str, Any]) -> dict[str, Any]
         ]
 
     if not default.provider_id:
-        add(FOLLOW, default.label or "当前配置", [ProviderModel(name) for name in own_models], official_efforts, None)
-    add(OFFICIAL, AGENTS[agent_id].account, [ProviderModel(name) for name in own_models], official_efforts, None)
+        add(FOLLOW, default.label or "当前配置", follow_models, official_efforts, None)
+    add(OFFICIAL, AGENTS[agent_id].account, own_catalog, official_shared_efforts, None)
     for provider in linked:
         model_efforts[provider.id] = {
             model.id: _efforts_of(provider, model, agent_id, official_efforts) for model in provider.models

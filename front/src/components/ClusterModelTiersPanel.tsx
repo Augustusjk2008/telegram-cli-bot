@@ -63,8 +63,8 @@ function paramsForTier(
 }
 
 function modelOptionsForTier(config: ClusterTierConfig, params: CliParamsPayload | undefined, fallback: string[]) {
-  const models = params ? modelNames(params, config.provider) : [];
-  return models.length ? models : fallback;
+  if (!params) return fallback;
+  return modelNames(params, config.provider);
 }
 
 function reasoningOptionsForTier(

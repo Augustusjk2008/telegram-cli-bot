@@ -32,6 +32,7 @@ from .catalog import (
     protocol_for_agent, suggest_model,
 )
 from .choices import names_provider, runs_at
+from .codex_models import forget_codex_models_cache
 from .documents import (
     ConfigDocument, JournalEntry, apply_change, before_change, forget_secret, lost_documents, open_journal, seal_journal,
 )
@@ -127,6 +128,8 @@ class AgentProviderService:
 
     def _account_changed(self, agent_id: str) -> None:
         """Somebody signed in, or the agent has only just been installed."""
+        if agent_id == "codex":
+            forget_codex_models_cache()
         self.accounts.forget(agent_id)
         get_provider_health().forget(OFFICIAL, agent_id)
 

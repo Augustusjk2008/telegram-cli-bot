@@ -17,6 +17,7 @@ from bot import config as app_config
 from bot.agent_providers.choices import (
     leave_lost_services, leave_service, look_up_services, set_cli_param, settings_form,
 )
+from bot.agent_providers.codex_models import cached_codex_native_models, is_codex_official_default
 from bot.cli import resolve_cli_executable, validate_cli_type
 from bot.cli_params import (
     DEEPSEEK_MODEL_OPTIONS,
@@ -27,6 +28,7 @@ from bot.cli_params import (
     get_cli_model_options,
     get_default_params,
     get_params_schema,
+    normalize_cli_model_options,
 )
 from bot.platform.executables import MISSING_CLI_HINT
 from bot.runtime_paths import get_translation_config_path
@@ -56,6 +58,12 @@ _HOST_CONTROLLED_CLI_PARAMS = ("session_id", "stream_json", "json_output")
 
 def _cli_model_options(cli_type: str) -> list[str]:
     """Model choices for the settings form, from the same table the chat model picker uses."""
+    if (
+        cli_type in ("codex", "codex_server")
+        and is_codex_official_default()
+        and (native := cached_codex_native_models())
+    ):
+        return normalize_cli_model_options([model.id for model in native])
     table = app_config.CLI_MODEL_OPTIONS
     if cli_type in {"antigravity", "deepseek", "opencode"} and not isinstance(table, Mapping):
         # A legacy flat list only describes Codex and Claude models.
