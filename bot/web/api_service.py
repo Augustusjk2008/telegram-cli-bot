@@ -38,6 +38,7 @@ from bot.chat_identity import chat_session_user_id
 from bot.cli_params import (
     CliParamsConfig,
     DEEPSEEK_MODEL_OPTIONS,
+    MODEL_OPTION_NONE,
     antigravity_model_effort,
     clamp_unsafe_cli_params,
     get_cli_output_limits,
@@ -81,8 +82,11 @@ from bot.agent_providers.choices import (
     apply_tier, linked_depths, look_up_services, provider_catalog, require_service, service_of_tier, used_model_and_effort,
     usual_models,
 )
+from bot.agent_providers.codex_models import (
+    cached_codex_native_models, discover_codex_native_models, is_codex_official_default,
+)
 from bot.agent_providers.failures import classify_failure
-from bot.agent_providers.launch import default_by_name, names_by_route, route_in_use
+from bot.agent_providers.launch import default_by_name, names_by_route, normalize_provider_choice, route_in_use
 from bot.agent_providers.store import ProviderError, get_provider_store, saves_choice
 from bot.agent_providers.turns import default_for_open_chat, find_turn_service, move_codex_thread, note_turn_result
 from bot.cluster.tier_selection import (
@@ -2531,6 +2535,13 @@ def _cli_selection_schema(
             [*configured_options, str(params.get("model") or "")],
         )
     else:
+        if (
+            cli_type in ("codex", "codex_server")
+            and deepseek_catalog is None
+            and (get_provider_store().snapshot().linked_providers("codex") or normalize_provider_choice(params.get("provider")))
+            and not cached_codex_native_models()
+        ):
+            discover_codex_native_models(profile.cli_path, profile.working_dir)
         deepseek_catalog = deepseek_catalog or provider_catalog(cli_type, params)
         if deepseek_catalog:
             configured_options = [
@@ -2541,6 +2552,23 @@ def _cli_selection_schema(
             # Nothing to choose from: the agent uses its own account.
             schema.pop("provider", None)
             configured_options = get_cli_model_options(CLI_MODEL_OPTIONS, cli_type) or []
+            if cli_type in ("codex", "codex_server"):
+                has_configured = any(item.lower() != MODEL_OPTION_NONE for item in configured_options)
+                official_default = is_codex_official_default()
+                native = cached_codex_native_models()
+                if not native and official_default and not has_configured:
+                    native = discover_codex_native_models(profile.cli_path, profile.working_dir)
+                if native and (official_default or not has_configured):
+                    configured_options = [model.id for model in native]
+                    selected_name = str(params.get("model") or "").strip()
+                    if selected_name:
+                        matched = next((model for model in native if model.id == selected_name and model.efforts), None)
+                        if matched is not None:
+                            schema["reasoning_effort"]["enum"] = list(reversed(matched.efforts))
+                    elif any(model.efforts for model in native):
+                        schema["reasoning_effort"]["enum"] = list(dict.fromkeys(
+                            effort for model in native for effort in reversed(model.efforts)
+                        ))
         schema = _apply_cli_model_options(schema, configured_options)
     return schema, deepseek_catalog or {}
 

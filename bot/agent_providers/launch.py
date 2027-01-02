@@ -48,6 +48,7 @@ from .catalog import (
     describe_model,
     is_own_model,
 )
+from .codex_models import cached_codex_native_models, forget_codex_models_cache
 from .documents import before_change, lost_documents, open_journal
 from .store import Provider, ProviderError, ProviderStore, StoreState, get_provider_store, write_private_text
 
@@ -137,6 +138,7 @@ def get_adapter(agent_id: str) -> AgentAdapter:
 def reset_adapters_for_tests() -> None:
     with _adapters_lock:
         _adapters.clear()
+    forget_codex_models_cache()
     set_executable_resolver(None)
 
 
@@ -159,9 +161,32 @@ def provider_of_route(agent_id: str, state: StoreState, route: str) -> str:
     return next((item.id for item in state.linked_providers(agent_id) if adapter.route_id(item) == route), "")
 
 
-def official_models(cli_type: str) -> list[str]:
+def configured_cli_models(cli_type: str) -> list[str]:
     options = get_cli_model_options(config.CLI_MODEL_OPTIONS, cli_type) or []
     return [item for item in options if item.lower() != MODEL_OPTION_NONE]
+
+
+def official_model_catalog(cli_type: str) -> list[ProviderModel]:
+    if cli_type in ("codex", "codex_server") and (native := cached_codex_native_models()):
+        return [ProviderModel(model.id, model.name, model.context, model.efforts) for model in native]
+    return [ProviderModel(name) for name in configured_cli_models(cli_type)]
+
+
+def official_models(cli_type: str) -> list[str]:
+    return [item.id for item in official_model_catalog(cli_type)]
+
+
+def official_default_model_and_effort(cli_type: str) -> tuple[str | None, str | None]:
+    usual = get_default_params(cli_type)
+    usual_effort = usual[effort_key(AGENT_BY_CLI_TYPE[cli_type])]
+    if cli_type in ("codex", "codex_server") and (native := cached_codex_native_models()):
+        first = native[0]
+        if not first.efforts or usual_effort in first.efforts:
+            effort = usual_effort
+        else:
+            effort = first.default_effort or first.efforts[-1]
+        return first.id, effort
+    return usual["model"], usual_effort
 
 
 def _claude_role(model: str) -> str:
@@ -323,8 +348,8 @@ def _model_and_effort(
         # The agent's own configuration names a model for its service.
         name, effort = "", None
     elif not fits and vendors_own and not is_own_model(agent_id, name):
-        usual = get_default_params(cli_type)
-        name, effort = (usual["model"] or "") if provider is None else "", usual[effort_key(agent_id)]
+        usual_model, usual_effort = official_default_model_and_effort(cli_type)
+        name, effort = (usual_model or "") if provider is None else "", usual_effort
     if provider is None:
         return ProviderModel(name), effort
     model = model_for(provider, agent_id, name, fits)

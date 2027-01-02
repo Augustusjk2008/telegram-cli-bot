@@ -7,8 +7,15 @@ export function usedProvider(params: CliParamsPayload, picked = ""): string {
 }
 
 export function modelNames(params: CliParamsPayload, picked = ""): string[] {
-  const models = params.modelOptionsByProvider?.[usedProvider(params, picked)];
-  return models?.length ? models.map((model) => model.id) : params.schema.model?.enum || [];
+  const provider = usedProvider(params, picked);
+  const byProvider = params.modelOptionsByProvider;
+  if (byProvider && Object.prototype.hasOwnProperty.call(byProvider, provider)) {
+    return byProvider[provider].map((model) => model.id);
+  }
+  if (byProvider && provider && provider !== usedProvider(params)) {
+    return [];
+  }
+  return params.schema.model?.enum || [];
 }
 
 /** The depths of a model, or of the Bot's while no other is picked. */

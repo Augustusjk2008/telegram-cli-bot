@@ -24,6 +24,7 @@ from bot.platform.executables import build_executable_invocation
 from bot.platform.processes import build_hidden_process_kwargs
 from bot.platform.terminal import PtyWrapper, TerminalLaunchError, create_command_process
 
+from .codex_models import query_codex_server_models, read_codex_models_cache
 from .launch import agent_executable, official_claude_args
 from .store import ProviderError, get_provider_store
 
@@ -68,7 +69,11 @@ async def _open_codex() -> CodexServerClient:
 async def _read_codex() -> AccountStatus:
     client = await _open_codex()
     try:
-        return codex_account(await client.request("account/read", {"refreshToken": False}))
+        status = codex_account(await client.request("account/read", {"refreshToken": False}))
+        if not read_codex_models_cache():
+            with contextlib.suppress(CodexServerError, OSError, ValueError, KeyError, TypeError):
+                await query_codex_server_models(client)
+        return status
     finally:
         await client.close()
 
